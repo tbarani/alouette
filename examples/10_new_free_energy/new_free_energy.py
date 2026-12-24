@@ -30,7 +30,7 @@ def _run_consumer(model_name, steps, center):
     ``free_energies/`` (Schema v1), loaded from a Schema v2 plugin, or falls
     back to ``spinodal_ch``.
 
-    \\param model_name Name present in alouette.registered_physics_names().
+    \\param model_name Name present in alouette.registeredPhysicsNames().
     \\param steps Number of time steps to take.
     \\param center Mean of the deterministic phi noise IC (0.5 for the regular
         solution inside (0, 1); 0.0 for the double well).
@@ -40,18 +40,18 @@ def _run_consumer(model_name, steps, center):
     grid = alouette.Grid(nx=64, ny=64, lx=2.0 * np.pi, ly=2.0 * np.pi)
 
     params = alouette.Parameters()
-    params.set_str("fft", "r2c")
-    params.set_double("dt", DT)
+    params.setStr("fft", "r2c")
+    params.setDouble("dt", DT)
 
     state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    state.add_field("phi", with_history=True)
-    state.initialize_field(
+    state.addField("phi", with_history=True)
+    state.initializeField(
         "phi", alouette.NoiseCoefficient(center, AMPLITUDE, SEED), 0.0
     )
 
     problem = alouette.SpectralEvolutionProblem(model_name, grid)
-    problem.set_model(model_name, ["phi"])
-    problem.set_time_integrator("StabilizedSemiImplicit", params)
+    problem.setModel(model_name, ["phi"])
+    problem.setTimeIntegrator("StabilizedSemiImplicit", params)
     problem.initialize(state)
 
     out_dir = f"out_{model_name}"
@@ -114,7 +114,7 @@ def _run_body(steps):
             + ", ".join(f"{k}={v}" for k, v in params.items())
         )
 
-    names = alouette.registered_physics_names()
+    names = alouette.registeredPhysicsNames()
     if rank == 0:
         status = "PRESENT" if name in names else "NOT PRESENT"
         print(
@@ -136,10 +136,10 @@ def _run_body(steps):
             )
             print("  For Schema v2 models without editing Alouette:")
             print("      - generate portable code with tools/codegen_physics.py")
-            print("      - compile & cache opt-in via alouette.compile_physics()")
+            print("      - compile & cache opt-in via alouette.compilePhysics()")
             print(
                 "      - build out-of-tree plugins with "
-                "alouette_codegen_physics() (see Example 16)"
+                "alouetteCodegenPhysics() (see Example 16)"
             )
             print(
                 f"  falling back to '{FALLBACK_MODEL}' to exercise the "

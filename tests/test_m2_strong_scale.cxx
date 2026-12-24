@@ -29,7 +29,7 @@ constexpr double kL = 128.0;
 constexpr double kDt = 0.05;
 constexpr int kSteps = 200;
 
-double noise_at(int i, int j) {
+double noiseAt(int i, int j) {
   unsigned int h = 0x9E3779B9u;
   h ^= static_cast<unsigned int>(i) * 0x85EBCA6Bu;
   h ^= static_cast<unsigned int>(j) * 0xC2B2AE35u;
@@ -49,11 +49,11 @@ static int worker() {
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
   alouette::StabilizedSemiImplicit s(grid, model, kDt);
-  const int y0 = s.local_y0();
+  const int y0 = s.localY0();
   const int nx = s.field(0).extent(0);
   const int ny = s.field(0).extent(1);
   for (int j = 0; j < ny; ++j)
-    for (int i = 0; i < nx; ++i) s.field(0).host(i, j) = noise_at(i, y0 + j);
+    for (int i = 0; i < nx; ++i) s.field(0).host(i, j) = noiseAt(i, y0 + j);
 
   MPI_Barrier(MPI_COMM_WORLD);
   const auto t0 = std::chrono::steady_clock::now();

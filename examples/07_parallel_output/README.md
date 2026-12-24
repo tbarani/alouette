@@ -16,7 +16,7 @@ start from **bit-identical** initial fields.
 ## The three rules
 
 1. **The initial condition is a function of the GLOBAL cell index.**
-   `alouette_examples::make_periodic_state` (C++) and
+   `alouette_examples::makePeriodicState` (C++) and
    `alouette.FieldState.periodic` (Python) query heFFTe for the exact pencil
    slab extents and global origin `(ox0, oy0, oz0)`. `NoiseCoefficient`
    evaluates at `(ox0 + i, oy0 + j, oz0 + k)`, so the initial state is

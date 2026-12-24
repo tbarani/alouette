@@ -34,17 +34,17 @@ constexpr double kStageTime = 0.61;
 class Probe final : public StabilizedSemiImplicit {
  public:
   using StabilizedSemiImplicit::StabilizedSemiImplicit;
-  void prepare(double t) { forward_state(); compute_nhat(t); }
-  void zero_stabilization() { std::fill(S_.begin(), S_.end(), 0.0); }
+  void prepare(double t) { forwardState(); computeNhat(t); }
+  void zeroStabilization() { std::fill(S_.begin(), S_.end(), 0.0); }
   const auto& transformed(int a) const { return uhat_[a]; }
   const auto& band(int a) const { return ubl_[a]; }
   const auto& density(int a) const { return nloc_[a]; }
-  const auto& explicit_term(int a) const { return nhat_[a]; }
+  const auto& explicitTerm(int a) const { return nhat_[a]; }
   const auto& linear(int a) const { return Lhat_[a]; }
   const auto& nonlinear(int a) const { return Phat_[a]; }
   const auto& source(int a) const { return src_[a]; }
-  std::size_t flux_count() const { return flux_.size(); }
-  bool need_derivs() const { return need_derivs_; }
+  std::size_t fluxCount() const { return flux_.size(); }
+  bool needDerivs() const { return need_derivs_; }
   const auto& flux(int b) const { return flux_[static_cast<std::size_t>(b)]; }
   const auto& gradient(int a, int c) const {
     return grad_[static_cast<std::size_t>(a) * derivs_.dim + c];
@@ -55,9 +55,9 @@ void require(bool ok, std::string_view what) {
   if (!ok) throw std::runtime_error(std::string(what));
 }
 
-std::unique_ptr<Model> make_any_model(const std::string& name) {
-  if (auto model = generated::make_model(name)) return model;
-  return test_generated::make_model(name);
+std::unique_ptr<Model> makeAnyModel(const std::string& name) {
+  if (auto model = generated::makeModel(name)) return model;
+  return test_generated::makeModel(name);
 }
 
 struct Errors {
@@ -72,7 +72,7 @@ double compare(const Field<T>& host, const Field<T>& device, std::string_view la
   require(host.shape3() == device.shape3(), "unexpected spectrum/field shape");
   const auto [nx, ny, nz] = host.shape3();
   Field<T> staged("readback", nx, ny, nz);
-  staged.copy_from(device);
+  staged.copyFrom(device);
   double worst = 0;
   std::size_t worst_index = 0;
   for (std::size_t i = 0; i < host.size(); ++i) {
@@ -105,7 +105,7 @@ double peak(const Field<T>& field) {
 
 // Restates the solver's legacy two-thirds rule (src/time/StabilizedMath.h) for
 // the DIAGNOSTIC REPORT only; the gate never uses it as a threshold.
-bool two_thirds_rejected(int index, int n) {
+bool twoThirdsRejected(int index, int n) {
   const int mode = index < n / 2 + n % 2 ? index : index - n;
   return mode < -(n / 3) || mode > n / 3;
 }
@@ -143,17 +143,17 @@ bool two_thirds_rejected(int index, int n) {
 // chain-rule error or a stale buffer likewise stays in the residual.
 constexpr double kFftRounding = 8.0;
 
-// FFT order of a stored index (src/core/SpectralGrid.cxx fft_wavenumbers).
-int fft_mode(int index, int n) { return index < (n + 1) / 2 ? index : index - n; }
+// FFT order of a stored index (src/core/SpectralGrid.cxx fftWavenumbers).
+int fftMode(int index, int n) { return index < (n + 1) / 2 ? index : index - n; }
 
 // The unnormalised forward DFT coefficient at one STORED spectral index, with
 // the FFTW sign convention exp(-2*pi*I*m*n/N). Only measured DELTAS (~eps) are
 // transformed this way, so the direct sum's own rounding is negligible.
-Complex direct_dft(const Field<double>& f, int i, int j, int k, const Shape& shape) {
+Complex directDft(const Field<double>& f, int i, int j, int k, const Shape& shape) {
   const auto [nx, ny, nz] = shape;
-  const double ax = 2.0 * std::numbers::pi * fft_mode(i, nx) / nx;
-  const double ay = 2.0 * std::numbers::pi * fft_mode(j, ny) / ny;
-  const double az = 2.0 * std::numbers::pi * fft_mode(k, nz) / nz;
+  const double ax = 2.0 * std::numbers::pi * fftMode(i, nx) / nx;
+  const double ay = 2.0 * std::numbers::pi * fftMode(j, ny) / ny;
+  const double az = 2.0 * std::numbers::pi * fftMode(k, nz) / nz;
   Complex sum{};
   for (int kk = 0; kk < nz; ++kk)
     for (int jj = 0; jj < ny; ++jj)
@@ -168,11 +168,11 @@ Complex direct_dft(const Field<double>& f, int i, int j, int k, const Shape& sha
 // the pair of transforms this input feeds (see kFftRounding) -- and stores
 // ||delta||_1 in `delta_l1`: the L1 norm of the UNNORMALISED DFT input
 // difference itself, which bounds every coefficient of its transform.
-double measured_delta(const Field<double>& host, const Field<double>& device,
+double measuredDelta(const Field<double>& host, const Field<double>& device,
                       Field<double>& delta, double& delta_l1) {
   Field<double> staged("delta-readback", delta.extent(0), delta.extent(1),
                        delta.extent(2));
-  staged.copy_from(device);
+  staged.copyFrom(device);
   double l1 = 0.0;
   delta_l1 = 0.0;
   for (std::size_t q = 0; q < delta.size(); ++q) {
@@ -222,8 +222,8 @@ std::string SpectrumDiff::render(std::string_view label, FftKind fft, int field,
       << " rounding_floor=" << rounding << " input_l1_pair=" << pair_l1
       << " input_delta_l1=" << input_l1
       << " peak host/device=" << host_peak << '/' << device_peak
-      << " | kept: max_abs=" << kept_abs << " modes_over=" << kept_count
-      << " | rejected: max_abs=" << rejected_abs
+      << " | kept: maxAbs=" << kept_abs << " modes_over=" << kept_count
+      << " | rejected: maxAbs=" << rejected_abs
       << " modes_over=" << rejected_count;
   return out.str();
 }
@@ -235,7 +235,7 @@ std::string SpectrumDiff::render(std::string_view label, FftKind fft, int field,
 // L1 norm of the difference itself, aligned with the flux components (axis
 // 0, 1, ...). `symbol` is the diagonal P_a each side applies to the density
 // spectrum.
-SpectrumDiff spectrum_diff(const Field<Complex>& host_spectrum,
+SpectrumDiff spectrumDiff(const Field<Complex>& host_spectrum,
                            const Field<Complex>& device_spectrum,
                            const Field<Complex>& symbol,
                            const Field<double>& density_delta, double density_l1,
@@ -256,7 +256,7 @@ SpectrumDiff spectrum_diff(const Field<Complex>& host_spectrum,
   require(flux_delta_l1.size() == flux_deltas.size(),
           "flux delta norm list is inconsistent");
   Field<Complex> staged("readback", sx, sy, sz);
-  staged.copy_from(device_spectrum);
+  staged.copyFrom(device_spectrum);
   double pair_l1 = density_l1;
   for (double value : flux_l1) pair_l1 += value;
   double input_l1 = density_delta_l1;
@@ -276,12 +276,12 @@ SpectrumDiff spectrum_diff(const Field<Complex>& host_spectrum,
         // The exact image of the measured input differences, added with the
         // same symbols the solver applies (P_a . FFT(n_a) + sum i k_c FFT(J_c)).
         Complex anticipated =
-            symbol.host(i, j, k) * direct_dft(density_delta, i, j, k, shape);
+            symbol.host(i, j, k) * directDft(density_delta, i, j, k, shape);
         for (std::size_t c = 0; c < flux_deltas.size(); ++c) {
           const int index = c == 0 ? i : (c == 1 ? j : k);
           const double kc =
-              2.0 * std::numbers::pi * fft_mode(index, shape[c]) / length[c];
-          anticipated += Complex(0.0, kc) * direct_dft(flux_deltas[c], i, j, k, shape);
+              2.0 * std::numbers::pi * fftMode(index, shape[c]) / length[c];
+          anticipated += Complex(0.0, kc) * directDft(flux_deltas[c], i, j, k, shape);
         }
         const Complex difference = d - h;
         const double error = std::abs(difference);
@@ -292,9 +292,9 @@ SpectrumDiff spectrum_diff(const Field<Complex>& host_spectrum,
         const double margin = residual / allowance;
         diff.host_peak = std::max(diff.host_peak, std::abs(h));
         diff.device_peak = std::max(diff.device_peak, std::abs(d));
-        const bool rejected = two_thirds_rejected(i, shape[0]) ||
-                              two_thirds_rejected(j, shape[1]) ||
-                              two_thirds_rejected(k, shape[2]);
+        const bool rejected = twoThirdsRejected(i, shape[0]) ||
+                              twoThirdsRejected(j, shape[1]) ||
+                              twoThirdsRejected(k, shape[2]);
         if (rejected) {
           diff.rejected_abs = std::max(diff.rejected_abs, error);
           diff.rejected_count += static_cast<int>(margin >= 1.0);
@@ -319,10 +319,10 @@ SpectrumDiff spectrum_diff(const Field<Complex>& host_spectrum,
 }
 
 template <class Fn>
-void no_bulk_transfers(Fn action) {
-  const auto before = field_transfers();
+void noBulkTransfers(Fn action) {
+  const auto before = fieldTransfers();
   action();
-  const auto after = field_transfers();
+  const auto after = fieldTransfers();
   require(before.host_to_device_bytes == after.host_to_device_bytes &&
           before.device_to_host_bytes == after.device_to_host_bytes,
           "resident CUDA step or diagnostic staged a whole field");
@@ -352,14 +352,14 @@ std::vector<Mode> modes(const Shape& shape) {
   return result;
 }
 
-double scaled_error(double a, double b) { return std::abs(a-b) / std::max(1.0, std::abs(b)); }
+double scaledError(double a, double b) { return std::abs(a-b) / std::max(1.0, std::abs(b)); }
 
 // A NON-DIMENSIONAL three-phase fixture: the bubble plus two grains, a
 // symmetric interaction table with UNEQUAL off-diagonals, and transport
 // parameters that differ from every default, so a companion that hardcodes
 // Kim's SI set cannot pass. `production` is the gas rate; the vacancy rate is
 // half of it, so a zero leg pins conservation and an active leg pins feeding.
-FissionGasParams fission_gas_fixture(double production) {
+FissionGasParams fissionGasFixture(double production) {
   FissionGasParams p;
   p.phases = 3;
   p.interaction = {0.0, 0.6, 1.1,
@@ -381,7 +381,7 @@ FissionGasParams fission_gas_fixture(double production) {
   return p;
 }
 
-void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zero_s,
+void checkStep(const Shape& shape, FftKind fft, std::string_view name, bool zero_s,
                 bool filter, Errors& worst, double production = 0.0) {
   const auto [nx, ny, nz] = shape;
   const std::array lengths{8.5, 7.4, 5.3};
@@ -395,34 +395,34 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
         .alpha_alpha = 1.6, .alpha_beta = 0.35, .latent = 0.52, .melting = 1.3,
         .cp = 1.75, .W = 0.91, .kappa = 0.26, .L_phi = 0.73, .stabilization = 0.3});
   } else if (fission) {
-    model = std::make_unique<FissionGas>(fission_gas_fixture(production));
+    model = std::make_unique<FissionGas>(fissionGasFixture(production));
   } else {
-    model = make_any_model(std::string(name));
+    model = makeAnyModel(std::string(name));
   }
   Probe host(grid, *model, kDt, nullptr, fft);
   Probe device(grid, *model, kDt, nullptr, fft, ExecutionKind::Cuda);
   require(host.execution() == ExecutionKind::Host && device.execution() == ExecutionKind::Cuda,
           "execution selection was not explicit");
-  require(device.local_x0() == 0 && device.local_y0() == 0 && device.local_z0() == 0,
+  require(device.localX0() == 0 && device.localY0() == 0 && device.localZ0() == 0,
           "CUDA used unresolved grid origins");
   require(device.transformed(0).extent(0) == (fft == FftKind::R2C ? nx / 2 + 1 : nx),
           "wrong CUDA spectral width");
-  host.set_dealiasing(filter);
-  device.set_dealiasing(filter);
-  host.set_time(kStageTime);
-  device.set_time(kStageTime);
+  host.setDealiasing(filter);
+  device.setDealiasing(filter);
+  host.setTime(kStageTime);
+  device.setTime(kStageTime);
   if (zero_s) {
-    host.zero_stabilization();
-    device.zero_stabilization();
+    host.zeroStabilization();
+    device.zeroStabilization();
   }
 
   const auto waves = modes(shape);
-  const auto initial = device.state_diagnostics(0);
+  const auto initial = device.stateDiagnostics(0);
   require(initial.finite && initial.mass == 0, "CUDA state did not initialize to zero");
   const auto dV = grid.dx * grid.dy * grid.dz;
   const auto volume = lengths[0] * lengths[1] * lengths[2];
   double analytical_energy = 0.0;
-  for (int a = 0; a < model->n_fields(); ++a) {
+  for (int a = 0; a < model->nFields(); ++a) {
     require(device.field(a).residency() == FieldResidency::Cuda, "state did not reside on CUDA");
     for (int k = 0; k < nz; ++k)
       for (int j = 0; j < ny; ++j)
@@ -438,28 +438,28 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
             analytical_energy += dV * well*well/4;
           }
         }
-    device.field(a).copy_from(host.field(a));
+    device.field(a).copyFrom(host.field(a));
   }
   double energy = 0.0;
-  no_bulk_transfers([&] { energy = device.lyapunov(); });
+  noBulkTransfers([&] { energy = device.lyapunov(); });
   if (name == "spinodal_ch") {
     for (const auto& wave : waves) {
       const auto w = 2*std::numbers::pi*wave.harmonic / lengths[wave.axis];
       const auto avg = wave.harmonic * 2 == shape[wave.axis] ? 1.0 : 0.5;
       analytical_energy += volume*0.125*0.5*w*w*wave.amplitude*wave.amplitude*avg;
     }
-    require(scaled_error(energy, analytical_energy) < kTolerance, "analytical Helmholtz/Hermitian weights");
+    require(scaledError(energy, analytical_energy) < kTolerance, "analytical Helmholtz/Hermitian weights");
   }
-  worst.energy = std::max(worst.energy, scaled_error(energy, host.lyapunov()));
+  worst.energy = std::max(worst.energy, scaledError(energy, host.lyapunov()));
   require(worst.energy < kTolerance, "initial Host/CUDA energy mismatch");
 
   host.prepare(kStageTime);
-  no_bulk_transfers([&] { device.prepare(kStageTime); });
-  if (host.flux_count() != 0) {
-    for (int a = 0; a < model->n_fields(); ++a)
+  noBulkTransfers([&] { device.prepare(kStageTime); });
+  if (host.fluxCount() != 0) {
+    for (int a = 0; a < model->nFields(); ++a)
       for (int c = 0; c < (nz == 1 ? 2 : 3); ++c)
         worst.grad = std::max(worst.grad, compare(host.gradient(a, c), device.gradient(a, c), "gradient"));
-    for (std::size_t b = 0; b < host.flux_count(); ++b) {
+    for (std::size_t b = 0; b < host.fluxCount(); ++b) {
       worst.flux = std::max(worst.flux, compare(host.flux(static_cast<int>(b)),
                                                  device.flux(static_cast<int>(b)), "flux"));
     }
@@ -467,13 +467,13 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
   // The complete explicit term includes the transformed reference density.
   // Its constant mode is zero up to roundoff, unlike the divergence alone.
   if (name == "gp_varmob") {
-    for (int a = 0; a < model->n_fields(); ++a) {
+    for (int a = 0; a < model->nFields(); ++a) {
       // Only the fields that opt into the flux hook: an Allen-Cahn force has a
       // nonzero mean by design, so its zero mode is not required to vanish.
-      if (!model->has_flux(a)) continue;
-      const auto& hat = device.explicit_term(a);
+      if (!model->hasFlux(a)) continue;
+      const auto& hat = device.explicitTerm(a);
       Field<std::complex<double>> readback("nhat0", hat.extent(0), hat.extent(1), hat.extent(2));
-      readback.copy_from(hat);
+      readback.copyFrom(hat);
       // Forward FFT is unnormalized (heffte::scale::none); divide by cells to check the mean rate.
       const double cells = static_cast<double>(nx) * ny * nz;
       const double magnitude = std::abs(readback.host(0, 0, 0)) / cells;
@@ -481,14 +481,14 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
       worst.zero_mode = std::max(worst.zero_mode, magnitude);
     }
   }
-  for (int a = 0; a < model->n_fields(); ++a) {
+  for (int a = 0; a < model->nFields(); ++a) {
     compare(host.linear(a), device.linear(a), "linear symbol");
     compare(host.nonlinear(a), device.nonlinear(a), "nonlinear symbol");
     worst.uhat = std::max(worst.uhat, compare(host.transformed(a), device.transformed(a), "uhat"));
     worst.band = std::max(worst.band, compare(host.band(a), device.band(a), "band-limited state"));
     worst.density = std::max(worst.density, compare(host.density(a), device.density(a), "density"));
-    worst.nhat = std::max(worst.nhat, compare(host.explicit_term(a), device.explicit_term(a), "Nhat"));
-    if (model->has_source()) {
+    worst.nhat = std::max(worst.nhat, compare(host.explicitTerm(a), device.explicitTerm(a), "Nhat"));
+    if (model->hasSource()) {
       worst.source = std::max(worst.source, compare(host.source(a), device.source(a), "MMS source"));
     }
   }
@@ -497,7 +497,7 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
   // deliberately strict cutoff removes exact 1/3 modes and must disagree.
   if (name == "spinodal_ch" && filter) {
     Field<double> readback("filtered", nx, ny, nz);
-    readback.copy_from(device.band(0));
+    readback.copyFrom(device.band(0));
     double negative_gap = 0.0;
     for (int k = 0; k < nz; ++k)
       for (int j = 0; j < ny; ++j)
@@ -515,51 +515,51 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
     require(negative_gap >= kNegativeControlFloor, "strict filter negative control lacks teeth");
   }
 
-  const auto allocations = Field<double>::total_allocations();
+  const auto allocations = Field<double>::totalAllocations();
   host.step();
-  no_bulk_transfers([&] { device.step(); });
-  require(Field<double>::total_allocations() == allocations, "warm step allocated a Field");
+  noBulkTransfers([&] { device.step(); });
+  require(Field<double>::totalAllocations() == allocations, "warm step allocated a Field");
   require(device.time() == host.time() && device.time() == kStageTime + kDt,
           "CUDA step clock differs");
-  for (int a = 0; a < model->n_fields(); ++a) {
+  for (int a = 0; a < model->nFields(); ++a) {
     worst.output = std::max(worst.output, compare(host.field(a), device.field(a), "state after one step"));
     StateDiagnostics diag;
-    no_bulk_transfers([&] { diag = device.state_diagnostics(a); });
-    const auto ref = host.state_diagnostics(a);
+    noBulkTransfers([&] { diag = device.stateDiagnostics(a); });
+    const auto ref = host.stateDiagnostics(a);
     require(diag.finite && ref.finite, "nonfinite state after finite step");
-    worst.mass = std::max(worst.mass, scaled_error(diag.mass, ref.mass));
+    worst.mass = std::max(worst.mass, scaledError(diag.mass, ref.mass));
     require(worst.mass < kTolerance, "mass reduction differs");
     if (name == "spinodal_ch")
-      require(scaled_error(diag.mass, 0.27*volume) < kTolerance, "CH mass moved");
+      require(scaledError(diag.mass, 0.27*volume) < kTolerance, "CH mass moved");
   }
-  no_bulk_transfers([&] { energy = device.lyapunov(); });
-  worst.energy = std::max(worst.energy, scaled_error(energy, host.lyapunov()));
+  noBulkTransfers([&] { energy = device.lyapunov(); });
+  worst.energy = std::max(worst.energy, scaledError(energy, host.lyapunov()));
   require(worst.energy < kTolerance, "updated Host/CUDA energy mismatch");
 
   if (fission) {
-    const int conserved = model->n_nonconserved();
+    const int conserved = model->nNonconserved();
     std::vector<double> initial_mass;
-    for (int a = conserved; a < model->n_fields(); ++a)
-      initial_mass.push_back(device.state_diagnostics(a).mass);
+    for (int a = conserved; a < model->nFields(); ++a)
+      initial_mass.push_back(device.stateDiagnostics(a).mass);
     double trajectory_mass = 0.0;
     for (int step = 1; step < 6; ++step) {
       host.step();
-      no_bulk_transfers([&] { device.step(); });
-      for (int a = 0; a < model->n_fields(); ++a) {
+      noBulkTransfers([&] { device.step(); });
+      for (int a = 0; a < model->nFields(); ++a) {
         worst.output = std::max(worst.output, compare(host.field(a), device.field(a),
                                                       "fission-gas trajectory"));
         StateDiagnostics diag;
-        no_bulk_transfers([&] { diag = device.state_diagnostics(a); });
-        const auto ref = host.state_diagnostics(a);
+        noBulkTransfers([&] { diag = device.stateDiagnostics(a); });
+        const auto ref = host.stateDiagnostics(a);
         require(diag.finite && ref.finite, "nonfinite fission-gas trajectory");
-        trajectory_mass = std::max(trajectory_mass, scaled_error(diag.mass, ref.mass));
+        trajectory_mass = std::max(trajectory_mass, scaledError(diag.mass, ref.mass));
       }
     }
     require(trajectory_mass < kTolerance, "fission-gas trajectory mass reduction differs");
     worst.mass = std::max(worst.mass, trajectory_mass);
-    for (int a = conserved; a < model->n_fields(); ++a) {
+    for (int a = conserved; a < model->nFields(); ++a) {
       const auto before = initial_mass[static_cast<std::size_t>(a - conserved)];
-      const auto after = device.state_diagnostics(a).mass;
+      const auto after = device.stateDiagnostics(a).mass;
       if (production == 0.0) {
         // The inventories are conserved and this fixture produces nothing: any
         // drift is a k = 0 leak in the flux divergence or the reference split.
@@ -574,29 +574,29 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
     if (production != 0.0) {
       // The declared vacancy rate is half the gas rate, so the increments must
       // carry the same ratio: a companion that dropped one species' feed fails.
-      const auto gas = device.state_diagnostics(conserved).mass - initial_mass[0];
+      const auto gas = device.stateDiagnostics(conserved).mass - initial_mass[0];
       const auto vacancy =
-          device.state_diagnostics(conserved + 1).mass - initial_mass[1];
+          device.stateDiagnostics(conserved + 1).mass - initial_mass[1];
       require(std::abs(vacancy - 0.5 * gas) < 1e-9 * std::max(1.0, std::abs(gas)),
               "fission-gas production ratio");
     }
     // Every derived field the companion exposes, compared against the Host
     // model on the SAME evolved state; each is written on the device, with no
     // whole-field staging.
-    const auto hooks = detail::cuda_handwritten(*model);
+    const auto hooks = detail::cudaHandwritten(*model);
     require(hooks.has_value(), "missing fission-gas companion");
     ConstFields inputs, host_inputs;
-    for (int a = 0; a < model->n_fields(); ++a) {
+    for (int a = 0; a < model->nFields(); ++a) {
       inputs.emplace_back(std::cref(device.field(a)));
       host_inputs.emplace_back(std::cref(host.field(a)));
     }
     Field<double> recovered("fission-derived-device", nx, ny, nz, FieldResidency::Cuda);
     Field<double> reference("fission-derived-host", nx, ny, nz);
     for (const auto* label : {"mu_g", "mu_v", "chi_g", "chi_v", "h", "rho_g", "rho_v"}) {
-      require(model->derived_field(label, host_inputs, reference),
+      require(model->derivedField(label, host_inputs, reference),
               "missing Host fission-gas field");
-      no_bulk_transfers([&] {
-        require(hooks->derived_field(label, inputs, recovered),
+      noBulkTransfers([&] {
+        require(hooks->derivedField(label, inputs, recovered),
                 "missing CUDA fission-gas field");
       });
       worst.fission_derived =
@@ -608,27 +608,27 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
     const double initial_enthalpy = 0.21 * volume;
     for (int step = 1; step < 6; ++step) {
       host.step();
-      no_bulk_transfers([&] { device.step(); });
+      noBulkTransfers([&] { device.step(); });
     }
-    for (int a = 0; a < model->n_fields(); ++a)
+    for (int a = 0; a < model->nFields(); ++a)
       worst.output = std::max(worst.output, compare(host.field(a), device.field(a),
                                                    "thermal trajectory"));
     StateDiagnostics enthalpy;
-    no_bulk_transfers([&] { enthalpy = device.state_diagnostics(1); });
-    const double drift = scaled_error(enthalpy.mass, initial_enthalpy);
+    noBulkTransfers([&] { enthalpy = device.stateDiagnostics(1); });
+    const double drift = scaledError(enthalpy.mass, initial_enthalpy);
     require(enthalpy.finite && drift < kTolerance, "thermal enthalpy changed");
     worst.thermal_enthalpy = std::max(worst.thermal_enthalpy, drift);
 
-    const auto hooks = detail::cuda_handwritten(*model);
+    const auto hooks = detail::cudaHandwritten(*model);
     require(hooks.has_value(), "missing thermal derived hooks");
     const ConstFields inputs{std::cref(device.field(0)), std::cref(device.field(1))};
     const ConstFields host_inputs{std::cref(host.field(0)), std::cref(host.field(1))};
     Field<double> recovered("thermal-derived-device", nx, ny, nz, FieldResidency::Cuda);
     Field<double> reference("thermal-derived-host", nx, ny, nz);
     for (const auto* label : {"T", "alpha"}) {
-      require(model->derived_field(label, host_inputs, reference), "missing Host thermal field");
-      no_bulk_transfers([&] {
-        require(hooks->derived_field(label, inputs, recovered), "missing CUDA thermal field");
+      require(model->derivedField(label, host_inputs, reference), "missing Host thermal field");
+      noBulkTransfers([&] {
+        require(hooks->derivedField(label, inputs, recovered), "missing CUDA thermal field");
       });
       worst.thermal_derived = std::max(worst.thermal_derived, compare(reference, recovered, label));
     }
@@ -639,7 +639,7 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
 // (Dref-D) u_hat and the update divides by 1+dt Dref. Comparing both the stage
 // and the complete evolving field distinguishes an incorrect split from a
 // stale/frozen state. No Host kernel or FFT defines the oracle.
-double diffusion_mode(const Model& model, int field, const std::vector<double>& means,
+double diffusionMode(const Model& model, int field, const std::vector<double>& means,
                       double diffusivity, double reference, FftKind fft, int nz) {
   constexpr int nx = 12, ny = 9;
   constexpr double length = 2 * std::numbers::pi;
@@ -658,12 +658,12 @@ double diffusion_mode(const Model& model, int field, const std::vector<double>& 
         for (int i = 0; i < nx; ++i)
           values.host(i, j, k) = mean + amplitude * mode(j, k);
   };
-  for (int a = 0; a < model.n_fields(); ++a) {
+  for (int a = 0; a < model.nFields(); ++a) {
     fill_mode(means.at(a), a == field ? initial_amplitude : 0.0);
-    device.field(a).copy_from(values);
+    device.field(a).copyFrom(values);
   }
-  no_bulk_transfers([&] { device.prepare(0.0); });
-  const auto& term = device.explicit_term(field);
+  noBulkTransfers([&] { device.prepare(0.0); });
+  const auto& term = device.explicitTerm(field);
   const auto [sx, sy, sz] = term.shape3();
   Field<Complex> stage("analytic nonlinear spectrum", sx, sy, sz);
   const double coeff = (reference - diffusivity) * (nx * ny * nz) * initial_amplitude / 2;
@@ -674,22 +674,22 @@ double diffusion_mode(const Model& model, int field, const std::vector<double>& 
   double amplitude = initial_amplitude;
   for (int step = 0; step < steps; ++step) {
     amplitude *= (1 + kDt * (reference - diffusivity)) / (1 + kDt * reference);
-    no_bulk_transfers([&] { device.step(); });
+    noBulkTransfers([&] { device.step(); });
     fill_mode(means.at(field), amplitude);
     worst = std::max(worst, compare(values, device.field(field), "analytic diffusion trajectory"));
   }
   return worst;
 }
 
-void check_handwritten_diffusion(FftKind fft, int nz) {
+void checkHandwrittenDiffusion(FftKind fft, int nz) {
   // At a uniform phase, chi * d(mu)/dc = 1/Va for both species, so
   // their physical diffusion coefficients are exactly the parameters.
-  auto f = fission_gas_fixture(0.0);
+  auto f = fissionGasFixture(0.0);
   f.mobility = 0.0;
   const FissionGas gas(f);
-  const double gas_error = diffusion_mode(gas, 3, {1.0, 0.0, 0.0, 0.31, 0.38},
+  const double gas_error = diffusionMode(gas, 3, {1.0, 0.0, 0.0, 0.31, 0.38},
       f.diffusivity_gas, f.reference_diffusivity_gas, fft, nz);
-  const double vacancy_error = diffusion_mode(gas, 4, {1.0, 0.0, 0.0, 0.31, 0.38},
+  const double vacancy_error = diffusionMode(gas, 4, {1.0, 0.0, 0.0, 0.31, 0.38},
       f.diffusivity_vacancy, f.reference_diffusivity_vacancy, fft, nz);
   std::cout << "PASS analytic CUDA diffusion " << (nz == 1 ? "2D " : "3D ")
             << (fft == FftKind::R2C ? "r2c" : "c2c")
@@ -699,7 +699,7 @@ void check_handwritten_diffusion(FftKind fft, int nz) {
 
 // Linearize the two PDEs about phi=1/2 and T=Tm. Compare to the discrete
 // update, not to the continuum exponential; the implicit denominators differ.
-double thermal_mode(FftKind fft, int nz) {
+double thermalMode(FftKind fft, int nz) {
   constexpr double length = 2 * std::numbers::pi;
   constexpr double eps = 2e-6;
   constexpr double hp = 1.5;
@@ -722,8 +722,8 @@ double thermal_mode(FftKind fft, int nz) {
         phi.host(i,j,k) = 0.5 + v * cos_mode(j,k);
         H.host(i,j,k) = H0 + h * cos_mode(j,k);
       }
-  cuda.field(0).copy_from(phi);
-  cuda.field(1).copy_from(H);
+  cuda.field(0).copyFrom(phi);
+  cuda.field(1).copyFrom(H);
   const double A = 0.5 * (p.alpha_alpha + p.alpha_beta) / p.cp;
   double worst = 0;
   for (int step = 0; step < 20; ++step) {
@@ -736,9 +736,9 @@ double thermal_mode(FftKind fft, int nz) {
     const double next_h = (h - kDt * A * p.latent * hp * v) / (1 + kDt * A);
     v = next_v;
     h = next_h;
-    no_bulk_transfers([&] { cuda.step(); });
-    phi.copy_from(cuda.field(0));
-    H.copy_from(cuda.field(1));
+    noBulkTransfers([&] { cuda.step(); });
+    phi.copyFrom(cuda.field(0));
+    H.copyFrom(cuda.field(1));
     for (int k = 0; k < nz; ++k)
       for (int j = 0; j < 9; ++j)
         for (int i = 0; i < 12; ++i) {
@@ -755,7 +755,7 @@ double thermal_mode(FftKind fft, int nz) {
 
 // Precompute a manufactured state whose exact c, mu and div(M grad mu)
 // contain only harmonics 0..4, all strictly below the 2/3 cutoff.
-double gp_operator(FftKind fft, bool three_d) {
+double gpOperator(FftKind fft, bool three_d) {
   constexpr double period = 2 * std::numbers::pi;
   constexpr int points = 18;
   constexpr double equilibrium_mu = 0.1;
@@ -776,7 +776,7 @@ double gp_operator(FftKind fft, bool three_d) {
                           Case{"gp_fixture", 0.0625, false, false},
                           Case{"gp_fixture_dref", 0.5, false, false},
                           Case{"gp_varmob", 0.0625, true, false}}) {
-    const auto model = make_any_model(spec.model);
+    const auto model = makeAnyModel(spec.model);
     Probe cuda(grid, *model, kDt, nullptr, fft, ExecutionKind::Cuda);
     Field<double> phi("phi", nx, ny, nz), c("c", nx, ny, nz);
     std::array<double, points> values{}, exact_rhs{};
@@ -803,25 +803,25 @@ double gp_operator(FftKind fft, bool three_d) {
           phi.host(i,j,k) = 0.45 + 0.14 * std::cos(period * sample / points);
           c.host(i,j,k) = values[sample];
         }
-    cuda.field(0).copy_from(phi);
-    cuda.field(1).copy_from(c);
+    cuda.field(0).copyFrom(phi);
+    cuda.field(1).copyFrom(c);
     if (spec.equilibrium) {
       Field<double> mu("recovered mu", nx, ny, nz, FieldResidency::Cuda);
       const ConstFields state{std::cref(cuda.field(0)), std::cref(cuda.field(1))};
-      const auto hooks = detail::cuda_thermodynamics(*model);
-      no_bulk_transfers([&] { require(hooks.derived_field("mu", state, mu), "missing GP mu"); });
-      phi.copy_from(mu);
+      const auto hooks = detail::cudaThermodynamics(*model);
+      noBulkTransfers([&] { require(hooks.derivedField("mu", state, mu), "missing GP mu"); });
+      phi.copyFrom(mu);
       for (std::size_t i = 0; i < phi.size(); ++i)
         require(std::abs(phi.data()[i] - equilibrium_mu) < kTolerance, "GP coexistence mu");
     } else {
       require(rhs_peak > 1e-3, "GP manufactured operator fixture is too weak");
     }
-    no_bulk_transfers([&] { cuda.prepare(kStageTime); });
-    const auto [sx, sy, sz] = cuda.explicit_term(1).shape3();
+    noBulkTransfers([&] { cuda.prepare(kStageTime); });
+    const auto [sx, sy, sz] = cuda.explicitTerm(1).shape3();
     Field<Complex> n("nhat", sx, sy, sz), u("chat", sx, sy, sz), l("Lhat", sx, sy, sz);
-    n.copy_from(cuda.explicit_term(1));
-    u.copy_from(cuda.transformed(1));
-    l.copy_from(cuda.linear(1));
+    n.copyFrom(cuda.explicitTerm(1));
+    u.copyFrom(cuda.transformed(1));
+    l.copyFrom(cuda.linear(1));
     const double cells = static_cast<double>(nx) * ny * nz;
     for (int k = 0; k < sz; ++k)
       for (int j = 0; j < sy; ++j)
@@ -848,7 +848,7 @@ double gp_operator(FftKind fft, bool three_d) {
 }
 
 template <class Error, class Fn>
-void must_refuse(Fn run, std::string_view reason) {
+void mustRefuse(Fn run, std::string_view reason) {
   try {
     run();
   } catch (const Error& error) {
@@ -859,30 +859,30 @@ void must_refuse(Fn run, std::string_view reason) {
   throw std::runtime_error("expected refusal");
 }
 
-void check_refusals_and_nonfinite() {
+void checkRefusalsAndNonfinite() {
   const SpectralGrid grid(12, 9, 6.0, 5.0);
   // The manufactured-source callback has no device representation: the fission
   // companion refuses the model at preflight instead of silently dropping the
   // source (which would make an MMS gate pass on the wrong operator).
-  auto mms = FissionGas::kim_parameters(1);
+  auto mms = FissionGas::kimParameters(1);
   mms.manufactured_source = [](int, double, double, double, double, double& value) {
     value = 0.0;
     return true;
   };
-  must_refuse<std::invalid_argument>([&] {
+  mustRefuse<std::invalid_argument>([&] {
     const FissionGas gas(mms);
     Probe solver(grid, gas, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
   }, "manufactured (MMS) source");
-  const auto ch = make_any_model("spinodal_ch");
+  const auto ch = makeAnyModel("spinodal_ch");
   Probe solver(grid, *ch, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
   for (double invalid : {std::numeric_limits<double>::quiet_NaN(),
                          std::numeric_limits<double>::infinity()}) {
     Field<double> bad("nonfinite_input", 12, 9);
     std::fill_n(bad.data(), bad.size(), 1.0);
     bad.data()[bad.size()-2] = invalid;
-    solver.field(0).copy_from(bad);
+    solver.field(0).copyFrom(bad);
     StateDiagnostics diag;
-    no_bulk_transfers([&] { diag = solver.state_diagnostics(0); });
+    noBulkTransfers([&] { diag = solver.stateDiagnostics(0); });
     require(!diag.finite && std::isnan(diag.mass), "nonfinite field escaped device diagnostics");
   }
 }
@@ -904,25 +904,25 @@ int main(int argc, char** argv) {
     double thermal_linear = 0, grand_potential_operator = 0;
     for (auto fft : {FftKind::R2C, FftKind::C2C}) {
       for (auto shape : {Shape{12,9,nz}, Shape{9,11,nz}}) {
-        check_step(shape, fft, "spinodal_ch", true, true, errors);
-        check_step(shape, fft, "spinodal_ch", false, true, errors);
+        checkStep(shape, fft, "spinodal_ch", true, true, errors);
+        checkStep(shape, fft, "spinodal_ch", false, true, errors);
       }
-      check_step({12,9,nz}, fft, "spinodal_ch", false, false, errors);
-      check_step({9,11,nz}, fft, "mms_ac", false, true, errors);
-      check_step({12,9,nz}, fft, "grain_growth", false, true, errors);
-      check_step({12,9,nz}, fft, "gp_fixture", false, true, errors);
-      check_step({12,9,nz}, fft, "gp_varmob", false, true, errors);
-      check_step({12,9,nz}, fft, "thermal", false, true, errors);
+      checkStep({12,9,nz}, fft, "spinodal_ch", false, false, errors);
+      checkStep({9,11,nz}, fft, "mms_ac", false, true, errors);
+      checkStep({12,9,nz}, fft, "grain_growth", false, true, errors);
+      checkStep({12,9,nz}, fft, "gp_fixture", false, true, errors);
+      checkStep({12,9,nz}, fft, "gp_varmob", false, true, errors);
+      checkStep({12,9,nz}, fft, "thermal", false, true, errors);
       // Both dimensions run the fission-gas fixture: the three-phase state with
       // production off pins conservation, the active leg pins the feed, and the
       // 3D shape carries z waves so the assembly cannot hide a 2D kernel.
-      check_step({12,9,nz}, fft, "fission_gas", false, true, errors);
-      check_step({12,9,nz}, fft, "fission_gas", false, true, errors, 0.05);
-      check_handwritten_diffusion(fft, nz);
-      thermal_linear = std::max(thermal_linear, thermal_mode(fft, nz));
-      grand_potential_operator = std::max(grand_potential_operator, gp_operator(fft, nz > 1));
+      checkStep({12,9,nz}, fft, "fission_gas", false, true, errors);
+      checkStep({12,9,nz}, fft, "fission_gas", false, true, errors, 0.05);
+      checkHandwrittenDiffusion(fft, nz);
+      thermal_linear = std::max(thermal_linear, thermalMode(fft, nz));
+      grand_potential_operator = std::max(grand_potential_operator, gpOperator(fft, nz > 1));
     }
-    if (nz == 1) check_refusals_and_nonfinite();
+    if (nz == 1) checkRefusalsAndNonfinite();
     std::cout << "PASS CUDA " << mode << "D step, maximum scaled errors:"
               << " uhat=" << errors.uhat << " band=" << errors.band
               << " density=" << errors.density << " nhat=" << errors.nhat
@@ -934,7 +934,7 @@ int main(int argc, char** argv) {
               << " fission_derived=" << errors.fission_derived
               << " thermal_enthalpy=" << errors.thermal_enthalpy
               << " thermal_linear=" << thermal_linear
-              << " gp_operator=" << grand_potential_operator << '\n';
+              << " gpOperator=" << grand_potential_operator << '\n';
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';
     status = 1;

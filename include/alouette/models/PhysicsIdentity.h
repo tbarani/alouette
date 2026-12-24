@@ -15,10 +15,10 @@ class Model;
 /**
  * \brief Canonicalize a declaration, excluding only top-level run annotations.
  * \param declaration JSON object text; numeric values use binary64 semantics.
- * \return Sorted compact JSON, without grid, initial_condition, notes or description.
+ * \return Sorted compact JSON, without grid, initialCondition, notes or description.
  * \throws std::invalid_argument For invalid JSON, non-objects or non-finite numbers.
  */
-std::string canonical_physics_definition(const std::string& declaration);
+std::string canonicalPhysicsDefinition(const std::string& declaration);
 
 /**
  * \brief A versioned diagnostic fingerprint, not a cryptographic authenticator.
@@ -26,7 +26,7 @@ std::string canonical_physics_definition(const std::string& declaration);
  * \return FNV-1a-64 over the canonical definition, or an empty string.
  * Exact canonical definitions, not hashes, are compared at trust boundaries.
  */
-std::string physics_fingerprint(const std::string& declaration);
+std::string physicsFingerprint(const std::string& declaration);
 
 /**
  * \brief Refuse a runtime declaration that differs from compiled physics.
@@ -34,6 +34,6 @@ std::string physics_fingerprint(const std::string& declaration);
  * \param declaration Runtime JSON declaration, including optional grid/IC.
  * \throws std::invalid_argument For unavailable identity or mismatched physics.
  */
-void validate_physics_definition(const Model& model,
+void validatePhysicsDefinition(const Model& model,
                                  const std::string& declaration);
 }  // namespace alouette

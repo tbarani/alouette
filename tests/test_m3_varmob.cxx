@@ -45,7 +45,7 @@ void check(const char* what, double got, double want, double tol) {
   }
 }
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   std::printf("  %-66s %s\n", what, ok ? "ok" : "FAIL");
   if (!ok) {
     ++failures;
@@ -83,7 +83,7 @@ double chi(double p) { return h(p) * kChiA + (1.0 - h(p)) * kChiB; }
 double chip(double p) { return hp(p) * (kChiA - kChiB); }
 double chipp(double p) { return hpp(p) * (kChiA - kChiB); }
 
-/// c_eq(phi) = h c_a(mu=0) + (1 - h) c_b(mu=0); c_p(mu=0) = c_p_eq - chi_p mu_eq.
+/// c_eq(phi) = h c_a(mu=0) + (1 - h) c_b(mu=0); c_p(mu=0) = c_p_eq - chi_p muEq.
 double ca0() { return kCaEq - kChiA * kMuEq; }
 double cb0() { return kCbEq - kChiB * kMuEq; }
 double ceq(double p) { return h(p) * ca0() + (1.0 - h(p)) * cb0(); }
@@ -91,17 +91,17 @@ double ceqp(double p) { return hp(p) * (ca0() - cb0()); }
 double ceqpp(double p) { return hpp(p) * (ca0() - cb0()); }
 
 /// mu(phi, c) = (c - c_eq(phi)) / chi(phi), and its chain-rule partials.
-double mu_of(double p, double c) { return (c - ceq(p)) / chi(p); }
-double mu_c(double p) { return 1.0 / chi(p); }
-double mu_phi(double p, double c) {
+double muOf(double p, double c) { return (c - ceq(p)) / chi(p); }
+double muC(double p) { return 1.0 / chi(p); }
+double muPhi(double p, double c) {
   const double ch = chi(p);
   return (-ceqp(p) * ch - (c - ceq(p)) * chip(p)) / (ch * ch);
 }
-double mu_cphi(double p) {
+double muCphi(double p) {
   const double ch = chi(p);
   return -chip(p) / (ch * ch);
 }
-double mu_phiphi(double p, double c) {
+double muPhiphi(double p, double c) {
   const double ch = chi(p);
   const double num = -ceqpp(p) * ch * ch - (c - ceq(p)) * chipp(p) * ch +
                      2.0 * ceqp(p) * chip(p) * ch +
@@ -114,7 +114,7 @@ double mob(double p) { return kM0 * (1.0 - 0.5 * h(p)); }
 double mobp(double p) { return kM0 * (-0.5 * hp(p)); }
 
 /// The phase free energy at its own composition, f_p(c_p(mu)).
-double f_of(int phase, double c) {
+double fOf(int phase, double c) {
   const double ce = phase == 0 ? kCaEq : kCbEq;
   const double ch = phase == 0 ? kChiA : kChiB;
   return (c - ce) * (c - ce) / (2.0 * ch) + kMuEq * c;
@@ -124,7 +124,7 @@ double omega(int phase, double mu) {
   const double c0 = phase == 0 ? ca0() : cb0();
   const double ch = phase == 0 ? kChiA : kChiB;
   const double c = c0 + ch * mu;
-  return f_of(phase, c) - mu * c;
+  return fOf(phase, c) - mu * c;
 }
 }  // namespace fx
 
@@ -133,7 +133,7 @@ double omega(int phase, double mu) {
 // c   = 0.45 + 0.15 cos 2x sin y + 0.05 cos y + 0.05 sin 8x
 //
 // A phi ramp crossed with a c ramp, so grad and lap of BOTH fields are nonzero
-// and the flux cannot degenerate: `mu_c grad c` and `mu_phi grad phi` both
+// and the flux cannot degenerate: `muC grad c` and `muPhi grad phi` both
 // carry content, and the reference density `-Dref lap c` is non-trivial.
 //
 // The mode-8 content is deliberate and stays below the 2/3-rule cut (|m| <= 10
@@ -143,28 +143,28 @@ double omega(int phase, double mu) {
 // this same content made the k = 0 aliasing residual measurable, ~-4.2e-6;
 // under the flux form the k = 0 transport is identically zero and that residual
 // is HISTORY -- recorded, not checked, in CASE 4.)
-double phi_of(double x, double y) {
+double phiOf(double x, double y) {
   return 0.5 + 0.2 * std::cos(x) + 0.1 * std::sin(y) +
          0.05 * std::cos(8.0 * x);
 }
-double c_of(double x, double y) {
+double cOf(double x, double y) {
   return 0.45 + 0.15 * std::cos(2.0 * x) * std::sin(y) + 0.05 * std::cos(y) +
          0.05 * std::sin(8.0 * x);
 }
-double dphidx_of(double x) {
+double dphidxOf(double x) {
   return -0.2 * std::sin(x) - 0.4 * std::sin(8.0 * x);
 }
-double dphidy_of(double y) { return 0.1 * std::cos(y); }
-double lapphi_of(double x, double y) {
+double dphidyOf(double y) { return 0.1 * std::cos(y); }
+double lapphiOf(double x, double y) {
   return -0.2 * std::cos(x) - 0.1 * std::sin(y) - 3.2 * std::cos(8.0 * x);
 }
-double dcdx_of(double x, double y) {
+double dcdxOf(double x, double y) {
   return -0.3 * std::sin(2.0 * x) * std::sin(y) + 0.4 * std::cos(8.0 * x);
 }
-double dcdy_of(double x, double y) {
+double dcdyOf(double x, double y) {
   return 0.15 * std::cos(2.0 * x) * std::cos(y) - 0.05 * std::sin(y);
 }
-double lapc_of(double x, double y) {
+double lapcOf(double x, double y) {
   // d2/dx2 of 0.15 cos2x siny is -0.6 cos2x siny, d2/dy2 is another
   // -0.15 cos2x siny: the total is -0.75. Writing -0.6 was a transcription
   // error, and the pointwise kernel comparison could NOT see it (both sides
@@ -180,21 +180,21 @@ double lapc_of(double x, double y) {
 }
 
 /// The independent closed form of the FLUX components,
-/// `J_{c,axis} = M(phi) (mu_c d_c/dx_axis + mu_phi d_phi/dx_axis)`.
+/// `J_{c,axis} = M(phi) (muC d_c/dx_axis + muPhi d_phi/dx_axis)`.
 /// The magnitude of the term a constant-chi recovery would drop
-/// (`M mu_phi d_phi/dx_axis`) is measured directly in CASE 2, so the coupling
+/// (`M muPhi d_phi/dx_axis`) is measured directly in CASE 2, so the coupling
 /// cannot hide behind a small flux.
-double flux_x_of(double x, double y) {
-  const double p = phi_of(x, y);
-  const double c = c_of(x, y);
-  return fx::mob(p) * (fx::mu_c(p) * dcdx_of(x, y) +
-                       fx::mu_phi(p, c) * dphidx_of(x));
+double fluxXOf(double x, double y) {
+  const double p = phiOf(x, y);
+  const double c = cOf(x, y);
+  return fx::mob(p) * (fx::muC(p) * dcdxOf(x, y) +
+                       fx::muPhi(p, c) * dphidxOf(x));
 }
-double flux_y_of(double x, double y) {
-  const double p = phi_of(x, y);
-  const double c = c_of(x, y);
-  return fx::mob(p) * (fx::mu_c(p) * dcdy_of(x, y) +
-                       fx::mu_phi(p, c) * dphidy_of(y));
+double fluxYOf(double x, double y) {
+  const double p = phiOf(x, y);
+  const double c = cOf(x, y);
+  return fx::mob(p) * (fx::muC(p) * dcdyOf(x, y) +
+                       fx::muPhi(p, c) * dphidyOf(y));
 }
 
 /// The independent closed form of the PHYSICAL pointwise rate
@@ -203,24 +203,24 @@ double flux_y_of(double x, double y) {
 /// and the transport rides the flux. This form is the reference for the
 /// NON-VACUITY check -- the part the density shed (`M lap mu + grad M . grad
 /// mu`) is what the flux must supply, and the state has to make it non-trivial.
-double density_of(double x, double y) {
-  const double p = phi_of(x, y);
-  const double c = c_of(x, y);
-  const double mc = fx::mu_c(p);
-  const double mp = fx::mu_phi(p, c);
-  const double mcp = fx::mu_cphi(p);
-  const double mpp = fx::mu_phiphi(p, c);
+double densityOf(double x, double y) {
+  const double p = phiOf(x, y);
+  const double c = cOf(x, y);
+  const double mc = fx::muC(p);
+  const double mp = fx::muPhi(p, c);
+  const double mcp = fx::muCphi(p);
+  const double mpp = fx::muPhiphi(p, c);
 
-  const double gcx = dcdx_of(x, y);
-  const double gcy = dcdy_of(x, y);
-  const double gpx = dphidx_of(x);
-  const double gpy = dphidy_of(y);
+  const double gcx = dcdxOf(x, y);
+  const double gcy = dcdyOf(x, y);
+  const double gpx = dphidxOf(x);
+  const double gpy = dphidyOf(y);
   const double gc2 = gcx * gcx + gcy * gcy;
   const double gphi2 = gpx * gpx + gpy * gpy;
   const double gcgphi = gcx * gpx + gcy * gpy;
 
-  const double lap_c = lapc_of(x, y);
-  const double lap_phi = lapphi_of(x, y);
+  const double lap_c = lapcOf(x, y);
+  const double lap_phi = lapphiOf(x, y);
   // mu_cc = 0 for a parabolic phase free energy (mu is linear in c), but the
   // term is kept so the transcription matches the general chain rule.
   const double mu_cc = 0.0;
@@ -231,9 +231,9 @@ double density_of(double x, double y) {
 }
 
 /// The independent closed form of the order-parameter rate.
-double phi_rate_of(double x, double y) {
-  const double p = phi_of(x, y);
-  const double mu = fx::mu_of(p, c_of(x, y));
+double phiRateOf(double x, double y) {
+  const double p = phiOf(x, y);
+  const double mu = fx::muOf(p, cOf(x, y));
   const double kW = 1.0;     // W, the barrier height
   const double kLphi = 1.0;  // L, the Allen-Cahn mobility
   return -kLphi * (kW * fx::gp(p) +
@@ -243,7 +243,7 @@ double phi_rate_of(double x, double y) {
 /// Global mean over the communicator: the global sum divided by the GLOBAL cell
 /// count (rule 8: never a per-rank sum). Passing the local count here would
 /// report np times the mean -- which is what the first np=2 run did.
-double global_mean(const alouette::Field<double>& f, int cells) {
+double globalMean(const alouette::Field<double>& f, int cells) {
   double local = 0.0;
   const int nx = f.extent(0);
   const int ny = f.extent(1);
@@ -298,12 +298,12 @@ struct AnalyticDerivs {
       for (int i = 0; i < nx; ++i) {
         const double x = static_cast<double>(x0 + i) * dx;
         const double y = static_cast<double>(y0 + j) * dy;
-        dphidx.host(i, j) = dphidx_of(x);
-        dphidy.host(i, j) = dphidy_of(y);
-        dcdx.host(i, j) = dcdx_of(x, y);
-        dcdy.host(i, j) = dcdy_of(x, y);
-        lapphi.host(i, j) = lapphi_of(x, y);
-        lapc.host(i, j) = lapc_of(x, y);
+        dphidx.host(i, j) = dphidxOf(x);
+        dphidy.host(i, j) = dphidyOf(y);
+        dcdx.host(i, j) = dcdxOf(x, y);
+        dcdy.host(i, j) = dcdyOf(x, y);
+        lapphi.host(i, j) = lapphiOf(x, y);
+        lapc.host(i, j) = lapcOf(x, y);
       }
     }
     d.n_fields = 2;
@@ -315,18 +315,18 @@ struct AnalyticDerivs {
 };
 
 /// Fill a solver's fields with the manufactured state.
-void fill_state(alouette::StabilizedSemiImplicit& solver,
+void fillState(alouette::StabilizedSemiImplicit& solver,
                 const alouette::SpectralGrid2D& grid) {
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
       const double x = static_cast<double>(x0 + i) * grid.dx;
       const double y = static_cast<double>(y0 + j) * grid.dy;
-      solver.field(0).host(i, j) = phi_of(x, y);
-      solver.field(1).host(i, j) = c_of(x, y);
+      solver.field(0).host(i, j) = phiOf(x, y);
+      solver.field(1).host(i, j) = cOf(x, y);
     }
   }
 }
@@ -345,22 +345,22 @@ static int run() {
 
   // ---- 1. the declared structure of the two paths --------------------------
   std::printf("CASE 1  the two paths are declared, not guessed\n");
-  check_true("variable path declares needs_gradients()",
-             varmob.needs_gradients());
-  check_true("constant path does NOT",
-             !constmob.needs_gradients());
+  checkTrue("variable path declares needsGradients()",
+             varmob.needsGradients());
+  checkTrue("constant path does NOT",
+             !constmob.needsGradients());
   // The transport hook (audit F02): only the CONSERVED composition opts in, and
   // only on the variable path. The constant path emits no flux override at all.
-  check_true("variable path: has_flux(1) is true (c rides the flux hook)",
-             varmob.has_flux(1));
-  check_true("variable path: has_flux(0) is false",
-             !varmob.has_flux(0));
-  check_true("constant path: has_flux(0) and has_flux(1) are false",
-             !constmob.has_flux(0) && !constmob.has_flux(1));
+  checkTrue("variable path: hasFlux(1) is true (c rides the flux hook)",
+             varmob.hasFlux(1));
+  checkTrue("variable path: hasFlux(0) is false",
+             !varmob.hasFlux(0));
+  checkTrue("constant path: hasFlux(0) and hasFlux(1) are false",
+             !constmob.hasFlux(0) && !constmob.hasFlux(1));
 
   {
     alouette::StabilizedSemiImplicit solver(grid, varmob, kDt);
-    fill_state(solver, grid);
+    fillState(solver, grid);
     const int nx = solver.field(0).extent(0);
     const int ny = solver.field(0).extent(1);
     const alouette::ConstFields u{std::cref(solver.field(0)),
@@ -373,19 +373,19 @@ static int run() {
     try {
       alouette::Field<double> n0("n0", nx, ny, 1), n1("n1", nx, ny, 1);
       alouette::Fields N{std::ref(n0), std::ref(n1)};
-      varmob.explicit_rhs(u, N);
+      varmob.explicitRhs(u, N);
     } catch (const std::exception&) {
       threw = true;
     }
-    check_true("variable path: 2-arg explicit_rhs THROWS", threw);
+    checkTrue("variable path: 2-arg explicitRhs THROWS", threw);
 
     // The symbols. Both are POINTWISE (P = 1 on BOTH fields): the composition's
     // density is only the reference split's subtraction half, and the transport
     // rides the flux, which the integrator adds WITHOUT P_c.
     alouette::Field<std::complex<double>> Lc("L", nx, ny, 1);
     alouette::Field<std::complex<double>> Pc("P", nx, ny, 1);
-    varmob.linear_symbol(1, grid, Lc);
-    varmob.nonlinear_symbol(1, grid, Pc);
+    varmob.linearSymbol(1, grid, Lc);
+    varmob.nonlinearSymbol(1, grid, Pc);
     Worst lp, pp;
     for (int k = 0; k < Lc.extent(2); ++k) {
       for (int j = 0; j < ny; ++j) {
@@ -406,7 +406,7 @@ static int run() {
     // base class forwards the derivative-taking overload to the 2-argument
     // one). This is the pin that the additive change did not disturb it.
     alouette::StabilizedSemiImplicit solver(grid, constmob, kDt);
-    fill_state(solver, grid);
+    fillState(solver, grid);
     const int nx = solver.field(0).extent(0);
     const int ny = solver.field(0).extent(1);
     const alouette::ConstFields u{std::cref(solver.field(0)),
@@ -415,13 +415,13 @@ static int run() {
     alouette::Field<double> b0("b0", nx, ny, 1), b1("b1", nx, ny, 1);
     alouette::Fields Na{std::ref(a0), std::ref(a1)};
     alouette::Fields Nb{std::ref(b0), std::ref(b1)};
-    const AnalyticDerivs ad(nx, ny, solver.local_x0(), solver.local_y0(),
+    const AnalyticDerivs ad(nx, ny, solver.localX0(), solver.localY0(),
                             grid.dx, grid.dy);
-    constmob.explicit_rhs(u, Na);
+    constmob.explicitRhs(u, Na);
     // The base class's derivative-taking overload is what forwards to the
     // 2-argument one. Call it through `Model&`: the generated subclass declares
     // only the 2-arg overload, so the name is hidden on the concrete type.
-    static_cast<const alouette::Model&>(constmob).explicit_rhs(u, ad.d, Nb);
+    static_cast<const alouette::Model&>(constmob).explicitRhs(u, ad.d, Nb);
     Worst diff;
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
@@ -441,11 +441,11 @@ static int run() {
       for (alouette::Field<double>& f : jf) {
         J.push_back(std::ref(f));
       }
-      constmob.flux_density(u, ad.d, J);
+      constmob.fluxDensity(u, ad.d, J);
     } catch (const std::exception&) {
       flux_threw = true;
     }
-    check_true("constant path: flux_density THROWS (no flux provided)",
+    checkTrue("constant path: fluxDensity THROWS (no flux provided)",
                flux_threw);
   }
 
@@ -460,18 +460,18 @@ static int run() {
   double step_measured = 0.0;
   {
     alouette::StabilizedSemiImplicit solver(grid, varmob, kDt);
-    fill_state(solver, grid);
+    fillState(solver, grid);
     const int nx = solver.field(0).extent(0);
     const int ny = solver.field(0).extent(1);
-    const int x0 = solver.local_x0();
-    const int y0 = solver.local_y0();
+    const int x0 = solver.localX0();
+    const int y0 = solver.localY0();
     const alouette::ConstFields u{std::cref(solver.field(0)),
                                   std::cref(solver.field(1))};
     alouette::Field<double> n0("n0", nx, ny, 1), n1("n1", nx, ny, 1);
     alouette::Fields N{std::ref(n0), std::ref(n1)};
     const AnalyticDerivs ad(nx, ny, x0, y0, grid.dx, grid.dy);
 
-    varmob.explicit_rhs(u, ad.d, N);
+    varmob.explicitRhs(u, ad.d, N);
 
     // ---- (a) the density half: n_c == -Dref lap c, pointwise ---------------
     Worst rho, rphi;
@@ -480,12 +480,12 @@ static int run() {
       for (int i = 0; i < nx; ++i) {
         const double x = static_cast<double>(x0 + i) * grid.dx;
         const double y = static_cast<double>(y0 + j) * grid.dy;
-        const double want = -kDref * lapc_of(x, y);
+        const double want = -kDref * lapcOf(x, y);
         rho.note(std::abs(n1.host(i, j) - want));
         local_dscale = std::max(local_dscale, std::abs(want));
 
         // the order-parameter rate, unchanged by the mobility path
-        rphi.note(std::abs(n0.host(i, j) - phi_rate_of(x, y)));
+        rphi.note(std::abs(n0.host(i, j) - phiRateOf(x, y)));
       }
     }
     density_err = rho.all();
@@ -502,7 +502,7 @@ static int run() {
     check("d_t phi vs the transcribed order-parameter rate", rphi.all(), 0.0,
           1e-12);
 
-    // ---- (b) the flux: J_{1,c} == M(phi)(mu_c dc/dx_c + mu_phi dphi/dx_c) --
+    // ---- (b) the flux: J_{1,c} == M(phi)(muC dc/dx_c + muPhi dphi/dx_c) --
     std::vector<alouette::Field<double>> Jf(
         4, alouette::Field<double>("J", nx, ny, 1));
     alouette::Fields J;
@@ -519,7 +519,7 @@ static int run() {
         }
       }
     }
-    varmob.flux_density(u, ad.d, J);
+    varmob.fluxDensity(u, ad.d, J);
     Worst rchi, rshed, rslabs;
     double worst_j[2] = {0.0, 0.0};
     double scale_j[2] = {0.0, 0.0};
@@ -527,22 +527,22 @@ static int run() {
       for (int i = 0; i < nx; ++i) {
         const double x = static_cast<double>(x0 + i) * grid.dx;
         const double y = static_cast<double>(y0 + j) * grid.dy;
-        const double want[2] = {flux_x_of(x, y), flux_y_of(x, y)};
+        const double want[2] = {fluxXOf(x, y), fluxYOf(x, y)};
         for (int c = 0; c < 2; ++c) {
           const double got = Jf[static_cast<std::size_t>(2 + c)].host(i, j);
           worst_j[c] = std::max(worst_j[c], std::abs(got - want[c]));
           scale_j[c] = std::max(scale_j[c], std::abs(want[c]));
         }
         // The chi-coupling content of the flux: exactly what a constant-chi
-        // recovery would drop (J_full - J_no_coupling = M mu_phi grad phi).
-        const double p = phi_of(x, y);
-        const double cc = c_of(x, y);
-        const double coupling = fx::mob(p) * fx::mu_phi(p, cc);
-        rchi.note(std::max(std::abs(coupling * dphidx_of(x)),
-                           std::abs(coupling * dphidy_of(y))));
+        // recovery would drop (J_full - J_no_coupling = M muPhi grad phi).
+        const double p = phiOf(x, y);
+        const double cc = cOf(x, y);
+        const double coupling = fx::mob(p) * fx::muPhi(p, cc);
+        rchi.note(std::max(std::abs(coupling * dphidxOf(x)),
+                           std::abs(coupling * dphidyOf(y))));
         // The transport the density no longer carries: the physical rate minus
         // the density half IS div J = M lap mu + grad M . grad mu.
-        rshed.note(std::abs(density_of(x, y) + kDref * lapc_of(x, y)));
+        rshed.note(std::abs(densityOf(x, y) + kDref * lapcOf(x, y)));
         // The slabs the composition does not own (the order parameter's).
         rslabs.note(std::max(std::abs(Jf[0].host(i, j)),
                              std::abs(Jf[1].host(i, j))));
@@ -553,11 +553,11 @@ static int run() {
     MPI_Allreduce(worst_j, gwj, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
     MPI_Allreduce(scale_j, gsj, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
     std::printf("  |J| max = (%.6g, %.6g)\n", gsj[0], gsj[1]);
-    check("J_x == M(phi)(mu_c dc/dx + mu_phi dphi/dx) (field 1, comp 0)",
+    check("J_x == M(phi)(muC dc/dx + muPhi dphi/dx) (field 1, comp 0)",
           gwj[0], 0.0, 1e-12 * gsj[0] + 1e-14);
-    check("J_y == M(phi)(mu_c dc/dy + mu_phi dphi/dy) (field 1, comp 1)",
+    check("J_y == M(phi)(muC dc/dy + muPhi dphi/dy) (field 1, comp 1)",
           gwj[1], 0.0, 1e-12 * gsj[1] + 1e-14);
-    check("flux_density leaves the non-opting slabs at zero", rslabs.all(), 0.0,
+    check("fluxDensity leaves the non-opting slabs at zero", rslabs.all(), 0.0,
           0.0);
     flux_err = std::max(gwj[0], gwj[1]);
     flux_scale = std::max(gsj[0], gsj[1]);
@@ -565,11 +565,11 @@ static int run() {
                 rchi.all());
     std::printf("  the transport the density shed is worth up to %.6g\n",
                 rshed.all());
-    check_true("the flux is non-trivial (a zero flux could not hide)",
+    checkTrue("the flux is non-trivial (a zero flux could not hide)",
                flux_scale > 1e-3);
-    check_true("dropping the chi-coupling would change the flux measurably",
+    checkTrue("dropping the chi-coupling would change the flux measurably",
                rchi.all() > 1e-3);
-    check_true(
+    checkTrue(
         "the transport shed by the density (M lap mu + grad M . grad mu) is "
         "non-trivial",
         rshed.all() > 1e-3);
@@ -583,7 +583,7 @@ static int run() {
     // about this margin.
     alouette::Field<double> m0("m0", nx, ny, 1), m1("m1", nx, ny, 1);
     alouette::Fields Nc{std::ref(m0), std::ref(m1)};
-    constmob.explicit_rhs(u, Nc);
+    constmob.explicitRhs(u, Nc);
     Worst rdiff;
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
@@ -592,7 +592,7 @@ static int run() {
     }
     std::printf("  the constant-M kernel differs by up to %.6g\n",
                 rdiff.all());
-    check_true("the constant-M answer is measurably different",
+    checkTrue("the constant-M answer is measurably different",
                rdiff.all() > 1e-3);
 
     // ---- 4. conservation: the k = 0 mode, structural and measured ----------
@@ -613,11 +613,11 @@ static int run() {
     // one step must not move the mean beyond the FFT round-trip floor. The
     // pre-conversion residual sits five orders above that check, so a silent
     // fallback to the old density fails it.
-    k0_residual = global_mean(n1, kN * kN);
+    k0_residual = globalMean(n1, kN * kN);
     step_predicted = kDt * k0_residual;
-    const double m_before = global_mean(solver.field(1), kN * kN);
+    const double m_before = globalMean(solver.field(1), kN * kN);
     solver.step();
-    const double m_after = global_mean(solver.field(1), kN * kN);
+    const double m_after = globalMean(solver.field(1), kN * kN);
     step_measured = m_after - m_before;
     std::printf(
         "  one-step mean(c) change = %.3e, dt * mean(n_c) = %.3e\n",
@@ -634,10 +634,10 @@ static int run() {
   // ---- 5. the constant path cannot move mass at all ------------------------
   {
     alouette::StabilizedSemiImplicit solver(grid, constmob, kDt);
-    fill_state(solver, grid);
-    const double m_before = global_mean(solver.field(1), kN * kN);
+    fillState(solver, grid);
+    const double m_before = globalMean(solver.field(1), kN * kN);
     solver.step();
-    const double m_after = global_mean(solver.field(1), kN * kN);
+    const double m_after = globalMean(solver.field(1), kN * kN);
     // P_c(0) = -k^2 = 0, so the exact change is 0. The tolerance is the FFT
     // round trip's roundoff (the transform and its inverse are not exact in
     // floating point), far below any physical signal and far above nothing.
@@ -667,7 +667,7 @@ static int run() {
     r.tolerance = 1e-12 * flux_scale + 1e-14;
     r.note =
         "flux form (audit F02): density n_c = -Dref lap c pinned EXACT; flux "
-        "J_c = M(phi)(mu_c grad c + mu_phi grad phi) per component vs an "
+        "J_c = M(phi)(muC grad c + muPhi grad phi) per component vs an "
         "independently transcribed closed form to roundoff; P_c = 1 and the "
         "chi-coupling partials pinned; conservation STRUCTURAL -- the flux "
         "divergence's k = 0 is exactly zero, and one step moves mean(c) by 0 "

@@ -24,7 +24,7 @@ constexpr int kFaceTop = 1;
 constexpr int kFaceLeft = 2;
 constexpr int kFaceCount = 4;
 
-bool valid_face_kind(FaceKind kind) noexcept {
+bool validFaceKind(FaceKind kind) noexcept {
   return kind == FaceKind::Insulated || kind == FaceKind::Dirichlet;
 }
 
@@ -34,7 +34,7 @@ FVOperator2D::FVOperator2D(BoundaryGrid grid, BoundaryData faces)
     : grid_(std::move(grid)),
       faces_(faces),
       exchanger_(grid_) {
-  if (!valid_face_kind(faces_.x_faces) || !valid_face_kind(faces_.y_faces)) {
+  if (!validFaceKind(faces_.x_faces) || !validFaceKind(faces_.y_faces)) {
     throw std::invalid_argument("FVOperator2D: invalid FaceKind");
   }
   if (faces_.x_faces == FaceKind::Insulated && (faces_.left != 0.0 || faces_.right != 0.0)) {
@@ -50,29 +50,29 @@ FVOperator2D::FVOperator2D(BoundaryGrid grid, BoundaryData faces)
   }
 }
 
-void FVOperator2D::check_host_slab(const Field<double>& f, const char* what) const {
-  const auto want = std::array<int, 3>{grid_.nx(), grid_.local_ny(), 1};
+void FVOperator2D::checkHostSlab(const Field<double>& f, const char* what) const {
+  const auto want = std::array<int, 3>{grid_.nx(), grid_.localNy(), 1};
   if (f.residency() != FieldResidency::Host || f.shape3() != want) {
     throw std::invalid_argument(std::string("FVOperator2D: ") + what +
-                                " must be a Host slab matching (nx, local_ny, 1)");
+                                " must be a Host slab matching (nx, localNy, 1)");
   }
 }
 
-void FVOperator2D::set_conductivity(const Field<double>& k, bool allow_zero) {
-  const auto want = std::array<int, 3>{grid_.nx(), grid_.local_ny(), 1};
+void FVOperator2D::setConductivity(const Field<double>& k, bool allow_zero) {
+  const auto want = std::array<int, 3>{grid_.nx(), grid_.localNy(), 1};
   bool shape_ok = (k.residency() == FieldResidency::Host && k.shape3() == want);
   if (!shape_ok) {
-    const std::string refusal = collective_failure(
-        false, "conductivity must be a Host slab matching (nx, local_ny, 1)",
+    const std::string refusal = collectiveFailure(
+        false, "conductivity must be a Host slab matching (nx, localNy, 1)",
         grid_.communicator());
-    throw std::invalid_argument("FVOperator2D::set_conductivity: " + refusal);
+    throw std::invalid_argument("FVOperator2D::setConductivity: " + refusal);
   }
-  set_conductivity(std::span<const double>(k.host_data(), k.size()), allow_zero);
+  setConductivity(std::span<const double>(k.hostData(), k.size()), allow_zero);
 }
 
-void FVOperator2D::set_conductivity(std::span<const double> k, bool allow_zero) {
+void FVOperator2D::setConductivity(std::span<const double> k, bool allow_zero) {
   const std::size_t n = static_cast<std::size_t>(grid_.nx()) *
-                        static_cast<std::size_t>(grid_.local_ny());
+                        static_cast<std::size_t>(grid_.localNy());
   bool local_ok = (k.size() == n);
   std::string why;
   if (!local_ok) {
@@ -88,42 +88,42 @@ void FVOperator2D::set_conductivity(std::span<const double> k, bool allow_zero) 
       }
     }
   }
-  const std::string refusal = collective_failure(local_ok, why, grid_.communicator());
+  const std::string refusal = collectiveFailure(local_ok, why, grid_.communicator());
   if (!refusal.empty()) {
-    throw std::invalid_argument("FVOperator2D::set_conductivity: " + refusal);
+    throw std::invalid_argument("FVOperator2D::setConductivity: " + refusal);
   }
 
   k_.assign(k.begin(), k.end());
-  exchanger_.exchange_into(k_.data(), k_halo_);
+  exchanger_.exchangeInto(k_.data(), k_halo_);
   const SlabHaloView kh = k_halo_.view();
 
   const int nx = grid_.nx();
-  const int ny = grid_.local_ny();
-  const int gy0 = grid_.local_y0();
+  const int ny = grid_.localNy();
+  const int gy0 = grid_.localY0();
   const int gy = grid_.ny();
   face_x_.resize(n);
   face_y_.resize(n + static_cast<std::size_t>(nx));
 
   for (int j = 0; j < ny; ++j) {
     const int gj = gy0 + j;
-    const double* krow = kh.row_ptr(j);
-    const double* kbelow = kh.below_row(j);
+    const double* krow = kh.rowPtr(j);
+    const double* kbelow = kh.belowRow(j);
     const std::size_t row_off = static_cast<std::size_t>(nx) * static_cast<std::size_t>(j);
     for (int i = 0; i < nx; ++i) {
       const std::size_t c = row_off + static_cast<std::size_t>(i);
-      face_x_[c] = (i > 0) ? harmonic_face(krow[i], krow[i - 1]) : 0.0;
-      face_y_[c] = (gj > 0) ? harmonic_face(krow[i], kbelow[i]) : 0.0;
+      face_x_[c] = (i > 0) ? harmonicFace(krow[i], krow[i - 1]) : 0.0;
+      face_y_[c] = (gj > 0) ? harmonicFace(krow[i], kbelow[i]) : 0.0;
     }
   }
   if (ny > 0) {
     const int jlast = ny - 1;
     const int gj = gy0 + jlast;
-    const double* krow = kh.row_ptr(jlast);
+    const double* krow = kh.rowPtr(jlast);
     const double* kabove = kh.above;
     const std::size_t base = static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny);
     for (int i = 0; i < nx; ++i) {
       face_y_[base + static_cast<std::size_t>(i)] =
-          (gj + 1 < gy) ? harmonic_face(krow[i], kabove[i]) : 0.0;
+          (gj + 1 < gy) ? harmonicFace(krow[i], kabove[i]) : 0.0;
     }
   }
   has_k_ = true;
@@ -131,15 +131,15 @@ void FVOperator2D::set_conductivity(std::span<const double> k, bool allow_zero) 
 
 void FVOperator2D::apply(const Field<double>* mass, const Field<double>& u,
                          Field<double>& out) const {
-  check_host_slab(u, "input");
-  check_host_slab(out, "output");
+  checkHostSlab(u, "input");
+  checkHostSlab(out, "output");
   std::span<const double> mass_span;
   if (mass != nullptr) {
-    check_host_slab(*mass, "mass");
-    mass_span = std::span<const double>(mass->host_data(), mass->size());
+    checkHostSlab(*mass, "mass");
+    mass_span = std::span<const double>(mass->hostData(), mass->size());
   }
-  apply(mass_span, std::span<const double>(u.host_data(), u.size()),
-        std::span<double>(out.host_data(), out.size()));
+  apply(mass_span, std::span<const double>(u.hostData(), u.size()),
+        std::span<double>(out.hostData(), out.size()));
 }
 
 void FVOperator2D::apply(std::span<const double> mass, std::span<const double> u,
@@ -156,8 +156,8 @@ void FVOperator2D::apply(std::span<const double> mass, std::span<const double> u
   }
   const SlabHaloView uh = exchanger_.exchange(u.data());
   const int nx = grid_.nx();
-  const int ny = grid_.local_ny();
-  const int gy0 = grid_.local_y0();
+  const int ny = grid_.localNy();
+  const int gy0 = grid_.localY0();
   const int gy = grid_.ny();
   const double ihx2 = 1.0 / (grid_.hx() * grid_.hx());
   const double ihy2 = 1.0 / (grid_.hy() * grid_.hy());
@@ -174,9 +174,9 @@ void FVOperator2D::apply(std::span<const double> mass, std::span<const double> u
     const int gj = gy0 + j;
     const bool has_below = (gj > 0);
     const bool has_above = (gj + 1 < gy);
-    const double* urow = uh.row_ptr(j);
-    const double* ubelow = uh.below_row(j);
-    const double* uabove = uh.above_row(j);
+    const double* urow = uh.rowPtr(j);
+    const double* ubelow = uh.belowRow(j);
+    const double* uabove = uh.aboveRow(j);
     const std::size_t row_off = static_cast<std::size_t>(nx) * static_cast<std::size_t>(j);
     for (int i = 0; i < nx; ++i) {
       const std::size_t c = row_off + static_cast<std::size_t>(i);
@@ -210,13 +210,13 @@ void FVOperator2D::apply(std::span<const double> mass, std::span<const double> u
 }
 
 void FVOperator2D::diagonal(const Field<double>* mass, Field<double>& out) const {
-  check_host_slab(out, "output");
+  checkHostSlab(out, "output");
   std::span<const double> mass_span;
   if (mass != nullptr) {
-    check_host_slab(*mass, "mass");
-    mass_span = std::span<const double>(mass->host_data(), mass->size());
+    checkHostSlab(*mass, "mass");
+    mass_span = std::span<const double>(mass->hostData(), mass->size());
   }
-  diagonal(mass_span, std::span<double>(out.host_data(), out.size()));
+  diagonal(mass_span, std::span<double>(out.hostData(), out.size()));
 }
 
 void FVOperator2D::diagonal(std::span<const double> mass, std::span<double> out) const {
@@ -228,8 +228,8 @@ void FVOperator2D::diagonal(std::span<const double> mass, std::span<double> out)
     throw std::invalid_argument("FVOperator2D::diagonal: slab size mismatch");
   }
   const int nx = grid_.nx();
-  const int ny = grid_.local_ny();
-  const int gy0 = grid_.local_y0();
+  const int ny = grid_.localNy();
+  const int gy0 = grid_.localY0();
   const int gy = grid_.ny();
   const double ihx2 = 1.0 / (grid_.hx() * grid_.hx());
   const double ihy2 = 1.0 / (grid_.hy() * grid_.hy());
@@ -259,22 +259,22 @@ void FVOperator2D::diagonal(std::span<const double> mass, std::span<double> out)
   }
 }
 
-void FVOperator2D::boundary_rhs(Field<double>& out) const {
-  check_host_slab(out, "output");
-  boundary_rhs(std::span<double>(out.host_data(), out.size()));
+void FVOperator2D::boundaryRhs(Field<double>& out) const {
+  checkHostSlab(out, "output");
+  boundaryRhs(std::span<double>(out.hostData(), out.size()));
 }
 
-void FVOperator2D::boundary_rhs(std::span<double> out) const {
+void FVOperator2D::boundaryRhs(std::span<double> out) const {
   if (!has_k_) {
-    throw std::invalid_argument("FVOperator2D::boundary_rhs: conductivity has not been set");
+    throw std::invalid_argument("FVOperator2D::boundaryRhs: conductivity has not been set");
   }
   if (out.size() != k_.size()) {
-    throw std::invalid_argument("FVOperator2D::boundary_rhs: slab size mismatch");
+    throw std::invalid_argument("FVOperator2D::boundaryRhs: slab size mismatch");
   }
   std::fill(out.begin(), out.end(), 0.0);
   const int nx = grid_.nx();
-  const int ny = grid_.local_ny();
-  const int gj0 = grid_.local_y0();
+  const int ny = grid_.localNy();
+  const int gj0 = grid_.localY0();
   const double ihx2 = 1.0 / (grid_.hx() * grid_.hx());
   const double ihy2 = 1.0 / (grid_.hy() * grid_.hy());
 
@@ -303,26 +303,26 @@ void FVOperator2D::boundary_rhs(std::span<double> out) const {
   }
 }
 
-void FVOperator2D::evaluate_lift(Field<double>& ell) const {
-  check_host_slab(ell, "lift");
-  evaluate_lift(std::span<double>(ell.host_data(), ell.size()));
+void FVOperator2D::evaluateLift(Field<double>& ell) const {
+  checkHostSlab(ell, "lift");
+  evaluateLift(std::span<double>(ell.hostData(), ell.size()));
 }
 
-void FVOperator2D::evaluate_lift(std::span<double> ell) const {
+void FVOperator2D::evaluateLift(std::span<double> ell) const {
   const bool x_dir = (faces_.x_faces == FaceKind::Dirichlet);
   const bool y_dir = (faces_.y_faces == FaceKind::Dirichlet);
   if (x_dir == y_dir) {
     throw std::invalid_argument(
-        "FVOperator2D::evaluate_lift: requires exactly one Dirichlet axis");
+        "FVOperator2D::evaluateLift: requires exactly one Dirichlet axis");
   }
   const int nx = grid_.nx();
-  const int ny = grid_.local_ny();
+  const int ny = grid_.localNy();
   if (ell.size() != static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny)) {
-    throw std::invalid_argument("FVOperator2D::evaluate_lift: slab size mismatch");
+    throw std::invalid_argument("FVOperator2D::evaluateLift: slab size mismatch");
   }
   if (y_dir) {
     for (int j = 0; j < ny; ++j) {
-      const double t = (static_cast<double>(grid_.local_y0() + j) + 0.5) /
+      const double t = (static_cast<double>(grid_.localY0() + j) + 0.5) /
                        static_cast<double>(grid_.ny());
       const double value = faces_.bottom + (faces_.top - faces_.bottom) * t;
       const std::size_t row_off = static_cast<std::size_t>(nx) * static_cast<std::size_t>(j);
@@ -342,29 +342,29 @@ void FVOperator2D::evaluate_lift(std::span<double> ell) const {
   }
 }
 
-double FVOperator2D::boundary_flux_out(int face, const Field<double>& u) const {
-  check_host_slab(u, "field");
-  return boundary_flux_out(face, std::span<const double>(u.host_data(), u.size()));
+double FVOperator2D::boundaryFluxOut(int face, const Field<double>& u) const {
+  checkHostSlab(u, "field");
+  return boundaryFluxOut(face, std::span<const double>(u.hostData(), u.size()));
 }
 
-double FVOperator2D::boundary_flux_out(int face, std::span<const double> u) const {
+double FVOperator2D::boundaryFluxOut(int face, std::span<const double> u) const {
   if (face < 0 || face >= kFaceCount) {
     throw std::invalid_argument(
-        "FVOperator2D::boundary_flux_out: face must be 0 bottom, 1 top, 2 left, 3 right");
+        "FVOperator2D::boundaryFluxOut: face must be 0 bottom, 1 top, 2 left, 3 right");
   }
   if (!has_k_) {
-    throw std::invalid_argument("FVOperator2D::boundary_flux_out: conductivity has not been set");
+    throw std::invalid_argument("FVOperator2D::boundaryFluxOut: conductivity has not been set");
   }
   if (u.size() != k_.size()) {
-    throw std::invalid_argument("FVOperator2D::boundary_flux_out: slab size mismatch");
+    throw std::invalid_argument("FVOperator2D::boundaryFluxOut: slab size mismatch");
   }
   const bool y_face = (face == kFaceBottom || face == kFaceTop);
   if (y_face && faces_.y_faces != FaceKind::Dirichlet) return 0.0;
   if (!y_face && faces_.x_faces != FaceKind::Dirichlet) return 0.0;
 
   const int nx = grid_.nx();
-  const int ny = grid_.local_ny();
-  const int gj0 = grid_.local_y0();
+  const int ny = grid_.localNy();
+  const int gj0 = grid_.localY0();
   double local = 0.0;
   if (y_face) {
     const bool is_bottom = (face == kFaceBottom);
@@ -392,7 +392,7 @@ double FVOperator2D::boundary_flux_out(int face, std::span<const double> u) cons
   }
   double global = 0.0;
   MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM,
-                to_mpi_comm(grid_.communicator()));
+                toMpiComm(grid_.communicator()));
   return global;
 }
 

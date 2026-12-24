@@ -1,10 +1,10 @@
 {
-  "schema_version": 2,
+  "schemaVersion": 2,
   "name": "thermal_phase_field",
   "description": "Coupled thermal / phase-field model with phase-dependent conductivity alpha(phi), latent heat S_L, auxiliary temperature T = (H + S_L*h3(phi))/cp, and conservative flux-divergence enthalpy transport.",
   "parameters": {
-    "alpha_alpha": 1.0,
-    "alpha_beta": 1.0,
+    "alphaAlpha": 1.0,
+    "alphaBeta": 1.0,
     "S_L": 0.0,
     "T_m": 1.0,
     "cp": 1.0,
@@ -28,7 +28,7 @@
       "kappa": 0.0,
       "stabilization": 0.0,
       "flux": "alpha * grad_T",
-      "ref_diffusivity": "0.5 * (alpha_alpha + alpha_beta) / cp"
+      "refDiffusivity": "0.5 * (alphaAlpha + alphaBeta) / cp"
     }
   ],
   "auxiliary": [
@@ -38,11 +38,11 @@
     }
   ],
   "expressions": {
-    "alpha": "mix(h3(phi), alpha_beta, alpha_alpha)"
+    "alpha": "mix(h3(phi), alphaBeta, alphaAlpha)"
   },
   "helmholtz": "W * g(phi) + (S_L / T_m) * (T - T_m) * h3(phi) - (cp / (2 * T_m)) * (T - T_m)**2",
   "derived": {
     "T": "(H + S_L * h3(phi)) / cp",
-    "alpha": "mix(h3(phi), alpha_beta, alpha_alpha)"
+    "alpha": "mix(h3(phi), alphaBeta, alphaAlpha)"
   }
 }

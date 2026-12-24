@@ -3,7 +3,7 @@
 # Copyright 2026 Tommaso Barani
 # \file checkpoint_restart.py
 # \brief Example 06 (Python mirror): FieldState HDF5 checkpoint and restart
-#       with SpectralEvolutionProblem and save_field_state_h5 / load_field_state_h5.
+#       with SpectralEvolutionProblem and saveFieldStateH5 / loadFieldStateH5.
 # \author Tommaso Barani
 
 import os
@@ -51,8 +51,8 @@ def _make_problem(name, grid, model, int_params):
     \\return Configured SpectralEvolutionProblem instance.
     """
     problem = alouette.SpectralEvolutionProblem(name, grid)
-    problem.set_model(model, ["phi"])
-    problem.set_time_integrator("StabilizedSemiImplicit", int_params)
+    problem.setModel(model, ["phi"])
+    problem.setTimeIntegrator("StabilizedSemiImplicit", int_params)
     return problem
 
 
@@ -71,8 +71,8 @@ def _first_half(grid, model, ic, int_params, half, ckpt, rank):
     \\param rank MPI rank of this process.
     """
     state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    state.add_field("phi", with_history=True)
-    state.initialize_field("phi", ic, 0.0)
+    state.addField("phi", with_history=True)
+    state.initializeField("phi", ic, 0.0)
 
     problem = _make_problem("spinodal_ch_b", grid, model, int_params)
     problem.initialize(state)
@@ -84,8 +84,8 @@ def _first_half(grid, model, ic, int_params, half, ckpt, rank):
         last_metrics = report.metrics
         t += DT
 
-    # COLLECTIVE: every rank must call save_field_state_h5.
-    alouette.save_field_state_h5(ckpt, state, t, DT, last_metrics)
+    # COLLECTIVE: every rank must call saveFieldStateH5.
+    alouette.saveFieldStateH5(ckpt, state, t, DT, last_metrics)
     if rank == 0:
         print(f"checkpoint_restart: saved {ckpt} at t={t:g} ({half} steps)")
 
@@ -104,13 +104,13 @@ def _run_body(steps):
     grid = alouette.Grid(nx=N, ny=N, lx=L, ly=L)
     ic = alouette.NoiseCoefficient(MEAN, AMPLITUDE, SEED)
     int_params = alouette.Parameters()
-    int_params.set_str("fft", "r2c")
-    int_params.set_double("dt", DT)
+    int_params.setStr("fft", "r2c")
+    int_params.setDouble("dt", DT)
 
     # ---- 2. run A: the uninterrupted reference trajectory ------------------
     state_a = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    state_a.add_field("phi", with_history=True)
-    state_a.initialize_field("phi", ic, 0.0)
+    state_a.addField("phi", with_history=True)
+    state_a.initializeField("phi", ic, 0.0)
 
     run_a = _make_problem("spinodal_ch_a", grid, model, int_params)
     run_a.initialize(state_a)
@@ -127,9 +127,9 @@ def _run_body(steps):
 
     # ---- 4. run B (second half): load FieldState from HDF5 and continue ----
     state_b = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    state_b.add_field("phi", with_history=True)
+    state_b.addField("phi", with_history=True)
     # NOT initialized from `ic`: the checkpoint IS the initial condition.
-    info = alouette.load_field_state_h5(ckpt, state_b)
+    info = alouette.loadFieldStateH5(ckpt, state_b)
 
     run_b = _make_problem("spinodal_ch_b", grid, model, int_params)
     run_b.initialize(state_b)
@@ -139,8 +139,8 @@ def _run_body(steps):
         t_b += info.dt
 
     # ---- 5. final report ---------------------------------------------------
-    ua = state_a.field_snapshot("phi")
-    ub = state_b.field_snapshot("phi")
+    ua = state_a.fieldSnapshot("phi")
+    ub = state_b.fieldSnapshot("phi")
     local_max = float(np.max(np.abs(ua - ub))) if ua.size > 0 else 0.0
     max_diff = _allreduce_scalar(local_max, "max")
     fa = run_a.lyapunov()  # COLLECTIVE

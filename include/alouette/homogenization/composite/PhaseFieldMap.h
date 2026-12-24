@@ -149,7 +149,7 @@ class PhaseFieldMap {
    * \return A NEW property field (the local slab, the caller owns it).
    * \throws std::invalid_argument On a non-positive property pair.
    */
-  Field<double> scalar_property(const InterfaceGeometry& geometry, ScalarMap map,
+  Field<double> scalarProperty(const InterfaceGeometry& geometry, ScalarMap map,
                                double lambda1, double lambda2) const;
 
   /// \brief The phase-1 coexistence composition.

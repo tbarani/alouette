@@ -3,7 +3,7 @@
 ## Contract
 
 The two CLI drivers (`phase_field_run`, `fission_gas_run`)
-write **`<output-directory>/run_manifest.json`** after initialization/restart and
+write **`<output-directory>/runManifest.json`** after initialization/restart and
 again after successful stepping, outputs and diagnostics. The first record has
 `driver.status="configured"` and zero completed steps; only the final record is
 marked `completed`. A failed/interrupted run can leave the configured record;
@@ -37,7 +37,7 @@ The solver supplies:
 - Current embedded build information and the **latest successful load** on this
   solver: checkpoint path, restored time, stored numerical settings, requested
   permissions and accepted-change flags. Refused loads do not replace this
-  record. Later `set_dt`/`set_substeps` changes appear in current integration
+  record. Later `setDt`/`setSubsteps` changes appear in current integration
   settings, not retroactively in the restart report.
 
 `driver` is a separate **caller-owned object**, never merged into solver facts.
@@ -67,15 +67,15 @@ introduced in this slice.
 ## APIs and collective behavior
 
 ```cpp
-const std::string json = solver.run_manifest();
-solver.write_run_manifest("out/run_manifest.json", R"({"purpose":"comparison"})");
-const std::string build = alouette::build_info_json(); // core/BuildInfo.h
+const std::string json = solver.runManifest();
+solver.writeRunManifest("out/runManifest.json", R"({"purpose":"comparison"})");
+const std::string build = alouette::buildInfoJson(); // core/BuildInfo.h
 ```
 
 ```python
-build = alouette.build_info()  # dict; no MPI/Kokkos initialization required
-report = solver.run_manifest({"purpose": "comparison"})
-solver.write_run_manifest("out/run_manifest.json", {"purpose": "comparison"})
+build = alouette.buildInfo()  # dict; no MPI/Kokkos initialization required
+report = solver.runManifest({"purpose": "comparison"})
+solver.writeRunManifest("out/runManifest.json", {"purpose": "comparison"})
 ```
 
 Solver queries and writes are **collective over the solver's communicator**.
@@ -100,7 +100,7 @@ private header only when its contents change. A commit between configure and bui
 is therefore reflected without requiring a manual reconfigure. Runtime queries
 read embedded constants, never the source tree or Git executable.
 
-`build_info_json()` / `alouette.build_info()` record project version, revision,
+`buildInfoJson()` / `alouette.buildInfo()` record project version, revision,
 tracked-dirty status, compiler ID/version, build configuration, CMake version,
 discovered Kokkos/heFFTe/HDF5 versions and requested Python/MGIS feature switches.
 If Git is unavailable, revision is `unknown` and `tracked_dirty` is null. Missing
@@ -122,12 +122,12 @@ Limitations are explicit in the record and/or this contract:
 
 ## Gates
 
-- `io.run_manifest`, `io.run_manifest_np2`: 2D then 3D, c2c/r2c, resolved settings,
+- `io.runManifest`, `io.run_manifest_np2`: 2D then 3D, c2c/r2c, resolved settings,
   layout coverage, atomic round trip, rank-local invalid context/settings/paths,
   preservation of an existing manifest on refusal, filesystem failure coordination,
   unchanged field bytes/clock, successful and refused restart recording, explicit
   ABM history reset reporting, and independent SELF writers on every WORLD rank.
-- `m8.run_manifest`: build query before init/after finalize, all three CLI files,
+- `m8.runManifest`: build query before init/after finalize, all three CLI files,
   resolved defaults and initializer/restart semantics, current versus stored dt,
   positive completed-step counts, configured status retained on a failed run,
   Python dict/context/query/write/refusal and ABM reset reporting.
@@ -152,7 +152,7 @@ manifest/provenance gates passed again.
 
 A fresh Release build with **`BUILD_SHARED_LIBS=ON` and
 `ALOUETTE_BUILD_PYTHON=OFF`** also built the CLI and selected checks; **4/4 passed**:
-`io.run_manifest`, `io.run_manifest_np2`, `t.abi` and `t.abi_v2` (1.42 s). This is
+`io.runManifest`, `io.run_manifest_np2`, `t.abi` and `t.abi_v2` (1.42 s). This is
 a compatibility check of that build configuration, not its full test suite.
 
 Both generated-code baselines pass byte-identical, Doxygen 1.9.1 is warning-clean,

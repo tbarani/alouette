@@ -4,15 +4,15 @@
  * \file test_m5_iterate_guards.cxx
  * \brief A01 (the 2026-11-09 audit): `m5.iterate_mean_guard`: the
  *        pre-projection monitor must not terminate `MechanicsCell::solve`
- *        OR `MechanicsCell::solve_newton` on a divergence-free seed with the
+ *        OR `MechanicsCell::solveNewton` on a divergence-free seed with the
  *        WRONG MEAN.
  * \author Tommaso Barani
  *
  * WHY THIS CHECK EXISTS. Both drivers document the iterate as writable and
  * evaluate the monitor BEFORE the projection that imposes the k = 0 mean
  * pin. The seed `strain(0) = 0` under a unit `xx` load has `sigma == 0`,
- * hence `div sigma == 0`: pre-fix `eta = 0`, `solve()`/`solve_newton()`
- * returned `true` at `it == 0`, and `mean_strain(0) = 0`, `mean_stress(0) =
+ * hence `div sigma == 0`: pre-fix `eta = 0`, `solve()`/`solveNewton()`
+ * returned `true` at `it == 0`, and `meanStrain(0) = 0`, `meanStress(0) =
  * 0` were reported as converged. The fix (audit option (a): only a
  * PROJECTED iterate may declare convergence) forces one projection; the
  * converged answer is unchanged, and `iterations() >= 2` is the direct pin.
@@ -120,7 +120,7 @@ int check(bool ok, const std::string& what) {
  * \param lambda OUT: the first Lame coefficient per voxel.
  * \param mu     OUT: the shear modulus per voxel.
  */
-void fill_laminate(Field<double>& lambda, Field<double>& mu) {
+void fillLaminate(Field<double>& lambda, Field<double>& mu) {
   for (int k = 0; k < lambda.extent(2); ++k) {
     for (int j = 0; j < lambda.extent(1); ++j) {
       for (int i = 0; i < lambda.extent(0); ++i) {
@@ -138,21 +138,21 @@ void fill_laminate(Field<double>& lambda, Field<double>& mu) {
  * \param cell  The solved cell.
  * \return The number of failed checks.
  */
-int check_guarded_answer(const std::string& label, const MechanicsCell& cell) {
+int checkGuardedAnswer(const std::string& label, const MechanicsCell& cell) {
   int failures = 0;
   failures += check(cell.iterations() >= 2,
                     label + ": the convergence exit must not happen at the "
                             "unprojected seed (iterations() >= 2)");
   const std::string mean_strain_name = label + ".mean_strain_xx";
   const std::string mean_stress_name = label + ".mean_stress_xx";
-  failures += gold::check_abs(mean_strain_name.c_str(), cell.mean_strain(0),
+  failures += gold::checkAbs(mean_strain_name.c_str(), cell.meanStrain(0),
                               1.0, kMeanStrainTol);
-  failures += gold::check(mean_stress_name.c_str(), cell.mean_stress(0),
+  failures += gold::check(mean_stress_name.c_str(), cell.meanStress(0),
                           kLaminateAnchor, kAnchorTol);
-  std::printf("  %s: iterations=%d residual=%.3e mean_strain(0)=%.17g "
-              "mean_stress(0)=%.17g\n",
+  std::printf("  %s: iterations=%d residual=%.3e meanStrain(0)=%.17g "
+              "meanStress(0)=%.17g\n",
               label.c_str(), cell.iterations(), cell.residual(),
-              cell.mean_strain(0), cell.mean_stress(0));
+              cell.meanStrain(0), cell.meanStress(0));
   return failures;
 }
 
@@ -160,16 +160,16 @@ int check_guarded_answer(const std::string& label, const MechanicsCell& cell) {
  * \brief The `solve()` leg of `m5.iterate_mean_guard`.
  * \return The number of failed checks.
  */
-int run_solve_leg() {
+int runSolveLeg() {
   const alouette::SpectralGrid grid(kN, kN, kL, kLy);
   Field<double> lambda("lambda", kN, kN);
   Field<double> mu("mu", kN, kN);
-  fill_laminate(lambda, mu);
+  fillLaminate(lambda, mu);
   std::optional<MechanicsCell> cell;
-  cell.emplace(grid, alouette::Runtime::mpi_comm(), lambda, mu,
+  cell.emplace(grid, alouette::Runtime::mpiComm(), lambda, mu,
                GreenOperatorKind::WillotHEX1, kAutoMidpoint, kAutoMidpoint,
                false);
-  cell->set_applied_strain(
+  cell->setAppliedStrain(
       std::array<double, kStrainComponents>{1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
   for (int a = 0; a < kStrainComponents; ++a) {
     Field<double>& e = cell->strain(a);
@@ -183,24 +183,24 @@ int run_solve_leg() {
   }
   const bool converged = cell->solve(kMaxIter, kEtaTol);
   int failures = check(converged, "solve: the wrong-mean seed must converge");
-  failures += check_guarded_answer("solve", *cell);
+  failures += checkGuardedAnswer("solve", *cell);
   return failures;
 }
 
 /**
- * \brief The `solve_newton()` leg of `m5.iterate_mean_guard`.
+ * \brief The `solveNewton()` leg of `m5.iterate_mean_guard`.
  * \return The number of failed checks.
  */
-int run_newton_leg() {
+int runNewtonLeg() {
   const alouette::SpectralGrid grid(kN, kN, kL, kLy);
   Field<double> lambda("lambda", kN, kN);
   Field<double> mu("mu", kN, kN);
-  fill_laminate(lambda, mu);
+  fillLaminate(lambda, mu);
   m5ref::FrozenTangentLaw law(lambda, mu, kLambda0, kMu0);
   std::optional<MechanicsCell> cell;
-  cell.emplace(grid, alouette::Runtime::mpi_comm(), law,
+  cell.emplace(grid, alouette::Runtime::mpiComm(), law,
                GreenOperatorKind::WillotHEX1, kLambda0, kMu0, false);
-  cell->set_applied_strain(
+  cell->setAppliedStrain(
       std::array<double, kStrainComponents>{1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
   for (int a = 0; a < kStrainComponents; ++a) {
     Field<double>& e = cell->strain(a);
@@ -212,10 +212,10 @@ int run_newton_leg() {
       }
     }
   }
-  const bool converged = cell->solve_newton(kMaxIter, kEtaTol);
+  const bool converged = cell->solveNewton(kMaxIter, kEtaTol);
   int failures =
-      check(converged, "solve_newton: the wrong-mean seed must converge");
-  failures += check_guarded_answer("solve_newton", *cell);
+      check(converged, "solveNewton: the wrong-mean seed must converge");
+  failures += checkGuardedAnswer("solveNewton", *cell);
   return failures;
 }
 
@@ -223,13 +223,13 @@ int run_newton_leg() {
  * \brief Verify IsotropicLaw owns copies of its Lame fields after temporaries die.
  * \return The number of failed checks.
  */
-int run_isotropic_owned_copy_leg() {
+int runIsotropicOwnedCopyLeg() {
   using alouette::homogenization::mechanics::IsotropicLaw;
   std::unique_ptr<IsotropicLaw> law;
   {
     Field<double> lambda("tmp_lambda", kN, kN);
     Field<double> mu("tmp_mu", kN, kN);
-    fill_laminate(lambda, mu);
+    fillLaminate(lambda, mu);
     law = std::make_unique<IsotropicLaw>(lambda, mu);
     for (int j = 0; j < kN; ++j) {
       for (int i = 0; i < kN; ++i) {
@@ -275,13 +275,13 @@ int run_isotropic_owned_copy_leg() {
       }
     }
   }
-  return gold::check_le("isotropic.owned_copy_err", max_err, 1e-13);
+  return gold::checkLe("isotropic.owned_copy_err", max_err, 1e-13);
 }
 
 }  // namespace
 
 /**
- * \brief Test entry point: both driver legs, `solve()` then `solve_newton()`.
+ * \brief Test entry point: both driver legs, `solve()` then `solveNewton()`.
  *
  * `argv[1]` optionally selects a single leg (`solve` or `newton`) for
  * debugging; the registered ctest entry runs both.
@@ -296,13 +296,13 @@ int main(int argc, char** argv) {
       (argc > 1) ? std::string(argv[1]) : std::string("both");
   int failures = 0;
   if (mode == "both" || mode == "solve") {
-    failures += run_solve_leg();
+    failures += runSolveLeg();
   }
   if (mode == "both" || mode == "newton") {
-    failures += run_newton_leg();
+    failures += runNewtonLeg();
   }
   if (mode == "both") {
-    failures += run_isotropic_owned_copy_leg();
+    failures += runIsotropicOwnedCopyLeg();
   }
   if (mode != "both" && mode != "solve" && mode != "newton") {
     std::fprintf(stderr, "usage: %s [both|solve|newton]\n",
@@ -314,7 +314,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "FAIL: m5.iterate_mean_guard: %d check(s) failed\n",
                  failures);
   } else {
-    std::printf("PASS: m5.iterate_mean_guard (solve and solve_newton refuse "
+    std::printf("PASS: m5.iterate_mean_guard (solve and solveNewton refuse "
                 "the unprojected seed)\n");
   }
   alouette::Runtime::finalize();

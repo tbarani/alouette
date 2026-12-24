@@ -34,7 +34,7 @@ constexpr int kMaxMessageCount = std::numeric_limits<int>::max();
  * \throws std::invalid_argument If non-finite, non-positive, or (for a cell
  *         count) beyond `kMaxMessageCount`.
  */
-double require_positive(double value, const char* name, bool integral) {
+double requirePositive(double value, const char* name, bool integral) {
   if (!std::isfinite(value) || value <= 0.0) {
     throw std::invalid_argument(std::string("BoundaryGrid: ") + name +
                                 " must be positive and finite, got " +
@@ -63,21 +63,21 @@ BoundaryGrid::BoundaryGrid(int nx, int ny, double lx, double ly,
         "BoundaryGrid: a null communicator: the layouts are defined by the "
         "rank partition, so there is no grid without one");
   }
-  require_positive(static_cast<double>(nx_), "nx", true);
-  require_positive(static_cast<double>(ny_), "ny", true);
-  require_positive(lx_, "lx", false);
-  require_positive(ly_, "ly", false);
+  requirePositive(static_cast<double>(nx_), "nx", true);
+  requirePositive(static_cast<double>(ny_), "ny", true);
+  requirePositive(lx_, "lx", false);
+  requirePositive(ly_, "ly", false);
 
   hx_ = lx_ / static_cast<double>(nx_);
   hy_ = ly_ / static_cast<double>(ny_);
 
-  MPI_Comm comm = to_mpi_comm(mpi_comm_);
+  MPI_Comm comm = toMpiComm(mpi_comm_);
   MPI_Comm_rank(comm, &rank_);
   MPI_Comm_size(comm, &size_);
 
   // The v1 rank ceiling. Both inputs are GLOBAL, so every rank evaluates this
   // predicate identically and a plain throw is already a uniform refusal
-  // (house rule 9 asks for collective_failure only where the verdict can
+  // (house rule 9 asks for collectiveFailure only where the verdict can
   // differ from rank to rank).
   const int ceiling = (nx_ < ny_) ? nx_ : ny_;
   if (size_ > ceiling) {
@@ -88,50 +88,50 @@ BoundaryGrid::BoundaryGrid(int nx, int ny, double lx, double ly,
         "block, and an empty block is not a transformable rank)");
   }
 
-  local_ny_ = block_count(ny_, size_, rank_);
-  local_y0_ = block_start(ny_, size_, rank_);
-  local_nx_ = block_count(nx_, size_, rank_);
-  local_x0_ = block_start(nx_, size_, rank_);
+  local_ny_ = blockCount(ny_, size_, rank_);
+  local_y0_ = blockStart(ny_, size_, rank_);
+  local_nx_ = blockCount(nx_, size_, rank_);
+  local_x0_ = blockStart(nx_, size_, rank_);
 }
 
-double BoundaryGrid::global_cell_count() const {
+double BoundaryGrid::globalCellCount() const {
   return static_cast<double>(nx_) * static_cast<double>(ny_);
 }
 
-double BoundaryGrid::cell_measure() const { return hx_ * hy_; }
+double BoundaryGrid::cellMeasure() const { return hx_ * hy_; }
 
-double BoundaryGrid::x_center(int i) const {
+double BoundaryGrid::xCenter(int i) const {
   if (i < 0 || i >= nx_) {
     throw std::out_of_range(
-        "BoundaryGrid::x_center: global cell index " + std::to_string(i) +
+        "BoundaryGrid::xCenter: global cell index " + std::to_string(i) +
         " outside [0, " + std::to_string(nx_) + ")");
   }
   return x0_ + (static_cast<double>(i) + 0.5) * hx_;
 }
 
-double BoundaryGrid::y_center(int j) const {
+double BoundaryGrid::yCenter(int j) const {
   if (j < 0 || j >= ny_) {
     throw std::out_of_range(
-        "BoundaryGrid::y_center: global cell index " + std::to_string(j) +
+        "BoundaryGrid::yCenter: global cell index " + std::to_string(j) +
         " outside [0, " + std::to_string(ny_) + ")");
   }
   return y0_ + (static_cast<double>(j) + 0.5) * hy_;
 }
 
-int BoundaryGrid::block_count(int n, int size, int rank) {
+int BoundaryGrid::blockCount(int n, int size, int rank) {
   if (size < 1 || rank < 0 || rank >= size) {
     throw std::invalid_argument(
-        "BoundaryGrid::block_count: rank must satisfy 0 <= rank < size");
+        "BoundaryGrid::blockCount: rank must satisfy 0 <= rank < size");
   }
   const int base = n / size;
   const int rem = n % size;
   return base + (rank < rem ? 1 : 0);
 }
 
-int BoundaryGrid::block_start(int n, int size, int rank) {
+int BoundaryGrid::blockStart(int n, int size, int rank) {
   if (size < 1 || rank < 0 || rank >= size) {
     throw std::invalid_argument(
-        "BoundaryGrid::block_start: rank must satisfy 0 <= rank < size");
+        "BoundaryGrid::blockStart: rank must satisfy 0 <= rank < size");
   }
   const int base = n / size;
   const int rem = n % size;

@@ -66,19 +66,19 @@ std::vector<std::string> tokenize(const std::string& line) {
   return tokens;
 }
 
-/// The prefix every message from read_structure carries.
-std::string file_context(const std::string& path) {
-  return "read_structure: " + path;
+/// The prefix every message from readStructure carries.
+std::string fileContext(const std::string& path) {
+  return "readStructure: " + path;
 }
 
 /// The same prefix, located at a header line (1-based).
-std::string line_context(const std::string& context, int line_no) {
+std::string lineContext(const std::string& context, int line_no) {
   return context + ":" + std::to_string(line_no);
 }
 
 /// One header line; a file that ends before the line is read is refused with
 /// the reason rather than parsed from a truncated stream.
-std::string read_line(std::istream& in, int& line_no,
+std::string readLine(std::istream& in, int& line_no,
                       const std::string& context, const std::string& what) {
   std::string line;
   if (!std::getline(in, line)) {
@@ -91,7 +91,7 @@ std::string read_line(std::istream& in, int& line_no,
 }
 
 /// Parse one token as an integer; the whole token must be consumed.
-long long parse_integer(const std::string& token, const std::string& where) {
+long long parseInteger(const std::string& token, const std::string& where) {
   long long value = 0;
   const char* first = token.data();
   const char* last = first + token.size();
@@ -104,7 +104,7 @@ long long parse_integer(const std::string& token, const std::string& where) {
 }
 
 /// Parse one token as a real; the whole token must be consumed.
-double parse_real(const std::string& token, const std::string& where) {
+double parseReal(const std::string& token, const std::string& where) {
   double value = 0.0;
   const char* first = token.data();
   const char* last = first + token.size();
@@ -118,9 +118,9 @@ double parse_real(const std::string& token, const std::string& where) {
 
 /// One DIMENSIONS entry, refused at the cause rather than narrowed silently
 /// (the structure stores the per-axis counts as int).
-int parse_node_count(const std::string& token, const std::string& where,
+int parseNodeCount(const std::string& token, const std::string& where,
                      const char* axis) {
-  const long long value = parse_integer(token, where);
+  const long long value = parseInteger(token, where);
   if (value < 1) {
     throw std::runtime_error(where + ": DIMENSIONS " + axis +
                              " must be positive (got " +
@@ -137,7 +137,7 @@ int parse_node_count(const std::string& token, const std::string& where,
 /// `Product` of the per-axis voxel counts with an overflow check: an absurd
 /// DIMENSIONS line must be refused, not wrapped (all payload arithmetic is
 /// std::size_t).
-std::size_t checked_voxel_product(int nx, int ny, int nz,
+std::size_t checkedVoxelProduct(int nx, int ny, int nz,
                                   const std::string& where) {
   const std::array<int, kAxes> counts = {nx, ny, nz};
   std::size_t product = 1;
@@ -159,7 +159,7 @@ std::size_t checked_voxel_product(int nx, int ny, int nz,
 enum class ScalarType { Uint16, Float, Double };
 
 /// Map a SCALARS dtype token to the pinned set.
-ScalarType require_scalar_type(const std::string& token,
+ScalarType requireScalarType(const std::string& token,
                                const std::string& where) {
   if (token == "unsigned_short") {
     return ScalarType::Uint16;
@@ -175,7 +175,7 @@ ScalarType require_scalar_type(const std::string& token,
 }
 
 /// The width in bytes of one payload element.
-std::size_t element_size(ScalarType type) {
+std::size_t elementSize(ScalarType type) {
   switch (type) {
     case ScalarType::Uint16:
       return sizeof(std::uint16_t);
@@ -189,7 +189,7 @@ std::size_t element_size(ScalarType type) {
 
 /// Reverse the bytes of an unsigned integer.
 template <typename UInt>
-UInt reverse_bytes(UInt value) {
+UInt reverseBytes(UInt value) {
   UInt reversed = 0;
   for (std::size_t byte = 0; byte < sizeof(UInt); ++byte) {
     reversed =
@@ -203,44 +203,44 @@ UInt reverse_bytes(UInt value) {
 /// big-endian on every platform; the swap is guarded by std::endian so a
 /// big-endian host does no work (D6).
 template <typename UInt>
-UInt decode_big_endian(const char* source) {
+UInt decodeBigEndian(const char* source) {
   UInt value = 0;
   std::memcpy(&value, source, sizeof(UInt));
   if constexpr (std::endian::native == std::endian::little) {
-    return reverse_bytes(value);
+    return reverseBytes(value);
   }
   return value;
 }
 
 /// The value at file position p, decoded from the big-endian payload.
-/// `width` is element_size(type), hoisted by the caller out of the loop.
-double sample_binary(const std::vector<char>& bytes, ScalarType type,
+/// `width` is elementSize(type), hoisted by the caller out of the loop.
+double sampleBinary(const std::vector<char>& bytes, ScalarType type,
                      std::size_t width, std::size_t p) {
   if (type == ScalarType::Uint16) {
     return static_cast<double>(
-        decode_big_endian<std::uint16_t>(bytes.data() + p * width));
+        decodeBigEndian<std::uint16_t>(bytes.data() + p * width));
   }
   if (type == ScalarType::Float) {
     const std::uint32_t bits =
-        decode_big_endian<std::uint32_t>(bytes.data() + p * width);
+        decodeBigEndian<std::uint32_t>(bytes.data() + p * width);
     // float -> double, the mandated widening.
     return static_cast<double>(std::bit_cast<float>(bits));
   }
   const std::uint64_t bits =
-      decode_big_endian<std::uint64_t>(bytes.data() + p * width);
+      decodeBigEndian<std::uint64_t>(bytes.data() + p * width);
   return std::bit_cast<double>(bits);
 }
 
 /// BINARY payload: decode count elements into the populated payload vector.
-void decode_binary_into(const std::vector<char>& bytes, ScalarType type,
+void decodeBinaryInto(const std::vector<char>& bytes, ScalarType type,
                         std::size_t count, std::vector<std::uint16_t>& ids_out,
                         std::vector<double>& values_out) {
-  const std::size_t width = element_size(type);
+  const std::size_t width = elementSize(type);
   if (type == ScalarType::Uint16) {
     std::vector<std::uint16_t> ids(count);
     for (std::size_t p = 0; p < count; ++p) {
       ids[p] =
-          static_cast<std::uint16_t>(sample_binary(bytes, type, width, p));
+          static_cast<std::uint16_t>(sampleBinary(bytes, type, width, p));
     }
     ids_out = std::move(ids);
     values_out.clear();
@@ -248,20 +248,20 @@ void decode_binary_into(const std::vector<char>& bytes, ScalarType type,
   }
   std::vector<double> values(count);
   for (std::size_t p = 0; p < count; ++p) {
-    values[p] = sample_binary(bytes, type, width, p);
+    values[p] = sampleBinary(bytes, type, width, p);
   }
   values_out = std::move(values);
   ids_out.clear();
 }
 
-void decode_binary_payload(const std::vector<char>& bytes, ScalarType type,
+void decodeBinaryPayload(const std::vector<char>& bytes, ScalarType type,
                            std::size_t count, VoxelStructure& structure) {
-  decode_binary_into(bytes, type, count, structure.ids, structure.values);
+  decodeBinaryInto(bytes, type, count, structure.ids, structure.values);
 }
 
 /// The "read or parse failed" message of the ASCII path (EOF and a malformed
 /// token are refused the same way, with the position).
-std::runtime_error ascii_value_error(const std::string& context,
+std::runtime_error asciiValueError(const std::string& context,
                                      std::size_t read, std::size_t count) {
   return std::runtime_error(
       context + ": malformed or truncated ASCII payload at value " +
@@ -272,7 +272,7 @@ std::runtime_error ascii_value_error(const std::string& context,
 /// streams; `float` parses as float and widens. A missing value is a
 /// truncated payload; an extra token after the last value is the same
 /// "longer than CELL_DATA" refusal as the BINARY path.
-void decode_ascii_payload(std::istream& in, ScalarType type, std::size_t count,
+void decodeAsciiPayload(std::istream& in, ScalarType type, std::size_t count,
                           const std::string& context,
                           VoxelStructure& structure) {
   if (type == ScalarType::Uint16) {
@@ -280,7 +280,7 @@ void decode_ascii_payload(std::istream& in, ScalarType type, std::size_t count,
     for (std::size_t p = 0; p < count; ++p) {
       unsigned long value = 0;
       if (!(in >> value)) {
-        throw ascii_value_error(context, p, count);
+        throw asciiValueError(context, p, count);
       }
       if (value > static_cast<unsigned long>(
                       std::numeric_limits<std::uint16_t>::max())) {
@@ -296,7 +296,7 @@ void decode_ascii_payload(std::istream& in, ScalarType type, std::size_t count,
     for (std::size_t p = 0; p < count; ++p) {
       float value = 0.0F;
       if (!(in >> value)) {
-        throw ascii_value_error(context, p, count);
+        throw asciiValueError(context, p, count);
       }
       values.push_back(static_cast<double>(value));
     }
@@ -306,7 +306,7 @@ void decode_ascii_payload(std::istream& in, ScalarType type, std::size_t count,
     for (std::size_t p = 0; p < count; ++p) {
       double value = 0.0;
       if (!(in >> value)) {
-        throw ascii_value_error(context, p, count);
+        throw asciiValueError(context, p, count);
       }
       values.push_back(value);
     }
@@ -320,27 +320,27 @@ void decode_ascii_payload(std::istream& in, ScalarType type, std::size_t count,
   }
 }
 
-// ---- fill_local guards ----------------------------------------------------
+// ---- fillLocal guards ----------------------------------------------------
 
 /// The field IS the slab: the extents come from the field's own shape3(), and
 /// the box [ox, ox+lnx) x [oy, oy+lny) x [oz, oz+lnz) must lie inside the
 /// structure. Every guard is an explicit throw: host(i, j, k) is unchecked
 /// pointer arithmetic, so an unchecked disagreement would be undefined
 /// behaviour, not an exception.
-std::array<int, kAxes> require_box(const VoxelStructure& s,
+std::array<int, kAxes> requireBox(const VoxelStructure& s,
                                    const Field<double>& out, int ox, int oy,
                                    int oz) {
-  // The payload-length invariant first: fill_box indexes ids[p]/values[p]
+  // The payload-length invariant first: fillBox indexes ids[p]/values[p]
   // directly, so a hand-built structure whose payload does not match its
   // declared dims would be out-of-bounds reads (UB), not a refusal.
-  // read_structure never produces one; a hand-built structure must.
+  // readStructure never produces one; a hand-built structure must.
   const std::size_t declared = static_cast<std::size_t>(s.nx) *
                                 static_cast<std::size_t>(s.ny) *
                                 static_cast<std::size_t>(s.nz);
-  if (s.voxel_count() != declared) {
+  if (s.voxelCount() != declared) {
     throw std::invalid_argument(
-        "fill_local: the structure's payload length (" +
-        std::to_string(s.voxel_count()) + ") does not match its declared "
+        "fillLocal: the structure's payload length (" +
+        std::to_string(s.voxelCount()) + ") does not match its declared "
         "voxel count (" + std::to_string(declared) + " = " +
         std::to_string(s.nx) + " x " + std::to_string(s.ny) + " x " +
         std::to_string(s.nz) + ") -- a corrupt VoxelStructure");
@@ -348,13 +348,13 @@ std::array<int, kAxes> require_box(const VoxelStructure& s,
   const std::array<int, kAxes> shape = out.shape3();
   if (shape[0] <= 0 || shape[1] <= 0 || shape[2] <= 0) {
     throw std::invalid_argument(
-        "fill_local: the field shape must be positive (got (" +
+        "fillLocal: the field shape must be positive (got (" +
         std::to_string(shape[0]) + ", " + std::to_string(shape[1]) + ", " +
         std::to_string(shape[2]) + "))");
   }
   if (ox < 0 || oy < 0 || oz < 0) {
     throw std::invalid_argument(
-        "fill_local: the box origin must be non-negative (got (" +
+        "fillLocal: the box origin must be non-negative (got (" +
         std::to_string(ox) + ", " + std::to_string(oy) + ", " +
         std::to_string(oz) + "))");
   }
@@ -365,7 +365,7 @@ std::array<int, kAxes> require_box(const VoxelStructure& s,
       static_cast<std::size_t>(oz) + static_cast<std::size_t>(shape[2]) >
           static_cast<std::size_t>(s.nz)) {
     throw std::invalid_argument(
-        "fill_local: the box (" + std::to_string(ox) + ", " +
+        "fillLocal: the box (" + std::to_string(ox) + ", " +
         std::to_string(oy) + ", " + std::to_string(oz) + ") + slab (" +
         std::to_string(shape[0]) + ", " + std::to_string(shape[1]) + ", " +
         std::to_string(shape[2]) + ") does not fit the structure (" +
@@ -381,7 +381,7 @@ std::array<int, kAxes> require_box(const VoxelStructure& s,
 /// the field is written, so a refusal never leaves a half-decoded value in the
 /// slot it names.
 template <typename ValueAt>
-void fill_box(const VoxelStructure& s, const std::array<int, kAxes>& shape,
+void fillBox(const VoxelStructure& s, const std::array<int, kAxes>& shape,
               int ox, int oy, int oz, Field<double>& out, ValueAt value_at) {
   const std::size_t nx = static_cast<std::size_t>(s.nx);
   const std::size_t ny = static_cast<std::size_t>(s.ny);
@@ -401,7 +401,7 @@ void fill_box(const VoxelStructure& s, const std::array<int, kAxes>& shape,
   }
 }
 
-ScalarType to_internal_scalar(VoxelScalarType t) {
+ScalarType toInternalScalar(VoxelScalarType t) {
   switch (t) {
     case VoxelScalarType::Uint16:
       return ScalarType::Uint16;
@@ -413,7 +413,7 @@ ScalarType to_internal_scalar(VoxelScalarType t) {
   throw std::logic_error("voxel: unreachable VoxelScalarType");
 }
 
-VoxelScalarType to_public_scalar(ScalarType t) {
+VoxelScalarType toPublicScalar(ScalarType t) {
   switch (t) {
     case ScalarType::Uint16:
       return VoxelScalarType::Uint16;
@@ -425,37 +425,37 @@ VoxelScalarType to_public_scalar(ScalarType t) {
   throw std::logic_error("voxel: unreachable ScalarType");
 }
 
-VoxelHeader parse_vtk_header(std::istream& in, const std::string& context) {
+VoxelHeader parseVtkHeader(std::istream& in, const std::string& context) {
   int line_no = 0;
 
   // 1. The magic: `# vtk DataFile` plus any version token.
   const std::vector<std::string> magic =
-      tokenize(read_line(in, line_no, context, "VTK header line"));
+      tokenize(readLine(in, line_no, context, "VTK header line"));
   if (magic.size() < 4 || magic[0] != "#" || magic[1] != "vtk" ||
       magic[2] != "DataFile") {
-    throw std::runtime_error(line_context(context, line_no) +
+    throw std::runtime_error(lineContext(context, line_no) +
                              ": not a VTK legacy file (expected "
                              "'# vtk DataFile Version ...')");
   }
 
   // 2. The title line is arbitrary and may be empty.
-  read_line(in, line_no, context, "title line");
+  readLine(in, line_no, context, "title line");
 
   // 3. BINARY or ASCII.
   const std::vector<std::string> format =
-      tokenize(read_line(in, line_no, context, "FORMAT line"));
+      tokenize(readLine(in, line_no, context, "FORMAT line"));
   if (format.empty() || (format[0] != "BINARY" && format[0] != "ASCII")) {
-    throw std::runtime_error(line_context(context, line_no) +
+    throw std::runtime_error(lineContext(context, line_no) +
                              ": the FORMAT line must be BINARY or ASCII");
   }
   const bool binary = (format[0] == "BINARY");
 
   // 4. DATASET STRUCTURED_POINTS.
   const std::vector<std::string> dataset =
-      tokenize(read_line(in, line_no, context, "DATASET line"));
+      tokenize(readLine(in, line_no, context, "DATASET line"));
   if (dataset.size() < 2 || dataset[0] != "DATASET" ||
       dataset[1] != "STRUCTURED_POINTS") {
-    throw std::runtime_error(line_context(context, line_no) +
+    throw std::runtime_error(lineContext(context, line_no) +
                              ": unsupported DATASET (expected "
                              "'DATASET STRUCTURED_POINTS')");
   }
@@ -463,8 +463,8 @@ VoxelHeader parse_vtk_header(std::istream& in, const std::string& context) {
   // 5. DIMENSIONS: NODE counts; the voxel counts subtract one, except z where
   //    the 2D rule gives max(DIM_z - 1, 1) (D3).
   const std::vector<std::string> dims =
-      tokenize(read_line(in, line_no, context, "DIMENSIONS line"));
-  const std::string dim_context = line_context(context, line_no);
+      tokenize(readLine(in, line_no, context, "DIMENSIONS line"));
+  const std::string dim_context = lineContext(context, line_no);
   if (dims.size() != static_cast<std::size_t>(kAxes) + 1 ||
       dims[0] != "DIMENSIONS") {
     throw std::runtime_error(dim_context +
@@ -474,7 +474,7 @@ VoxelHeader parse_vtk_header(std::istream& in, const std::string& context) {
   const char* const axes[kAxes] = {"x", "y", "z"};
   std::array<int, kAxes> nodes{};
   for (int a = 0; a < kAxes; ++a) {
-    nodes[static_cast<std::size_t>(a)] = parse_node_count(
+    nodes[static_cast<std::size_t>(a)] = parseNodeCount(
         dims[static_cast<std::size_t>(a) + 1], dim_context, axes[a]);
   }
   const int nx = nodes[0] - 1;
@@ -489,19 +489,19 @@ VoxelHeader parse_vtk_header(std::istream& in, const std::string& context) {
 
   // 6. ORIGIN: only 0 0 0 is this format's meaning (SPACING is the pitch).
   const std::vector<std::string> origin =
-      tokenize(read_line(in, line_no, context, "ORIGIN line"));
+      tokenize(readLine(in, line_no, context, "ORIGIN line"));
   if (origin.size() != static_cast<std::size_t>(kAxes) + 1 ||
       origin[0] != "ORIGIN") {
-    throw std::runtime_error(line_context(context, line_no) +
+    throw std::runtime_error(lineContext(context, line_no) +
                              ": malformed ORIGIN line (expected "
                              "'ORIGIN 0 0 0')");
   }
   for (int a = 0; a < kAxes; ++a) {
-    const double value = parse_real(origin[static_cast<std::size_t>(a) + 1],
-                                    line_context(context, line_no));
+    const double value = parseReal(origin[static_cast<std::size_t>(a) + 1],
+                                    lineContext(context, line_no));
     if (value != 0.0) {
       throw std::runtime_error(
-          line_context(context, line_no) +
+          lineContext(context, line_no) +
           ": ORIGIN must be 0 0 0 (a nonzero origin is not this format's "
           "meaning of spacing; got " + std::to_string(value) + ")");
     }
@@ -509,18 +509,18 @@ VoxelHeader parse_vtk_header(std::istream& in, const std::string& context) {
 
   // 7. SPACING: the voxel pitch, refused at the cause.
   const std::vector<std::string> spacing =
-      tokenize(read_line(in, line_no, context, "SPACING line"));
+      tokenize(readLine(in, line_no, context, "SPACING line"));
   if (spacing.size() != static_cast<std::size_t>(kAxes) + 1 ||
       spacing[0] != "SPACING") {
-    throw std::runtime_error(line_context(context, line_no) +
+    throw std::runtime_error(lineContext(context, line_no) +
                              ": malformed SPACING line (expected "
                              "'SPACING dx dy dz')");
   }
   std::array<double, kAxes> pitch{};
   for (int a = 0; a < kAxes; ++a) {
-    const std::string where = line_context(context, line_no);
+    const std::string where = lineContext(context, line_no);
     double& value = pitch[static_cast<std::size_t>(a)];
-    value = parse_real(spacing[static_cast<std::size_t>(a) + 1], where);
+    value = parseReal(spacing[static_cast<std::size_t>(a) + 1], where);
     if (!std::isfinite(value)) {
       throw std::runtime_error(where + ": SPACING must be finite (got " +
                                std::to_string(value) + ")");
@@ -533,14 +533,14 @@ VoxelHeader parse_vtk_header(std::istream& in, const std::string& context) {
 
   // 8. CELL_DATA: the authoritative voxel count (D3).
   const std::vector<std::string> cell =
-      tokenize(read_line(in, line_no, context, "CELL_DATA line"));
+      tokenize(readLine(in, line_no, context, "CELL_DATA line"));
   if (cell.size() != 2 || cell[0] != "CELL_DATA") {
-    throw std::runtime_error(line_context(context, line_no) +
+    throw std::runtime_error(lineContext(context, line_no) +
                              ": malformed CELL_DATA line (expected "
                              "'CELL_DATA <count>')");
   }
-  const std::string cell_context = line_context(context, line_no);
-  const long long cell_value = parse_integer(cell[1], cell_context);
+  const std::string cell_context = lineContext(context, line_no);
+  const long long cell_value = parseInteger(cell[1], cell_context);
   if (cell_value <= 0) {
     throw std::runtime_error(cell_context +
                              ": CELL_DATA must be positive (got " +
@@ -550,7 +550,7 @@ VoxelHeader parse_vtk_header(std::istream& in, const std::string& context) {
   const std::size_t cell_data = static_cast<std::size_t>(cell_value);
 
   const std::size_t voxel_count =
-      checked_voxel_product(nx, ny, nz, dim_context);
+      checkedVoxelProduct(nx, ny, nz, dim_context);
   if (voxel_count != cell_data) {
     throw std::runtime_error(
         cell_context + ": DIMENSIONS imply " + std::to_string(voxel_count) +
@@ -560,22 +560,22 @@ VoxelHeader parse_vtk_header(std::istream& in, const std::string& context) {
 
   // 9. SCALARS <name> <dtype>.
   const std::vector<std::string> scalars =
-      tokenize(read_line(in, line_no, context, "SCALARS line"));
+      tokenize(readLine(in, line_no, context, "SCALARS line"));
   if (scalars.size() != 3 || scalars[0] != "SCALARS") {
-    throw std::runtime_error(line_context(context, line_no) +
+    throw std::runtime_error(lineContext(context, line_no) +
                              ": malformed SCALARS line (expected "
                              "'SCALARS <name> <dtype>')");
   }
   const ScalarType type =
-      require_scalar_type(scalars[2], line_context(context, line_no));
+      requireScalarType(scalars[2], lineContext(context, line_no));
 
   // 10. LOOKUP_TABLE: required because the payload starts at the byte after
   //     this line's newline; any table name is accepted.
   const std::vector<std::string> lookup =
-      tokenize(read_line(in, line_no, context, "LOOKUP_TABLE line"));
+      tokenize(readLine(in, line_no, context, "LOOKUP_TABLE line"));
   if (lookup.empty() || lookup[0] != "LOOKUP_TABLE") {
     throw std::runtime_error(
-        line_context(context, line_no) +
+        lineContext(context, line_no) +
         ": missing LOOKUP_TABLE line (any table name is accepted, but the "
         "line is required: the payload starts after it)");
   }
@@ -596,7 +596,7 @@ VoxelHeader parse_vtk_header(std::istream& in, const std::string& context) {
   header.scalar_name = scalars[1];
   header.integral = (type == ScalarType::Uint16);
   header.binary = binary;
-  header.scalar_type = to_public_scalar(type);
+  header.scalar_type = toPublicScalar(type);
   header.data_offset = static_cast<std::size_t>(data_pos);
   return header;
 }
@@ -658,15 +658,15 @@ constexpr int kAsciiSliceTag = 19;
 
 // ---- the reader -----------------------------------------------------------
 
-VoxelStructure read_structure(const std::string& path) {
+VoxelStructure readStructure(const std::string& path) {
   std::ifstream in(path, std::ios::binary);
   if (!in) {
-    throw std::runtime_error("read_structure: cannot open " + path +
+    throw std::runtime_error("readStructure: cannot open " + path +
                              " for reading");
   }
-  const std::string context = file_context(path);
-  const VoxelHeader header = parse_vtk_header(in, context);
-  const ScalarType type = to_internal_scalar(header.scalar_type);
+  const std::string context = fileContext(path);
+  const VoxelHeader header = parseVtkHeader(in, context);
+  const ScalarType type = toInternalScalar(header.scalar_type);
   const std::size_t voxel_count = static_cast<std::size_t>(header.nx) *
                                   static_cast<std::size_t>(header.ny) *
                                   static_cast<std::size_t>(header.nz);
@@ -685,7 +685,7 @@ VoxelStructure read_structure(const std::string& path) {
     const std::istreambuf_iterator<char> first(in);
     const std::istreambuf_iterator<char> last;
     const std::vector<char> bytes(first, last);
-    const std::size_t width = element_size(type);
+    const std::size_t width = elementSize(type);
     const std::size_t found = bytes.size() / width;
     if (found < voxel_count) {
       throw std::runtime_error(context + ": truncated BINARY payload (expected " +
@@ -701,43 +701,43 @@ VoxelStructure read_structure(const std::string& path) {
           " expected; trailing bytes mean the file contradicts its own "
           "header)");
     }
-    decode_binary_payload(bytes, type, voxel_count, structure);
+    decodeBinaryPayload(bytes, type, voxel_count, structure);
   } else {
-    decode_ascii_payload(in, type, voxel_count, context, structure);
+    decodeAsciiPayload(in, type, voxel_count, context, structure);
   }
   return structure;
 }
 
-VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
+VoxelSlab readStructureParallel(const std::string& path, void* mpi_comm,
                                   const std::array<int, 3>& origin,
                                   const std::array<int, 3>& local_extents) {
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
-  void* const opaque_comm = core::from_mpi_comm(comm);
+  MPI_Comm comm = core::toMpiComm(mpi_comm);
+  void* const opaque_comm = core::fromMpiComm(comm);
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(comm, &rank);
   MPI_Comm_size(comm, &np);
 
-  core::collective_guard(opaque_comm, "read_structure_parallel preflight",
+  core::collectiveGuard(opaque_comm, "readStructureParallel preflight",
                          [&] {
                            if (path.empty()) {
                              throw std::invalid_argument(
-                                 "read_structure_parallel: path must not be empty");
+                                 "readStructureParallel: path must not be empty");
                            }
                            if (origin[0] < 0 || origin[1] < 0 || origin[2] < 0) {
                              throw std::invalid_argument(
-                                 "read_structure_parallel: origin must be "
+                                 "readStructureParallel: origin must be "
                                  "non-negative");
                            }
                            if (local_extents[0] <= 0 || local_extents[1] <= 0 ||
                                local_extents[2] <= 0) {
                              throw std::invalid_argument(
-                                 "read_structure_parallel: local extents must "
+                                 "readStructureParallel: local extents must "
                                  "be positive");
                            }
                          });
 
-  const std::string context = "read_structure_parallel: " + path;
+  const std::string context = "readStructureParallel: " + path;
   VoxelHeader header;
   std::ifstream ascii_in;
   bool header_ok = true;
@@ -746,10 +746,10 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
     try {
       std::ifstream in(path, std::ios::binary);
       if (!in) {
-        throw std::runtime_error("read_structure_parallel: cannot open " +
+        throw std::runtime_error("readStructureParallel: cannot open " +
                                  path + " for reading");
       }
-      header = parse_vtk_header(in, context);
+      header = parseVtkHeader(in, context);
       if (header.binary) {
         in.seekg(0, std::ios::end);
         const std::ifstream::pos_type end_pos = in.tellg();
@@ -759,8 +759,8 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
         }
         const std::size_t payload_bytes =
             static_cast<std::size_t>(end_pos) - header.data_offset;
-        const ScalarType st = to_internal_scalar(header.scalar_type);
-        const std::size_t width = element_size(st);
+        const ScalarType st = toInternalScalar(header.scalar_type);
+        const std::size_t width = elementSize(st);
         const std::size_t voxel_count = static_cast<std::size_t>(header.nx) *
                                         static_cast<std::size_t>(header.ny) *
                                         static_cast<std::size_t>(header.nz);
@@ -786,7 +786,7 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
     }
   }
   const std::string header_failure =
-      core::collective_failure(header_ok, header_err, opaque_comm);
+      core::collectiveFailure(header_ok, header_err, opaque_comm);
   if (!header_failure.empty()) {
     throw std::runtime_error(header_failure);
   }
@@ -821,7 +821,7 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
               comm);
   }
 
-  core::collective_guard(opaque_comm, "read_structure_parallel box", [&] {
+  core::collectiveGuard(opaque_comm, "readStructureParallel box", [&] {
     if (static_cast<std::size_t>(origin[0]) +
                 static_cast<std::size_t>(local_extents[0]) >
             static_cast<std::size_t>(header.nx) ||
@@ -832,7 +832,7 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
                 static_cast<std::size_t>(local_extents[2]) >
             static_cast<std::size_t>(header.nz)) {
       throw std::invalid_argument(
-          "read_structure_parallel: local box leaves global structure");
+          "readStructureParallel: local box leaves global structure");
     }
   });
 
@@ -840,10 +840,10 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
       static_cast<std::size_t>(local_extents[0]) *
       static_cast<std::size_t>(local_extents[1]) *
       static_cast<std::size_t>(local_extents[2]);
-  core::collective_guard(opaque_comm, "read_structure_parallel count", [&] {
+  core::collectiveGuard(opaque_comm, "readStructureParallel count", [&] {
     if (local_count > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
       throw std::runtime_error(
-          "read_structure_parallel: local slab exceeds MPI count range");
+          "readStructureParallel: local slab exceeds MPI count range");
     }
   });
 
@@ -851,16 +851,16 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
   slab.header = header;
   slab.origin = origin;
   slab.extents = local_extents;
-  const ScalarType st = to_internal_scalar(header.scalar_type);
+  const ScalarType st = toInternalScalar(header.scalar_type);
 
   if (header.binary) {
-    const std::size_t width = element_size(st);
+    const std::size_t width = elementSize(st);
     MpiFileGuard fh;
     const int open_rc = MPI_File_open(comm, path.c_str(), MPI_MODE_RDONLY,
                                       MPI_INFO_NULL, fh.ptr());
-    const std::string open_fail = core::collective_failure(
+    const std::string open_fail = core::collectiveFailure(
         open_rc == MPI_SUCCESS,
-        "read_structure_parallel: MPI_File_open failed on " + path,
+        "readStructureParallel: MPI_File_open failed on " + path,
         opaque_comm);
     if (!open_fail.empty()) {
       throw std::runtime_error(open_fail);
@@ -868,12 +868,12 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
 
     MpiTypeGuard elem_type;
     MpiTypeGuard file_type;
-    core::collective_guard(opaque_comm, "read_structure_parallel view", [&] {
+    core::collectiveGuard(opaque_comm, "readStructureParallel view", [&] {
       if (MPI_Type_contiguous(static_cast<int>(width), MPI_BYTE,
                               elem_type.ptr()) != MPI_SUCCESS ||
           MPI_Type_commit(elem_type.ptr()) != MPI_SUCCESS) {
         throw std::runtime_error(
-            "read_structure_parallel: failed to build MPI element type");
+            "readStructureParallel: failed to build MPI element type");
       }
       int sizes[3] = {header.nz, header.ny, header.nx};
       int subsizes[3] = {local_extents[2], local_extents[1], local_extents[0]};
@@ -883,14 +883,14 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
                                    file_type.ptr()) != MPI_SUCCESS ||
           MPI_Type_commit(file_type.ptr()) != MPI_SUCCESS) {
         throw std::runtime_error(
-            "read_structure_parallel: failed to build MPI subarray type");
+            "readStructureParallel: failed to build MPI subarray type");
       }
       if (MPI_File_set_view(fh.get(),
                             static_cast<MPI_Offset>(header.data_offset),
                             elem_type.get(), file_type.get(), "native",
                             MPI_INFO_NULL) != MPI_SUCCESS) {
         throw std::runtime_error(
-            "read_structure_parallel: MPI_File_set_view failed");
+            "readStructureParallel: MPI_File_set_view failed");
       }
     });
 
@@ -899,13 +899,13 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
         MPI_File_read_all(fh.get(), raw.data(), static_cast<int>(local_count),
                           elem_type.get(), MPI_STATUS_IGNORE);
     const int close_rc = fh.close();
-    const std::string io_fail = core::collective_failure(
+    const std::string io_fail = core::collectiveFailure(
         read_rc == MPI_SUCCESS && close_rc == MPI_SUCCESS,
-        "read_structure_parallel: MPI_File_read_all failed", opaque_comm);
+        "readStructureParallel: MPI_File_read_all failed", opaque_comm);
     if (!io_fail.empty()) {
       throw std::runtime_error(io_fail);
     }
-    decode_binary_into(raw, st, local_count, slab.ids, slab.values);
+    decodeBinaryInto(raw, st, local_count, slab.ids, slab.values);
     return slab;
   }
 
@@ -949,7 +949,7 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
           if (st == ScalarType::Uint16) {
             unsigned long value = 0;
             if (!(ascii_in >> value)) {
-              throw ascii_value_error(context, base_p + q, total_count);
+              throw asciiValueError(context, base_p + q, total_count);
             }
             if (value > static_cast<unsigned long>(
                             std::numeric_limits<std::uint16_t>::max())) {
@@ -961,13 +961,13 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
           } else if (st == ScalarType::Float) {
             float value = 0.0F;
             if (!(ascii_in >> value)) {
-              throw ascii_value_error(context, base_p + q, total_count);
+              throw asciiValueError(context, base_p + q, total_count);
             }
             plane_vals[q] = static_cast<double>(value);
           } else {
             double value = 0.0;
             if (!(ascii_in >> value)) {
-              throw ascii_value_error(context, base_p + q, total_count);
+              throw asciiValueError(context, base_p + q, total_count);
             }
             plane_vals[q] = value;
           }
@@ -986,7 +986,7 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
       }
     }
     const std::string slice_fail =
-        core::collective_failure(slice_ok, slice_err, opaque_comm);
+        core::collectiveFailure(slice_ok, slice_err, opaque_comm);
     if (!slice_fail.empty()) {
       throw std::runtime_error(slice_fail);
     }
@@ -1064,17 +1064,17 @@ VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
 
 // ---- the phase map --------------------------------------------------------
 
-PhaseMap PhaseMap::from_coeffs(const std::string& path) {
+PhaseMap PhaseMap::fromCoeffs(const std::string& path) {
   std::ifstream in(path);
   if (!in) {
-    throw std::runtime_error("PhaseMap::from_coeffs: cannot open " + path +
+    throw std::runtime_error("PhaseMap::fromCoeffs: cannot open " + path +
                              " for reading");
   }
   PhaseMap map;
   std::string line;
   std::size_t phase = 0;
   while (std::getline(in, line)) {
-    const std::string where = "PhaseMap::from_coeffs: " + path + ":" +
+    const std::string where = "PhaseMap::fromCoeffs: " + path + ":" +
                               std::to_string(phase + 1);
     const std::vector<std::string> tokens = tokenize(line);
     if (tokens.empty()) {
@@ -1085,7 +1085,7 @@ PhaseMap PhaseMap::from_coeffs(const std::string& path) {
       throw std::runtime_error(where + ": expected one number, got '" + line +
                                "'");
     }
-    const double lambda = parse_real(tokens.front(), where);
+    const double lambda = parseReal(tokens.front(), where);
     if (!std::isfinite(lambda) || lambda <= 0.0) {
       throw std::runtime_error(where +
                                ": the coefficient must be finite and positive "
@@ -1099,28 +1099,28 @@ PhaseMap PhaseMap::from_coeffs(const std::string& path) {
     ++phase;
   }
   if (in.bad()) {
-    throw std::runtime_error("PhaseMap::from_coeffs: read error on " + path);
+    throw std::runtime_error("PhaseMap::fromCoeffs: read error on " + path);
   }
   return map;
 }
 
-PhaseMap PhaseMap::from_json(const std::string& path) {
+PhaseMap PhaseMap::fromJson(const std::string& path) {
   std::ifstream in(path);
   if (!in) {
-    throw std::runtime_error("PhaseMap::from_json: cannot open " + path +
+    throw std::runtime_error("PhaseMap::fromJson: cannot open " + path +
                              " for reading");
   }
   nlohmann::json document;
   try {
     in >> document;
   } catch (const nlohmann::json::exception& error) {
-    throw std::runtime_error("PhaseMap::from_json: " + path +
+    throw std::runtime_error("PhaseMap::fromJson: " + path +
                              ": invalid JSON: " + error.what());
   }
   if (!document.is_object() || !document.contains("phases") ||
       !document.at("phases").is_array()) {
     throw std::runtime_error(
-        "PhaseMap::from_json: " + path +
+        "PhaseMap::fromJson: " + path +
         ": expected an object with a 'phases' array of "
         "{\"id\": ..., \"lambda\": ...} entries");
   }
@@ -1128,13 +1128,13 @@ PhaseMap PhaseMap::from_json(const std::string& path) {
   for (const nlohmann::json& entry : document.at("phases")) {
     if (!entry.is_object()) {
       throw std::runtime_error(
-          "PhaseMap::from_json: " + path +
+          "PhaseMap::fromJson: " + path +
           ": every 'phases' entry must be an object with 'id' and 'lambda'");
     }
     const auto id_it = entry.find("id");
     const auto lambda_it = entry.find("lambda");
     if (id_it == entry.end() || lambda_it == entry.end()) {
-      throw std::runtime_error("PhaseMap::from_json: " + path +
+      throw std::runtime_error("PhaseMap::fromJson: " + path +
                                ": a phase entry is missing 'id' or 'lambda'");
     }
     const nlohmann::json& id_json = *id_it;
@@ -1142,7 +1142,7 @@ PhaseMap PhaseMap::from_json(const std::string& path) {
     if (id_json.is_number_unsigned()) {
       const std::uint64_t raw = id_json.get<std::uint64_t>();
       if (raw > static_cast<std::uint64_t>(kMaxPhaseId)) {
-        throw std::runtime_error("PhaseMap::from_json: " + path +
+        throw std::runtime_error("PhaseMap::fromJson: " + path +
                                  ": phase id " + std::to_string(raw) +
                                  " exceeds the unsigned_short range");
       }
@@ -1150,22 +1150,22 @@ PhaseMap PhaseMap::from_json(const std::string& path) {
     } else if (id_json.is_number_integer()) {
       id = id_json.get<long long>();
       if (id < 0) {
-        throw std::runtime_error("PhaseMap::from_json: " + path +
+        throw std::runtime_error("PhaseMap::fromJson: " + path +
                                  ": phase id " + std::to_string(id) +
                                  " is negative");
       }
       if (id > kMaxPhaseId) {
-        throw std::runtime_error("PhaseMap::from_json: " + path +
+        throw std::runtime_error("PhaseMap::fromJson: " + path +
                                  ": phase id " + std::to_string(id) +
                                  " exceeds the unsigned_short range");
       }
     } else {
-      throw std::runtime_error("PhaseMap::from_json: " + path +
+      throw std::runtime_error("PhaseMap::fromJson: " + path +
                                ": phase id must be an integer (got " +
                                id_json.dump() + ")");
     }
     if (!lambda_it->is_number()) {
-      throw std::runtime_error("PhaseMap::from_json: " + path +
+      throw std::runtime_error("PhaseMap::fromJson: " + path +
                                ": lambda must be a number (got " +
                                lambda_it->dump() + ")");
     }
@@ -1173,12 +1173,12 @@ PhaseMap PhaseMap::from_json(const std::string& path) {
     const std::uint16_t phase = static_cast<std::uint16_t>(id);
     if (!std::isfinite(lambda) || lambda <= 0.0) {
       throw std::runtime_error(
-          "PhaseMap::from_json: " + path + ": phase " +
+          "PhaseMap::fromJson: " + path + ": phase " +
           std::to_string(phase) + " lambda must be finite and positive (got " +
           std::to_string(lambda) + ")");
     }
     if (map.table_.count(phase) != 0) {
-      throw std::runtime_error("PhaseMap::from_json: " + path +
+      throw std::runtime_error("PhaseMap::fromJson: " + path +
                                ": duplicate phase id " +
                                std::to_string(phase));
     }
@@ -1208,21 +1208,21 @@ double PhaseMap::at(std::uint16_t id) const {
 
 // ---- slab filling ---------------------------------------------------------
 
-void fill_local(const VoxelStructure& s, const PhaseMap& m, int ox, int oy,
+void fillLocal(const VoxelStructure& s, const PhaseMap& m, int ox, int oy,
                 int oz, Field<double>& out) {
   if (!s.integral) {
     throw std::invalid_argument(
-        "fill_local: the structure is real-valued (float/double SCALARS); "
+        "fillLocal: the structure is real-valued (float/double SCALARS); "
         "the PhaseMap overload applies to unsigned_short structures only");
   }
-  const std::array<int, kAxes> shape = require_box(s, out, ox, oy, oz);
-  fill_box(s, shape, ox, oy, oz, out,
+  const std::array<int, kAxes> shape = requireBox(s, out, ox, oy, oz);
+  fillBox(s, shape, ox, oy, oz, out,
            [&s, &m](std::size_t p, std::size_t gx, std::size_t gy,
                     std::size_t gz) {
              const std::uint16_t id = s.ids[p];
              if (!m.covers(id)) {
                throw std::out_of_range(
-                   "fill_local: phase id " + std::to_string(id) +
+                   "fillLocal: phase id " + std::to_string(id) +
                    " at voxel (" + std::to_string(gx) + ", " +
                    std::to_string(gy) + ", " + std::to_string(gz) +
                    ") is not mapped (no default conductivity; add it to the "
@@ -1232,20 +1232,20 @@ void fill_local(const VoxelStructure& s, const PhaseMap& m, int ox, int oy,
            });
 }
 
-void fill_local(const VoxelStructure& s, int ox, int oy, int oz,
+void fillLocal(const VoxelStructure& s, int ox, int oy, int oz,
                 Field<double>& out) {
   if (s.integral) {
     throw std::invalid_argument(
-        "fill_local: the structure is integral (unsigned_short SCALARS); the "
+        "fillLocal: the structure is integral (unsigned_short SCALARS); the "
         "unmapped overload applies to real-valued structures only");
   }
-  const std::array<int, kAxes> shape = require_box(s, out, ox, oy, oz);
-  fill_box(s, shape, ox, oy, oz, out,
+  const std::array<int, kAxes> shape = requireBox(s, out, ox, oy, oz);
+  fillBox(s, shape, ox, oy, oz, out,
            [&s](std::size_t p, std::size_t gx, std::size_t gy, std::size_t gz) {
              const double value = s.values[p];
              if (!std::isfinite(value) || value <= 0.0) {
                throw std::invalid_argument(
-                   "fill_local: value " + std::to_string(value) +
+                   "fillLocal: value " + std::to_string(value) +
                    " at voxel (" + std::to_string(gx) + ", " +
                    std::to_string(gy) + ", " + std::to_string(gz) +
                    ") is not finite and positive");
@@ -1254,32 +1254,32 @@ void fill_local(const VoxelStructure& s, int ox, int oy, int oz,
            });
 }
 
-void fill_local_slab(const VoxelSlab& slab, const PhaseMap& map,
+void fillLocalSlab(const VoxelSlab& slab, const PhaseMap& map,
                      Field<double>& out) {
   if (!slab.header.integral) {
     throw std::invalid_argument(
-        "fill_local_slab: the slab is real-valued (float/double SCALARS); "
+        "fillLocalSlab: the slab is real-valued (float/double SCALARS); "
         "the PhaseMap overload applies to unsigned_short structures only");
   }
   if (out.residency() != FieldResidency::Host) {
     throw std::invalid_argument(
-        "fill_local_slab: destination Field must be Host-resident");
+        "fillLocalSlab: destination Field must be Host-resident");
   }
   const std::array<int, kAxes> shape = out.shape3();
   if (shape[0] <= 0 || shape[1] <= 0 || shape[2] <= 0) {
     throw std::invalid_argument(
-        "fill_local_slab: the field shape must be positive");
+        "fillLocalSlab: the field shape must be positive");
   }
   if (shape != slab.extents) {
     throw std::invalid_argument(
-        "fill_local_slab: destination shape does not match slab extents");
+        "fillLocalSlab: destination shape does not match slab extents");
   }
   const std::size_t expected = static_cast<std::size_t>(shape[0]) *
                                static_cast<std::size_t>(shape[1]) *
                                static_cast<std::size_t>(shape[2]);
   if (slab.ids.size() != expected) {
     throw std::invalid_argument(
-        "fill_local_slab: slab payload length does not match extents");
+        "fillLocalSlab: slab payload length does not match extents");
   }
   for (int k = 0; k < shape[2]; ++k) {
     for (int j = 0; j < shape[1]; ++j) {
@@ -1293,7 +1293,7 @@ void fill_local_slab(const VoxelSlab& slab, const PhaseMap& map,
         const std::uint16_t id = slab.ids[p];
         if (!map.covers(id)) {
           throw std::out_of_range(
-              "fill_local_slab: phase id " + std::to_string(id) +
+              "fillLocalSlab: phase id " + std::to_string(id) +
               " at voxel (" + std::to_string(slab.origin[0] + i) + ", " +
               std::to_string(slab.origin[1] + j) + ", " +
               std::to_string(slab.origin[2] + k) +
@@ -1306,31 +1306,31 @@ void fill_local_slab(const VoxelSlab& slab, const PhaseMap& map,
   }
 }
 
-void fill_local_slab(const VoxelSlab& slab, Field<double>& out) {
+void fillLocalSlab(const VoxelSlab& slab, Field<double>& out) {
   if (slab.header.integral) {
     throw std::invalid_argument(
-        "fill_local_slab: the slab is integral (unsigned_short SCALARS); the "
+        "fillLocalSlab: the slab is integral (unsigned_short SCALARS); the "
         "unmapped overload applies to real-valued structures only");
   }
   if (out.residency() != FieldResidency::Host) {
     throw std::invalid_argument(
-        "fill_local_slab: destination Field must be Host-resident");
+        "fillLocalSlab: destination Field must be Host-resident");
   }
   const std::array<int, kAxes> shape = out.shape3();
   if (shape[0] <= 0 || shape[1] <= 0 || shape[2] <= 0) {
     throw std::invalid_argument(
-        "fill_local_slab: the field shape must be positive");
+        "fillLocalSlab: the field shape must be positive");
   }
   if (shape != slab.extents) {
     throw std::invalid_argument(
-        "fill_local_slab: destination shape does not match slab extents");
+        "fillLocalSlab: destination shape does not match slab extents");
   }
   const std::size_t expected = static_cast<std::size_t>(shape[0]) *
                                static_cast<std::size_t>(shape[1]) *
                                static_cast<std::size_t>(shape[2]);
   if (slab.values.size() != expected) {
     throw std::invalid_argument(
-        "fill_local_slab: slab payload length does not match extents");
+        "fillLocalSlab: slab payload length does not match extents");
   }
   for (int k = 0; k < shape[2]; ++k) {
     for (int j = 0; j < shape[1]; ++j) {
@@ -1344,7 +1344,7 @@ void fill_local_slab(const VoxelSlab& slab, Field<double>& out) {
         const double value = slab.values[p];
         if (!std::isfinite(value) || value <= 0.0) {
           throw std::invalid_argument(
-              "fill_local_slab: value " + std::to_string(value) +
+              "fillLocalSlab: value " + std::to_string(value) +
               " at voxel (" + std::to_string(slab.origin[0] + i) + ", " +
               std::to_string(slab.origin[1] + j) + ", " +
               std::to_string(slab.origin[2] + k) +

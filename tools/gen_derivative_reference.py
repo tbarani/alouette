@@ -37,7 +37,7 @@ def frac(x):
     return x - int(x)
 
 
-def sample_value(s, a):
+def sampleValue(s, a):
     r"""Deterministic sample value for sample s, field a in [LO, HI].
 
     \param s Sample index in [0, N_SAMPLES).
@@ -95,7 +95,7 @@ def emit(out_path, out_dir):
         bulk = sp.sympify(bulk_str, locals=syms)
         derivs = [sp.diff(bulk, syms[fld]) for fld in fields]
 
-        grad = spec.get("gradient_coeff", {})
+        grad = spec.get("gradientCoeff", {})
         mob = spec.get("mobility", {})
         cap = {}
         for a, fld in enumerate(fields):
@@ -106,7 +106,7 @@ def emit(out_path, out_dir):
         rhs_vals = []
         bulk_vals = []
         for s in range(N_SAMPLES):
-            vals = [sample_value(s, a) for a in range(nf)]
+            vals = [sampleValue(s, a) for a in range(nf)]
             sub = {syms[fields[a]]: sp.Float(vals[a]) for a in range(nf)}
             bval = float(sp.N(bulk.subs(sub), 20))
             bulk_vals.append(bval)
@@ -174,24 +174,24 @@ def emit(out_path, out_dir):
     lines.append("};")
     lines.append("")
 
-    def fmt_arr(vals):
+    def fmtArr(vals):
         return ", ".join(repr(float(v)) for v in vals)
 
     for name, fields, nc, nf, fv, rv, bv, mv in blocks:
         lines.append(f"/// Reference field tuples for model \\c {name}, "
                      f"[n_samples * n_fields].")
         lines.append(f"inline constexpr double {name}_field_values[] = "
-                     f"{{{fmt_arr(fv)}}};")
+                     f"{{{fmtArr(fv)}}};")
         lines.append(f"/// Exact symbolic d(f)/du_a for \\c {name}, "
                      f"[n_samples * n_fields].")
         lines.append(f"inline constexpr double {name}_explicit_rhs[] = "
-                     f"{{{fmt_arr(rv)}}};")
+                     f"{{{fmtArr(rv)}}};")
         lines.append(f"/// Local bulk density f for \\c {name}, [n_samples].")
         lines.append(f"inline constexpr double {name}_bulk_value[] = "
-                     f"{{{fmt_arr(bv)}}};")
+                     f"{{{fmtArr(bv)}}};")
         lines.append(f"/// Declared mobilities for \\c {name}, [n_fields].")
         lines.append(f"inline constexpr double {name}_mobility[] = "
-                     f"{{{fmt_arr(mv)}}};")
+                     f"{{{fmtArr(mv)}}};")
         lines.append("")
 
     lines.append("/**")
@@ -202,7 +202,7 @@ def emit(out_path, out_dir):
                  "order.")
     lines.append(" */")
     lines.append("template <class Fn>")
-    lines.append("void for_each_model(Fn&& fn) {")
+    lines.append("void forEachModel(Fn&& fn) {")
     for name, fields, nc, nf, *_ in blocks:
         lines.append("  {")
         lines.append(f"    alouette::generated::FreeEnergy_{name} m;")

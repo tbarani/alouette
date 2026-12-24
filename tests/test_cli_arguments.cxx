@@ -30,29 +30,29 @@ void refuses(const std::function<void()>& call) {
 int main() {
   using namespace alouette::cli;
   try {
-    require(nonnegative_long("0", "--test") == 0);
-    require(nonnegative_long(std::to_string(std::numeric_limits<long>::max()), "--test") ==
+    require(nonnegativeLong("0", "--test") == 0);
+    require(nonnegativeLong(std::to_string(std::numeric_limits<long>::max()), "--test") ==
             std::numeric_limits<long>::max());
-    require(positive_int(std::to_string(std::numeric_limits<int>::max()), "--test") ==
+    require(positiveInt(std::to_string(std::numeric_limits<int>::max()), "--test") ==
             std::numeric_limits<int>::max());
-    require(unsigned_seed(std::to_string(std::numeric_limits<unsigned>::max()), "--test") ==
+    require(unsignedSeed(std::to_string(std::numeric_limits<unsigned>::max()), "--test") ==
             std::numeric_limits<unsigned>::max());
-    require(positive_double("1e-3", "--test") == 0.001);
-    require(positive_double(".5", "--test") == 0.5);
+    require(positiveDouble("1e-3", "--test") == 0.001);
+    require(positiveDouble(".5", "--test") == 0.5);
     for (const char* token : {"", "abc", "1x", "1.0", "1e2", "-1", "-0", "+1",
                               " 1", "1 ", "9999999999999999999999999999999999"}) {
-      refuses([&] { nonnegative_long(token, "--test"); });
-      refuses([&] { positive_int(token, "--test"); });
-      refuses([&] { unsigned_seed(token, "--test"); });
+      refuses([&] { nonnegativeLong(token, "--test"); });
+      refuses([&] { positiveInt(token, "--test"); });
+      refuses([&] { unsignedSeed(token, "--test"); });
     }
-    refuses([&] { positive_int("0", "--test"); });
-    refuses([&] { positive_int(std::to_string(static_cast<unsigned long long>(
+    refuses([&] { positiveInt("0", "--test"); });
+    refuses([&] { positiveInt(std::to_string(static_cast<unsigned long long>(
         std::numeric_limits<int>::max()) + 1), "--test"); });
-    refuses([&] { unsigned_seed(std::to_string(static_cast<unsigned long long>(
+    refuses([&] { unsignedSeed(std::to_string(static_cast<unsigned long long>(
         std::numeric_limits<unsigned>::max()) + 1), "--test"); });
     for (const char* token : {"", "abc", "1x", "0", "-0", "-1", "+1", "nan", "inf",
                               "-inf", "1e999", "1e-999", " 1", "1 ", "0x1p0"}) {
-      refuses([&] { positive_double(token, "--test"); });
+      refuses([&] { positiveDouble(token, "--test"); });
     }
     std::cout << "PASS strict CLI parser boundaries\n";
   } catch (const std::exception& error) {

@@ -63,12 +63,12 @@ def _run_body(steps):
 
     # ---- 2. decomposition-matched FieldState -------------------------------
     state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    state.add_field("phi", with_history=True)
+    state.addField("phi", with_history=True)
 
     # Every rank reports its own slab once. This is the ONE place where
     # per-rank output is the point: it makes the decomposition visible.
-    ox0, oy0, _ = state.local_origin()
-    lnx, lny, _ = state.local_shape()
+    ox0, oy0, _ = state.localOrigin()
+    lnx, lny, _ = state.localShape()
     print(f"  rank {rank}/{nranks}: slab = "
           f"[{ox0}..{ox0 + lnx - 1}] x [{oy0}..{oy0 + lny - 1}] "
           f"(local {lnx}x{lny})")
@@ -77,15 +77,15 @@ def _run_body(steps):
     # NoiseCoefficient hashes the GLOBAL index (ox0 + i, oy0 + j, oz0 + k), so
     # every rank count starts from the exact same physical field.
     ic = alouette.NoiseCoefficient(MEAN, AMPLITUDE, SEED)
-    state.initialize_field("phi", ic, 0.0)
+    state.initializeField("phi", ic, 0.0)
 
     # ---- 4. composable evolution problem -----------------------------------
     problem = alouette.SpectralEvolutionProblem("spinodal_ch", grid)
-    problem.set_model(model, ["phi"])
+    problem.setModel(model, ["phi"])
     int_params = alouette.Parameters()
-    int_params.set_str("fft", "r2c")
-    int_params.set_double("dt", KDT)
-    problem.set_time_integrator("StabilizedSemiImplicit", int_params)
+    int_params.setStr("fft", "r2c")
+    int_params.setDouble("dt", KDT)
+    problem.setTimeIntegrator("StabilizedSemiImplicit", int_params)
     problem.initialize(state)
 
     # ---- 5. post-processing (.vti at np = 1, .pvti mosaic at np > 1) -------
@@ -110,7 +110,7 @@ def _run_body(steps):
 
     # ---- 7. final report ---------------------------------------------------
     F1 = problem.lyapunov()  # collective
-    mean = _global_mean(state.field_snapshot("phi"), grid)
+    mean = _global_mean(state.fieldSnapshot("phi"), grid)
     pvd = f"{out_dir}/parallel.pvd"
     if rank == 0:
         print(f"  F({steps}) = {F1:.12g}  (compare across np: must agree)")

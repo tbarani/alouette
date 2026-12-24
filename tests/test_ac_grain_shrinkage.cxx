@@ -29,7 +29,7 @@ constexpr double kDt = 0.002;
 constexpr double kSlopeTol = 0.05;  // 5% on the R^2 slope -2 M kappa
 constexpr double kFlatDriftTol = 0.05;
 
-double grain_radius(const alouette::Field<double>& f,
+double grainRadius(const alouette::Field<double>& f,
                     const alouette::SpectralGrid2D& g) {
   long count = 0;
   for (int j = 0; j < g.Ny; ++j) {
@@ -43,7 +43,7 @@ double grain_radius(const alouette::Field<double>& f,
 }
 
 // x-position where a y-uniform field crosses 0.5 (scanning +x).
-double interface_x(const alouette::Field<double>& f,
+double interfaceX(const alouette::Field<double>& f,
                    const alouette::SpectralGrid2D& g) {
   for (int i = 0; i + 1 < g.Nx; ++i) {
     const double a = f.host(i, 0) - 0.5;
@@ -58,7 +58,7 @@ double interface_x(const alouette::Field<double>& f,
   return -1.0;
 }
 
-int shrinkage_case() {
+int shrinkageCase() {
   alouette::generated::FreeEnergy_grain_growth model;
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
@@ -82,7 +82,7 @@ int shrinkage_case() {
   const int record_every = 20;
   for (int n = 0; n <= steps; ++n) {
     if (n % record_every == 0) {
-      const double R = grain_radius(p0, grid);
+      const double R = grainRadius(p0, grid);
       ts.push_back(solver.time());
       r2s.push_back(R * R);
     }
@@ -127,7 +127,7 @@ int shrinkage_case() {
   return 0;
 }
 
-int flat_interface_case() {
+int flatInterfaceCase() {
   alouette::generated::FreeEnergy_grain_growth model;
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
@@ -138,12 +138,12 @@ int flat_interface_case() {
       p0.host(i, j) = std::tanh((i * grid.dx - x0) / std::sqrt(2.0));
     }
   }
-  const double x1 = interface_x(p0, grid);
+  const double x1 = interfaceX(p0, grid);
   const int steps = static_cast<int>(std::lround(2.0 / kDt));
   for (int n = 0; n < steps; ++n) {
     solver.step();
   }
-  const double x2 = interface_x(p0, grid);
+  const double x2 = interfaceX(p0, grid);
 
   double max_rows = 0.0;
   for (int i = 0; i < kN; ++i) {
@@ -182,8 +182,8 @@ int flat_interface_case() {
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;
-  rc |= shrinkage_case();
-  rc |= flat_interface_case();
+  rc |= shrinkageCase();
+  rc |= flatInterfaceCase();
   alouette::Runtime::finalize();
   if (rc == 0) {
     std::printf("PASS: multi-OP AC grain shrinkage + flat interface\n");

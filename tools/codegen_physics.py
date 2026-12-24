@@ -95,7 +95,7 @@ def _mix(h, a, b):
     return (1 - h) * a + h * b
 
 
-## Allowed elementary function calls inside safe_parse().
+## Allowed elementary function calls inside safeParse().
 _SAFE_FUNCTIONS = {
     "exp": sp.exp,
     "log": sp.log,
@@ -244,7 +244,7 @@ def _validate_sympy_node(expr, allowed_symbols, context):
         )
 
 
-def safe_parse(expr_value, local_symbols, context="expression", expr_macros=None):
+def safeParse(expr_value, local_symbols, context="expression", expr_macros=None):
     """Safely parse a mathematical expression string or number into SymPy.
 
     Never invokes raw `sp.sympify()`. Validates tokens and AST before parsing
@@ -339,21 +339,21 @@ def _render_condition(cond, sym_map):
     if isinstance(cond, sp.Or):
         return "(" + " || ".join(_render_condition(a, sym_map) for a in cond.args) + ")"
     if isinstance(cond, sp.StrictGreaterThan):
-        return f"({to_kokkos(cond.lhs, sym_map)} > {to_kokkos(cond.rhs, sym_map)})"
+        return f"({toKokkos(cond.lhs, sym_map)} > {toKokkos(cond.rhs, sym_map)})"
     if isinstance(cond, sp.StrictLessThan):
-        return f"({to_kokkos(cond.lhs, sym_map)} < {to_kokkos(cond.rhs, sym_map)})"
+        return f"({toKokkos(cond.lhs, sym_map)} < {toKokkos(cond.rhs, sym_map)})"
     if isinstance(cond, sp.GreaterThan):
-        return f"({to_kokkos(cond.lhs, sym_map)} >= {to_kokkos(cond.rhs, sym_map)})"
+        return f"({toKokkos(cond.lhs, sym_map)} >= {toKokkos(cond.rhs, sym_map)})"
     if isinstance(cond, sp.LessThan):
-        return f"({to_kokkos(cond.lhs, sym_map)} <= {to_kokkos(cond.rhs, sym_map)})"
+        return f"({toKokkos(cond.lhs, sym_map)} <= {toKokkos(cond.rhs, sym_map)})"
     if isinstance(cond, sp.Equality):
-        return f"({to_kokkos(cond.lhs, sym_map)} == {to_kokkos(cond.rhs, sym_map)})"
+        return f"({toKokkos(cond.lhs, sym_map)} == {toKokkos(cond.rhs, sym_map)})"
     if isinstance(cond, sp.Unequality):
-        return f"({to_kokkos(cond.lhs, sym_map)} != {to_kokkos(cond.rhs, sym_map)})"
+        return f"({toKokkos(cond.lhs, sym_map)} != {toKokkos(cond.rhs, sym_map)})"
     raise CodegenError(f"unsupported condition node {type(cond).__name__!r} in {cond}")
 
 
-def to_kokkos(expr, sym_map):
+def toKokkos(expr, sym_map):
     """Render a SymPy expression as a portable Kokkos C++20 double expression.
 
     \\param expr SymPy expression to render.
@@ -374,12 +374,12 @@ def to_kokkos(expr, sym_map):
     if expr.is_Symbol:
         return sym_map.get(expr.name, expr.name)
     if expr.is_Add:
-        return "(" + " + ".join(to_kokkos(a, sym_map) for a in expr.args) + ")"
+        return "(" + " + ".join(toKokkos(a, sym_map) for a in expr.args) + ")"
     if expr.is_Mul:
-        return "(" + " * ".join(to_kokkos(a, sym_map) for a in expr.args) + ")"
+        return "(" + " * ".join(toKokkos(a, sym_map) for a in expr.args) + ")"
     if expr.is_Pow:
         base, exp = expr.as_base_exp()
-        b_txt = to_kokkos(base, sym_map)
+        b_txt = toKokkos(base, sym_map)
         if exp.is_Integer:
             ival = int(exp)
             if ival == 0:
@@ -393,18 +393,18 @@ def to_kokkos(expr, sym_map):
             if -_MAX_INLINE_POW <= ival <= -2:
                 denom = " * ".join(f"({b_txt})" for _ in range(-ival))
                 return f"(1.0 / ({denom}))"
-        return f"Kokkos::pow({b_txt}, {to_kokkos(exp, sym_map)})"
+        return f"Kokkos::pow({b_txt}, {toKokkos(exp, sym_map)})"
     if isinstance(expr, _Clamp):
-        v, lo, hi = (to_kokkos(a, sym_map) for a in expr.args)
-        return f"alouette_clamp({v}, {lo}, {hi})"
+        v, lo, hi = (toKokkos(a, sym_map) for a in expr.args)
+        return f"alouetteClamp({v}, {lo}, {hi})"
     if isinstance(expr, sp.Min):
-        args = [to_kokkos(a, sym_map) for a in expr.args]
+        args = [toKokkos(a, sym_map) for a in expr.args]
         acc = args[0]
         for nxt in args[1:]:
             acc = f"Kokkos::fmin({acc}, {nxt})"
         return acc
     if isinstance(expr, sp.Max):
-        args = [to_kokkos(a, sym_map) for a in expr.args]
+        args = [toKokkos(a, sym_map) for a in expr.args]
         acc = args[0]
         for nxt in args[1:]:
             acc = f"Kokkos::fmax({acc}, {nxt})"
@@ -412,7 +412,7 @@ def to_kokkos(expr, sym_map):
     if isinstance(expr, sp.Piecewise):
         result = "0.0"
         for body, cond in reversed(expr.args):
-            b_txt = to_kokkos(body, sym_map)
+            b_txt = toKokkos(body, sym_map)
             if cond is sp.true or cond is True:
                 result = b_txt
             else:
@@ -421,11 +421,11 @@ def to_kokkos(expr, sym_map):
         return result
     fname = type(expr).__name__
     if fname in _KOKKOS_UNARY_FUNCS:
-        return f"{_KOKKOS_UNARY_FUNCS[fname]}({to_kokkos(expr.args[0], sym_map)})"
+        return f"{_KOKKOS_UNARY_FUNCS[fname]}({toKokkos(expr.args[0], sym_map)})"
     raise CodegenError(f"unsupported expression node {fname!r} in {expr}")
 
 
-def cse_lines(exprs, sym_map, indent="    ", prefix="cse_"):
+def cseLines(exprs, sym_map, indent="    ", prefix="cse_"):
     """Emit shared CSE temporaries and rendered expressions using Kokkos math.
 
     \\param exprs Sequence of SymPy expressions.
@@ -444,10 +444,10 @@ def cse_lines(exprs, sym_map, indent="    ", prefix="cse_"):
     if not isinstance(reduced, (list, tuple)):
         reduced = [reduced]
     lines = [
-        f"{indent}const double {sym} = {to_kokkos(sub, sym_map)};"
+        f"{indent}const double {sym} = {toKokkos(sub, sym_map)};"
         for sym, sub in reps
     ]
-    return lines, [to_kokkos(r, sym_map) for r in reduced]
+    return lines, [toKokkos(r, sym_map) for r in reduced]
 
 
 def _normalize_v1_to_v2(raw):
@@ -462,7 +462,7 @@ def _normalize_v1_to_v2(raw):
     nonconserved = list(raw.get("nonconserved", []))
     conserved = list(raw.get("conserved", []))
     params = dict(raw.get("parameters", {}))
-    kappas = raw.get("gradient_coeff", {})
+    kappas = raw.get("gradientCoeff", {})
     mobilities = raw.get("mobility", {})
     stabilizations = raw.get("stabilization", {})
 
@@ -485,7 +485,7 @@ def _normalize_v1_to_v2(raw):
         })
 
     v2 = {
-        "schema_version": 2,
+        "schemaVersion": 2,
         "name": name,
         "variables": variables,
         "parameters": params,
@@ -496,8 +496,8 @@ def _normalize_v1_to_v2(raw):
         v2["helmholtz"] = raw["helmholtz"]
     if "source" in raw:
         v2["source"] = raw["source"]
-    if "grand_potential" in raw:
-        gp_raw = raw["grand_potential"]
+    if "grandPotential" in raw:
+        gp_raw = raw["grandPotential"]
         interp_raw = gp_raw.get("interpolation", {})
         phases_v2 = {}
         for pname, pspec in gp_raw.get("phases", {}).items():
@@ -508,13 +508,13 @@ def _normalize_v1_to_v2(raw):
                 entry["interpolation"] = interp_raw[pname]
             phases_v2[pname] = entry
         gp_v2 = {
-            "composition_field": gp_raw.get("composition_field"),
+            "compositionField": gp_raw.get("compositionField"),
             "phases": phases_v2,
             "mobility": gp_raw.get("mobility", 1.0),
         }
-        if "reference_diffusivity" in gp_raw:
-            gp_v2["ref_diffusivity"] = gp_raw["reference_diffusivity"]
-        v2["grand_potential"] = gp_v2
+        if "referenceDiffusivity" in gp_raw:
+            gp_v2["refDiffusivity"] = gp_raw["referenceDiffusivity"]
+        v2["grandPotential"] = gp_v2
     return v2
 
 
@@ -552,9 +552,9 @@ def _parse_and_validate_spec(spec):
     \\param spec Schema v2 JSON object.
     \\return Validated intermediate representation dict.
     """
-    if spec.get("schema_version") != 2:
+    if spec.get("schemaVersion") != 2:
         raise CodegenError(
-            f"expected schema_version == 2, got {spec.get('schema_version')!r}"
+            f"expected schemaVersion == 2, got {spec.get('schemaVersion')!r}"
         )
     name = _validate_identifier(spec.get("name"), "spec.name")
     ir = {
@@ -568,8 +568,8 @@ def _parse_and_validate_spec(spec):
         "has_model": False,
         "has_grand_potential": False,
         "has_jacobian": False,
-        "has_source": False,
-        "needs_gradients": False,
+        "hasSource": False,
+        "needsGradients": False,
         "derived": {},
     }
 
@@ -632,7 +632,7 @@ def _build_jacobian_ir(jsec, param_syms):
         raise CodegenError("jacobian.expressions must be a JSON object")
     for ename, etxt in raw_exprs.items():
         _validate_identifier(ename, f"jacobian.expressions.{ename}")
-        macros[ename] = safe_parse(
+        macros[ename] = safeParse(
             etxt, all_syms, context=f"jacobian.expressions.{ename}", expr_macros=macros
         )
 
@@ -642,7 +642,7 @@ def _build_jacobian_ir(jsec, param_syms):
     laws = {}
     for lname, ltxt in raw_laws.items():
         _validate_identifier(lname, f"jacobian.laws.{lname}")
-        laws[lname] = safe_parse(
+        laws[lname] = safeParse(
             ltxt, all_syms, context=f"jacobian.laws.{lname}", expr_macros=macros
         )
 
@@ -668,13 +668,13 @@ def _build_jacobian_ir(jsec, param_syms):
                 _validate_identifier(base_name, f"jacobian.chain_vars.{wrt}.{dep}")
                 if base_name not in extra_syms:
                     extra_syms[base_name] = sp.Symbol(base_name, real=True)
-                parsed_map[dep] = safe_parse(
+                parsed_map[dep] = safeParse(
                     weight_name,
                     {**all_syms, **extra_syms},
                     context=f"jacobian.chain_vars.{wrt}.{dep}",
                 )
             else:
-                parsed_map[dep] = safe_parse(
+                parsed_map[dep] = safeParse(
                     weight_name, all_syms, context=f"jacobian.chain_vars.{wrt}.{dep}"
                 )
         chain_vars[wrt] = parsed_map
@@ -698,7 +698,7 @@ def _build_jacobian_ir(jsec, param_syms):
     harmonic_expr = None
     if "harmonic" in jsec:
         a_sym, b_sym = sp.symbols("a b", real=True)
-        harmonic_expr = safe_parse(
+        harmonic_expr = safeParse(
             jsec["harmonic"],
             {"a": a_sym, "b": b_sym},
             context="jacobian.harmonic",
@@ -777,11 +777,11 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
     field_names = [e["name"] for e in ordered_entries]
     field_syms = {fn: sp.Symbol(fn, real=True) for fn in field_names}
     field_index = {fn: i for i, fn in enumerate(field_names)}
-    ir["n_nonconserved"] = len(nc_entries)
-    ir["n_conserved"] = len(con_entries)
-    ir["field_names"] = field_names
+    ir["nNonconserved"] = len(nc_entries)
+    ir["nConserved"] = len(con_entries)
+    ir["fieldNames"] = field_names
     ir["field_syms"] = field_syms
-    ir["field_index"] = field_index
+    ir["fieldIndex"] = field_index
 
     # --- Auxiliary variables ---
     aux_syms = {}
@@ -797,7 +797,7 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
         if aname in seen_vars or aname in param_syms or aname in aux_syms:
             raise CodegenError(f"auxiliary[{idx}]: name {aname!r} already declared")
         scope = {**param_syms, **field_syms, **aux_syms}
-        aexpr = safe_parse(aentry.get("expr"), scope, context=f"auxiliary[{idx}].expr")
+        aexpr = safeParse(aentry.get("expr"), scope, context=f"auxiliary[{idx}].expr")
         aux_syms[aname] = sp.Symbol(aname, real=True)
         aux_defs[aname] = aexpr
         aux_order.append(aname)
@@ -818,7 +818,7 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
         _validate_identifier(ename, f"expressions.{ename}")
         if ename in base_scope:
             raise CodegenError(f"expressions.{ename}: collides with existing symbol")
-        macros[ename] = safe_parse(
+        macros[ename] = safeParse(
             etxt, base_scope, context=f"expressions.{ename}", expr_macros=macros
         )
     ir["expressions"] = macros
@@ -836,18 +836,18 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
     for ventry in ordered_entries:
         vname = ventry["name"]
         kind = ventry["kind"]
-        mob_expr = safe_parse(
+        mob_expr = safeParse(
             ventry.get("mobility", 1.0),
             {**param_syms, **field_syms, **aux_syms},
             context=f"variables.{vname}.mobility",
             expr_macros=macros,
         )
-        kappa_expr = safe_parse(
+        kappa_expr = safeParse(
             ventry.get("kappa", 0.0),
             param_syms,
             context=f"variables.{vname}.kappa",
         )
-        stab_expr = safe_parse(
+        stab_expr = safeParse(
             ventry.get("stabilization", 0.0),
             param_syms,
             context=f"variables.{vname}.stabilization",
@@ -872,25 +872,25 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
                     f"variables.{vname}: flux is currently supported on conserved fields only"
                 )
             flux_scope = {**param_syms, **field_syms, **aux_syms, **grad_syms}
-            flux_expr = safe_parse(
+            flux_expr = safeParse(
                 ventry["flux"],
                 flux_scope,
                 context=f"variables.{vname}.flux",
                 expr_macros=macros,
             )
-            ir["needs_gradients"] = True
-            if "ref_diffusivity" in ventry and ventry["ref_diffusivity"] is not None:
-                ref_diff_expr = safe_parse(
-                    ventry["ref_diffusivity"],
+            ir["needsGradients"] = True
+            if "refDiffusivity" in ventry and ventry["refDiffusivity"] is not None:
+                ref_diff_expr = safeParse(
+                    ventry["refDiffusivity"],
                     param_syms,
-                    context=f"variables.{vname}.ref_diffusivity",
+                    context=f"variables.{vname}.refDiffusivity",
                 )
                 ref_default = _eval_at_defaults(
-                    ref_diff_expr, param_vals, f"variables.{vname}.ref_diffusivity"
+                    ref_diff_expr, param_vals, f"variables.{vname}.refDiffusivity"
                 )
                 if ref_default < 0.0:
                     raise CodegenError(
-                        f"variables.{vname}.ref_diffusivity default must be >= 0"
+                        f"variables.{vname}.refDiffusivity default must be >= 0"
                     )
             else:
                 ref_diff_expr = sp.Integer(0)
@@ -903,12 +903,12 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
             "kappa": kappa_expr,
             "stabilization": stab_expr,
             "flux": flux_expr,
-            "ref_diffusivity": ref_diff_expr,
+            "refDiffusivity": ref_diff_expr,
         })
 
     # --- Helmholtz density ---
     if "helmholtz" in spec:
-        helm_expr = safe_parse(
+        helm_expr = safeParse(
             spec["helmholtz"],
             base_scope,
             context="helmholtz",
@@ -920,10 +920,10 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
     ir["helmholtz_expanded"] = helm_expr.subs(aux_full_subs)
 
     # --- Grand potential (arbitrary N >= 2 phases) ---
-    if "grand_potential" in spec:
+    if "grandPotential" in spec:
         ir["has_grand_potential"] = True
         gp_ir = _build_grand_potential_ir(
-            spec["grand_potential"],
+            spec["grandPotential"],
             ir,
             param_syms,
             param_vals,
@@ -932,9 +932,9 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
             aux_full_subs,
             macros,
         )
-        ir["grand_potential"] = gp_ir
+        ir["grandPotential"] = gp_ir
         if gp_ir["variable_mobility"]:
-            ir["needs_gradients"] = True
+            ir["needsGradients"] = True
 
     # --- Derived fields ---
     raw_derived = spec.get("derived", {})
@@ -948,12 +948,12 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
             dscope["mu"] = sp.Symbol("mu", real=True)
             dscope["omega"] = sp.Symbol("omega", real=True)
             dscope["chi"] = sp.Symbol("chi", real=True)
-        dexpr = safe_parse(
+        dexpr = safeParse(
             dtxt, dscope, context=f"derived.{dname}", expr_macros=macros
         )
         dexpr = dexpr.subs(aux_full_subs)
         if ir["has_grand_potential"]:
-            gp_ir = ir["grand_potential"]
+            gp_ir = ir["grandPotential"]
             dexpr = dexpr.subs({
                 sp.Symbol("mu", real=True): gp_ir["mu_expr"],
                 sp.Symbol("omega", real=True): gp_ir["omega_expr"],
@@ -967,7 +967,7 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
     ir["has_flux_flags"] = []
     ir["is_gp_comp"] = []
 
-    gp_comp_name = ir["grand_potential"]["composition_field"] if ir["has_grand_potential"] else None
+    gp_comp_name = ir["grandPotential"]["compositionField"] if ir["has_grand_potential"] else None
     for vinfo in ir["variables"]:
         vname = vinfo["name"]
         idx = vinfo["index"]
@@ -976,7 +976,7 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
         ir["is_gp_comp"].append(is_gp_c)
 
         if is_gp_c:
-            gp_ir = ir["grand_potential"]
+            gp_ir = ir["grandPotential"]
             if gp_ir["variable_mobility"]:
                 ir["has_flux_flags"].append(True)
                 ir["rhs_exprs"].append(None)  # -Dref * lap(c) handled specially
@@ -1003,7 +1003,7 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
         elif vinfo["kind"] == "nonconserved":
             ir["has_flux_flags"].append(False)
             if ir["has_grand_potential"]:
-                gp_ir = ir["grand_potential"]
+                gp_ir = ir["grandPotential"]
                 dbarrier = sp.diff(ir["helmholtz_raw"], vsym).subs(aux_full_subs)
                 gp_force = sp.Integer(0)
                 for pinfo in gp_ir["phases"]:
@@ -1022,11 +1022,11 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
             dfdv = sp.diff(ir["helmholtz_raw"], vsym).subs(aux_full_subs)
             ir["rhs_exprs"].append(dfdv)
 
-    # Full bulk density for Model::bulk_density().
+    # Full bulk density for Model::bulkDensity().
     if ir["has_grand_potential"]:
-        ir["bulk_density"] = ir["grand_potential"]["bulk_helmholtz"]
+        ir["bulkDensity"] = ir["grandPotential"]["bulk_helmholtz"]
     else:
-        ir["bulk_density"] = ir["helmholtz_expanded"]
+        ir["bulkDensity"] = ir["helmholtz_expanded"]
 
     # Optional manufactured sources.
     raw_source = spec.get("source", {})
@@ -1038,10 +1038,10 @@ def _build_model_ir(ir, spec, param_syms, param_vals):
         for sname, stxt in raw_source.items():
             if sname not in field_index:
                 raise CodegenError(f"source.{sname}: unknown field")
-            src_map[field_index[sname]] = safe_parse(
+            src_map[field_index[sname]] = safeParse(
                 stxt, {**param_syms, **coord_syms}, context=f"source.{sname}"
             )
-        ir["has_source"] = True
+        ir["hasSource"] = True
         ir["source_exprs"] = src_map
 
     # Convenience metadata for auxiliary/grad symbols.
@@ -1053,7 +1053,7 @@ def _build_grand_potential_ir(
 ):
     """Symbolically construct an N-phase (N >= 2) grand-potential formulation.
 
-    \\param gp_spec The `grand_potential` JSON object.
+    \\param gp_spec The `grandPotential` JSON object.
     \\param ir Parent model IR dict.
     \\param param_syms Parameter symbol map.
     \\param param_vals Parameter default value map.
@@ -1064,16 +1064,16 @@ def _build_grand_potential_ir(
     \\return Grand-potential IR dict.
     """
     if not isinstance(gp_spec, dict):
-        raise CodegenError("grand_potential must be a JSON object")
-    comp_name = gp_spec.get("composition_field")
+        raise CodegenError("grandPotential must be a JSON object")
+    comp_name = gp_spec.get("compositionField")
     if comp_name not in field_syms:
         raise CodegenError(
-            f"grand_potential.composition_field {comp_name!r} is not a declared variable"
+            f"grandPotential.compositionField {comp_name!r} is not a declared variable"
         )
-    comp_idx = ir["field_index"][comp_name]
+    comp_idx = ir["fieldIndex"][comp_name]
     if ir["variables"][comp_idx]["kind"] != "conserved":
         raise CodegenError(
-            f"grand_potential.composition_field {comp_name!r} must be conserved"
+            f"grandPotential.compositionField {comp_name!r} must be conserved"
         )
     c_sym = field_syms[comp_name]
     mu_sym = sp.Symbol("mu", real=True)
@@ -1081,7 +1081,7 @@ def _build_grand_potential_ir(
     raw_phases = gp_spec.get("phases", {})
     if not isinstance(raw_phases, dict) or len(raw_phases) < 2:
         raise CodegenError(
-            f"grand_potential.phases requires at least 2 phases, got {len(raw_phases) if isinstance(raw_phases, dict) else 'non-object'}"
+            f"grandPotential.phases requires at least 2 phases, got {len(raw_phases) if isinstance(raw_phases, dict) else 'non-object'}"
         )
 
     separate_interp = gp_spec.get("interpolation", {})
@@ -1094,31 +1094,31 @@ def _build_grand_potential_ir(
     c0_eff = sp.Integer(0)
 
     for pname, pentry in raw_phases.items():
-        _validate_identifier(pname, f"grand_potential.phases.{pname}")
+        _validate_identifier(pname, f"grandPotential.phases.{pname}")
         if not isinstance(pentry, dict) or "f" not in pentry:
             raise CodegenError(
-                f"grand_potential.phases.{pname}: must be an object with key 'f'"
+                f"grandPotential.phases.{pname}: must be an object with key 'f'"
             )
-        f_expr = safe_parse(
+        f_expr = safeParse(
             pentry["f"],
             phase_scope,
-            context=f"grand_potential.phases.{pname}.f",
+            context=f"grandPotential.phases.{pname}.f",
             expr_macros=macros,
         )
         interp_raw = pentry.get("interpolation", separate_interp.get(pname))
         if interp_raw is None:
             raise CodegenError(
-                f"grand_potential.phases.{pname}: missing 'interpolation'"
+                f"grandPotential.phases.{pname}: missing 'interpolation'"
             )
-        h_expr = safe_parse(
+        h_expr = safeParse(
             interp_raw,
             interp_scope,
-            context=f"grand_potential.phases.{pname}.interpolation",
+            context=f"grandPotential.phases.{pname}.interpolation",
             expr_macros=macros,
         ).subs(aux_full_subs)
         if c_sym in h_expr.free_symbols:
             raise CodegenError(
-                f"grand_potential.phases.{pname}.interpolation must not depend on {comp_name!r}"
+                f"grandPotential.phases.{pname}.interpolation must not depend on {comp_name!r}"
             )
 
         # Verify strict convex quadratic in c (constant positive chi_alpha = 1/f_alpha'').
@@ -1126,19 +1126,19 @@ def _build_grand_potential_ir(
         fpp = sp.simplify(sp.diff(fp, c_sym))
         if c_sym in fpp.free_symbols:
             raise CodegenError(
-                f"grand_potential.phases.{pname}.f must be quadratic in {comp_name!r} "
+                f"grandPotential.phases.{pname}.f must be quadratic in {comp_name!r} "
                 f"(second derivative depends on {comp_name}: {fpp})"
             )
         if fpp == 0:
             raise CodegenError(
-                f"grand_potential.phases.{pname}.f has zero second derivative in {comp_name!r}"
+                f"grandPotential.phases.{pname}.f has zero second derivative in {comp_name!r}"
             )
         fpp_default = _eval_at_defaults(
-            fpp, param_vals, f"grand_potential.phases.{pname}.f''"
+            fpp, param_vals, f"grandPotential.phases.{pname}.f''"
         )
         if fpp_default <= 0.0:
             raise CodegenError(
-                f"grand_potential.phases.{pname}.f must be strictly convex "
+                f"grandPotential.phases.{pname}.f must be strictly convex "
                 f"(f'' = {fpp_default} <= 0 at default parameters)"
             )
         chi_a = sp.simplify(1 / fpp)
@@ -1146,7 +1146,7 @@ def _build_grand_potential_ir(
         roots = sp.solve(sp.Eq(fp, mu_sym), c_sym)
         if len(roots) != 1:
             raise CodegenError(
-                f"grand_potential.phases.{pname}: f'({comp_name}) = mu must invert "
+                f"grandPotential.phases.{pname}: f'({comp_name}) = mu must invert "
                 f"to a single closed form, got {len(roots)} roots"
             )
         c_of_mu = sp.simplify(roots[0])
@@ -1161,23 +1161,23 @@ def _build_grand_potential_ir(
             "f_expr": f_expr,
             "h_expr": h_expr,
             "chi_expr": chi_a,
-            "c_of_mu": c_of_mu,
+            "cOfMu": c_of_mu,
             "omega_expr": omega_a,
         })
 
-    # Verify partition of unity sum_alpha h_alpha == 1 symbolically.
+    # Verify partition of unity sum_alpha hAlpha == 1 symbolically.
     if sp.simplify(h_sum - 1) != 0:
         raise CodegenError(
-            f"grand_potential: phase interpolations must sum to 1 symbolically; "
+            f"grandPotential: phase interpolations must sum to 1 symbolically; "
             f"got sum - 1 = {sp.simplify(h_sum - 1)}"
         )
 
-    # Solve c = sum_alpha h_alpha * c_alpha(mu) symbolically for mu.
-    c_mix = sum(p["h_expr"] * p["c_of_mu"] for p in phases)
+    # Solve c = sum_alpha hAlpha * c_alpha(mu) symbolically for mu.
+    c_mix = sum(p["h_expr"] * p["cOfMu"] for p in phases)
     mu_roots = sp.solve(sp.Eq(c_sym, c_mix), mu_sym)
     if len(mu_roots) != 1:
         raise CodegenError(
-            f"grand_potential: could not solve c = sum(h_a * c_a(mu)) uniquely for mu "
+            f"grandPotential: could not solve c = sum(h_a * c_a(mu)) uniquely for mu "
             f"(got {len(mu_roots)} solutions)"
         )
     mu_expr = sp.simplify(mu_roots[0])
@@ -1187,40 +1187,40 @@ def _build_grand_potential_ir(
     bulk_gp_part = sp.Integer(0)
     for p in phases:
         p["omega_at_mu"] = p["omega_expr"].subs(mu_sym, mu_expr)
-        c_alpha_at_mu = p["c_of_mu"].subs(mu_sym, mu_expr)
+        c_alpha_at_mu = p["cOfMu"].subs(mu_sym, mu_expr)
         omega_total += p["h_expr"] * p["omega_at_mu"]
         bulk_gp_part += p["h_expr"] * p["f_expr"].subs(c_sym, c_alpha_at_mu)
 
     bulk_helmholtz = ir["helmholtz_expanded"] + bulk_gp_part
 
     # Mobility & constant vs variable flux path.
-    mob_expr = safe_parse(
+    mob_expr = safeParse(
         gp_spec.get("mobility", 1.0),
         interp_scope,
-        context="grand_potential.mobility",
+        context="grandPotential.mobility",
         expr_macros=macros,
     ).subs(aux_full_subs)
     non_param_syms = mob_expr.free_symbols - set(param_syms.values())
     variable_mobility = bool(non_param_syms)
     if not variable_mobility:
         mob_default = _eval_at_defaults(
-            mob_expr, param_vals, "grand_potential.mobility"
+            mob_expr, param_vals, "grandPotential.mobility"
         )
         if mob_default < 0.0:
-            raise CodegenError("grand_potential.mobility default must be >= 0")
+            raise CodegenError("grandPotential.mobility default must be >= 0")
 
     # Reference diffusivity D_ref.
-    if "ref_diffusivity" in gp_spec and gp_spec["ref_diffusivity"] is not None:
-        ref_diff_expr = safe_parse(
-            gp_spec["ref_diffusivity"],
+    if "refDiffusivity" in gp_spec and gp_spec["refDiffusivity"] is not None:
+        ref_diff_expr = safeParse(
+            gp_spec["refDiffusivity"],
             param_syms,
-            context="grand_potential.ref_diffusivity",
+            context="grandPotential.refDiffusivity",
         )
         ref_default = _eval_at_defaults(
-            ref_diff_expr, param_vals, "grand_potential.ref_diffusivity"
+            ref_diff_expr, param_vals, "grandPotential.refDiffusivity"
         )
         if ref_default < 0.0:
-            raise CodegenError("grand_potential.ref_diffusivity default must be >= 0")
+            raise CodegenError("grandPotential.refDiffusivity default must be >= 0")
     else:
         # Default runtime D_ref: max_alpha(1/chi_alpha) * M (for variable M,
         # use the phase-free numeric bound if possible, else M_expr at 0.5).
@@ -1258,7 +1258,7 @@ def _build_grand_potential_ir(
         const_nc_expr = mob_expr * mu_expr - ref_diff_expr * c_sym
 
     return {
-        "composition_field": comp_name,
+        "compositionField": comp_name,
         "composition_index": comp_idx,
         "phases": phases,
         "mu_expr": mu_expr,
@@ -1267,7 +1267,7 @@ def _build_grand_potential_ir(
         "bulk_helmholtz": bulk_helmholtz,
         "mobility": mob_expr,
         "variable_mobility": variable_mobility,
-        "ref_diffusivity": ref_diff_expr,
+        "refDiffusivity": ref_diff_expr,
         "flux_expr": flux_expr,
         "const_nc_expr": const_nc_expr,
     }
@@ -1278,7 +1278,7 @@ def _emit_clamp_helper():
     return [
         "#ifndef ALOUETTE_GENERATED_CLAMP_DEFINED",
         "#define ALOUETTE_GENERATED_CLAMP_DEFINED",
-        "KOKKOS_INLINE_FUNCTION double alouette_clamp(double v, double lo, double hi) {",
+        "KOKKOS_INLINE_FUNCTION double alouetteClamp(double v, double lo, double hi) {",
         "  return (v < lo) ? lo : ((v > hi) ? hi : v);",
         "}",
         "#endif",
@@ -1307,7 +1307,7 @@ def _emit_jacobian_block(ir, indent=""):
     lines.append(f"{indent}}};")
     lines.append("")
 
-    # Build evaluate_law signature with declared vars (plus Params if any).
+    # Build evaluateLaw signature with declared vars (plus Params if any).
     sig_args = [f"double {vn}" for vn in jac["vars"]]
     if ir["parameters"]:
         sig_args.append("const Params& p")
@@ -1319,7 +1319,7 @@ def _emit_jacobian_block(ir, indent=""):
         lines.append(f"{indent} * \\param p Runtime model parameters.")
     lines.append(f"{indent} * \\return Evaluated Coeff struct.")
     lines.append(f"{indent} */")
-    lines.append(f"{indent}KOKKOS_INLINE_FUNCTION Coeff evaluate_law({', '.join(sig_args)}) {{")
+    lines.append(f"{indent}KOKKOS_INLINE_FUNCTION Coeff evaluateLaw({', '.join(sig_args)}) {{")
 
     clamped = jac["clamped_var"]
     if clamped and clamped in jac["chain_vars"]:
@@ -1328,13 +1328,13 @@ def _emit_jacobian_block(ir, indent=""):
             dh_df = sp.diff(jac["macros"]["h"], jac["var_syms"][clamped])
             lines.append(
                 f"{indent}  const double ds = ({clamped} > 0.0 && {clamped} < 1.0) "
-                f"? {to_kokkos(dh_df, sym_map)} : 0.0;"
+                f"? {toKokkos(dh_df, sym_map)} : 0.0;"
             )
         else:
             lines.append(f"{indent}  const double ds = 0.0;")
 
     out_exprs = list(jac["outputs"].values())
-    cse_decls, rendered = cse_lines(out_exprs, sym_map, indent=f"{indent}  ", prefix="jt_")
+    cse_decls, rendered = cseLines(out_exprs, sym_map, indent=f"{indent}  ", prefix="jt_")
     lines.extend(cse_decls)
     lines.append(f"{indent}  return Coeff{{{', '.join(rendered)}}};")
     lines.append(f"{indent}}}")
@@ -1353,7 +1353,7 @@ def _emit_jacobian_block(ir, indent=""):
         lines.append(f"{indent} * \\return Harmonic mean, or 0 when `a + b <= 0`.")
         lines.append(f"{indent} */")
         lines.append(f"{indent}KOKKOS_INLINE_FUNCTION double harmonic(double a, double b) {{")
-        lines.append(f"{indent}  return (a + b > 0.0) ? {to_kokkos(h_expr, hmap)} : 0.0;")
+        lines.append(f"{indent}  return (a + b > 0.0) ? {toKokkos(h_expr, hmap)} : 0.0;")
         lines.append(f"{indent}}}")
         lines.append("")
         lines.append(f"{indent}/**")
@@ -1365,19 +1365,19 @@ def _emit_jacobian_block(ir, indent=""):
         lines.append(f"{indent} * \\return Directional derivative `dh/da * da + dh/db * db`.")
         lines.append(f"{indent} */")
         lines.append(
-            f"{indent}KOKKOS_INLINE_FUNCTION double harmonic_direction("
+            f"{indent}KOKKOS_INLINE_FUNCTION double harmonicDirection("
             f"double a, double b, double da, double db) {{"
         )
         lines.append(f"{indent}  if (a + b == 0.0) return 0.0;")
         lines.append(
-            f"{indent}  return ({to_kokkos(da_expr, hmap)}) * da + ({to_kokkos(db_expr, hmap)}) * db;"
+            f"{indent}  return ({toKokkos(da_expr, hmap)}) * da + ({toKokkos(db_expr, hmap)}) * db;"
         )
         lines.append(f"{indent}}}")
     return lines
 
 
 def _emit_params_struct(ir):
-    """Emit the trivially-copyable POD `Params` struct and `from_parameters()` helper."""
+    """Emit the trivially-copyable POD `Params` struct and `fromParameters()` helper."""
     cname = ir["class_name"]
     lines = [
         "  /**",
@@ -1395,13 +1395,13 @@ def _emit_params_struct(ir):
         "     * \\return Validated Params instance.",
         "     * \\throws std::invalid_argument On unknown keys, non-numeric or non-finite values.",
         "     */",
-        "    static Params from_parameters(const alouette::Parameters& overrides) {",
+        "    static Params fromParameters(const alouette::Parameters& overrides) {",
         "      Params p{};",
     ])
     if ir["parameters"]:
         lines.append("      for (const auto& [key, val] : overrides.entries()) {")
         lines.append("        (void)val;")
-        lines.append("        const double num = overrides.get_double(key);")
+        lines.append("        const double num = overrides.getDouble(key);")
         lines.append("        if (!std::isfinite(num)) {")
         lines.append(
             f'          throw std::invalid_argument("{cname}: parameter \'" + key + "\' must be finite");'
@@ -1445,9 +1445,9 @@ def _emit_method_bodies(ir, inline_mode=False):
     prefix = "inline " if inline_mode else ""
     param_map = {pn: f"p.{pn}" for pn in ir["parameters"]}
 
-    def sym_map_for_u(u_expr_fmt):
+    def symMapForU(u_expr_fmt):
         smap = dict(param_map)
-        for fn, idx in ir["field_index"].items():
+        for fn, idx in ir["fieldIndex"].items():
             smap[fn] = u_expr_fmt(idx)
         return smap
 
@@ -1464,11 +1464,11 @@ def _emit_method_bodies(ir, inline_mode=False):
         "}",
         "",
         f"{prefix}{cname}::{cname}(const alouette::Parameters& overrides)",
-        "    : p_(Params::from_parameters(overrides)) {}",
+        "    : p_(Params::fromParameters(overrides)) {}",
         "",
-        f"{prefix}int {cname}::n_nonconserved() const {{ return {ir['n_nonconserved']}; }}",
-        f"{prefix}int {cname}::n_conserved() const {{ return {ir['n_conserved']}; }}",
-        f"{prefix}bool {cname}::needs_gradients() const {{ return {'true' if ir['needs_gradients'] else 'false'}; }}",
+        f"{prefix}int {cname}::nNonconserved() const {{ return {ir['nNonconserved']}; }}",
+        f"{prefix}int {cname}::nConserved() const {{ return {ir['nConserved']}; }}",
+        f"{prefix}bool {cname}::needsGradients() const {{ return {'true' if ir['needsGradients'] else 'false'}; }}",
         f"{prefix}std::string {cname}::name() const {{ return {_cpp_string_literal(ir['name'])}; }}",
         "",
         f"{prefix}double {cname}::stabilization(int field) const {{",
@@ -1478,32 +1478,32 @@ def _emit_method_bodies(ir, inline_mode=False):
     ])
     for vinfo in ir["variables"]:
         lines.append(
-            f"    case {vinfo['index']}: return {to_kokkos(vinfo['stabilization'], param_map)};"
+            f"    case {vinfo['index']}: return {toKokkos(vinfo['stabilization'], param_map)};"
         )
     lines.extend([
         "    default: return 0.0;",
         "  }",
         "}",
         "",
-        f"{prefix}double {cname}::gradient_coeff(int field) const {{",
+        f"{prefix}double {cname}::gradientCoeff(int field) const {{",
         "  const Params p = p_;",
         "  (void)p;",
         "  switch (field) {",
     ])
     for vinfo in ir["variables"]:
         lines.append(
-            f"    case {vinfo['index']}: return {to_kokkos(vinfo['kappa'], param_map)};"
+            f"    case {vinfo['index']}: return {toKokkos(vinfo['kappa'], param_map)};"
         )
     lines.extend([
         "    default: return 0.0;",
         "  }",
         "}",
         "",
-        f"{prefix}bool {cname}::conserves_mass(int field) const {{",
-        f"  return field >= {ir['n_nonconserved']} && field < {ir['n_nonconserved'] + ir['n_conserved']};",
+        f"{prefix}bool {cname}::conservesMass(int field) const {{",
+        f"  return field >= {ir['nNonconserved']} && field < {ir['nNonconserved'] + ir['nConserved']};",
         "}",
         "",
-        f"{prefix}bool {cname}::has_flux(int field) const {{",
+        f"{prefix}bool {cname}::hasFlux(int field) const {{",
         "  switch (field) {",
     ])
     for idx, flag in enumerate(ir["has_flux_flags"]):
@@ -1516,9 +1516,9 @@ def _emit_method_bodies(ir, inline_mode=False):
         "",
     ])
 
-    # --- linear_symbol ---
+    # --- linearSymbol ---
     lines.extend([
-        f"{prefix}void {cname}::linear_symbol(int field, const alouette::SpectralGrid2D& grid,",
+        f"{prefix}void {cname}::linearSymbol(int field, const alouette::SpectralGrid2D& grid,",
         "                                    alouette::Field<std::complex<double>>& L) const {",
         "  const Params p = p_;",
         "  (void)p;",
@@ -1538,20 +1538,20 @@ def _emit_method_bodies(ir, inline_mode=False):
         "  double coeff_k4 = 0.0;",
         "  switch (field) {",
     ])
-    gp_comp_idx = ir["grand_potential"]["composition_index"] if ir["has_grand_potential"] else -1
+    gp_comp_idx = ir["grandPotential"]["composition_index"] if ir["has_grand_potential"] else -1
     for vinfo in ir["variables"]:
         idx = vinfo["index"]
         if idx == gp_comp_idx:
-            dref = to_kokkos(ir["grand_potential"]["ref_diffusivity"], param_map)
+            dref = toKokkos(ir["grandPotential"]["refDiffusivity"], param_map)
             lines.append(f"    case {idx}: coeff_k2 = -({dref}); break;")
         elif vinfo["flux"] is not None:
-            aref = to_kokkos(vinfo["ref_diffusivity"], param_map)
+            aref = toKokkos(vinfo["refDiffusivity"], param_map)
             lines.append(f"    case {idx}: coeff_k2 = -({aref}); break;")
         elif vinfo["kind"] == "nonconserved":
-            mk = to_kokkos(vinfo["mobility"] * vinfo["kappa"], param_map)
+            mk = toKokkos(vinfo["mobility"] * vinfo["kappa"], param_map)
             lines.append(f"    case {idx}: coeff_k2 = -({mk}); break;")
         else:
-            mk = to_kokkos(vinfo["mobility"] * vinfo["kappa"], param_map)
+            mk = toKokkos(vinfo["mobility"] * vinfo["kappa"], param_map)
             lines.append(f"    case {idx}: coeff_k4 = -({mk}); break;")
     lines.extend([
         "    default: break;",
@@ -1560,11 +1560,11 @@ def _emit_method_bodies(ir, inline_mode=False):
         "#if ALOUETTE_PHYSICS_HAS_INTERNAL_CORE",
         "  const alouette::ExecutionKind exec = (L.residency() == alouette::FieldResidency::Cuda)",
         "      ? alouette::ExecutionKind::Cuda : alouette::ExecutionKind::Host;",
-        "  alouette::detail::dispatch_exec(exec, [&](auto tag) {",
+        "  alouette::detail::dispatchExec(exec, [&](auto tag) {",
         "    using Exec = typename decltype(tag)::type;",
-        "    auto out_v = alouette::detail::FieldAccess::complex_span<Exec>(L, false);",
+        "    auto out_v = alouette::detail::FieldAccess::complexSpan<Exec>(L, false);",
         "    Kokkos::parallel_for(",
-        f'        "{cname}::linear_symbol",',
+        f'        "{cname}::linearSymbol",',
         "        alouette::detail::RangePolicy<Exec>(0, total),",
         "        KOKKOS_LAMBDA(std::size_t idx) {",
         "          const int i = static_cast<int>(idx % static_cast<std::size_t>(nx));",
@@ -1574,11 +1574,11 @@ def _emit_method_bodies(ir, inline_mode=False):
         "          const double k2 = detail::spectral_k2(i + ox0, j + oy0, k + oz0, Nx, Ny, Nz, dkx, dky, dkz);",
         "          out_v.store(idx, Kokkos::complex<double>(coeff_k2 * k2 + coeff_k4 * k2 * k2, 0.0));",
         "        });",
-        "    alouette::detail::FieldAccess::mark_written<Exec>(L);",
+        "    alouette::detail::FieldAccess::markWritten<Exec>(L);",
         "  });",
         "#else",
         "  (void)total;",
-        "  alouette::Runtime::for_each_3d(nx, ny, nz, [&](alouette::Index3D ijk) {",
+        "  alouette::Runtime::forEach3d(nx, ny, nz, [&](alouette::Index3D ijk) {",
         "    const double k2 = detail::spectral_k2(ijk.i + ox0, ijk.j + oy0, ijk.k + oz0, Nx, Ny, Nz, dkx, dky, dkz);",
         "    L.host(ijk.i, ijk.j, ijk.k) = std::complex<double>(coeff_k2 * k2 + coeff_k4 * k2 * k2, 0.0);",
         "  });",
@@ -1587,9 +1587,9 @@ def _emit_method_bodies(ir, inline_mode=False):
         "",
     ])
 
-    # --- nonlinear_symbol ---
+    # --- nonlinearSymbol ---
     lines.extend([
-        f"{prefix}void {cname}::nonlinear_symbol(int field, const alouette::SpectralGrid2D& grid,",
+        f"{prefix}void {cname}::nonlinearSymbol(int field, const alouette::SpectralGrid2D& grid,",
         "                                       alouette::Field<std::complex<double>>& P) const {",
         "  const Params p = p_;",
         "  (void)p;",
@@ -1611,10 +1611,10 @@ def _emit_method_bodies(ir, inline_mode=False):
     ])
     for vinfo in ir["variables"]:
         idx = vinfo["index"]
-        if idx == gp_comp_idx and not ir["grand_potential"]["variable_mobility"]:
+        if idx == gp_comp_idx and not ir["grandPotential"]["variable_mobility"]:
             lines.append(f"    case {idx}: coeff_c = 0.0; coeff_k2 = -1.0; break;")
         elif vinfo["kind"] == "conserved" and vinfo["flux"] is None and idx != gp_comp_idx:
-            m_txt = to_kokkos(vinfo["mobility"], param_map)
+            m_txt = toKokkos(vinfo["mobility"], param_map)
             lines.append(f"    case {idx}: coeff_c = 0.0; coeff_k2 = -({m_txt}); break;")
         else:
             lines.append(f"    case {idx}: coeff_c = 1.0; coeff_k2 = 0.0; break;")
@@ -1625,11 +1625,11 @@ def _emit_method_bodies(ir, inline_mode=False):
         "#if ALOUETTE_PHYSICS_HAS_INTERNAL_CORE",
         "  const alouette::ExecutionKind exec = (P.residency() == alouette::FieldResidency::Cuda)",
         "      ? alouette::ExecutionKind::Cuda : alouette::ExecutionKind::Host;",
-        "  alouette::detail::dispatch_exec(exec, [&](auto tag) {",
+        "  alouette::detail::dispatchExec(exec, [&](auto tag) {",
         "    using Exec = typename decltype(tag)::type;",
-        "    auto out_v = alouette::detail::FieldAccess::complex_span<Exec>(P, false);",
+        "    auto out_v = alouette::detail::FieldAccess::complexSpan<Exec>(P, false);",
         "    Kokkos::parallel_for(",
-        f'        "{cname}::nonlinear_symbol",',
+        f'        "{cname}::nonlinearSymbol",',
         "        alouette::detail::RangePolicy<Exec>(0, total),",
         "        KOKKOS_LAMBDA(std::size_t idx) {",
         "          const int i = static_cast<int>(idx % static_cast<std::size_t>(nx));",
@@ -1639,11 +1639,11 @@ def _emit_method_bodies(ir, inline_mode=False):
         "          const double k2 = detail::spectral_k2(i + ox0, j + oy0, k + oz0, Nx, Ny, Nz, dkx, dky, dkz);",
         "          out_v.store(idx, Kokkos::complex<double>(coeff_c + coeff_k2 * k2, 0.0));",
         "        });",
-        "    alouette::detail::FieldAccess::mark_written<Exec>(P);",
+        "    alouette::detail::FieldAccess::markWritten<Exec>(P);",
         "  });",
         "#else",
         "  (void)total;",
-        "  alouette::Runtime::for_each_3d(nx, ny, nz, [&](alouette::Index3D ijk) {",
+        "  alouette::Runtime::forEach3d(nx, ny, nz, [&](alouette::Index3D ijk) {",
         "    const double k2 = detail::spectral_k2(ijk.i + ox0, ijk.j + oy0, ijk.k + oz0, Nx, Ny, Nz, dkx, dky, dkz);",
         "    P.host(ijk.i, ijk.j, ijk.k) = std::complex<double>(coeff_c + coeff_k2 * k2, 0.0);",
         "  });",
@@ -1652,10 +1652,10 @@ def _emit_method_bodies(ir, inline_mode=False):
         "",
     ])
 
-    n_fields = ir["n_nonconserved"] + ir["n_conserved"]
+    n_fields = ir["nNonconserved"] + ir["nConserved"]
 
     # --- Helper to emit pointwise loop body for Host+Device ---
-    def emit_pointwise_kernel(kname, target_field_expr, n_out, setup_lines_fn, body_lines_fn, extra_check_lines=None):
+    def emitPointwiseKernel(kname, target_field_expr, n_out, setup_lines_fn, body_lines_fn, extra_check_lines=None):
         klines = []
         if extra_check_lines:
             klines.extend(extra_check_lines)
@@ -1671,7 +1671,7 @@ def _emit_method_bodies(ir, inline_mode=False):
         klines.append("#if ALOUETTE_PHYSICS_HAS_INTERNAL_CORE")
         klines.append(f"  const alouette::ExecutionKind exec = ({target_field_expr}.residency() == alouette::FieldResidency::Cuda)")
         klines.append("      ? alouette::ExecutionKind::Cuda : alouette::ExecutionKind::Host;")
-        klines.append("  alouette::detail::dispatch_exec(exec, [&](auto tag) {")
+        klines.append("  alouette::detail::dispatchExec(exec, [&](auto tag) {")
         klines.append("    using Exec = typename decltype(tag)::type;")
         klines.extend(setup_lines_fn(True))
         klines.append("    Kokkos::parallel_for(")
@@ -1681,15 +1681,15 @@ def _emit_method_bodies(ir, inline_mode=False):
         klines.extend(body_lines_fn(True))
         klines.append("        });")
         if n_out == "single":
-            klines.append("    alouette::detail::FieldAccess::mark_written<Exec>(out);")
+            klines.append("    alouette::detail::FieldAccess::markWritten<Exec>(out);")
         else:
             for oi in range(n_out):
-                klines.append(f"    alouette::detail::FieldAccess::mark_written<Exec>(N[{oi}].get());")
+                klines.append(f"    alouette::detail::FieldAccess::markWritten<Exec>(N[{oi}].get());")
         klines.append("  });")
         klines.append("#else")
         klines.append("  (void)total;")
         klines.extend(setup_lines_fn(False))
-        klines.append("  alouette::Runtime::for_each_3d(nx, ny, nz, [&](alouette::Index3D ijk) {")
+        klines.append("  alouette::Runtime::forEach3d(nx, ny, nz, [&](alouette::Index3D ijk) {")
         klines.append("    const int i = ijk.i;")
         klines.append("    const int j = ijk.j;")
         klines.append("    const int k = ijk.k;")
@@ -1698,53 +1698,53 @@ def _emit_method_bodies(ir, inline_mode=False):
         klines.append("#endif")
         return klines
 
-    # --- bulk_density ---
+    # --- bulkDensity ---
     bulk_used_u = {
-        idx for fn, idx in ir["field_index"].items()
-        if ir["field_syms"][fn] in ir["bulk_density"].free_symbols
+        idx for fn, idx in ir["fieldIndex"].items()
+        if ir["field_syms"][fn] in ir["bulkDensity"].free_symbols
     }
 
-    def bulk_setup(is_internal):
+    def bulkSetup(is_internal):
         if is_internal:
             s = [f"    auto u{i} = alouette::detail::FieldAccess::view<Exec>(u[{i}].get());" for i in sorted(bulk_used_u)]
             s.append("    auto out_v = alouette::detail::FieldAccess::view<Exec>(out, false);")
             return s
         return []
 
-    def bulk_body(is_internal):
+    def bulkBody(is_internal):
         u_fmt = (lambda idx: f"u{idx}(idx)") if is_internal else (lambda idx: f"u[{idx}].get().host(i, j, k)")
         out_lhs = "out_v(idx)" if is_internal else "out.host(i, j, k)"
-        smap = sym_map_for_u(u_fmt)
+        smap = symMapForU(u_fmt)
         ind = "          " if is_internal else "    "
-        decls, vals = cse_lines([ir["bulk_density"]], smap, indent=ind, prefix="bf_")
+        decls, vals = cseLines([ir["bulkDensity"]], smap, indent=ind, prefix="bf_")
         decls.append(f"{ind}{out_lhs} = {vals[0]};")
         return decls
 
-    lines.append(f"{prefix}void {cname}::bulk_density(const alouette::ConstFields& u, alouette::Field<double>& out) const {{")
-    lines.extend(emit_pointwise_kernel("bulk_density", "out", "single", bulk_setup, bulk_body))
+    lines.append(f"{prefix}void {cname}::bulkDensity(const alouette::ConstFields& u, alouette::Field<double>& out) const {{")
+    lines.extend(emitPointwiseKernel("bulkDensity", "out", "single", bulkSetup, bulkBody))
     lines.extend(["}", ""])
 
-    # --- explicit_rhs (2-arg and 3-arg) ---
-    if ir["needs_gradients"]:
+    # --- explicitRhs (2-arg and 3-arg) ---
+    if ir["needsGradients"]:
         lines.extend([
-            f"{prefix}void {cname}::explicit_rhs(const alouette::ConstFields& u, const alouette::Fields& N) const {{",
+            f"{prefix}void {cname}::explicitRhs(const alouette::ConstFields& u, const alouette::Fields& N) const {{",
             "  (void)u;",
             "  (void)N;",
-            f'  throw std::logic_error("{cname}: explicit_rhs called without derivatives, but needs_gradients() is true");',
+            f'  throw std::logic_error("{cname}: explicitRhs called without derivatives, but needsGradients() is true");',
             "}",
             "",
-            f"{prefix}void {cname}::explicit_rhs(const alouette::ConstFields& u,",
+            f"{prefix}void {cname}::explicitRhs(const alouette::ConstFields& u,",
             "                                   const alouette::FieldDerivatives& d,",
             "                                   const alouette::Fields& N) const {",
         ])
         rhs_used_u = set()
         for expr in ir["rhs_exprs"]:
             if expr is not None:
-                for fn, idx in ir["field_index"].items():
+                for fn, idx in ir["fieldIndex"].items():
                     if ir["field_syms"][fn] in expr.free_symbols:
                         rhs_used_u.add(idx)
 
-        def rhs_setup(is_internal):
+        def rhsSetup(is_internal):
             if not is_internal:
                 return []
             s = [f"    auto u{i} = alouette::detail::FieldAccess::view<Exec>(u[{i}].get());" for i in sorted(rhs_used_u)]
@@ -1754,14 +1754,14 @@ def _emit_method_bodies(ir, inline_mode=False):
                     s.append(f"    auto lap{i} = alouette::detail::FieldAccess::view<Exec>(d.laplacian({i}));")
             return s
 
-        def rhs_body(is_internal):
+        def rhsBody(is_internal):
             u_fmt = (lambda idx: f"u{idx}(idx)") if is_internal else (lambda idx: f"u[{idx}].get().host(i, j, k)")
             n_fmt = (lambda idx: f"n{idx}(idx)") if is_internal else (lambda idx: f"N[{idx}].get().host(i, j, k)")
             lap_fmt = (lambda idx: f"lap{idx}(idx)") if is_internal else (lambda idx: f"d.laplacian({idx}).host(i, j, k)")
             ind = "          " if is_internal else "    "
-            smap = sym_map_for_u(u_fmt)
+            smap = symMapForU(u_fmt)
             dense_exprs = [e for e in ir["rhs_exprs"] if e is not None]
-            decls, vals = cse_lines(dense_exprs, smap, indent=ind, prefix="rn_")
+            decls, vals = cseLines(dense_exprs, smap, indent=ind, prefix="rn_")
             vpos = 0
             for i, expr in enumerate(ir["rhs_exprs"]):
                 if expr is not None:
@@ -1769,66 +1769,66 @@ def _emit_method_bodies(ir, inline_mode=False):
                     vpos += 1
                 else:
                     if i == gp_comp_idx:
-                        dref = to_kokkos(ir["grand_potential"]["ref_diffusivity"], param_map)
+                        dref = toKokkos(ir["grandPotential"]["refDiffusivity"], param_map)
                     else:
-                        dref = to_kokkos(ir["variables"][i]["ref_diffusivity"], param_map)
+                        dref = toKokkos(ir["variables"][i]["refDiffusivity"], param_map)
                     decls.append(f"{ind}{n_fmt(i)} = -({dref}) * {lap_fmt(i)};")
             return decls
 
-        lines.extend(emit_pointwise_kernel(
-            "explicit_rhs", "N[0].get()", n_fields, rhs_setup, rhs_body,
+        lines.extend(emitPointwiseKernel(
+            "explicitRhs", "N[0].get()", n_fields, rhsSetup, rhsBody,
             extra_check_lines=[
                 f"  if (N.size() != static_cast<std::size_t>({n_fields})) {{",
-                f'    throw std::invalid_argument("{cname}::explicit_rhs: unexpected output count");',
+                f'    throw std::invalid_argument("{cname}::explicitRhs: unexpected output count");',
                 "  }",
             ],
         ))
         lines.extend(["}", ""])
     else:
-        lines.append(f"{prefix}void {cname}::explicit_rhs(const alouette::ConstFields& u, const alouette::Fields& N) const {{")
+        lines.append(f"{prefix}void {cname}::explicitRhs(const alouette::ConstFields& u, const alouette::Fields& N) const {{")
 
         rhs_used_u_nod = set()
         for expr in ir["rhs_exprs"]:
             if expr is not None:
-                for fn, idx in ir["field_index"].items():
+                for fn, idx in ir["fieldIndex"].items():
                     if ir["field_syms"][fn] in expr.free_symbols:
                         rhs_used_u_nod.add(idx)
 
-        def rhs_setup_nod(is_internal):
+        def rhsSetupNod(is_internal):
             if not is_internal:
                 return []
             s = [f"    auto u{i} = alouette::detail::FieldAccess::view<Exec>(u[{i}].get());" for i in sorted(rhs_used_u_nod)]
             s.extend([f"    auto n{i} = alouette::detail::FieldAccess::view<Exec>(N[{i}].get(), false);" for i in range(n_fields)])
             return s
 
-        def rhs_body_nod(is_internal):
+        def rhsBodyNod(is_internal):
             u_fmt = (lambda idx: f"u{idx}(idx)") if is_internal else (lambda idx: f"u[{idx}].get().host(i, j, k)")
             n_fmt = (lambda idx: f"n{idx}(idx)") if is_internal else (lambda idx: f"N[{idx}].get().host(i, j, k)")
             ind = "          " if is_internal else "    "
-            smap = sym_map_for_u(u_fmt)
-            decls, vals = cse_lines(ir["rhs_exprs"], smap, indent=ind, prefix="rn_")
+            smap = symMapForU(u_fmt)
+            decls, vals = cseLines(ir["rhs_exprs"], smap, indent=ind, prefix="rn_")
             for i in range(n_fields):
                 decls.append(f"{ind}{n_fmt(i)} = {vals[i]};")
             return decls
 
-        lines.extend(emit_pointwise_kernel(
-            "explicit_rhs", "N[0].get()", n_fields, rhs_setup_nod, rhs_body_nod,
+        lines.extend(emitPointwiseKernel(
+            "explicitRhs", "N[0].get()", n_fields, rhsSetupNod, rhsBodyNod,
             extra_check_lines=[
                 f"  if (N.size() != static_cast<std::size_t>({n_fields})) {{",
-                f'    throw std::invalid_argument("{cname}::explicit_rhs: unexpected output count");',
+                f'    throw std::invalid_argument("{cname}::explicitRhs: unexpected output count");',
                 "  }",
             ],
         ))
         lines.extend(["}", ""])
 
-    # --- flux_density ---
+    # --- fluxDensity ---
     if ir["flux_exprs"]:
         lines.extend([
-            f"{prefix}void {cname}::flux_density(const alouette::ConstFields& u,",
+            f"{prefix}void {cname}::fluxDensity(const alouette::ConstFields& u,",
             "                                   const alouette::FieldDerivatives& d,",
             "                                   alouette::Fields& J) const {",
             f"  if (u.size() != static_cast<std::size_t>({n_fields})) {{",
-            f'    throw std::invalid_argument("{cname}::flux_density: unexpected field count");',
+            f'    throw std::invalid_argument("{cname}::fluxDensity: unexpected field count");',
             "  }",
             "  const Params p = p_;",
             "  (void)p;",
@@ -1846,14 +1846,14 @@ def _emit_method_bodies(ir, inline_mode=False):
             "#if ALOUETTE_PHYSICS_HAS_INTERNAL_CORE",
             "    const alouette::ExecutionKind exec = (j_ref.residency() == alouette::FieldResidency::Cuda)",
             "        ? alouette::ExecutionKind::Cuda : alouette::ExecutionKind::Host;",
-            "    alouette::detail::dispatch_exec(exec, [&](auto tag) {",
+            "    alouette::detail::dispatchExec(exec, [&](auto tag) {",
             "      using Exec = typename decltype(tag)::type;",
         ])
         flux_used_u = set()
         flux_used_g = set()
         for fi in flux_indices:
             fsyms = ir["flux_exprs"][fi].free_symbols
-            for fn, idx in ir["field_index"].items():
+            for fn, idx in ir["fieldIndex"].items():
                 if ir["field_syms"][fn] in fsyms:
                     flux_used_u.add(idx)
                 if sp.Symbol(f"grad_{fn}", real=True) in fsyms:
@@ -1868,36 +1868,36 @@ def _emit_method_bodies(ir, inline_mode=False):
             )
         lines.extend([
             "      Kokkos::parallel_for(",
-            f'          "{cname}::flux_density",',
+            f'          "{cname}::fluxDensity",',
             "          alouette::detail::RangePolicy<Exec>(0, total),",
             "          KOKKOS_LAMBDA(std::size_t idx) {",
         ])
-        smap_dev = sym_map_for_u(lambda idx: f"u{idx}(idx)")
-        for fn, idx in ir["field_index"].items():
+        smap_dev = symMapForU(lambda idx: f"u{idx}(idx)")
+        for fn, idx in ir["fieldIndex"].items():
             smap_dev[f"grad_{fn}"] = f"g{idx}(idx)"
         fexprs = [ir["flux_exprs"][fi] for fi in flux_indices]
-        fdecls, fvals = cse_lines(fexprs, smap_dev, indent="            ", prefix="fl_")
+        fdecls, fvals = cseLines(fexprs, smap_dev, indent="            ", prefix="fl_")
         lines.extend(fdecls)
         for pos, fi in enumerate(flux_indices):
             lines.append(f"            jc{fi}(idx) = {fvals[pos]};")
         lines.append("          });")
         for fi in flux_indices:
             lines.append(
-                f"      alouette::detail::FieldAccess::mark_written<Exec>(J[static_cast<std::size_t>({fi} * dim + axis)].get());"
+                f"      alouette::detail::FieldAccess::markWritten<Exec>(J[static_cast<std::size_t>({fi} * dim + axis)].get());"
             )
         lines.extend([
             "    });",
             "#else",
             "    (void)total;",
-            "    alouette::Runtime::for_each_3d(nx, ny, nz, [&](alouette::Index3D ijk) {",
+            "    alouette::Runtime::forEach3d(nx, ny, nz, [&](alouette::Index3D ijk) {",
             "      const int i = ijk.i;",
             "      const int j = ijk.j;",
             "      const int k = ijk.k;",
         ])
-        smap_host = sym_map_for_u(lambda idx: f"u[{idx}].get().host(i, j, k)")
-        for fn, idx in ir["field_index"].items():
+        smap_host = symMapForU(lambda idx: f"u[{idx}].get().host(i, j, k)")
+        for fn, idx in ir["fieldIndex"].items():
             smap_host[f"grad_{fn}"] = f"d.d({idx}, axis).host(i, j, k)"
-        hdecls, hvals = cse_lines(fexprs, smap_host, indent="      ", prefix="fl_")
+        hdecls, hvals = cseLines(fexprs, smap_host, indent="      ", prefix="fl_")
         lines.extend(hdecls)
         for pos, fi in enumerate(flux_indices):
             lines.append(
@@ -1911,16 +1911,16 @@ def _emit_method_bodies(ir, inline_mode=False):
             "",
         ])
 
-    # --- derived_field ---
+    # --- derivedField ---
     derived_map = dict(ir["derived"])
     if ir["has_grand_potential"]:
-        gp_ir = ir["grand_potential"]
+        gp_ir = ir["grandPotential"]
         derived_map.setdefault("mu", gp_ir["mu_expr"])
-        derived_map.setdefault("c", ir["field_syms"][gp_ir["composition_field"]])
+        derived_map.setdefault("c", ir["field_syms"][gp_ir["compositionField"]])
         derived_map.setdefault("omega", gp_ir["omega_expr"])
         derived_map.setdefault("chi", gp_ir["chi_eff"])
 
-    lines.append(f"{prefix}bool {cname}::derived_field(const std::string& name, const alouette::ConstFields& u,")
+    lines.append(f"{prefix}bool {cname}::derivedField(const std::string& name, const alouette::ConstFields& u,")
     lines.append("                                    alouette::Field<double>& out) const {")
     if not derived_map:
         lines.extend(["  (void)name;", "  (void)u;", "  (void)out;", "  return false;", "}", ""])
@@ -1934,26 +1934,26 @@ def _emit_method_bodies(ir, inline_mode=False):
 
         derived_used_u = set()
         for _, dexpr in derived_items:
-            for fn, idx in ir["field_index"].items():
+            for fn, idx in ir["fieldIndex"].items():
                 if ir["field_syms"][fn] in dexpr.free_symbols:
                     derived_used_u.add(idx)
 
-        def d_setup(is_internal):
+        def dSetup(is_internal):
             if not is_internal:
                 return []
             s = [f"    auto u{i} = alouette::detail::FieldAccess::view<Exec>(u[{i}].get());" for i in sorted(derived_used_u)]
             s.append("    auto out_v = alouette::detail::FieldAccess::view<Exec>(out, false);")
             return s
 
-        def d_body(is_internal):
+        def dBody(is_internal):
             u_fmt = (lambda idx: f"u{idx}(idx)") if is_internal else (lambda idx: f"u[{idx}].get().host(i, j, k)")
             out_lhs = "out_v(idx)" if is_internal else "out.host(i, j, k)"
             ind = "          " if is_internal else "    "
-            smap = sym_map_for_u(u_fmt)
+            smap = symMapForU(u_fmt)
             blines = [f"{ind}double val = 0.0;", f"{ind}switch (which) {{"]
             for di, (_, dexpr) in enumerate(derived_items):
                 blines.append(f"{ind}  case {di}: {{")
-                dd, dv = cse_lines([dexpr], smap, indent=f"{ind}    ", prefix=f"d{di}_")
+                dd, dv = cseLines([dexpr], smap, indent=f"{ind}    ", prefix=f"d{di}_")
                 blines.extend(dd)
                 blines.append(f"{ind}    val = {dv[0]};")
                 blines.append(f"{ind}    break;")
@@ -1963,13 +1963,13 @@ def _emit_method_bodies(ir, inline_mode=False):
             blines.append(f"{ind}{out_lhs} = val;")
             return blines
 
-        lines.extend(emit_pointwise_kernel("derived_field", "out", "single", d_setup, d_body))
+        lines.extend(emitPointwiseKernel("derivedField", "out", "single", dSetup, dBody))
         lines.extend(["  return true;", "}", ""])
 
     # --- source (optional MMS) ---
-    if ir["has_source"]:
+    if ir["hasSource"]:
         lines.extend([
-            f"{prefix}bool {cname}::has_source() const {{ return true; }}",
+            f"{prefix}bool {cname}::hasSource() const {{ return true; }}",
             "",
             f"{prefix}void {cname}::source(int field, const alouette::SpectralGrid2D& grid, double t,",
             "                             alouette::Field<double>& out) const {",
@@ -1988,7 +1988,7 @@ def _emit_method_bodies(ir, inline_mode=False):
             "#if ALOUETTE_PHYSICS_HAS_INTERNAL_CORE",
             "  const alouette::ExecutionKind exec = (out.residency() == alouette::FieldResidency::Cuda)",
             "      ? alouette::ExecutionKind::Cuda : alouette::ExecutionKind::Host;",
-            "  alouette::detail::dispatch_exec(exec, [&](auto tag) {",
+            "  alouette::detail::dispatchExec(exec, [&](auto tag) {",
             "    using Exec = typename decltype(tag)::type;",
             "    auto out_v = alouette::detail::FieldAccess::view<Exec>(out, false);",
             "    Kokkos::parallel_for(",
@@ -2008,17 +2008,17 @@ def _emit_method_bodies(ir, inline_mode=False):
         ])
         smap = {**param_map, "x": "x", "y": "y", "z": "z", "t": "t"}
         for fi, sexpr in sorted(ir["source_exprs"].items()):
-            lines.append(f"            case {fi}: val = {to_kokkos(sexpr, smap)}; break;")
+            lines.append(f"            case {fi}: val = {toKokkos(sexpr, smap)}; break;")
         lines.extend([
             "            default: break;",
             "          }",
             "          out_v(idx) = val;",
             "        });",
-            "    alouette::detail::FieldAccess::mark_written<Exec>(out);",
+            "    alouette::detail::FieldAccess::markWritten<Exec>(out);",
             "  });",
             "#else",
             "  (void)total;",
-            "  alouette::Runtime::for_each_3d(nx, ny, nz, [&](alouette::Index3D ijk) {",
+            "  alouette::Runtime::forEach3d(nx, ny, nz, [&](alouette::Index3D ijk) {",
             "    const double x = dx * (ox0 + ijk.i);",
             "    const double y = dy * (oy0 + ijk.j);",
             "    const double z = dz * (oz0 + ijk.k);",
@@ -2027,7 +2027,7 @@ def _emit_method_bodies(ir, inline_mode=False):
             "    switch (field) {",
         ])
         for fi, sexpr in sorted(ir["source_exprs"].items()):
-            lines.append(f"      case {fi}: val = {to_kokkos(sexpr, smap)}; break;")
+            lines.append(f"      case {fi}: val = {toKokkos(sexpr, smap)}; break;")
         lines.extend([
             "      default: break;",
             "    }",
@@ -2038,11 +2038,11 @@ def _emit_method_bodies(ir, inline_mode=False):
             "",
         ])
 
-    # --- physics_definition (includes active runtime Params so fingerprint tracks changes) ---
+    # --- physicsDefinition (includes active runtime Params so fingerprint tracks changes) ---
     decl_json = json.dumps(ir["raw_spec"], sort_keys=True, separators=(",", ":"))
     formulation = "generated_physics_v2_gp" if ir["has_grand_potential"] else "generated_physics_v2"
     lines.extend([
-        f"{prefix}std::string {cname}::physics_definition() const {{",
+        f"{prefix}std::string {cname}::physicsDefinition() const {{",
         "  auto fmt = [](double v, const char* key) -> std::string {",
         "    if (!std::isfinite(v)) {",
         f'      throw std::invalid_argument(std::string("{cname}: non-finite parameter ") + key);',
@@ -2063,8 +2063,8 @@ def _emit_method_bodies(ir, inline_mode=False):
     lines.extend([
         "  params_json += \"}\";",
         f"  const std::string decl_json = {_cpp_string_literal(decl_json)};",
-        f'  const std::string payload = "{{\\"name\\":\\"{ir["name"]}\\",\\"schema_version\\":2,\\"formulation\\":\\"{formulation}\\",\\"parameters\\":" + params_json + ",\\"declaration\\":" + decl_json + "}}";',
-        "  return alouette::canonical_physics_definition(payload);",
+        f'  const std::string payload = "{{\\"name\\":\\"{ir["name"]}\\",\\"schemaVersion\\":2,\\"formulation\\":\\"{formulation}\\",\\"parameters\\":" + params_json + ",\\"declaration\\":" + decl_json + "}}";',
+        "  return alouette::canonicalPhysicsDefinition(payload);",
         "}",
         "",
     ])
@@ -2103,13 +2103,13 @@ def _emit_plugin_exports_header(ir):
         "",
         "extern \"C\" {",
         "/** \\brief Return plugin ABI version. \\return ALOUETTE_PHYSICS_PLUGIN_ABI (1). */",
-        "int alouette_physics_plugin_abi();",
+        "int alouettePhysicsPluginAbi();",
         "/** \\brief Return plugin model name. \\return Null-terminated model name string. */",
-        "const char* alouette_physics_plugin_name();",
+        "const char* alouettePhysicsPluginName();",
         "/** \\brief Construct a model instance from JSON parameters. \\param params_json JSON object string or nullptr. \\return Owning pointer to Model. */",
-        "alouette::Model* alouette_physics_create(const char* params_json);",
-        "/** \\brief Destroy a model instance created by alouette_physics_create(). \\param model Model pointer to delete. */",
-        "void alouette_physics_destroy(alouette::Model* model);",
+        "alouette::Model* alouettePhysicsCreate(const char* params_json);",
+        "/** \\brief Destroy a model instance created by alouettePhysicsCreate(). \\param model Model pointer to delete. */",
+        "void alouettePhysicsDestroy(alouette::Model* model);",
         "}  // extern \"C\"",
     ]
 
@@ -2120,21 +2120,21 @@ def _emit_plugin_exports_impl(ir, inline_mode=False):
     prefix = "inline " if inline_mode else ""
     return [
         "extern \"C\" {",
-        f"{prefix}int alouette_physics_plugin_abi() {{ return {ALOUETTE_PHYSICS_PLUGIN_ABI}; }}",
-        f"{prefix}const char* alouette_physics_plugin_name() {{ return {_cpp_string_literal(ir['name'])}; }}",
-        f"{prefix}alouette::Model* alouette_physics_create(const char* params_json) {{",
-        "  const alouette::Parameters params = alouette::Parameters::from_json_string(",
+        f"{prefix}int alouettePhysicsPluginAbi() {{ return {ALOUETTE_PHYSICS_PLUGIN_ABI}; }}",
+        f"{prefix}const char* alouettePhysicsPluginName() {{ return {_cpp_string_literal(ir['name'])}; }}",
+        f"{prefix}alouette::Model* alouettePhysicsCreate(const char* params_json) {{",
+        "  const alouette::Parameters params = alouette::Parameters::fromJsonString(",
         "      params_json ? params_json : \"{}\");",
         f"  return new alouette::generated::{cname}(params);",
         "}",
-        f"{prefix}void alouette_physics_destroy(alouette::Model* model) {{",
+        f"{prefix}void alouettePhysicsDestroy(alouette::Model* model) {{",
         "  delete model;",
         "}",
         "}  // extern \"C\"",
     ]
 
 
-def emit_files(ir, out_dir, plugin=False, header_only=False):
+def emitFiles(ir, out_dir, plugin=False, header_only=False):
     """Generate `<out_dir>/physics_<name>.h` (and `.cxx` unless header-only/jacobian-only).
 
     \\param ir Validated IR dictionary.
@@ -2251,55 +2251,55 @@ def emit_files(ir, out_dir, plugin=False, header_only=False):
         f"  ~{cname}() override = default;",
         "",
         "  /** \\brief Number of non-conserved fields. \\return Non-conserved count. */",
-        "  int n_nonconserved() const override;",
+        "  int nNonconserved() const override;",
         "  /** \\brief Number of conserved fields. \\return Conserved count. */",
-        "  int n_conserved() const override;",
+        "  int nConserved() const override;",
         "  /** \\brief Whether spectral gradients/Laplacians are required. \\return True if needed. */",
-        "  bool needs_gradients() const override;",
+        "  bool needsGradients() const override;",
         "  /** \\brief Evaluate linear spectral symbol L_a(k). \\param field Field index. \\param grid Spectral grid. \\param L Output complex field. */",
-        "  void linear_symbol(int field, const alouette::SpectralGrid2D& grid,",
+        "  void linearSymbol(int field, const alouette::SpectralGrid2D& grid,",
         "                     alouette::Field<std::complex<double>>& L) const override;",
         "  /** \\brief Evaluate nonlinear spectral symbol P_a(k). \\param field Field index. \\param grid Spectral grid. \\param P Output complex field. */",
-        "  void nonlinear_symbol(int field, const alouette::SpectralGrid2D& grid,",
+        "  void nonlinearSymbol(int field, const alouette::SpectralGrid2D& grid,",
         "                        alouette::Field<std::complex<double>>& P) const override;",
         "  /** \\brief Stabilization parameter S_a. \\param field Field index. \\return S_a. */",
         "  double stabilization(int field) const override;",
         "  /** \\brief Gradient energy coefficient kappa_a. \\param field Field index. \\return kappa_a. */",
-        "  double gradient_coeff(int field) const override;",
+        "  double gradientCoeff(int field) const override;",
         "  /** \\brief Whether field conserves mass. \\param field Field index. \\return True if conserved. */",
-        "  bool conserves_mass(int field) const override;",
+        "  bool conservesMass(int field) const override;",
         "  /** \\brief Whether field carries a flux-divergence term. \\param field Field index. \\return True if flux-form. */",
-        "  bool has_flux(int field) const override;",
+        "  bool hasFlux(int field) const override;",
         "  /** \\brief Evaluate local bulk energy density f(u). \\param u Input fields. \\param out Output density field. */",
-        "  void bulk_density(const alouette::ConstFields& u,",
+        "  void bulkDensity(const alouette::ConstFields& u,",
         "                    alouette::Field<double>& out) const override;",
         "  /** \\brief Evaluate local explicit RHS densities. \\param u Input fields. \\param N Output density fields. */",
-        "  void explicit_rhs(const alouette::ConstFields& u,",
+        "  void explicitRhs(const alouette::ConstFields& u,",
         "                    const alouette::Fields& N) const override;",
     ])
-    if ir["needs_gradients"]:
+    if ir["needsGradients"]:
         h_lines.extend([
             "  /** \\brief Evaluate derivative-dependent explicit RHS densities. \\param u Input fields. \\param d Field derivatives. \\param N Output density fields. */",
-            "  void explicit_rhs(const alouette::ConstFields& u,",
+            "  void explicitRhs(const alouette::ConstFields& u,",
             "                    const alouette::FieldDerivatives& d,",
             "                    const alouette::Fields& N) const override;",
         ])
     if ir["flux_exprs"]:
         h_lines.extend([
             "  /** \\brief Evaluate pointwise flux densities J_{a,c}. \\param u Input fields. \\param d Field derivatives. \\param J Output flux fields. */",
-            "  void flux_density(const alouette::ConstFields& u,",
+            "  void fluxDensity(const alouette::ConstFields& u,",
             "                    const alouette::FieldDerivatives& d,",
             "                    alouette::Fields& J) const override;",
         ])
     h_lines.extend([
         "  /** \\brief Evaluate a named derived field. \\param name Derived field name. \\param u Input fields. \\param out Output field. \\return True if provided. */",
-        "  bool derived_field(const std::string& name, const alouette::ConstFields& u,",
+        "  bool derivedField(const std::string& name, const alouette::ConstFields& u,",
         "                     alouette::Field<double>& out) const override;",
     ])
-    if ir["has_source"]:
+    if ir["hasSource"]:
         h_lines.extend([
             "  /** \\brief Whether a manufactured source is present. \\return Always true. */",
-            "  bool has_source() const override;",
+            "  bool hasSource() const override;",
             "  /** \\brief Evaluate manufactured source S_a(x, y, z, t). \\param field Field index. \\param grid Spectral grid. \\param t Simulation time. \\param out Output field. */",
             "  void source(int field, const alouette::SpectralGrid2D& grid, double t,",
             "              alouette::Field<double>& out) const override;",
@@ -2308,7 +2308,7 @@ def emit_files(ir, out_dir, plugin=False, header_only=False):
         "  /** \\brief Model name. \\return Model name string. */",
         "  std::string name() const override;",
         "  /** \\brief Canonical physics definition including active runtime Params. \\return Canonical JSON string. */",
-        "  std::string physics_definition() const override;",
+        "  std::string physicsDefinition() const override;",
         "  /** \\brief Active runtime parameters. \\return Const reference to Params. */",
         "  const Params& params() const noexcept { return p_; }",
         "",
@@ -2371,16 +2371,16 @@ def emit_files(ir, out_dir, plugin=False, header_only=False):
 
 def _print_summary(ir):
     """Print a concise symbolic validation summary for `--check`."""
-    print(f"OK: {ir['name']} (schema_version=2)")
+    print(f"OK: {ir['name']} (schemaVersion=2)")
     print(f"  parameters: {len(ir['parameters'])} ({', '.join(ir['parameters'])})")
     if ir["has_model"]:
-        print(f"  fields: {ir['n_nonconserved']} nonconserved, {ir['n_conserved']} conserved "
-              f"({', '.join(ir['field_names'])})")
-        print(f"  needs_gradients: {ir['needs_gradients']}")
+        print(f"  fields: {ir['nNonconserved']} nonconserved, {ir['nConserved']} conserved "
+              f"({', '.join(ir['fieldNames'])})")
+        print(f"  needsGradients: {ir['needsGradients']}")
         print(f"  flux_fields: {[i for i, f in enumerate(ir['has_flux_flags']) if f]}")
         if ir["has_grand_potential"]:
-            gp = ir["grand_potential"]
-            print(f"  grand_potential: {len(gp['phases'])} phases "
+            gp = ir["grandPotential"]
+            print(f"  grandPotential: {len(gp['phases'])} phases "
                   f"({', '.join(p['name'] for p in gp['phases'])}), "
                   f"variable_mobility={gp['variable_mobility']}, "
                   f"partition_of_unity=verified")
@@ -2421,7 +2421,7 @@ def main(argv=None):
         sys.stderr.write(f"ERROR: {spec_path} must contain a JSON object\n")
         return 1
 
-    is_v2 = raw.get("schema_version") == 2
+    is_v2 = raw.get("schemaVersion") == 2
     if not is_v2 and args.v1_forward:
         v1_tool = Path(__file__).with_name("codegen_free_energy.py")
         cmd = [sys.executable, str(v1_tool), str(spec_path)]
@@ -2437,7 +2437,7 @@ def main(argv=None):
         if args.check:
             _print_summary(ir)
             return 0
-        written = emit_files(ir, args.out_dir, plugin=args.plugin, header_only=args.header_only)
+        written = emitFiles(ir, args.out_dir, plugin=args.plugin, header_only=args.header_only)
         for path in written:
             print(f"wrote {path}")
         return 0

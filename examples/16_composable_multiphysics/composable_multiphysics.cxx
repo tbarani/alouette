@@ -52,13 +52,13 @@ constexpr double kCond1 = 10.0;
  * \param src    Source parameters tree (may contain nested Parameters).
  * \param dst    Destination flat parameters object.
  */
-void flatten_metrics(const std::string& prefix,
+void flattenMetrics(const std::string& prefix,
                      const alouette::Parameters& src,
                      alouette::Parameters& dst) {
   for (const auto& [key, val] : src.entries()) {
     const std::string flat_key = prefix.empty() ? key : (prefix + "_" + key);
-    if (const auto* nested = val.try_parameters(); nested != nullptr) {
-      flatten_metrics(flat_key, *nested, dst);
+    if (const auto* nested = val.tryParameters(); nested != nullptr) {
+      flattenMetrics(flat_key, *nested, dst);
     } else {
       dst.set(flat_key, val);
     }
@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    void* comm = alouette::Runtime::mpi_comm();
+    void* comm = alouette::Runtime::mpiComm();
 
     // ---- 1. parameters and global grid -------------------------------------
     const alouette::Parameters run_params{
@@ -91,13 +91,13 @@ int main(int argc, char** argv) {
         {"width", kWidth}};
     const alouette::SpectralGrid2D grid(
         run_params.get<int>("nx"), run_params.get<int>("ny"),
-        run_params.get_double("lx"), run_params.get_double("ly"));
+        run_params.getDouble("lx"), run_params.getDouble("ly"));
 
     // Query the exact r2c pencil layout so FieldState matches the solvers.
-    const auto fft_layout = alouette::make_heffte_backend(
+    const auto fft_layout = alouette::makeHeffteBackend(
         alouette::FftKind::R2C, grid.Nx, grid.Ny, grid.Nz, comm);
-    const auto lo = fft_layout->inbox_low();
-    const auto hi = fft_layout->inbox_high();
+    const auto lo = fft_layout->inboxLow();
+    const auto hi = fft_layout->inboxHigh();
     const int local_nx = hi[0] - lo[0] + 1;
     const int local_ny = hi[1] - lo[1] + 1;
     const int local_nz = hi[2] - lo[2] + 1;
@@ -105,35 +105,35 @@ int main(int argc, char** argv) {
     // ---- 2. shared two-state FieldState + analytic initial condition -------
     alouette::FieldState state(grid, alouette::ExecutionKind::Host, local_nx,
                                local_ny, local_nz, lo[0], lo[1], lo[2]);
-    state.add_field("phi", true);
+    state.addField("phi", true);
 
     const alouette::TanhCircleCoefficient ic(
-        0.5 * grid.Lx, 0.5 * grid.Ly, run_params.get_double("radius"),
-        run_params.get_double("width"), kPhi1, kPhi0);
-    state.initialize_field("phi", ic, 0.0);
+        0.5 * grid.Lx, 0.5 * grid.Ly, run_params.getDouble("radius"),
+        run_params.getDouble("width"), kPhi1, kPhi0);
+    state.initializeField("phi", ic, 0.0);
 
     // ---- 3. composable multiphysics problems -------------------------------
     auto model = std::make_shared<alouette::generated::FreeEnergy_spinodal_ch>();
 
     alouette::SpectralEvolutionProblem evolution(
         "ch", grid, alouette::ExecutionKind::Host, comm);
-    evolution.set_model(model, {"phi"});
-    evolution.set_time_integrator("StabilizedSemiImplicit",
+    evolution.setModel(model, {"phi"});
+    evolution.setTimeIntegrator("StabilizedSemiImplicit",
                                   alouette::Parameters{{"fft", "r2c"}});
 
     alouette::HomogenizationProblem homogenization(
         "thermal_hom", grid, alouette::HomogenizationKind::Thermal,
         alouette::ExecutionKind::Host, comm);
-    homogenization.set_phase_field("phi", kPhi0, kPhi1);
-    homogenization.set_scalar_map(
+    homogenization.setPhaseField("phi", kPhi0, kPhi1);
+    homogenization.setScalarMap(
         alouette::homogenization::composite::ScalarMap::HInterpolation,
-        run_params.get_double("prop0"), run_params.get_double("prop1"));
-    homogenization.set_cadence(kHomEvery);
+        run_params.getDouble("prop0"), run_params.getDouble("prop1"));
+    homogenization.setCadence(kHomEvery);
 
     // ---- 4. coupling driver and post-processing ----------------------------
     alouette::StaggeredCoupling coupling(comm);
-    coupling.add_problem(evolution);
-    coupling.add_problem(homogenization);
+    coupling.addProblem(evolution);
+    coupling.addProblem(homogenization);
     coupling.initialize(state);
 
     alouette::CsvDiagnosticsPostProcessing csv_pp(
@@ -141,7 +141,7 @@ int main(int argc, char** argv) {
     alouette::VtiPostProcessing vti_pp(
         out_dir, "composable", {"phi"}, kVtiEvery, comm);
 
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf(
           "composable_multiphysics: %dx%d, L=%gx%g, dt=%g, steps=%ld, "
           "out=%s\n",
@@ -156,15 +156,15 @@ int main(int argc, char** argv) {
       t += kDt;
 
       alouette::Parameters flat_metrics;
-      flatten_metrics("", last_report.metrics, flat_metrics);
+      flattenMetrics("", last_report.metrics, flat_metrics);
       csv_pp.execute(state, t, kDt, flat_metrics);
       vti_pp.execute(state, t, kDt, flat_metrics);
-      coupling.execute_post_processings(state, t, kDt);
+      coupling.executePostProcessings(state, t, kDt);
     }
 
     const double final_lyapunov = evolution.lyapunov();
-    const auto& k_eff = homogenization.last_effective_tensor();
-    if (alouette_examples::is_rank0()) {
+    const auto& k_eff = homogenization.lastEffectiveTensor();
+    if (alouette_examples::isRank0()) {
       std::printf("  final t        = %.6f\n", t);
       std::printf("  final lyapunov = %.10g\n", final_lyapunov);
       if (k_eff.size() >= 5) {

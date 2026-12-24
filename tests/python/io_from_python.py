@@ -24,7 +24,7 @@ The chain that must hold, and why each link has teeth:
     carry `tau_i == 100*f + u0_i` for EVERY i. A stale buffer (frame 0's tau
     left in frames 1 and 2) cannot satisfy that for f > 0 whatever the
     physics did: the identity in the file IS the freshness proof. This also
-    pins the binding's write-through claim for `add_derived(name,
+    pins the binding's write-through claim for `addDerived(name,
     callable)`: if the view handed to the callable is a COPY (pybind11 3.x
     `array_t(shape, ptr)` with no base object copies -- measured), the
     callable's writes are discarded and every frame carries tau = 0, which
@@ -32,7 +32,7 @@ The chain that must hold, and why each link has teeth:
     signature; a stale buffer shows a *plausible* previous-frame value
     instead.
   * `mu` freshness is checked on the serial path by snapshotting
-    `model.derived_field("mu", solver)` (an owned copy) before each write()
+    `model.derivedField("mu", solver)` (an owned copy) before each write()
     and comparing the parsed frame-f array against snapshot f, bit for bit.
     The writer emits `%.17g`, which round-trips a double exactly, so the
     ASCII parse is lossless.
@@ -110,7 +110,7 @@ _PIECE_RE = re.compile(r'<Piece Extent="[^"]*" Source="([^"]+)"')
 _PIECE_FRAME_RE = re.compile(r"_(\d{6})_r\d+\.vti$")
 
 
-def read_data_array(path, name):
+def readDataArray(path, name):
     """Parse one named Float64 DataArray out of an ASCII .vti payload.
 
     The writer streams values whitespace-separated (`%.17g`, 12 per line),
@@ -139,7 +139,7 @@ def read_data_array(path, name):
     return [float(token) for token in text[opened + 1:closed].split()]
 
 
-def mosaic_pieces(path):
+def mosaicPieces(path):
     """The `<Piece Source="...">` filenames listed by a .pvti mosaic.
 
     :param path: The .pvti file.
@@ -167,7 +167,7 @@ def report(problems, message):
     print("  FAIL {0}".format(message))
 
 
-def read_or_report(path, name, problems):
+def readOrReport(path, name, problems):
     """Read a named array, recording absence or malformation as a failure.
 
     :param path: The file to parse.
@@ -176,7 +176,7 @@ def read_or_report(path, name, problems):
     :return: The values, or None when absent/unreadable.
     """
     try:
-        values = read_data_array(path, name)
+        values = readDataArray(path, name)
     except (OSError, ValueError) as exc:
         report(problems, "cannot parse {0!r} from {1}: {2}".format(
             name, path, exc))
@@ -186,7 +186,7 @@ def read_or_report(path, name, problems):
     return values
 
 
-def check_tau_identity(path, frame, u0, tau, problems):
+def checkTauIdentity(path, frame, u0, tau, problems):
     """The file must satisfy tau_i == 100*frame + u0_i for every i.
 
     The sum is recomputed rather than inverting it by subtraction: `(x + c)
@@ -217,10 +217,10 @@ def check_tau_identity(path, frame, u0, tau, problems):
           "fresh)".format(path, frame, len(u0)))
 
 
-def check_mu_snapshot(path, frame, mu, snapshot, problems):
+def checkMuSnapshot(path, frame, mu, snapshot, problems):
     """Frame f's `mu` must match the state snapshot taken before write f.
 
-    Bit-for-bit: the snapshot is an OWNED copy (`Model::derived_field` writes
+    Bit-for-bit: the snapshot is an OWNED copy (`Model::derivedField` writes
     into a fresh scratch buffer and the binding returns a copy), the file
     payload round-trips exactly, and both were computed from the same solver
     state by the same deterministic kernel. So any difference -- in
@@ -248,7 +248,7 @@ def check_mu_snapshot(path, frame, mu, snapshot, problems):
           "({2} values)".format(path, frame, len(mu)))
 
 
-def check_serial(frame_paths, snapshots, problems):
+def checkSerial(frame_paths, snapshots, problems):
     """np=1: parse each full-file frame and check presence, tau, mu.
 
     :param frame_paths: One path per frame (.vti).
@@ -261,20 +261,20 @@ def check_serial(frame_paths, snapshots, problems):
             report(problems, "frame {0} is missing on disk: {1}".format(
                 f, path))
             continue
-        u0 = read_or_report(path, "u0", problems)
-        tau = read_or_report(path, "tau", problems)
-        mu = read_or_report(path, "mu", problems)
+        u0 = readOrReport(path, "u0", problems)
+        tau = readOrReport(path, "tau", problems)
+        mu = readOrReport(path, "mu", problems)
         if u0 is None or tau is None or mu is None:
             continue
         for name, values in (("u0", u0), ("tau", tau), ("mu", mu)):
             if len(values) != cells:
                 report(problems, "{0}: {1} has {2} values, the grid has "
                        "{3} cells".format(path, name, len(values), cells))
-        check_tau_identity(path, f, u0, tau, problems)
-        check_mu_snapshot(path, f, mu, snapshots[f], problems)
+        checkTauIdentity(path, f, u0, tau, problems)
+        checkMuSnapshot(path, f, mu, snapshots[f], problems)
 
 
-def check_parallel(frame_paths, nranks, problems):
+def checkParallel(frame_paths, nranks, problems):
     """np>1: enumerate each mosaic's pieces and check them elementwise.
 
     The pieces overlap by one halo row, so each is parsed on its own (never
@@ -293,7 +293,7 @@ def check_parallel(frame_paths, nranks, problems):
                 f, path))
             continue
         try:
-            pieces = mosaic_pieces(path)
+            pieces = mosaicPieces(path)
         except OSError as exc:
             report(problems, "cannot parse the mosaic {0}: {1}".format(
                 path, exc))
@@ -314,9 +314,9 @@ def check_parallel(frame_paths, nranks, problems):
                 report(problems, "{0} lists piece {1!r}, which belongs to "
                        "frame {2}, not frame {3}".format(
                            path, source, int(m.group(1)), f))
-            u0 = read_or_report(piece, "u0", problems)
-            tau = read_or_report(piece, "tau", problems)
-            mu = read_or_report(piece, "mu", problems)
+            u0 = readOrReport(piece, "u0", problems)
+            tau = readOrReport(piece, "tau", problems)
+            mu = readOrReport(piece, "mu", problems)
             if u0 is None or tau is None or mu is None:
                 continue
             if not (len(u0) == len(tau) == len(mu)):
@@ -325,7 +325,7 @@ def check_parallel(frame_paths, nranks, problems):
                        "length".format(piece, len(u0), len(tau), len(mu)))
             if not mu:
                 report(problems, "{0}: mu is present but empty".format(piece))
-            check_tau_identity(piece, f, u0, tau, problems)
+            checkTauIdentity(piece, f, u0, tau, problems)
 
 
 def main():
@@ -348,14 +348,14 @@ def main():
     grid = alouette.Grid(nx=NX, ny=NY, lx=LX, ly=LY)
     solver = alouette.Solver(grid, model, dt=DT)
 
-    # Uniform IC, the SAME global array on every rank (set_field's contract).
-    solver.set_field(0, np.full((NZ, NY, NX), PHI0))
-    solver.set_field(1, np.full((NZ, NY, NX), C0))
+    # Uniform IC, the SAME global array on every rank (setField's contract).
+    solver.setField(0, np.full((NZ, NY, NX), PHI0))
+    solver.setField(1, np.full((NZ, NY, NX), C0))
 
     out = alouette.OutputSeries(outdir, LABEL, solver)
     out.add("u0", 0)
     out.add("u1", 1)
-    out.add_derived("mu", model)
+    out.addDerived("mu", model)
 
     # The freshness witness: a Python callable that closes over the LIVE
     # zero-copy u0 view and over the provider-call counter. It is called
@@ -369,24 +369,24 @@ def main():
         frame[0] += 1
         return True
 
-    out.add_derived("tau", tau)
+    out.addDerived("tau", tau)
 
     # Snapshot mu from the state BEFORE each write; these are owned copies,
     # so they survive the objects below and are the serial path's reference.
     snapshots = []
-    snapshots.append(model.derived_field("mu", solver))
+    snapshots.append(model.derivedField("mu", solver))
     out.write(solver.time())                      # frame 0, t = 0
     for _ in range(STEP_CHUNK):
         solver.step()
-    snapshots.append(model.derived_field("mu", solver))
+    snapshots.append(model.derivedField("mu", solver))
     out.write(solver.time())                      # frame 1, t = 0.25
     for _ in range(STEP_CHUNK):
         solver.step()
-    snapshots.append(model.derived_field("mu", solver))
+    snapshots.append(model.derivedField("mu", solver))
     out.write(solver.time())                      # frame 2, t = 0.50
 
-    frame_count = out.frame_count()
-    frame_paths = [Path(out.frame_path(f)) for f in range(FRAMES)]
+    frame_count = out.frameCount()
+    frame_paths = [Path(out.framePath(f)) for f in range(FRAMES)]
 
     # Drop every live object (the tau closure holds the u0 view, which holds
     # the solver alive) so the strict finalize() can run, then finalize on
@@ -405,10 +405,10 @@ def main():
 
     # 1. the series' own bookkeeping.
     if frame_count != FRAMES:
-        report(problems, "frame_count() == {0}, expected {1}".format(
+        report(problems, "frameCount() == {0}, expected {1}".format(
             frame_count, FRAMES))
     if not frame_paths[0].exists():
-        report(problems, "frame_path(0) does not exist on disk: {0}".format(
+        report(problems, "framePath(0) does not exist on disk: {0}".format(
             frame_paths[0]))
 
     # 2. the real VTK reader -- the independent reference. It selects
@@ -423,9 +423,9 @@ def main():
 
     # 3. the file contents: presence, the tau identity, mu freshness.
     if nranks == 1:
-        check_serial(frame_paths, snapshots, problems)
+        checkSerial(frame_paths, snapshots, problems)
     else:
-        check_parallel(frame_paths, nranks, problems)
+        checkParallel(frame_paths, nranks, problems)
 
     if problems:
         print("FAIL: m8.io_from_python -- {0} problem(s), see above".format(

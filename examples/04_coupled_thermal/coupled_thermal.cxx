@@ -56,15 +56,15 @@ constexpr double kSeedRadius = 0.3 * kL;  ///< Radius of the solid seed.
  * \param model        ThermalPhaseField model used for `enthalpy()`.
  * \param undercooling Liquid undercooling `T_m - T0`.
  */
-void init_solid_seed(alouette::FieldState& state,
+void initSolidSeed(alouette::FieldState& state,
                      const alouette::SpectralGrid& grid,
                      const alouette::ThermalPhaseField& model,
                      double undercooling) {
-  const double width = std::sqrt(2.0 * model.gradient_coeff(0));
+  const double width = std::sqrt(2.0 * model.gradientCoeff(0));
   const double t0 = kTM - undercooling;
   const alouette::TanhCircleCoefficient phi_ic(
       0.5 * grid.Lx, 0.5 * grid.Ly, kSeedRadius, width, 1.0, 0.0);
-  state.initialize_field("phi", phi_ic, 0.0);
+  state.initializeField("phi", phi_ic, 0.0);
 
   const alouette::Field<double>& phi = state.current("phi");
   alouette::Field<double>& H = state.current("H");
@@ -78,7 +78,7 @@ void init_solid_seed(alouette::FieldState& state,
       }
     }
   }
-  state.previous("H").copy_from(H);
+  state.previous("H").copyFrom(H);
 }
 
 /**
@@ -86,12 +86,12 @@ void init_solid_seed(alouette::FieldState& state,
  * \param model ThermalPhaseField model recovering `T` and `alpha`.
  * \param state FieldState holding `phi`, `H`, `T`, and `alpha`.
  */
-void refresh_derived(const alouette::ThermalPhaseField& model,
+void refreshDerived(const alouette::ThermalPhaseField& model,
                      alouette::FieldState& state) {
   const alouette::ConstFields us{std::cref(state.current("phi")),
                                  std::cref(state.current("H"))};
-  model.derived_field("T", us, state.current("T"));
-  model.derived_field("alpha", us, state.current("alpha"));
+  model.derivedField("T", us, state.current("T"));
+  model.derivedField("alpha", us, state.current("alpha"));
 }
 
 }  // namespace
@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    void* comm = alouette::Runtime::mpi_comm();
+    void* comm = alouette::Runtime::mpiComm();
 
     // ---- 1. model ----------------------------------------------------------
     alouette::ThermalPhaseFieldParams p;
@@ -129,30 +129,30 @@ int main(int argc, char** argv) {
 
     // ---- 2. grid and decomposition-matched FieldState ----------------------
     const alouette::SpectralGrid2D grid(kN, kN, kL, kL);
-    alouette::FieldState state = alouette_examples::make_periodic_state(
+    alouette::FieldState state = alouette_examples::makePeriodicState(
         grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
-    state.add_field("phi", true);
-    state.add_field("H", true);
+    state.addField("phi", true);
+    state.addField("H", true);
     // T and alpha are derived from (phi, H); they carry no history.
-    state.add_field("T", false);
-    state.add_field("alpha", false);
+    state.addField("T", false);
+    state.addField("alpha", false);
 
     // ---- 3. initial state --------------------------------------------------
-    init_solid_seed(state, grid, *model, undercooling);
-    refresh_derived(*model, state);
+    initSolidSeed(state, grid, *model, undercooling);
+    refreshDerived(*model, state);
 
     // ---- 4. SpectralEvolutionProblem ---------------------------------------
-    // Only the evolved fields {"phi", "H"} are passed to set_model(); derived
+    // Only the evolved fields {"phi", "H"} are passed to setModel(); derived
     // fields "T" and "alpha" are never written by solve().
     alouette::SpectralEvolutionProblem problem(
         "coupled_thermal", grid, alouette::ExecutionKind::Host, comm);
     const std::vector<std::string> evolved_fields = {"phi", "H"};
-    problem.set_model(model, evolved_fields);
+    problem.setModel(model, evolved_fields);
     if (problem.writes() != evolved_fields) {
       throw std::logic_error(
           "coupled_thermal: SpectralEvolutionProblem::writes() mismatch");
     }
-    problem.set_time_integrator("StabilizedSemiImplicit",
+    problem.setTimeIntegrator("StabilizedSemiImplicit",
                                 alouette::Parameters{{"fft", "r2c"}});
 
     // ---- 5. post-processing ------------------------------------------------
@@ -162,9 +162,9 @@ int main(int argc, char** argv) {
 
     problem.initialize(state);
 
-    const double H0 = alouette_examples::global_mean(
+    const double H0 = alouette_examples::globalMean(
         state.current("H"), problem.solver().grid());
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("coupled_thermal: %dx%d, L=%g, dt=%g, steps=%ld\n", kN, kN,
                   kL, kDt, steps);
       std::printf("  solid seed r=%.3f in liquid T=%.2f (T_m=%g, S_L=%g)\n",
@@ -179,16 +179,16 @@ int main(int argc, char** argv) {
       state.update();
       t += kDt;
       if ((n + 1) % kSnapEvery == 0) {
-        refresh_derived(*model, state);
+        refreshDerived(*model, state);
         double tmin = 0.0;
         double tmax = 0.0;
-        alouette_examples::global_min_max(state.current("T"), tmin, tmax);
-        const double H_now = alouette_examples::global_mean(
+        alouette_examples::globalMinMax(state.current("T"), tmin, tmax);
+        const double H_now = alouette_examples::globalMean(
             state.current("H"), problem.solver().grid());
-        const double phi_mean = alouette_examples::global_mean(
+        const double phi_mean = alouette_examples::globalMean(
             state.current("phi"), problem.solver().grid());
         vti_pp.execute(state, t, kDt, report.metrics);  // collective
-        if (alouette_examples::is_rank0()) {
+        if (alouette_examples::isRank0()) {
           std::printf(
               "  t=%6.3f  mean phi=%.4f  T in [%.4f, %.4f]  mean H=%.12g\n", t,
               phi_mean, tmin, tmax, H_now);
@@ -197,9 +197,9 @@ int main(int argc, char** argv) {
     }
 
     // ---- 7. final report ---------------------------------------------------
-    const double H1 = alouette_examples::global_mean(
+    const double H1 = alouette_examples::globalMean(
         state.current("H"), problem.solver().grid());
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("  mean H drift = %.3g  (conserved to roundoff; this is the\n"
                   "                   check for this model -- NOT lyapunov())\n",
                   H1 - H0);

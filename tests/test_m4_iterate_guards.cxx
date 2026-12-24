@@ -11,7 +11,7 @@
  *
  * WHY THESE CHECKS EXIST. `ThermalCell::solve` documents the iterate as
  * writable (initial conditions) and evaluates the monitor BEFORE
- * `apply_operator_with_E_mode()`, the step that imposes the mean pin. A
+ * `applyOperatorWithEMode()`, the step that imposes the mean pin. A
  * seed satisfying `div J = 0` therefore passed `eta <= eta_tol` with
  * `iterations() == 1` and returned the wrong answer:
  *
@@ -107,13 +107,13 @@ void fill(Field<double>& f, double value) {
 /**
  * \brief The global mean of one field (house rule 8: one Allreduce).
  *
- * The accumulation order matches `core::cell::global_mean` (k, then j, then
+ * The accumulation order matches `core::cell::globalMean` (k, then j, then
  * i) so the serial test's number is the production summation.
  *
  * \param f The field.
  * \return `<f>` over MPI_COMM_WORLD.
  */
-double global_mean(const Field<double>& f) {
+double globalMean(const Field<double>& f) {
   double local = 0.0;
   for (int k = 0; k < f.extent(2); ++k) {
     for (int j = 0; j < f.extent(1); ++j) {
@@ -137,7 +137,7 @@ double global_mean(const Field<double>& f) {
  * \param gx The x-gradient field.
  * \return The mode's amplitude, reduced over MPI_COMM_WORLD.
  */
-double sine_mode_amplitude(const Field<double>& gx) {
+double sineModeAmplitude(const Field<double>& gx) {
   double local = 0.0;
   for (int k = 0; k < gx.extent(2); ++k) {
     for (int j = 0; j < gx.extent(1); ++j) {
@@ -159,14 +159,14 @@ double sine_mode_amplitude(const Field<double>& gx) {
  * \brief Mode `mean` (`m4.iterate_mean_guard`): the wrong-mean seed.
  * \return 0 on success, 1 on any failed check.
  */
-int run_mean() {
+int runMean() {
   int failures = 0;
   const alouette::SpectralGrid grid(kN, kN, kL, kLy);
   Field<double> lambda("lambda", kN, kN);
   fill(lambda, kLambda);
   std::optional<alouette::homogenization::thermal::ThermalCell> cell;
-  cell.emplace(grid, alouette::Runtime::mpi_comm(), lambda);
-  cell->set_applied_gradient(std::array<double, 3>{1.0, 0.0, 0.0});
+  cell.emplace(grid, alouette::Runtime::mpiComm(), lambda);
+  cell->setAppliedGradient(std::array<double, 3>{1.0, 0.0, 0.0});
 
   fill(cell->gradient(0), 2.0);  // gradient(0) = 2 E (E_x = 1)
   const bool converged = cell->solve(kMaxIter, kEtaTol);
@@ -177,9 +177,9 @@ int run_mean() {
                     "the convergence exit must not happen at the unprojected "
                     "seed (iterations() >= 2)");
   failures +=
-      gold::check_abs("mean_guard.mean_gx", global_mean(cell->gradient(0)), 1.0,
+      gold::checkAbs("mean_guard.mean_gx", globalMean(cell->gradient(0)), 1.0,
                       kTol);
-  failures += gold::check_abs("mean_guard.effective_xx", cell->effective(0, 0),
+  failures += gold::checkAbs("mean_guard.effective_xx", cell->effective(0, 0),
                               kLambda, kTol);
   std::printf(
       "  mean_guard: iterations=%d residual=%.3e effective(0,0)=%.17g\n",
@@ -199,14 +199,14 @@ int run_mean() {
  * \brief Mode `curl` (`m4.iterate_curl_guard`): the non-compatible seed.
  * \return 0 on success, 1 on any failed check.
  */
-int run_curl() {
+int runCurl() {
   int failures = 0;
   const alouette::SpectralGrid grid(kN, kN, kL, kLy);
   Field<double> lambda("lambda", kN, kN);
   fill(lambda, kLambda);
   std::optional<alouette::homogenization::thermal::ThermalCell> cell;
-  cell.emplace(grid, alouette::Runtime::mpi_comm(), lambda);
-  cell->set_applied_gradient(std::array<double, 3>{1.0, 0.0, 0.0});
+  cell.emplace(grid, alouette::Runtime::mpiComm(), lambda);
+  cell->setAppliedGradient(std::array<double, 3>{1.0, 0.0, 0.0});
 
   Field<double>& gx = cell->gradient(0);
   for (int k = 0; k < gx.extent(2); ++k) {
@@ -220,21 +220,21 @@ int run_curl() {
   }
   // The seed really carries the mode (a guard against a fixture that cannot
   // bite: a projected-away mode reads roundoff).
-  failures += gold::check_abs("curl_guard.seeded_amplitude",
-                              sine_mode_amplitude(gx), kCurlAmplitude, kTol);
+  failures += gold::checkAbs("curl_guard.seeded_amplitude",
+                              sineModeAmplitude(gx), kCurlAmplitude, kTol);
 
   const bool converged = cell->solve(kMaxIter, kEtaTol);
   failures += check(converged, "the curl-guard solve must converge");
   failures += check(cell->iterations() >= 2,
                     "the convergence exit must not happen at the unprojected "
                     "seed (iterations() >= 2)");
-  const double residual_mode = sine_mode_amplitude(cell->gradient(0));
+  const double residual_mode = sineModeAmplitude(cell->gradient(0));
   failures +=
-      gold::check_abs("curl_guard.mode_amplitude", residual_mode, 0.0, kTol);
+      gold::checkAbs("curl_guard.modeAmplitude", residual_mode, 0.0, kTol);
   failures +=
-      gold::check_abs("curl_guard.mean_gx", global_mean(cell->gradient(0)), 1.0,
+      gold::checkAbs("curl_guard.mean_gx", globalMean(cell->gradient(0)), 1.0,
                       kTol);
-  failures += gold::check_abs("curl_guard.effective_xx", cell->effective(0, 0),
+  failures += gold::checkAbs("curl_guard.effective_xx", cell->effective(0, 0),
                               kLambda, kTol);
   std::printf("  curl_guard: iterations=%d residual=%.3e mode=%.3e "
               "effective(0,0)=%.17g\n",
@@ -266,9 +266,9 @@ int main(int argc, char** argv) {
       (argc > 1) ? std::string(argv[1]) : std::string("mean");
   int rc = 2;
   if (mode == "mean") {
-    rc = run_mean();
+    rc = runMean();
   } else if (mode == "curl") {
-    rc = run_curl();
+    rc = runCurl();
   } else {
     std::fprintf(stderr, "usage: %s [mean|curl]\n",
                  argc > 0 ? argv[0] : "test_m4_iterate_guards");

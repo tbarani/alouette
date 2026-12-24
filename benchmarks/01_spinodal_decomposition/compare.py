@@ -56,7 +56,7 @@ EARLY_TOL = 0.01
 LOCALITY = 2.0
 
 
-def load_alouette(path):
+def loadAlouette(path):
     r"""Read alouette's (t, F) CSV output.
 
     \param path CSV file with a header row naming at least the F column.
@@ -76,7 +76,7 @@ def load_alouette(path):
     return ts, F
 
 
-def interp_log(ts, F, t):
+def interpLog(ts, F, t):
     r"""Interpolate F at t, linearly in log(t) (the notebook plots log-log).
 
     \param ts Sample times, ascending.
@@ -136,7 +136,7 @@ def main():
     \return 0 when the early-window check passes, 1 otherwise.
     """
     csv_path = sys.argv[1] if len(sys.argv) > 1 else "alouette_1a.csv"
-    ts, F = load_alouette(csv_path)
+    ts, F = loadAlouette(csv_path)
     doc = json.load(open(REF))
     curves = doc["curves"]
 
@@ -149,12 +149,12 @@ def main():
     early_fail = 0
 
     def report(t):
-        a = interp_log(ts, F, t)
+        a = interpLog(ts, F, t)
         cs = covering(curves, t)
         if not cs:
             print("  t=%-7g alouette=%-11.6g  (no reference covers this t)" % (t, a))
             return None
-        vals = sorted(interp_log(c["t"], c["F"], t) for c in cs)
+        vals = sorted(interpLog(c["t"], c["F"], t) for c in cs)
         lo, hi = vals[0], vals[-1]
         med = vals[len(vals) // 2]
         rel_med = abs(a - med) / abs(med) if med else float("nan")

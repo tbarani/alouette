@@ -36,7 +36,7 @@ constexpr double kExpectedSlope = -4.0;
 constexpr double kSlopeTol = 0.15;
 
 // Volume-equivalent radius of the phi0 > 1/2 region.
-double grain_radius(const alouette::Field<double>& f, const alouette::SpectralGrid& g,
+double grainRadius(const alouette::Field<double>& f, const alouette::SpectralGrid& g,
                     double& volume_out) {
   double lv = 0.0;
   const int nx = f.extent(0);
@@ -73,9 +73,9 @@ static int run() {
   alouette::SpectralGrid grid(kN, kN, kN, kL, kL, kL);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
 
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
-  const int z0 = solver.local_z0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
+  const int z0 = solver.localZ0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
   const int nz = solver.field(0).extent(2);
@@ -110,7 +110,7 @@ static int run() {
   for (int n = 0; n <= steps; ++n) {
     if (n % record_every == 0) {
       double vol = 0.0;
-      const double R = grain_radius(solver.field(0), solver.grid(), vol);
+      const double R = grainRadius(solver.field(0), solver.grid(), vol);
       ts.push_back(solver.time());
       r2s.push_back(R * R);
     }

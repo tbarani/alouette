@@ -18,7 +18,7 @@ plain Cahn-Hilliard (`grad mu == 0` identically), so a plain-CH uniform IC
 would make this check pass vacuously however wrong the transfer layer was.
 `mms_ch` carries a manufactured source (`exp(-t) sin(x) sin(y)` plus its
 cubic companion term), which drives non-trivial, dt-sensitive dynamics from a
-uniform state. The declaration gains a CLI-consumed `initial_condition`
+uniform state. The declaration gains a CLI-consumed `initialCondition`
 block; like `_comment` in gp_fixture.json it never reaches codegen, and
 `scripts/check_codegen_baseline.sh` pins that. A non-stationarity guard
 asserts the state actually moved, so the check cannot degenerate again.
@@ -69,7 +69,7 @@ NX = 64              # CLI default (no "grid" block in the declaration)
 NY = 64              # CLI default
 LX = 2.0 * math.pi   # CLI default
 LY = 2.0 * math.pi   # CLI default
-PHI0 = 0.3           # the fixture's uniform initial_condition value
+PHI0 = 0.3           # the fixture's uniform initialCondition value
 SAMPLE_EVERY = 10    # energy-curve sampling interval, in steps
 
 # Print resolution of `%.12g` -- see the module docstring. A double carries
@@ -94,7 +94,7 @@ _CLI_MEAN_RE = re.compile(r"^  field 0 mean\s+=\s+(\S+)(?:\s+\(.*\))?\s*$",
 _CLI_PATH = None
 
 
-def drive_python_mirror(csv_path):
+def drivePythonMirror(csv_path):
     """Drive the identical problem through the binding.
 
     Returns ``(F, mean, max_dev)``: the final Lyapunov functional, the final
@@ -111,11 +111,11 @@ def drive_python_mirror(csv_path):
     solver = alouette.Solver(grid, model, dt=DT)
 
     # The CLI seeds phi = 0.3 uniform from the declaration's
-    # `initial_condition` block (init_from_spec in src/cli/main.cxx); the
+    # `initialCondition` block (initFromSpec in src/cli/main.cxx); the
     # Python side must lay down the same state explicitly.
-    # set_field takes the GLOBAL (Nz, Ny, Nx) array -- the same convention
+    # setField takes the GLOBAL (Nz, Ny, Nx) array -- the same convention
     # as solver.field() and solver.gather().
-    solver.set_field(0, np.full((1, NY, NX), PHI0))
+    solver.setField(0, np.full((1, NY, NX), PHI0))
 
     samples = []
     for n in range(1, STEPS + 1):
@@ -165,7 +165,7 @@ class CliReproductionTest(unittest.TestCase):
             f"{reference!r}, relative difference {rel:.3e} > {REL_TOL:g}")
         return rel
 
-    def test_python_reproduces_cli_run(self):
+    def testPythonReproducesCliRun(self):
         if _CLI_PATH is None:
             self.fail("usage: cli_reproduction.py <path-to-alouette-cli> "
                       "(ctest passes $<TARGET_FILE:alouette>)")
@@ -180,9 +180,9 @@ class CliReproductionTest(unittest.TestCase):
             "mms_ch.json gained a 'grid' block: the Python mirror's "
             f"{NX}x{NY} / L=2*pi defaults no longer match the CLI's")
         self.assertEqual(
-            spec.get("initial_condition", {}).get("phi"),
+            spec.get("initialCondition", {}).get("phi"),
             {"kind": "uniform", "value": PHI0},
-            "the mms_ch fixture's uniform initial_condition changed; this "
+            "the mms_ch fixture's uniform initialCondition changed; this "
             f"check is defined on phi = {PHI0}")
 
         # ---- the C++ side: the real CLI ----------------------------------
@@ -212,7 +212,7 @@ class CliReproductionTest(unittest.TestCase):
                 "without mpirun); the CLI subprocess would join the caller's "
                 "MPI job. Parallel coverage: m8.rank_invariance_{1,2,4}")
         csv_path = tmp / "energy.csv"
-        py_F, py_mean, max_dev = drive_python_mirror(csv_path)
+        py_F, py_mean, max_dev = drivePythonMirror(csv_path)
         # The mirror's locals (grid, model, solver, views) are gone by now,
         # so the strict finalize() sees no live solver.
         alouette.finalize()

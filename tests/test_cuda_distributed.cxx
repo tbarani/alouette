@@ -44,7 +44,7 @@ void require(bool ok, std::string_view what) {
 }
 
 template <class Error, class Fn>
-void must_refuse(Fn run, std::string_view reason) {
+void mustRefuse(Fn run, std::string_view reason) {
   try {
     run();
   } catch (const Error& error) {
@@ -60,7 +60,7 @@ void must_refuse(Fn run, std::string_view reason) {
 // operation: a local throw that only one rank saw cannot satisfy both, so this
 // is what separates a collective guard from a stranded peer.
 template <class Fn>
-void must_refuse_at(int expected_rank, Fn run, std::string_view label) {
+void mustRefuseAt(int expected_rank, Fn run, std::string_view label) {
   try {
     run();
   } catch (const std::runtime_error& error) {
@@ -76,7 +76,7 @@ void must_refuse_at(int expected_rank, Fn run, std::string_view label) {
                            std::to_string(expected_rank));
 }
 
-std::string uuid_text(const Runtime::CudaPlacement& p) {
+std::string uuidText(const Runtime::CudaPlacement& p) {
   constexpr char hex[] = "0123456789abcdef";
   std::string out = "GPU-";
   for (std::size_t b = 0; b < p.uuid.size(); ++b) {
@@ -93,13 +93,13 @@ void fill(StabilizedSemiImplicit& solver) {
   const auto [nx, ny, nz] = solver.field(0).shape3();
   Field<double> host("ic", nx, ny, nz);
   const SpectralGrid& g = solver.grid();
-  for (int a = 0; a < solver.n_fields(); ++a) {
+  for (int a = 0; a < solver.nFields(); ++a) {
     for (int k = 0; k < nz; ++k)
       for (int j = 0; j < ny; ++j)
         for (int i = 0; i < nx; ++i) {
-          const int gx = solver.local_x0() + i;
-          const int gy = solver.local_y0() + j;
-          const int gz = solver.local_z0() + k;
+          const int gx = solver.localX0() + i;
+          const int gy = solver.localY0() + j;
+          const int gz = solver.localZ0() + k;
           host.host(i, j, k) = a == 0 ?
                0.21 + 0.08 * std::sin(2.0 * std::numbers::pi * gx / g.Nx) *
                           std::cos(2.0 * std::numbers::pi * gy / g.Ny) +
@@ -109,13 +109,13 @@ void fill(StabilizedSemiImplicit& solver) {
                                       (static_cast<double>(gy) / g.Ny +
                                        static_cast<double>(gz) / g.Nz));
         }
-    solver.field(a).copy_from(host);
+    solver.field(a).copyFrom(host);
   }
 }
 
 // Reassemble COMPLETE fields on the gather root, not means: a slab offset bug
 // can preserve every local mean while placing rows in the wrong place.
-std::vector<double> gather_field(StabilizedSemiImplicit& solver, int a, void* comm_opaque,
+std::vector<double> gatherField(StabilizedSemiImplicit& solver, int a, void* comm_opaque,
                                  bool& root_out) {
   const MPI_Comm comm = reinterpret_cast<MPI_Comm>(comm_opaque);
   int rank = 0, np = 1;
@@ -124,12 +124,12 @@ std::vector<double> gather_field(StabilizedSemiImplicit& solver, int a, void* co
   const SpectralGrid& g = solver.grid();
   const auto [nx, ny, nz] = solver.field(a).shape3();
   Field<double> staged("gather", nx, ny, nz);
-  staged.copy_from(solver.field(a));
-  const std::array<int, 6> local_header{solver.local_x0(), solver.local_y0(),
-                                        solver.local_z0(), nx, ny, nz};
+  staged.copyFrom(solver.field(a));
+  const std::array<int, 6> local_header{solver.localX0(), solver.localY0(),
+                                        solver.localZ0(), nx, ny, nz};
   std::vector<int> headers(static_cast<std::size_t>(np) * 6);
   MPI_Allgather(local_header.data(), 6, MPI_INT, headers.data(), 6, MPI_INT, comm);
-  core::collective_guard(comm_opaque, "distributed gather partition", [&] {
+  core::collectiveGuard(comm_opaque, "distributed gather partition", [&] {
     long long cells = 0;
     for (int r = 0; r < np; ++r) {
       const int* h = headers.data() + static_cast<std::size_t>(r) * 6;
@@ -175,7 +175,7 @@ std::vector<double> gather_field(StabilizedSemiImplicit& solver, int a, void* co
   return global;
 }
 
-double compare_global(const std::vector<double>& a, const std::vector<double>& b,
+double compareGlobal(const std::vector<double>& a, const std::vector<double>& b,
                       std::string_view what) {
   require(a.size() == b.size(), "gathered field sizes differ");
   double worst = 0.0;
@@ -190,7 +190,7 @@ double compare_global(const std::vector<double>& a, const std::vector<double>& b
 
 struct RunResult { double field_error = 0.0, energy_error = 0.0; };
 
-RunResult check_case(std::array<int, 3> shape, FftKind kind, CudaTransport transport,
+RunResult checkCase(std::array<int, 3> shape, FftKind kind, CudaTransport transport,
                      void* comm, const Model& model, const std::string& snapshots = {}) {
   const SpectralGrid grid(shape[0], shape[1], shape[2], 7.1, 5.3,
                           shape[2] == 1 ? 1.0 : 4.7);
@@ -203,8 +203,8 @@ RunResult check_case(std::array<int, 3> shape, FftKind kind, CudaTransport trans
   // Same decomposition boxes and rank layout as the Host backend: the CUDA plan
   // is built from the identical external pencil routine, not a private layout.
   StabilizedSemiImplicit host(grid, model, kDt, comm, kind, ExecutionKind::Host);
-  require(device.local_x0() == host.local_x0() && device.local_y0() == host.local_y0() &&
-          device.local_z0() == host.local_z0(),
+  require(device.localX0() == host.localX0() && device.localY0() == host.localY0() &&
+          device.localZ0() == host.localZ0(),
           "CUDA and Host real origins differ");
   require(device.field(0).shape3() == host.field(0).shape3(),
           "CUDA and Host real shapes differ");
@@ -212,10 +212,10 @@ RunResult check_case(std::array<int, 3> shape, FftKind kind, CudaTransport trans
   fill(device);
   std::optional<OutputSeries> out;
   if (!snapshots.empty()) {
-    out.emplace(snapshots, "thermal", output_grid(device.grid()), comm);
+    out.emplace(snapshots, "thermal", outputGrid(device.grid()), comm);
     out->add("phi", device.field(0)).add("H", device.field(1));
     const ConstFields fields{std::cref(device.field(0)), std::cref(device.field(1))};
-    out->add_derived("T", model, fields).add_derived("alpha", model, fields);
+    out->addDerived("T", model, fields).addDerived("alpha", model, fields);
     out->write(device.time());
   }
   for (int n = 0; n < kSteps; ++n) {
@@ -223,15 +223,15 @@ RunResult check_case(std::array<int, 3> shape, FftKind kind, CudaTransport trans
     device.step();
   }
   RunResult result;
-  for (int a = 0; a < device.n_fields(); ++a) {
+  for (int a = 0; a < device.nFields(); ++a) {
     bool root = false, reference_root = false;
-    const auto got = gather_field(device, a, comm, root);
-    const auto want = gather_field(reference, a, reinterpret_cast<void*>(MPI_COMM_SELF),
+    const auto got = gatherField(device, a, comm, root);
+    const auto want = gatherField(reference, a, reinterpret_cast<void*>(MPI_COMM_SELF),
                                    reference_root);
-    core::collective_guard(comm, "distributed field comparison", [&] {
+    core::collectiveGuard(comm, "distributed field comparison", [&] {
       if (root)
         result.field_error = std::max(result.field_error,
-            compare_global(got, want, "distributed CUDA field differs from serial reference"));
+            compareGlobal(got, want, "distributed CUDA field differs from serial reference"));
     });
   }
   MPI_Bcast(&result.field_error, 1, MPI_DOUBLE, 0, reinterpret_cast<MPI_Comm>(comm));
@@ -243,14 +243,14 @@ RunResult check_case(std::array<int, 3> shape, FftKind kind, CudaTransport trans
   if (out) {
     out->write(device.time());
     const auto path = snapshots + "/thermal.h5";
-    device.save_checkpoint(path);
-    host.load_checkpoint(path);
-    core::collective_guard(comm, "thermal checkpoint readback", [&] {
+    device.saveCheckpoint(path);
+    host.loadCheckpoint(path);
+    core::collectiveGuard(comm, "thermal checkpoint readback", [&] {
       require(host.time() == device.time(), "thermal restart clock differs");
       const auto [nx, ny, nz] = device.field(0).shape3();
       Field<double> staged("checkpoint comparison", nx, ny, nz);
-      for (int a = 0; a < device.n_fields(); ++a) {
-        staged.copy_from(device.field(a));
+      for (int a = 0; a < device.nFields(); ++a) {
+        staged.copyFrom(device.field(a));
         require(std::memcmp(host.field(a).data(), staged.data(),
                             staged.size() * sizeof(double)) == 0,
                 "thermal CUDA-to-Host restart changed bytes");
@@ -260,19 +260,19 @@ RunResult check_case(std::array<int, 3> shape, FftKind kind, CudaTransport trans
   return result;
 }
 
-void check_thermal(int np, bool three_d, const std::string& directory) {
+void checkThermal(int np, bool three_d, const std::string& directory) {
   const ThermalPhaseField model(ThermalPhaseFieldParams{
       .alpha_alpha = 1.6, .alpha_beta = 0.35, .latent = 0.52, .melting = 1.3,
       .cp = 1.75, .W = 0.91, .kappa = 0.26, .L_phi = 0.73, .stabilization = 0.3});
   const std::array shape{16, 11, three_d ? np : 1};
-  void* comm = Runtime::mpi_comm();
+  void* comm = Runtime::mpiComm();
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   for (const auto kind : {FftKind::R2C, FftKind::C2C}) {
     const std::string label = kind == FftKind::R2C ? "r2c" : "c2c";
-    const auto staged = check_case(shape, kind, CudaTransport::Staged, comm, model,
+    const auto staged = checkCase(shape, kind, CudaTransport::Staged, comm, model,
                                    directory + "/" + label);
-    const auto aware = check_case(shape, kind, CudaTransport::Aware, comm, model);
+    const auto aware = checkCase(shape, kind, CudaTransport::Aware, comm, model);
     if (rank == 0)
       std::cout << "PASS thermal CUDA " << (three_d ? "3D" : "2D") << ' ' << label
                 << " np=" << np << " full-field staged=" << staged.field_error
@@ -280,12 +280,12 @@ void check_thermal(int np, bool three_d, const std::string& directory) {
   }
 }
 
-void check_distributed(int np, std::array<int, 3> shape, FftKind kind) {
-  const auto model = generated::make_model("spinodal_ch");
+void checkDistributed(int np, std::array<int, 3> shape, FftKind kind) {
+  const auto model = generated::makeModel("spinodal_ch");
   RunResult staged, aware;
-  void* comm = Runtime::mpi_comm();
-  staged = check_case(shape, kind, CudaTransport::Staged, comm, *model);
-  aware = check_case(shape, kind, CudaTransport::Aware, comm, *model);
+  void* comm = Runtime::mpiComm();
+  staged = checkCase(shape, kind, CudaTransport::Staged, comm, *model);
+  aware = checkCase(shape, kind, CudaTransport::Aware, comm, *model);
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   if (rank == 0) {
@@ -297,40 +297,40 @@ void check_distributed(int np, std::array<int, 3> shape, FftKind kind) {
   }
 }
 
-void check_collective_failures(int np) {
+void checkCollectiveFailures(int np) {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-  void* comm = Runtime::mpi_comm();
+  void* comm = Runtime::mpiComm();
   const SpectralGrid good(24, 12, 8.0, 6.0);
-  const auto ch = generated::make_model("spinodal_ch");
-  must_refuse<std::runtime_error>([&] {
+  const auto ch = generated::makeModel("spinodal_ch");
+  mustRefuse<std::runtime_error>([&] {
     const ThermalPhaseField thermal(ThermalPhaseFieldParams{
         .latent = rank == np - 1 ? 0.4 : 0.2});
     StabilizedSemiImplicit s(good, thermal, kDt, comm, FftKind::R2C, ExecutionKind::Cuda);
   }, "physics differs between ranks");
   // One rank disagrees on the global grid or transport: coordinated refusal.
-  must_refuse<std::runtime_error>([&] {
+  mustRefuse<std::runtime_error>([&] {
     const SpectralGrid local = rank == np - 1 ? SpectralGrid(20, 12, 8.0, 6.0) : good;
     StabilizedSemiImplicit s(local, *ch, kDt, comm, FftKind::R2C, ExecutionKind::Cuda);
   }, "disagree");
-  must_refuse<std::runtime_error>([&] {
+  mustRefuse<std::runtime_error>([&] {
     const auto bad = rank == np - 1 ? static_cast<CudaTransport>(9) : CudaTransport::Staged;
     StabilizedSemiImplicit s(good, *ch, kDt, comm, FftKind::R2C, ExecutionKind::Cuda, bad);
   }, "disagree");
   // A malformed plan shape on one rank must not strand the plan builder.
-  must_refuse<std::runtime_error>([&] {
+  mustRefuse<std::runtime_error>([&] {
     CudaFft plan(FftKind::R2C, std::array{0, 12, 1}, comm);
   }, "positive");
   // A rank-local zero state makes the fission bulk's switching denominator Q
   // vanish. lyapunov() evaluates the bulk density on the UNFILTERED state, so
   // this is deterministic on the failing rank (unlike a filtered step) and the
-  // cuda_guard must coordinate the refusal, naming rank np-1 and the operation,
+  // cudaGuard must coordinate the refusal, naming rank np-1 and the operation,
   // before any FFT collective is entered. The solver is deliberately handed the
-  // documented nullptr default (resolve to Runtime::mpi_comm() at construction)
+  // documented nullptr default (resolve to Runtime::mpiComm() at construction)
   // rather than an explicit communicator, so the default path itself must still
   // broadcast the failure from the intended rank.
-  must_refuse_at(np - 1, [&] {
-    const FissionGas fission(FissionGas::kim_parameters(1));
+  mustRefuseAt(np - 1, [&] {
+    const FissionGas fission(FissionGas::kimParameters(1));
     StabilizedSemiImplicit s(good, fission, kDt, nullptr /* world default */,
                              FftKind::R2C, ExecutionKind::Cuda);
     // The passing ranks need a VALID state, otherwise every rank fails and the
@@ -338,13 +338,13 @@ void check_collective_failures(int np) {
     const auto [nx, ny, nz] = s.field(0).shape3();
     Field<double> state("bulk state", nx, ny, nz);
     std::fill_n(state.data(), state.size(), rank == np - 1 ? 0.0 : 0.3);
-    for (int a = 0; a < s.n_fields(); ++a) s.field(a).copy_from(state);
+    for (int a = 0; a < s.nFields(); ++a) s.field(a).copyFrom(state);
     s.lyapunov();
   }, "Helmholtz density refused a cell");
   if (rank == 0) std::cout << "PASS coordinated distributed CUDA refusals np=" << np << '\n';
 }
 
-void check_split_communicators(int np) {
+void checkSplitCommunicators(int np) {
   if (np < 2) return;
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -353,8 +353,8 @@ void check_split_communicators(int np) {
   MPI_Comm_split(MPI_COMM_WORLD, rank % 2, rank, &sub);
   void* opaque = reinterpret_cast<void*>(sub);
   const std::array<int, 3> shape{20, 10, 1};
-  const auto model = generated::make_model("spinodal_ch");
-  const auto result = check_case(shape, FftKind::R2C, CudaTransport::Staged, opaque, *model);
+  const auto model = generated::makeModel("spinodal_ch");
+  const auto result = checkCase(shape, FftKind::R2C, CudaTransport::Staged, opaque, *model);
   int sub_rank = 0;
   MPI_Comm_rank(sub, &sub_rank);
   if (sub_rank == 0)
@@ -381,27 +381,27 @@ int main(int argc, char** argv) {
   try {
     // G7 task 1: explicit rank-to-device mapping BEFORE Kokkos initialization,
     // with the shared-GV100 correctness mode selected by the test scheduler.
-    const auto placement = Runtime::configure_cuda(Runtime::mpi_comm(), true);
+    const auto placement = Runtime::configureCuda(Runtime::mpiComm(), true);
     Runtime::init(argc, argv);
     if (rank == 0)
       std::cout << "CUDA placement rank=0 ordinal=" << placement.ordinal
                 << " local_rank=" << placement.local_rank
-                << " uuid=" << uuid_text(placement) << '\n';
+                << " uuid=" << uuidText(placement) << '\n';
     if (mode == "2d") {
       for (auto kind : {FftKind::R2C, FftKind::C2C})
-        check_distributed(np, {34, 18, 1}, kind);
+        checkDistributed(np, {34, 18, 1}, kind);
     } else if (mode == "3d_z") {
       for (auto kind : {FftKind::R2C, FftKind::C2C})
-        check_distributed(np, {16, 10, 4}, kind);  // one z plane per rank at np=4
+        checkDistributed(np, {16, 10, 4}, kind);  // one z plane per rank at np=4
     } else if (mode == "3d_2axis") {
       for (auto kind : {FftKind::R2C, FftKind::C2C})
-        check_distributed(np, {12, 6, 2}, kind);    // two-axis y/z split at np=4
+        checkDistributed(np, {12, 6, 2}, kind);    // two-axis y/z split at np=4
     } else if (mode == "failures") {
-      check_collective_failures(np);
+      checkCollectiveFailures(np);
     } else if (mode == "split") {
-      check_split_communicators(np);
+      checkSplitCommunicators(np);
     } else if ((mode == "thermal_2d" || mode == "thermal_3d") && argc == 3) {
-      check_thermal(np, mode == "thermal_3d", argv[2]);
+      checkThermal(np, mode == "thermal_3d", argv[2]);
     } else {
       throw std::invalid_argument("unknown distributed CUDA test mode or missing output directory");
     }

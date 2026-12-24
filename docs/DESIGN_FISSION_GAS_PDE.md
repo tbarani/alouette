@@ -46,14 +46,14 @@ be the exact image of the 2019's chemical-potential equations.
 
 ## The hooks, one by one
 
-* `n_nonconserved()` returns the number of order parameters, `n_conserved()`
+* `nNonconserved()` returns the number of order parameters, `nConserved()`
   returns 2.
-* `linear_symbol`: `-L kappa_i k^2` for the order parameters (the 2019's
+* `linearSymbol`: `-L kappa_i k^2` for the order parameters (the 2019's
   `kappa` is PER PHASE, Eq. (1)), and `-D_ref_s k^2` for the two inventory
   fields. The framework imposes no assumption about a conserved field's
-  symbol: `conserves_mass` is used for reporting only, and the inventory
+  symbol: `conservesMass` is used for reporting only, and the inventory
   field here is a DIFFUSION (`k^2`), not a Cahn-Hilliard field (`k^4`).
-* `nonlinear_symbol`: 1 for every field.
+* `nonlinearSymbol`: 1 for every field.
 * `explicit_rhs`: for the order parameters, `-L [dB/deta_i + h_eta_i
   (omega_b - omega_m)]`; for the inventory fields, the PRODUCTION term
   `Va s_s0 (1 - h)` and nothing else, because the transport is in the flux.
@@ -62,10 +62,10 @@ be the exact image of the 2019's chemical-potential equations.
 * `has_flux`: true for the two inventory fields only. The flux is
   `J_{s,c} = Va D_s chi_s (mu_c_s grad c_s + mu_h_s grad h) - D_ref_s grad c_s`,
   and `grad h = sum_k h_eta_k grad eta_k`.
-* `bulk_density`: the Helmholtz density `B + sum_s helmholtz_s`, which is
-  what the framework's `lyapunov()` assembles, with `gradient_coeff` equal
+* `bulkDensity`: the Helmholtz density `B + sum_s helmholtz_s`, which is
+  what the framework's `lyapunov()` assembles, with `gradientCoeff` equal
   to `kappa_i` for the order parameters and 0 for the inventory fields.
-* `derived_field`: `mu_g`, `mu_v`, `chi_g`, `chi_v`, `h`, `rho_g`, `rho_v`,
+* `derivedField`: `mu_g`, `mu_v`, `chi_g`, `chi_v`, `h`, `rho_g`, `rho_v`,
   with `rho_s = c_s / Va`.
 * `source`: NOT used. The 2019's production is switched by the matrix
   weight, `s_g = s_g0 h_m` with `h_m = 1 - h`, so it is a function of the
@@ -256,7 +256,7 @@ physics (re-derived at equation level by three seats, including the sign
 structure and the Helmholtz-versus-grand-potential argument), the source
 verification, the generator's self-proofs as real algebra rather than
 tautologies, the hand-transcribed references, the conservation argument (the
-frozen-eta collapse `Va D chi mu_c = D` and the discrete amplification
+frozen-eta collapse `Va D chi muC = D` and the discrete amplification
 pinned to 1e-11 across five `D_ref` values including anti-diffusive ones),
 the reference split's default as the drag-only flux, and the wired half of
 the collective pattern.
@@ -289,7 +289,7 @@ the check to frozen order parameters; that conflated a term's sign with the
 functional's. The check is stronger now (see below).
 
 **The reference split is coarser than the algebra.** The identity
-`Va chi_s mu_c,s = 1` holds for ANY h, so the transport's constant-coefficient
+`Va chi_s muC,s = 1` holds for ANY h, so the transport's constant-coefficient
 part is exactly `D_s` and can be carried implicitly and exactly. The
 split's default is therefore `D_ref = D_s` (the drag-only flux), which is
 also the unconditionally stable choice: with it the explicit part carries no
@@ -307,7 +307,7 @@ kernel refuses per cell (`Q = 0`, a non-finite value) inside a distributed
 cell loop, and a refusal on one rank only would unwind that rank while its
 peers walk into the next collective: the measured F07 hang. The model
 catches the refusal inside the cell loop, counts it atomically, and reduces
-it through `core::collective_failure` before the next collective. This now
+it through `core::collectiveFailure` before the next collective. This now
 applies to ALL FOUR cell loops (the force, the flux, the Helmholtz density
 and the derived fields), through one shared helper: the first version
 applied it to the force loop alone, which the council review caught (an
@@ -333,7 +333,7 @@ covers:
 * `G1` the frozen-order-parameter diffusion rate. The order parameters are
   frozen with `L = 0`, the switching weight is uniform, and the transport is
   then a constant-coefficient diffusion with diffusivity exactly `D`
-  (`Va D chi mu_c = D`). The check pins the scheme's OWN discrete
+  (`Va D chi muC = D`). The check pins the scheme's OWN discrete
   amplification, `(1 + dt D k^2)^{-n}`, to 1e-11, and separately shows the
   measured rate approaching `D k^2` as dt falls (0.987705 at dt = 2.5e-2
   against the reference 1). A finite-dt comparison against the continuum's
@@ -353,7 +353,7 @@ covers:
   1.99227 against the first-order value 2 (the check accepts 1.6 to 2.5).
   WHAT THE CHECK DOES NOT SHOW, stated plainly: at a frozen, uniform
   switching weight the two forms are the SAME equation by construction
-  (`Va chi mu_c = 1` makes the conversion the identity), so the check
+  (`Va chi muC = 1` makes the conversion the identity), so the check
   exercises the source's construction and the solution, not a non-trivial
   equivalence between the forms. The equivalence's non-trivial content is
   the mu form's coupling term `sum_i d rho_s/d phi_i d phi_i/dt`, which

@@ -47,7 +47,7 @@ std::string slurp(const std::string& path) {
   return ss.str();
 }
 
-int base64_val(unsigned char c) {
+int base64Val(unsigned char c) {
   if (c >= 'A' && c <= 'Z') return c - 'A';
   if (c >= 'a' && c <= 'z') return c - 'a' + 26;
   if (c >= '0' && c <= '9') return c - '0' + 52;
@@ -56,17 +56,17 @@ int base64_val(unsigned char c) {
   return -1;
 }
 
-std::vector<unsigned char> decode_base64(const std::string& b64) {
+std::vector<unsigned char> decodeBase64(const std::string& b64) {
   require(b64.size() % 4 == 0 && !b64.empty(), "invalid base64 length");
   std::vector<unsigned char> out;
   out.reserve((b64.size() / 4) * 3);
   for (std::size_t i = 0; i < b64.size(); i += 4) {
-    const int a = base64_val(static_cast<unsigned char>(b64[i]));
-    const int b = base64_val(static_cast<unsigned char>(b64[i + 1]));
+    const int a = base64Val(static_cast<unsigned char>(b64[i]));
+    const int b = base64Val(static_cast<unsigned char>(b64[i + 1]));
     const bool pad2 = (b64[i + 2] == '=');
     const bool pad3 = (b64[i + 3] == '=');
-    const int c = pad2 ? 0 : base64_val(static_cast<unsigned char>(b64[i + 2]));
-    const int d = pad3 ? 0 : base64_val(static_cast<unsigned char>(b64[i + 3]));
+    const int c = pad2 ? 0 : base64Val(static_cast<unsigned char>(b64[i + 2]));
+    const int d = pad3 ? 0 : base64Val(static_cast<unsigned char>(b64[i + 3]));
     require(a >= 0 && b >= 0 && c >= 0 && d >= 0, "invalid base64 char");
     const std::uint32_t v =
         (static_cast<std::uint32_t>(a) << 18) |
@@ -80,7 +80,7 @@ std::vector<unsigned char> decode_base64(const std::string& b64) {
   return out;
 }
 
-std::uint64_t read_le_u64(const unsigned char* src) {
+std::uint64_t readLeU64(const unsigned char* src) {
   std::uint64_t v = 0;
   for (int b = 0; b < 8; ++b) {
     v |= static_cast<std::uint64_t>(src[b]) << (8 * b);
@@ -88,14 +88,14 @@ std::uint64_t read_le_u64(const unsigned char* src) {
   return v;
 }
 
-std::string trim_ws(const std::string& s) {
+std::string trimWs(const std::string& s) {
   const std::size_t first = s.find_first_not_of(" \t\r\n");
   if (first == std::string::npos) return "";
   const std::size_t last = s.find_last_not_of(" \t\r\n");
   return s.substr(first, last - first + 1);
 }
 
-void verify_vti_binary_file(const std::string& path,
+void verifyVtiBinaryFile(const std::string& path,
                             const std::string& array_name,
                             const std::vector<double>& expected) {
   const std::string xml = slurp(path);
@@ -110,25 +110,25 @@ void verify_vti_binary_file(const std::string& path,
   const std::size_t close = xml.find("</DataArray>", gt + 1);
   require(gt != std::string::npos && close != std::string::npos,
           "malformed binary DataArray tags");
-  const std::string payload = trim_ws(xml.substr(gt + 1, close - gt - 1));
+  const std::string payload = trimWs(xml.substr(gt + 1, close - gt - 1));
   require(payload.find('\n') == std::string::npos &&
               payload.find('\r') == std::string::npos &&
               payload.find(' ') == std::string::npos,
           "binary base64 payload must be a single contiguous line");
-  const std::vector<unsigned char> raw = decode_base64(payload);
+  const std::vector<unsigned char> raw = decodeBase64(payload);
   require(raw.size() == 8 + expected.size() * sizeof(double),
           "binary payload byte size mismatch");
-  const std::uint64_t hdr_len = read_le_u64(raw.data());
+  const std::uint64_t hdr_len = readLeU64(raw.data());
   require(hdr_len == expected.size() * sizeof(double),
           "binary UInt64 byte length header mismatch");
   for (std::size_t k = 0; k < expected.size(); ++k) {
     const double v = std::bit_cast<double>(
-        read_le_u64(raw.data() + 8 + k * sizeof(double)));
+        readLeU64(raw.data() + 8 + k * sizeof(double)));
     require(v == expected[k], "decoded binary vti value mismatch");
   }
 }
 
-std::vector<double> read_hdf5_dataset(const std::string& path,
+std::vector<double> readHdf5Dataset(const std::string& path,
                                       const std::string& dset_name, int nx,
                                       int ny, int nz) {
   const hid_t f = H5Fopen(path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
@@ -153,7 +153,7 @@ std::vector<double> read_hdf5_dataset(const std::string& path,
   return vals;
 }
 
-void test_binary_vti_and_pvti(const std::string& base_dir) {
+void testBinaryVtiAndPvti(const std::string& base_dir) {
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -170,12 +170,12 @@ void test_binary_vti_and_pvti(const std::string& base_dir) {
       }
     }
     const std::string bin_path = base_dir + "/single_bin.vti";
-    alouette::write_vti_2d(bin_path, "phi", f2d, 0.0, 0.0, 0.5, 0.25,
+    alouette::writeVti2d(bin_path, "phi", f2d, 0.0, 0.0, 0.5, 0.25,
                            alouette::VtiEncoding::Binary);
-    verify_vti_binary_file(bin_path, "phi", expected);
+    verifyVtiBinaryFile(bin_path, "phi", expected);
 
     const std::string asc_path = base_dir + "/single_asc.vti";
-    alouette::write_vti_2d(asc_path, "phi", f2d, 0.0, 0.0, 0.5, 0.25);
+    alouette::writeVti2d(asc_path, "phi", f2d, 0.0, 0.0, 0.5, 0.25);
     const std::string asc = slurp(asc_path);
     require(asc.find("format=\"ascii\"") != std::string::npos,
             "default vti must remain ascii");
@@ -188,10 +188,10 @@ void test_binary_vti_and_pvti(const std::string& base_dir) {
   const int nx = 8;
   const int ny = 6;
   const int nz = 4;
-  auto fft = alouette::make_heffte_backend(alouette::FftKind::R2C, nx, ny, nz,
-                                           alouette::Runtime::mpi_comm());
-  const auto lo = fft->inbox_low();
-  const auto hi = fft->inbox_high();
+  auto fft = alouette::makeHeffteBackend(alouette::FftKind::R2C, nx, ny, nz,
+                                           alouette::Runtime::mpiComm());
+  const auto lo = fft->inboxLow();
+  const auto hi = fft->inboxHigh();
   const int lnx = hi[0] - lo[0] + 1;
   const int lny = hi[1] - lo[1] + 1;
   const int lnz = hi[2] - lo[2] + 1;
@@ -216,15 +216,15 @@ void test_binary_vti_and_pvti(const std::string& base_dir) {
   }
 
   alouette::OutputSeries series(
-      base_dir + "/bin_series", "snap", alouette::output_grid(grid),
-      alouette::Runtime::mpi_comm(), alouette::OutputFormat::VtiBinary);
+      base_dir + "/bin_series", "snap", alouette::outputGrid(grid),
+      alouette::Runtime::mpiComm(), alouette::OutputFormat::VtiBinary);
   series.add("phi", phi).add("mu", mu);
   series.write(0.25);
 
   if (np == 1) {
-    verify_vti_binary_file(series.frame_path(0), "phi", local_phi);
+    verifyVtiBinaryFile(series.framePath(0), "phi", local_phi);
   } else if (rank == 0) {
-    const std::string pvti = slurp(series.frame_path(0));
+    const std::string pvti = slurp(series.framePath(0));
     require(pvti.find("<PImageData") != std::string::npos, "missing PImageData");
     for (int r = 0; r < np; ++r) {
       const std::string piece =
@@ -239,16 +239,16 @@ void test_binary_vti_and_pvti(const std::string& base_dir) {
   MPI_Barrier(MPI_COMM_WORLD);
 }
 
-void test_hdf5_xdmf_and_append(const std::string& base_dir, int nz) {
+void testHdf5XdmfAndAppend(const std::string& base_dir, int nz) {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
   const int nx = 8;
   const int ny = 6;
-  auto fft = alouette::make_heffte_backend(alouette::FftKind::R2C, nx, ny, nz,
-                                           alouette::Runtime::mpi_comm());
-  const auto lo = fft->inbox_low();
-  const auto hi = fft->inbox_high();
+  auto fft = alouette::makeHeffteBackend(alouette::FftKind::R2C, nx, ny, nz,
+                                           alouette::Runtime::mpiComm());
+  const auto lo = fft->inboxLow();
+  const auto hi = fft->inboxHigh();
   const int lnx = hi[0] - lo[0] + 1;
   const int lny = hi[1] - lo[1] + 1;
   const int lnz = hi[2] - lo[2] + 1;
@@ -276,8 +276,8 @@ void test_hdf5_xdmf_and_append(const std::string& base_dir, int nz) {
 
   const std::string xdmf_dir = base_dir + "/xdmf_nz" + std::to_string(nz);
   {
-    alouette::OutputSeries series(xdmf_dir, "run", alouette::output_grid(grid),
-                                 alouette::Runtime::mpi_comm(),
+    alouette::OutputSeries series(xdmf_dir, "run", alouette::outputGrid(grid),
+                                 alouette::Runtime::mpiComm(),
                                  alouette::OutputFormat::Hdf5Xdmf);
     series.add("phi", phi).add("mu", mu);
     for (int f = 0; f < 4; ++f) {
@@ -305,7 +305,7 @@ void test_hdf5_xdmf_and_append(const std::string& base_dir, int nz) {
       require(xmf.find(">1 1 1</DataItem>") != std::string::npos,
               "2D XDMF DxDyDz must start with 1");
     }
-    const auto vals = read_hdf5_dataset(xdmf_dir + "/run_000002.h5", "phi",
+    const auto vals = readHdf5Dataset(xdmf_dir + "/run_000002.h5", "phi",
                                         nx, ny, nz);
     for (int k = 0; k < nz; ++k) {
       for (int j = 0; j < ny; ++j) {
@@ -324,15 +324,15 @@ void test_hdf5_xdmf_and_append(const std::string& base_dir, int nz) {
   // Resume with append = true and restart_time = 1.0 -> keeps 0.0 and 0.5
   // (frames 0 and 1), drops 1.0 and 1.5, broadcasts frame_ == 2 to all ranks.
   {
-    alouette::OutputSeries resumed(xdmf_dir, "run", alouette::output_grid(grid),
-                                   alouette::Runtime::mpi_comm(),
+    alouette::OutputSeries resumed(xdmf_dir, "run", alouette::outputGrid(grid),
+                                   alouette::Runtime::mpiComm(),
                                    alouette::OutputFormat::Hdf5Xdmf, true, 1.0);
-    require(resumed.frame_count() == 2,
-            "resumed OutputSeries frame_count must be 2 on every rank");
+    require(resumed.frameCount() == 2,
+            "resumed OutputSeries frameCount must be 2 on every rank");
     resumed.add("phi", phi).add("mu", mu);
     fill_fields(1.25);
     resumed.write(1.25);
-    require(resumed.frame_count() == 3, "post-append frame_count mismatch");
+    require(resumed.frameCount() == 3, "post-append frameCount mismatch");
   }
   MPI_Barrier(MPI_COMM_WORLD);
 
@@ -359,15 +359,15 @@ void test_hdf5_xdmf_and_append(const std::string& base_dir, int nz) {
       pw.append(0.25, "f_000001.vti");
       pw.append(0.5, "f_000002.vti");
       pw.append(0.75, "f_000003.vti");
-      require(pw.entry_count() == 4 && pw.next_frame_index() == 4,
+      require(pw.entryCount() == 4 && pw.nextFrameIndex() == 4,
               "PvdWriter count/index mismatch");
     }
     {
       alouette::PvdWriter pw(pvd_path, true, 0.5);
-      require(pw.entry_count() == 2 && pw.next_frame_index() == 2,
+      require(pw.entryCount() == 2 && pw.nextFrameIndex() == 2,
               "PvdWriter restart_time trim mismatch");
       pw.append(0.6, "f_000002.vti");
-      require(pw.entry_count() == 3 && pw.next_frame_index() == 3,
+      require(pw.entryCount() == 3 && pw.nextFrameIndex() == 3,
               "PvdWriter post-append count/index mismatch");
     }
     const std::string pvd = slurp(pvd_path);
@@ -380,7 +380,7 @@ void test_hdf5_xdmf_and_append(const std::string& base_dir, int nz) {
     {
       alouette::PvdWriter pw(pvd_path, true,
                              std::numeric_limits<double>::quiet_NaN());
-      require(pw.entry_count() == 3 && pw.next_frame_index() == 3,
+      require(pw.entryCount() == 3 && pw.nextFrameIndex() == 3,
               "PvdWriter append with NaN dropped entries");
     }
   }
@@ -408,9 +408,9 @@ int main(int argc, char** argv) {
   MPI_Barrier(MPI_COMM_WORLD);
 
   try {
-    test_binary_vti_and_pvti(work_dir);
-    test_hdf5_xdmf_and_append(work_dir, 1);
-    test_hdf5_xdmf_and_append(work_dir, 4);
+    testBinaryVtiAndPvti(work_dir);
+    testHdf5XdmfAndAppend(work_dir, 1);
+    testHdf5XdmfAndAppend(work_dir, 4);
     if (rank == 0) {
       std::cout << "PASS phase3_io (binary vti/pvti, HDF5+XDMF, pvd/xmf append)\n";
     }

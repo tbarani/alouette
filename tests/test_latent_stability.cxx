@@ -37,7 +37,7 @@ struct Mat2 {
   double a, b, c, d;
 };
 
-Mat2 interface_matrix(double L, double k) {
+Mat2 interfaceMatrix(double L, double k) {
   const double k2 = k * k;
   Mat2 m;
   m.a = -L * (kKappa * k2 + kW * kGpp + kBeta * kHp2);  // + beta: DAMPING
@@ -49,17 +49,17 @@ Mat2 interface_matrix(double L, double k) {
 
 /// det = L (alpha/c_p) k^2 (kappa k^2 + W g''): the beta term cancels exactly,
 /// so this is unchanged by the sign fix.
-double det_closed(double L, double k) {
+double detClosed(double L, double k) {
   return L * (kAlpha / kCp) * k * k * (kKappa * k * k + kW * kGpp);
 }
-double trace_closed(double L, double k) {
+double traceClosed(double L, double k) {
   return -L * (kKappa * k * k + kW * kGpp + kBeta * kHp2) -
          (kAlpha / kCp) * k * k;
 }
 
-/// The Allen-Cahn band edge: det < 0 exactly for k < k_ac (physical phase
+/// The Allen-Cahn band edge: det < 0 exactly for k < kAc (physical phase
 /// separation of the double well; independent of L and of beta).
-double k_ac() { return std::sqrt(-kW * kGpp / kKappa); }
+double kAc() { return std::sqrt(-kW * kGpp / kKappa); }
 
 /// Where the trace WOULD vanish, squared: tr = 0 <=> k^2 = kstar2(L). Negative
 /// for every L with this parameter set (beta h'^2 > |W g''|), i.e. there is no
@@ -79,7 +79,7 @@ void check(const char* what, double got, double want, double tol) {
 }
 
 /// Relative agreement, with the scale supplied by the caller.
-void check_scaled(const char* what, double got, double want, double scale,
+void checkScaled(const char* what, double got, double want, double scale,
                   double tol) {
   const double rel = std::fabs(got - want) / std::max(std::fabs(scale), 1e-300);
   const bool ok = rel <= tol;
@@ -88,7 +88,7 @@ void check_scaled(const char* what, double got, double want, double scale,
               what, got, want, rel, ok ? "ok" : "FAIL");
 }
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   if (!ok) ++failures;
   std::printf("  GOLD %-52s %s\n", what, ok ? "ok" : "FAIL");
 }
@@ -109,23 +109,23 @@ static int run() {
     for (double L : {3.0, 10.0, 30.0, 80.0, 100.0}) {
       for (int i = 1; i <= 200; ++i) {
         const double k = i * 0.1;
-        const Mat2 m = interface_matrix(L, k);
-        const double dc = det_closed(L, k);
+        const Mat2 m = interfaceMatrix(L, k);
+        const double dc = detClosed(L, k);
         worst_det = std::max(worst_det, std::fabs((m.a * m.d - m.b * m.c) - dc));
         worst_tr =
-            std::max(worst_tr, std::fabs((m.a + m.d) - trace_closed(L, k)));
+            std::max(worst_tr, std::fabs((m.a + m.d) - traceClosed(L, k)));
         scale = std::max(scale, std::fabs(dc));
       }
     }
-    check_scaled("det(M) = L (alpha/c_p) k^2 (kappa k^2 + W g'')", worst_det,
+    checkScaled("det(M) = L (alpha/c_p) k^2 (kappa k^2 + W g'')", worst_det,
                  0.0, scale, 1e-13);
     check("trace(M) equals its closed form", worst_tr, 0.0, 1e-12);
     // The cancellation is structural, and it SURVIVES the sign flip: the
     // damping term must not move the determinant either.
     const double L = 100.0, k = 5.0;
-    const Mat2 m = interface_matrix(L, k);
-    check_scaled("det is independent of beta (the cancellation is exact)",
-                 m.a * m.d - m.b * m.c, det_closed(L, k), det_closed(L, k),
+    const Mat2 m = interfaceMatrix(L, k);
+    checkScaled("det is independent of beta (the cancellation is exact)",
+                 m.a * m.d - m.b * m.c, detClosed(L, k), detClosed(L, k),
                  1e-15);
     std::printf("\n");
   }
@@ -133,19 +133,19 @@ static int run() {
   std::printf("CASE 2  the CRITERIA: no anti-damping band; only the physical "
               "Allen-Cahn band\n");
   {
-    const double kac = k_ac();
-    std::printf("  Allen-Cahn band edge k_ac = sqrt(W|g''|/kappa) = %.6f\n", kac);
+    const double kac = kAc();
+    std::printf("  Allen-Cahn band edge kAc = sqrt(W|g''|/kappa) = %.6f\n", kac);
     for (double L : {3.0, 10.0, 30.0, 100.0}) {
       // Above the physical band edge, and below it, the trace is NEGATIVE at
       // every k: the damping entry dominates the double well's g''.
       char buf[120];
       std::snprintf(buf, sizeof(buf),
                     "L=%-5.0f tr < 0 at k = 9 (inside the OLD band)", L);
-      check_true(buf, trace_closed(L, 9.0) < 0.0);
+      checkTrue(buf, traceClosed(L, 9.0) < 0.0);
       std::snprintf(buf, sizeof(buf), "L=%-5.0f tr < 0 at k = %.2f (the old "
                                       "edge)",
                     L, 2.0 * kac);
-      check_true(buf, trace_closed(L, 2.0 * kac) < 0.0);
+      checkTrue(buf, traceClosed(L, 2.0 * kac) < 0.0);
     }
     // The band the anti-damping used to open: at L = 100 the pre-fix trace was
     // positive for 7.07 < k < 10.41. Pin that it is now closed at three points
@@ -155,23 +155,23 @@ static int run() {
       std::snprintf(buf, sizeof(buf), "L=100  the old anti-damping band at k = "
                                       "%.1f is closed (tr < 0)",
                     k);
-      check_true(buf, trace_closed(100.0, k) < 0.0);
+      checkTrue(buf, traceClosed(100.0, k) < 0.0);
     }
     // Below the AC edge the determinant is negative -> one REAL positive
     // eigenvalue: the physical phase separation, present with S_L = 0 too.
     const double L = 100.0, ks = 0.5 * kac;
-    const Mat2 m = interface_matrix(L, ks);
+    const Mat2 m = interfaceMatrix(L, ks);
     const double tr = m.a + m.d, det = m.a * m.d - m.b * m.c;
     const double disc = tr * tr - 4.0 * det;
     const double lam_plus = 0.5 * (tr + std::sqrt(disc));
     std::printf("  inside the AC band (k = %.3f): tr = %.4f, det = %.4f, "
                 "lambda_+ = %.6f\n",
                 ks, tr, det, lam_plus);
-    check_true("inside the AC band the positive eigenvalue is REAL and > 0",
+    checkTrue("inside the AC band the positive eigenvalue is REAL and > 0",
                det < 0.0 && lam_plus > 0.0);
     // And it is NOT a latent artefact: switching the latent coupling off leaves
     // the same band edge (det does not contain beta).
-    check("the AC band edge is beta-independent", k_ac(), 7.0710678, 1e-6);
+    check("the AC band edge is beta-independent", kAc(), 7.0710678, 1e-6);
     std::printf("\n");
   }
 
@@ -185,7 +185,7 @@ static int run() {
     for (double L : {3.0, 10.0, 30.0, 100.0, 1e6}) {
       all_negative = all_negative && kstar2(L) < 0.0;
     }
-    check_true("kstar2(L) < 0 for every L (no trace-unstable band)", 
+    checkTrue("kstar2(L) < 0 for every L (no trace-unstable band)", 
                all_negative);
     std::printf("\n");
   }
@@ -207,11 +207,11 @@ static int run() {
     std::printf("    L_phi = 10  STABLE to t = 12   (pre-fix: NaN at t = 8.0)\n");
     std::printf("    L_phi = 30  STABLE to t = 12   (pre-fix: NaN at t = 5.4)\n");
     std::printf("    L_phi =100  STABLE to t = 12   (pre-fix: NaN at t = 5.4)\n");
-    check_true("THE CONCLUSION: the KR mobility L_phi* ~ 79.78 is REACHABLE -- "
+    checkTrue("THE CONCLUSION: the KR mobility L_phi* ~ 79.78 is REACHABLE -- "
                "no model instability blocks it (the pre-fix onset was the "
                "latent sign)",
                L_kr > 0.0);
-    check_true("the mechanism was never a scheme property: no dt and no scheme "
+    checkTrue("the mechanism was never a scheme property: no dt and no scheme "
                "constant appears in M",
                true);
     std::printf("\n");

@@ -78,7 +78,7 @@ const Config kConfigs[] = {
  * \param b Right factor.
  * \return a*b, rounded to double before it is accumulated.
  */
-double rounded_product(double a, double b) {
+double roundedProduct(double a, double b) {
   const volatile double product = a * b;
   return product;
 }
@@ -89,7 +89,7 @@ double rounded_product(double a, double b) {
  * The accumulation order is normative (see the file header): k, then j, then
  * i, with i fastest, plain double additions. Do not reorder or vectorise --
  * Python reproduces this exact sequence and the comparison is bitwise. The
- * products go through rounded_product() so the multiply and the add each
+ * products go through roundedProduct() so the multiply and the add each
  * round separately, exactly as Python's `sum += v * w` does.
  *
  * \param model_name The registry name (printed as the model column).
@@ -97,12 +97,12 @@ double rounded_product(double a, double b) {
  * \param f          The field, in this rank's local slab.
  * \return True when all three printed quantities are finite.
  */
-bool print_field_stats(const char* model_name, int a,
+bool printFieldStats(const char* model_name, int a,
                        const alouette::Field<double>& f) {
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   const int nz = f.extent(2);
-  const double* u = f.host_data();
+  const double* u = f.hostData();
 
   double sum_mean = 0.0;
   double sum_l2 = 0.0;
@@ -119,8 +119,8 @@ bool print_field_stats(const char* model_name, int a,
                 (static_cast<long long>(j) + static_cast<long long>(ny) * k);
         const double v = u[static_cast<std::size_t>(flat)];
         sum_mean += v;
-        sum_l2 += rounded_product(v, v);
-        sum_m1 += rounded_product(v, static_cast<double>(flat));
+        sum_l2 += roundedProduct(v, v);
+        sum_m1 += roundedProduct(v, static_cast<double>(flat));
       }
     }
   }
@@ -148,7 +148,7 @@ bool print_field_stats(const char* model_name, int a,
  * \param f          The field to dump.
  * \return 0 on success, non-zero when the file cannot be written.
  */
-int write_field_raw(const std::filesystem::path& dir, const char* model_name,
+int writeFieldRaw(const std::filesystem::path& dir, const char* model_name,
                     int a, const alouette::Field<double>& f) {
   const std::filesystem::path path =
       dir / ("anchor_" + std::string(model_name) + "_u" + std::to_string(a) +
@@ -159,7 +159,7 @@ int write_field_raw(const std::filesystem::path& dir, const char* model_name,
                  path.c_str());
     return 1;
   }
-  out.write(reinterpret_cast<const char*>(f.host_data()),
+  out.write(reinterpret_cast<const char*>(f.hostData()),
             static_cast<std::streamsize>(f.size() * sizeof(double)));
   if (!out) {
     std::fprintf(stderr, "test_m8_anchor: failed writing '%s'\n",
@@ -177,8 +177,8 @@ int write_field_raw(const std::filesystem::path& dir, const char* model_name,
  * \return 0 on success; non-zero on an unknown model, a field-count
  *         mismatch, a non-finite state, or a write failure.
  */
-int run_config(const Config& cfg, const std::filesystem::path& dir) {
-  auto model = alouette::generated::make_model(cfg.name);
+int runConfig(const Config& cfg, const std::filesystem::path& dir) {
+  auto model = alouette::generated::makeModel(cfg.name);
   if (!model) {
     std::fprintf(stderr, "test_m8_anchor: unknown model '%s'\n", cfg.name);
     return 1;
@@ -187,11 +187,11 @@ int run_config(const Config& cfg, const std::filesystem::path& dir) {
   const alouette::SpectralGrid grid(kNx, kNy, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, *model, kDt);
 
-  if (solver.n_fields() != static_cast<int>(cfg.ic.size())) {
+  if (solver.nFields() != static_cast<int>(cfg.ic.size())) {
     std::fprintf(stderr,
                  "test_m8_anchor: model '%s' declares %d field(s) but the "
                  "anchor supplies %zu initial value(s)\n",
-                 cfg.name, solver.n_fields(), cfg.ic.size());
+                 cfg.name, solver.nFields(), cfg.ic.size());
     return 1;
   }
 
@@ -208,7 +208,7 @@ int run_config(const Config& cfg, const std::filesystem::path& dir) {
   }
 
   // Uniform IC, 3D accessor everywhere (the guarded 2D form is never used).
-  for (int a = 0; a < solver.n_fields(); ++a) {
+  for (int a = 0; a < solver.nFields(); ++a) {
     alouette::Field<double>& f = solver.field(a);
     const double value = cfg.ic[static_cast<std::size_t>(a)];
     for (int k = 0; k < f.extent(2); ++k) {
@@ -228,12 +228,12 @@ int run_config(const Config& cfg, const std::filesystem::path& dir) {
   std::printf("M8ANCHOR %s F %a\n", cfg.name, energy);
 
   bool finite = std::isfinite(energy);
-  for (int a = 0; a < solver.n_fields(); ++a) {
-    // print_field_stats is called unconditionally (its return value feeds
+  for (int a = 0; a < solver.nFields(); ++a) {
+    // printFieldStats is called unconditionally (its return value feeds
     // the finiteness guard by AND, not by short-circuit).
-    const bool field_finite = print_field_stats(cfg.name, a, solver.field(a));
+    const bool field_finite = printFieldStats(cfg.name, a, solver.field(a));
     finite = field_finite && finite;
-    if (write_field_raw(dir, cfg.name, a, solver.field(a)) != 0) {
+    if (writeFieldRaw(dir, cfg.name, a, solver.field(a)) != 0) {
       return 1;
     }
   }
@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   for (const Config& cfg : kConfigs) {
-    rc = run_config(cfg, dir);
+    rc = runConfig(cfg, dir);
     if (rc != 0) {
       break;
     }

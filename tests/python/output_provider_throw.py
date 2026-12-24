@@ -13,7 +13,7 @@ return across ranks (F07 of the 2026-10-18 audit), but it did not cover a
 provider that THROWS. A Python callback raising `ValueError` on one rank used
 to unwind that rank while its peers entered the writer's collective halo
 exchange: a hang, not an error. The fix catches inside the per-entry loop and
-reduces through `core::collective_failure`, so every rank raises the SAME
+reduces through `core::collectiveFailure`, so every rank raises the SAME
 `RuntimeError` naming the first failing rank and the derived field.
 
 TWO LEGS, because both cross the same seam differently:
@@ -69,13 +69,13 @@ def check(ok, label, detail=None):
     return bool(ok)
 
 
-def run_leg(rank, solver, leg, provider, expected_substrings):
+def runLeg(rank, solver, leg, provider, expected_substrings):
     """Run one throwing-provider leg and check the coordinated refusal.
 
     :param rank: This rank (used for the injected fault and the messages).
     :param solver: The live Solver.
     :param leg: Short leg name ("raise" or "nonbool"), part of the directory.
-    :param provider: The callable registered with add_derived.
+    :param provider: The callable registered with addDerived.
     :param expected_substrings: Message parts the refusal must carry on EVERY
         rank, in addition to "rank 1" and the derived field name.
     :return: None.
@@ -91,7 +91,7 @@ def run_leg(rank, solver, leg, provider, expected_substrings):
 
     series = alouette.OutputSeries(directory, "throw", solver)
     series.add("phi", 0)
-    series.add_derived("throwing_field", provider)
+    series.addDerived("throwing_field", provider)
 
     caught = None
     try:
@@ -118,9 +118,9 @@ def run_leg(rank, solver, leg, provider, expected_substrings):
                   "message: {0}".format(text))
         print("      [{0}] {1}".format(rank, text), flush=True)
 
-    check(series.frame_count() == 0,
+    check(series.frameCount() == 0,
           leg + ": no frame counter advance despite the refusal",
-          "frame_count() = {0}".format(series.frame_count()))
+          "frameCount() = {0}".format(series.frameCount()))
     check(not os.path.exists(frame_path),
           leg + ": no frame file exists despite the refusal",
           "found {0}".format(frame_path))
@@ -153,28 +153,28 @@ def main(argv):
     grid = alouette.Grid(nx=NX, ny=NY, lx=float(NX), ly=float(NY))
     model = alouette.Model("spinodal_ch")
     solver = alouette.Solver(grid, model, dt=DT)
-    solver.set_field(0, np.full(SHAPE, 0.5))
+    solver.setField(0, np.full(SHAPE, 0.5))
 
     # Leg (a): the callback RAISES a ValueError on rank 1 only.
-    def raising_provider(view):
+    def raisingProvider(view):
         if rank == 1:
             raise ValueError("boom on rank 1")
         view[...] = 1.0
         return True
 
-    run_leg(rank, solver, "raise", raising_provider,
+    runLeg(rank, solver, "raise", raisingProvider,
             ("the Python provider raised", "ValueError", "boom on rank 1"))
 
     # Leg (b): the callback returns a non-boolean (a list) on rank 1 only, so
     # rv.cast<bool>() throws py::cast_error there. (None would NOT throw: the
     # bool caster converts it to False, which is the `return false` path.)
-    def nonbool_provider(view):
+    def nonboolProvider(view):
         if rank == 1:
             return [1, 2]
         view[...] = 2.0
         return True
 
-    run_leg(rank, solver, "nonbool", nonbool_provider,
+    runLeg(rank, solver, "nonbool", nonboolProvider,
             ("the Python provider raised", "cast"))
 
     del solver

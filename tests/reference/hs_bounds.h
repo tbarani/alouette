@@ -15,7 +15,7 @@
  * identity; Mityushev et al. 2018, eqs. (2.20)/(3.19); Tang & Ye 2022, eq.
  * (3.7)). Pinned by the project oracle on 2026-10-17 and cross-verified by
  * the slope tie below. The numeric anchors -- the (0.6, 0.6) -> (6, 6) with
- * f2 = 0.02 fixture, nu = 0.25 -- are checked in `check_hs_reference_math()`.
+ * f2 = 0.02 fixture, nu = 0.25 -- are checked in `checkHsReferenceMath()`.
  *
  * THE ROLE SWAP. The LOWER bound is referenced on phase 1 (the matrix), the
  * UPPER bound is the same expression with the roles of the phases exchanged;
@@ -74,7 +74,7 @@
  * (rank-2 in the scalar Green kernel, rank-4 in elasticity), so an equality
  * between them is not a checkable statement and must not be asserted.
  *
- * Self-asserts: `check_hs_reference_math()` carries the slope ties (FD at
+ * Self-asserts: `checkHsReferenceMath()` carries the slope ties (FD at
  * `f2 = 1e-9`, rel tol `kHsFdRel`), the s/property identity, the collapses
  * (`f2 -> 0`, `f2 -> 1`, equal phases), the ordering (`HS- <= HS+`,
  * `dilute < HS-`), the anchors, and the dimension/positivity guards. It
@@ -109,7 +109,7 @@ inline constexpr double kHsCheckRel = 1e-12;
 inline constexpr double kHsFloor = 1e-300;
 
 /**
- * \brief The report of `check_hs_reference_math()`.
+ * \brief The report of `checkHsReferenceMath()`.
  *
  * The function throws on the first violation, so a returned report always
  * describes a clean run; `checks` and `worst_rel` are the evidence a check
@@ -139,7 +139,7 @@ namespace hs_detail {
  * \param f2     The phase 2 fraction.
  * \param who    The caller's name, for the message.
  */
-inline void check_inputs(double kappa1, double mu1, double kappa2, double mu2,
+inline void checkInputs(double kappa1, double mu1, double kappa2, double mu2,
                          double f2, const char* who) {
   const auto finite_pos = [](double x) {
     return std::isfinite(x) && x > 0.0;
@@ -172,9 +172,9 @@ inline void check_inputs(double kappa1, double mu1, double kappa2, double mu2,
  * \throws std::invalid_argument On non-positive phases or `f2` outside
  *         `[0, 1]`.
  */
-inline double kappa_hs_lower_2d(double kappa1, double mu1, double kappa2,
+inline double kappaHsLower2d(double kappa1, double mu1, double kappa2,
                                 double mu2, double f2) {
-  hs_detail::check_inputs(kappa1, mu1, kappa2, mu2, f2, "kappa_hs_lower_2d");
+  hs_detail::checkInputs(kappa1, mu1, kappa2, mu2, f2, "kappaHsLower2d");
   const double f1 = 1.0 - f2;
   return kappa1 + f2 / (1.0 / (kappa2 - kappa1) + f1 / (kappa1 + mu1));
 }
@@ -189,11 +189,11 @@ inline double kappa_hs_lower_2d(double kappa1, double mu1, double kappa2,
  * \param mu2    Phase 2 shear modulus.
  * \param f2     The measured phase 2 area fraction.
  * \return `kappa2 + f1 / (1/(kappa1-kappa2) + f2/(kappa2+mu2))`.
- * \throws std::invalid_argument As `kappa_hs_lower_2d`.
+ * \throws std::invalid_argument As `kappaHsLower2d`.
  */
-inline double kappa_hs_upper_2d(double kappa1, double mu1, double kappa2,
+inline double kappaHsUpper2d(double kappa1, double mu1, double kappa2,
                                 double mu2, double f2) {
-  hs_detail::check_inputs(kappa1, mu1, kappa2, mu2, f2, "kappa_hs_upper_2d");
+  hs_detail::checkInputs(kappa1, mu1, kappa2, mu2, f2, "kappaHsUpper2d");
   const double f1 = 1.0 - f2;
   return kappa2 + f1 / (1.0 / (kappa1 - kappa2) + f2 / (kappa2 + mu2));
 }
@@ -208,11 +208,11 @@ inline double kappa_hs_upper_2d(double kappa1, double mu1, double kappa2,
  * \param mu2    Phase 2 shear modulus.
  * \param f2     The measured phase 2 area fraction.
  * \return `mu1 + f2 / (1/(mu2-mu1) + f1 (kappa1+2 mu1)/(2 mu1 (kappa1+mu1)))`.
- * \throws std::invalid_argument As `kappa_hs_lower_2d`.
+ * \throws std::invalid_argument As `kappaHsLower2d`.
  */
-inline double mu_hs_lower_2d(double kappa1, double mu1, double kappa2,
+inline double muHsLower2d(double kappa1, double mu1, double kappa2,
                              double mu2, double f2) {
-  hs_detail::check_inputs(kappa1, mu1, kappa2, mu2, f2, "mu_hs_lower_2d");
+  hs_detail::checkInputs(kappa1, mu1, kappa2, mu2, f2, "muHsLower2d");
   const double f1 = 1.0 - f2;
   return mu1 + f2 / (1.0 / (mu2 - mu1) +
                      f1 * (kappa1 + 2.0 * mu1) /
@@ -229,11 +229,11 @@ inline double mu_hs_lower_2d(double kappa1, double mu1, double kappa2,
  * \param mu2    Phase 2 shear modulus.
  * \param f2     The measured phase 2 area fraction.
  * \return `mu2 + f1 / (1/(mu1-mu2) + f2 (kappa2+2 mu2)/(2 mu2 (kappa2+mu2)))`.
- * \throws std::invalid_argument As `kappa_hs_lower_2d`.
+ * \throws std::invalid_argument As `kappaHsLower2d`.
  */
-inline double mu_hs_upper_2d(double kappa1, double mu1, double kappa2,
+inline double muHsUpper2d(double kappa1, double mu1, double kappa2,
                              double mu2, double f2) {
-  hs_detail::check_inputs(kappa1, mu1, kappa2, mu2, f2, "mu_hs_upper_2d");
+  hs_detail::checkInputs(kappa1, mu1, kappa2, mu2, f2, "muHsUpper2d");
   const double f1 = 1.0 - f2;
   return mu2 + f1 / (1.0 / (mu1 - mu2) +
                      f2 * (kappa2 + 2.0 * mu2) /
@@ -255,12 +255,12 @@ inline double mu_hs_upper_2d(double kappa1, double mu1, double kappa2,
  * \param mu2    Phase 2 shear modulus.
  * \param f2     The measured phase 2 area fraction.
  * \return `mu1 + f2 / (1/(mu2-mu1) + f1/(2 mu1))`.
- * \throws std::invalid_argument As `kappa_hs_lower_2d`.
+ * \throws std::invalid_argument As `kappaHsLower2d`.
  */
-inline double mu_anti_hs_lower_2d(double kappa1, double mu1, double kappa2,
+inline double muAntiHsLower2d(double kappa1, double mu1, double kappa2,
                                   double mu2, double f2) {
-  hs_detail::check_inputs(kappa1, mu1, kappa2, mu2, f2,
-                          "mu_anti_hs_lower_2d");
+  hs_detail::checkInputs(kappa1, mu1, kappa2, mu2, f2,
+                          "muAntiHsLower2d");
   const double f1 = 1.0 - f2;
   return mu1 + f2 / (1.0 / (mu2 - mu1) + f1 / (2.0 * mu1));
 }
@@ -275,12 +275,12 @@ inline double mu_anti_hs_lower_2d(double kappa1, double mu1, double kappa2,
  * \param mu2    Phase 2 shear modulus.
  * \param f2     The measured phase 2 area fraction.
  * \return `mu2 + f1 / (1/(mu1-mu2) + f2/(2 mu2))`.
- * \throws std::invalid_argument As `kappa_hs_lower_2d`.
+ * \throws std::invalid_argument As `kappaHsLower2d`.
  */
-inline double mu_anti_hs_upper_2d(double kappa1, double mu1, double kappa2,
+inline double muAntiHsUpper2d(double kappa1, double mu1, double kappa2,
                                   double mu2, double f2) {
-  hs_detail::check_inputs(kappa1, mu1, kappa2, mu2, f2,
-                          "mu_anti_hs_upper_2d");
+  hs_detail::checkInputs(kappa1, mu1, kappa2, mu2, f2,
+                          "muAntiHsUpper2d");
   const double f1 = 1.0 - f2;
   return mu2 + f1 / (1.0 / (mu1 - mu2) + f2 / (2.0 * mu2));
 }
@@ -298,9 +298,9 @@ inline double mu_anti_hs_upper_2d(double kappa1, double mu1, double kappa2,
  * \throws std::invalid_argument On non-positive phases or `f2` outside
  *         `[0, 1]`.
  */
-inline double kappa_hs_lower_3d(double kappa1, double mu1, double kappa2,
+inline double kappaHsLower3d(double kappa1, double mu1, double kappa2,
                                 double mu2, double f2) {
-  hs_detail::check_inputs(kappa1, mu1, kappa2, mu2, f2, "kappa_hs_lower_3d");
+  hs_detail::checkInputs(kappa1, mu1, kappa2, mu2, f2, "kappaHsLower3d");
   const double f1 = 1.0 - f2;
   return kappa1 + f2 / (1.0 / (kappa2 - kappa1) +
                         3.0 * f1 / (3.0 * kappa1 + 4.0 * mu1));
@@ -316,11 +316,11 @@ inline double kappa_hs_lower_3d(double kappa1, double mu1, double kappa2,
  * \param mu2    Phase 2 shear modulus.
  * \param f2     The measured phase 2 volume fraction.
  * \return `kappa2 + f1 / (1/(kappa1-kappa2) + 3 f2/(3 kappa2+4 mu2))`.
- * \throws std::invalid_argument As `kappa_hs_lower_3d`.
+ * \throws std::invalid_argument As `kappaHsLower3d`.
  */
-inline double kappa_hs_upper_3d(double kappa1, double mu1, double kappa2,
+inline double kappaHsUpper3d(double kappa1, double mu1, double kappa2,
                                 double mu2, double f2) {
-  hs_detail::check_inputs(kappa1, mu1, kappa2, mu2, f2, "kappa_hs_upper_3d");
+  hs_detail::checkInputs(kappa1, mu1, kappa2, mu2, f2, "kappaHsUpper3d");
   const double f1 = 1.0 - f2;
   return kappa2 + f1 / (1.0 / (kappa1 - kappa2) +
                         3.0 * f2 / (3.0 * kappa2 + 4.0 * mu2));
@@ -336,11 +336,11 @@ inline double kappa_hs_upper_3d(double kappa1, double mu1, double kappa2,
  * \param mu2    Phase 2 shear modulus.
  * \param f2     The measured phase 2 volume fraction.
  * \return `mu1 + f2 / (1/(mu2-mu1) + 6 f1 (kappa1+2 mu1)/(5 mu1 (3 kappa1+4 mu1)))`.
- * \throws std::invalid_argument As `kappa_hs_lower_3d`.
+ * \throws std::invalid_argument As `kappaHsLower3d`.
  */
-inline double mu_hs_lower_3d(double kappa1, double mu1, double kappa2,
+inline double muHsLower3d(double kappa1, double mu1, double kappa2,
                              double mu2, double f2) {
-  hs_detail::check_inputs(kappa1, mu1, kappa2, mu2, f2, "mu_hs_lower_3d");
+  hs_detail::checkInputs(kappa1, mu1, kappa2, mu2, f2, "muHsLower3d");
   const double f1 = 1.0 - f2;
   return mu1 + f2 / (1.0 / (mu2 - mu1) +
                      6.0 * f1 * (kappa1 + 2.0 * mu1) /
@@ -357,11 +357,11 @@ inline double mu_hs_lower_3d(double kappa1, double mu1, double kappa2,
  * \param mu2    Phase 2 shear modulus.
  * \param f2     The measured phase 2 volume fraction.
  * \return `mu2 + f1 / (1/(mu1-mu2) + 6 f2 (kappa2+2 mu2)/(5 mu2 (3 kappa2+4 mu2)))`.
- * \throws std::invalid_argument As `kappa_hs_lower_3d`.
+ * \throws std::invalid_argument As `kappaHsLower3d`.
  */
-inline double mu_hs_upper_3d(double kappa1, double mu1, double kappa2,
+inline double muHsUpper3d(double kappa1, double mu1, double kappa2,
                              double mu2, double f2) {
-  hs_detail::check_inputs(kappa1, mu1, kappa2, mu2, f2, "mu_hs_upper_3d");
+  hs_detail::checkInputs(kappa1, mu1, kappa2, mu2, f2, "muHsUpper3d");
   const double f1 = 1.0 - f2;
   return mu2 + f1 / (1.0 / (mu1 - mu2) +
                      6.0 * f2 * (kappa2 + 2.0 * mu2) /
@@ -381,7 +381,7 @@ inline double mu_hs_upper_3d(double kappa1, double mu1, double kappa2,
  * \return The number of comparisons and the worst relative deviation seen.
  * \throws std::runtime_error On the first violated check, naming it.
  */
-inline HsCheckReport check_hs_reference_math() {
+inline HsCheckReport checkHsReferenceMath() {
   HsCheckReport rep;
   auto compare = [&rep](double a, double b, double tol,
                         const std::string& what) {
@@ -394,7 +394,7 @@ inline HsCheckReport check_hs_reference_math() {
     ++rep.checks;
     if (!(rel <= tol)) {
       throw std::runtime_error(
-          "m5ref::check_hs_reference_math: " + what + ": computed " +
+          "m5ref::checkHsReferenceMath: " + what + ": computed " +
           std::to_string(a) + " vs reference " + std::to_string(b) +
           " (rel " + std::to_string(rel) + " > " + std::to_string(tol) + ")");
     }
@@ -402,32 +402,32 @@ inline HsCheckReport check_hs_reference_math() {
   auto require = [&rep](bool ok, const std::string& what) {
     ++rep.checks;
     if (!ok) {
-      throw std::runtime_error("m5ref::check_hs_reference_math: " + what);
+      throw std::runtime_error("m5ref::checkHsReferenceMath: " + what);
     }
   };
 
   // ---- (1) the anchors ((0.6, 0.6) -> (6, 6), f2 = 0.02) ------------------
   {
     const double f2 = 0.02;
-    compare(kappa_hs_lower_2d(1.2, 0.6, 12.0, 6.0, f2), 1.23139534883721,
+    compare(kappaHsLower2d(1.2, 0.6, 12.0, 6.0, f2), 1.23139534883721,
             kHsCheckRel, "2D anchor kappa_HS-");
-    compare(kappa_hs_upper_2d(1.2, 0.6, 12.0, 6.0, f2), 1.28744939271255,
+    compare(kappaHsUpper2d(1.2, 0.6, 12.0, 6.0, f2), 1.28744939271255,
             kHsCheckRel, "2D anchor kappa_HS+");
-    compare(mu_hs_lower_2d(1.2, 0.6, 12.0, 6.0, f2), 0.615697674418605,
+    compare(muHsLower2d(1.2, 0.6, 12.0, 6.0, f2), 0.615697674418605,
             kHsCheckRel, "2D anchor mu_HS-");
-    compare(mu_hs_upper_2d(1.2, 0.6, 12.0, 6.0, f2), 0.643724696356275,
+    compare(muHsUpper2d(1.2, 0.6, 12.0, 6.0, f2), 0.643724696356275,
             kHsCheckRel, "2D anchor mu_HS+");
-    compare(mu_anti_hs_lower_2d(1.2, 0.6, 12.0, 6.0, f2), 0.619963031423290,
+    compare(muAntiHsLower2d(1.2, 0.6, 12.0, 6.0, f2), 0.619963031423290,
             kHsCheckRel, "2D anchor mu_anti_HS-");
-    compare(mu_anti_hs_upper_2d(1.2, 0.6, 12.0, 6.0, f2), 0.659939455095862,
+    compare(muAntiHsUpper2d(1.2, 0.6, 12.0, 6.0, f2), 0.659939455095862,
             kHsCheckRel, "2D anchor mu_anti_HS+");
-    compare(kappa_hs_lower_3d(1.0, 0.6, 10.0, 6.0, f2), 1.03050847457627,
+    compare(kappaHsLower3d(1.0, 0.6, 10.0, 6.0, f2), 1.03050847457627,
             kHsCheckRel, "3D anchor kappa_HS-");
-    compare(kappa_hs_upper_3d(1.0, 0.6, 10.0, 6.0, f2), 1.09090909090909,
+    compare(kappaHsUpper3d(1.0, 0.6, 10.0, 6.0, f2), 1.09090909090909,
             kHsCheckRel, "3D anchor kappa_HS+");
-    compare(mu_hs_lower_3d(1.0, 0.6, 10.0, 6.0, f2), 0.620331325301205,
+    compare(muHsLower3d(1.0, 0.6, 10.0, 6.0, f2), 0.620331325301205,
             kHsCheckRel, "3D anchor mu_HS-");
-    compare(mu_hs_upper_3d(1.0, 0.6, 10.0, 6.0, f2), 0.661016949152542,
+    compare(muHsUpper3d(1.0, 0.6, 10.0, 6.0, f2), 0.661016949152542,
             kHsCheckRel, "3D anchor mu_HS+");
   }
 
@@ -442,7 +442,7 @@ inline HsCheckReport check_hs_reference_math() {
     const double lam1 = kappa1 - mu1;
     const double lam2 = kappa2 - mu2;
     const EshelbyDilute2d d =
-        eshelby_dilute_coefficients_2d(lam1, mu1, lam2, mu2, 0.0);
+        eshelbyDiluteCoefficients2d(lam1, mu1, lam2, mu2, 0.0);
     const double b_k = 1.0 / (kappa1 + mu1);
     const double b_m = (kappa1 + 2.0 * mu1) / (2.0 * mu1 * (kappa1 + mu1));
     const double b_a = 0.5 / mu1;
@@ -456,7 +456,7 @@ inline HsCheckReport check_hs_reference_math() {
     const double mu1_3 = 0.6;
     const double kappa2_3 = 10.0;
     const double mu2_3 = 6.0;
-    const EshelbyDilute3d d3 = eshelby_dilute_coefficients_3d(
+    const EshelbyDilute3d d3 = eshelbyDiluteCoefficients3d(
         kappa1_3 - 2.0 * mu1_3 / 3.0, mu1_3, kappa2_3 - 2.0 * mu2_3 / 3.0,
         mu2_3, 0.0);
     const double b_k3 = 3.0 / (3.0 * kappa1_3 + 4.0 * mu1_3);
@@ -478,38 +478,38 @@ inline HsCheckReport check_hs_reference_math() {
     const double lam1 = kappa1 - mu1;
     const double lam2 = kappa2 - mu2;
     const EshelbyDilute2d d =
-        eshelby_dilute_coefficients_2d(lam1, mu1, lam2, mu2, 0.0);
+        eshelbyDiluteCoefficients2d(lam1, mu1, lam2, mu2, 0.0);
     const double fd_k =
-        (kappa_hs_lower_2d(kappa1, mu1, kappa2, mu2, h) -
-         kappa_hs_lower_2d(kappa1, mu1, kappa2, mu2, 0.0)) /
+        (kappaHsLower2d(kappa1, mu1, kappa2, mu2, h) -
+         kappaHsLower2d(kappa1, mu1, kappa2, mu2, 0.0)) /
         h;
     compare(fd_k, (kappa2 - kappa1) * d.A_k, kHsFdRel, "2D slope tie kappa");
     const double fd_m =
-        (mu_hs_lower_2d(kappa1, mu1, kappa2, mu2, h) -
-         mu_hs_lower_2d(kappa1, mu1, kappa2, mu2, 0.0)) /
+        (muHsLower2d(kappa1, mu1, kappa2, mu2, h) -
+         muHsLower2d(kappa1, mu1, kappa2, mu2, 0.0)) /
         h;
     compare(fd_m, (mu2 - mu1) * d.A_m, kHsFdRel, "2D slope tie mu (in-plane)");
     const double fd_a =
-        (mu_anti_hs_lower_2d(kappa1, mu1, kappa2, mu2, h) -
-         mu_anti_hs_lower_2d(kappa1, mu1, kappa2, mu2, 0.0)) /
+        (muAntiHsLower2d(kappa1, mu1, kappa2, mu2, h) -
+         muAntiHsLower2d(kappa1, mu1, kappa2, mu2, 0.0)) /
         h;
     compare(fd_a, (mu2 - mu1) * d.A_a, kHsFdRel, "2D slope tie mu (anti-plane)");
     const double kappa1_3 = 1.0;
     const double mu1_3 = 0.6;
     const double kappa2_3 = 10.0;
     const double mu2_3 = 6.0;
-    const EshelbyDilute3d d3 = eshelby_dilute_coefficients_3d(
+    const EshelbyDilute3d d3 = eshelbyDiluteCoefficients3d(
         kappa1_3 - 2.0 * mu1_3 / 3.0, mu1_3, kappa2_3 - 2.0 * mu2_3 / 3.0,
         mu2_3, 0.0);
     const double fd_k3 =
-        (kappa_hs_lower_3d(kappa1_3, mu1_3, kappa2_3, mu2_3, h) -
-         kappa_hs_lower_3d(kappa1_3, mu1_3, kappa2_3, mu2_3, 0.0)) /
+        (kappaHsLower3d(kappa1_3, mu1_3, kappa2_3, mu2_3, h) -
+         kappaHsLower3d(kappa1_3, mu1_3, kappa2_3, mu2_3, 0.0)) /
         h;
     compare(fd_k3, (kappa2_3 - kappa1_3) * d3.A_k, kHsFdRel,
             "3D slope tie kappa");
     const double fd_m3 =
-        (mu_hs_lower_3d(kappa1_3, mu1_3, kappa2_3, mu2_3, h) -
-         mu_hs_lower_3d(kappa1_3, mu1_3, kappa2_3, mu2_3, 0.0)) /
+        (muHsLower3d(kappa1_3, mu1_3, kappa2_3, mu2_3, h) -
+         muHsLower3d(kappa1_3, mu1_3, kappa2_3, mu2_3, 0.0)) /
         h;
     compare(fd_m3, (mu2_3 - mu1_3) * d3.A_mu, kHsFdRel,
             "3D slope tie mu (shear)");
@@ -526,66 +526,66 @@ inline HsCheckReport check_hs_reference_math() {
     const double mu1 = 0.6;
     const double kappa2 = 12.0;
     const double mu2 = 6.0;
-    compare(kappa_hs_lower_2d(kappa1, mu1, kappa2, mu2, 0.0), kappa1,
+    compare(kappaHsLower2d(kappa1, mu1, kappa2, mu2, 0.0), kappa1,
             kHsCheckRel, "2D kappa_HS- collapse f2=0");
-    compare(kappa_hs_lower_2d(kappa1, mu1, kappa2, mu2, 1.0), kappa2,
+    compare(kappaHsLower2d(kappa1, mu1, kappa2, mu2, 1.0), kappa2,
             kHsCheckRel, "2D kappa_HS- collapse f2=1");
-    compare(kappa_hs_upper_2d(kappa1, mu1, kappa2, mu2, 0.0), kappa1,
+    compare(kappaHsUpper2d(kappa1, mu1, kappa2, mu2, 0.0), kappa1,
             kHsCheckRel, "2D kappa_HS+ collapse f2=0");
-    compare(kappa_hs_upper_2d(kappa1, mu1, kappa2, mu2, 1.0), kappa2,
+    compare(kappaHsUpper2d(kappa1, mu1, kappa2, mu2, 1.0), kappa2,
             kHsCheckRel, "2D kappa_HS+ collapse f2=1");
-    compare(mu_hs_lower_2d(kappa1, mu1, kappa2, mu2, 0.0), mu1, kHsCheckRel,
+    compare(muHsLower2d(kappa1, mu1, kappa2, mu2, 0.0), mu1, kHsCheckRel,
             "2D mu_HS- collapse f2=0");
-    compare(mu_hs_lower_2d(kappa1, mu1, kappa2, mu2, 1.0), mu2, kHsCheckRel,
+    compare(muHsLower2d(kappa1, mu1, kappa2, mu2, 1.0), mu2, kHsCheckRel,
             "2D mu_HS- collapse f2=1");
-    compare(mu_hs_upper_2d(kappa1, mu1, kappa2, mu2, 0.0), mu1, kHsCheckRel,
+    compare(muHsUpper2d(kappa1, mu1, kappa2, mu2, 0.0), mu1, kHsCheckRel,
             "2D mu_HS+ collapse f2=0");
-    compare(mu_hs_upper_2d(kappa1, mu1, kappa2, mu2, 1.0), mu2, kHsCheckRel,
+    compare(muHsUpper2d(kappa1, mu1, kappa2, mu2, 1.0), mu2, kHsCheckRel,
             "2D mu_HS+ collapse f2=1");
-    compare(mu_anti_hs_lower_2d(kappa1, mu1, kappa2, mu2, 0.0), mu1,
+    compare(muAntiHsLower2d(kappa1, mu1, kappa2, mu2, 0.0), mu1,
             kHsCheckRel, "2D mu_anti_HS- collapse f2=0");
-    compare(mu_anti_hs_lower_2d(kappa1, mu1, kappa2, mu2, 1.0), mu2,
+    compare(muAntiHsLower2d(kappa1, mu1, kappa2, mu2, 1.0), mu2,
             kHsCheckRel, "2D mu_anti_HS- collapse f2=1");
-    compare(mu_anti_hs_upper_2d(kappa1, mu1, kappa2, mu2, 0.0), mu1,
+    compare(muAntiHsUpper2d(kappa1, mu1, kappa2, mu2, 0.0), mu1,
             kHsCheckRel, "2D mu_anti_HS+ collapse f2=0");
-    compare(mu_anti_hs_upper_2d(kappa1, mu1, kappa2, mu2, 1.0), mu2,
+    compare(muAntiHsUpper2d(kappa1, mu1, kappa2, mu2, 1.0), mu2,
             kHsCheckRel, "2D mu_anti_HS+ collapse f2=1");
-    compare(kappa_hs_lower_3d(1.0, 0.6, 10.0, 6.0, 0.0), 1.0, kHsCheckRel,
+    compare(kappaHsLower3d(1.0, 0.6, 10.0, 6.0, 0.0), 1.0, kHsCheckRel,
             "3D kappa_HS- collapse f2=0");
-    compare(kappa_hs_lower_3d(1.0, 0.6, 10.0, 6.0, 1.0), 10.0, kHsCheckRel,
+    compare(kappaHsLower3d(1.0, 0.6, 10.0, 6.0, 1.0), 10.0, kHsCheckRel,
             "3D kappa_HS- collapse f2=1");
-    compare(kappa_hs_upper_3d(1.0, 0.6, 10.0, 6.0, 0.0), 1.0, kHsCheckRel,
+    compare(kappaHsUpper3d(1.0, 0.6, 10.0, 6.0, 0.0), 1.0, kHsCheckRel,
             "3D kappa_HS+ collapse f2=0");
-    compare(kappa_hs_upper_3d(1.0, 0.6, 10.0, 6.0, 1.0), 10.0, kHsCheckRel,
+    compare(kappaHsUpper3d(1.0, 0.6, 10.0, 6.0, 1.0), 10.0, kHsCheckRel,
             "3D kappa_HS+ collapse f2=1");
-    compare(mu_hs_lower_3d(1.0, 0.6, 10.0, 6.0, 0.0), 0.6, kHsCheckRel,
+    compare(muHsLower3d(1.0, 0.6, 10.0, 6.0, 0.0), 0.6, kHsCheckRel,
             "3D mu_HS- collapse f2=0");
-    compare(mu_hs_lower_3d(1.0, 0.6, 10.0, 6.0, 1.0), 6.0, kHsCheckRel,
+    compare(muHsLower3d(1.0, 0.6, 10.0, 6.0, 1.0), 6.0, kHsCheckRel,
             "3D mu_HS- collapse f2=1");
-    compare(mu_hs_upper_3d(1.0, 0.6, 10.0, 6.0, 0.0), 0.6, kHsCheckRel,
+    compare(muHsUpper3d(1.0, 0.6, 10.0, 6.0, 0.0), 0.6, kHsCheckRel,
             "3D mu_HS+ collapse f2=0");
-    compare(mu_hs_upper_3d(1.0, 0.6, 10.0, 6.0, 1.0), 6.0, kHsCheckRel,
+    compare(muHsUpper3d(1.0, 0.6, 10.0, 6.0, 1.0), 6.0, kHsCheckRel,
             "3D mu_HS+ collapse f2=1");
     for (double f2 : {0.0, 0.2, 1.0}) {
-      compare(kappa_hs_lower_2d(1.2, 0.6, 1.2, 0.6, f2), 1.2, kHsCheckRel,
+      compare(kappaHsLower2d(1.2, 0.6, 1.2, 0.6, f2), 1.2, kHsCheckRel,
               "2D kappa_HS- equal-phase collapse");
-      compare(kappa_hs_upper_2d(1.2, 0.6, 1.2, 0.6, f2), 1.2, kHsCheckRel,
+      compare(kappaHsUpper2d(1.2, 0.6, 1.2, 0.6, f2), 1.2, kHsCheckRel,
               "2D kappa_HS+ equal-phase collapse");
-      compare(mu_hs_lower_2d(1.2, 0.6, 1.2, 0.6, f2), 0.6, kHsCheckRel,
+      compare(muHsLower2d(1.2, 0.6, 1.2, 0.6, f2), 0.6, kHsCheckRel,
               "2D mu_HS- equal-phase collapse");
-      compare(mu_hs_upper_2d(1.2, 0.6, 1.2, 0.6, f2), 0.6, kHsCheckRel,
+      compare(muHsUpper2d(1.2, 0.6, 1.2, 0.6, f2), 0.6, kHsCheckRel,
               "2D mu_HS+ equal-phase collapse");
-      compare(mu_anti_hs_lower_2d(1.2, 0.6, 1.2, 0.6, f2), 0.6, kHsCheckRel,
+      compare(muAntiHsLower2d(1.2, 0.6, 1.2, 0.6, f2), 0.6, kHsCheckRel,
               "2D mu_anti_HS- equal-phase collapse");
-      compare(mu_anti_hs_upper_2d(1.2, 0.6, 1.2, 0.6, f2), 0.6, kHsCheckRel,
+      compare(muAntiHsUpper2d(1.2, 0.6, 1.2, 0.6, f2), 0.6, kHsCheckRel,
               "2D mu_anti_HS+ equal-phase collapse");
-      compare(kappa_hs_lower_3d(1.0, 0.6, 1.0, 0.6, f2), 1.0, kHsCheckRel,
+      compare(kappaHsLower3d(1.0, 0.6, 1.0, 0.6, f2), 1.0, kHsCheckRel,
               "3D kappa_HS- equal-phase collapse");
-      compare(kappa_hs_upper_3d(1.0, 0.6, 1.0, 0.6, f2), 1.0, kHsCheckRel,
+      compare(kappaHsUpper3d(1.0, 0.6, 1.0, 0.6, f2), 1.0, kHsCheckRel,
               "3D kappa_HS+ equal-phase collapse");
-      compare(mu_hs_lower_3d(1.0, 0.6, 1.0, 0.6, f2), 0.6, kHsCheckRel,
+      compare(muHsLower3d(1.0, 0.6, 1.0, 0.6, f2), 0.6, kHsCheckRel,
               "3D mu_HS- equal-phase collapse");
-      compare(mu_hs_upper_3d(1.0, 0.6, 1.0, 0.6, f2), 0.6, kHsCheckRel,
+      compare(muHsUpper3d(1.0, 0.6, 1.0, 0.6, f2), 0.6, kHsCheckRel,
               "3D mu_HS+ equal-phase collapse");
     }
   }
@@ -625,25 +625,25 @@ inline HsCheckReport check_hs_reference_math() {
                                    : referenced_on_phase2;
         };
         const double k_lo = pick(
-            kappa_hs_lower_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
-            kappa_hs_upper_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
+            kappaHsLower2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
+            kappaHsUpper2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
         const double k_hi = pick(
-            kappa_hs_upper_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
-            kappa_hs_lower_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
+            kappaHsUpper2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
+            kappaHsLower2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
         require(k_lo <= k_hi, "2D ordering kappa_HS- <= kappa_HS+");
         const double m_lo = pick(
-            mu_hs_lower_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
-            mu_hs_upper_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
+            muHsLower2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
+            muHsUpper2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
         const double m_hi = pick(
-            mu_hs_upper_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
-            mu_hs_lower_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
+            muHsUpper2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
+            muHsLower2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
         require(m_lo <= m_hi, "2D ordering mu_HS- <= mu_HS+");
         const double a_lo = pick(
-            mu_anti_hs_lower_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
-            mu_anti_hs_upper_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
+            muAntiHsLower2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
+            muAntiHsUpper2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
         const double a_hi = pick(
-            mu_anti_hs_upper_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
-            mu_anti_hs_lower_2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
+            muAntiHsUpper2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
+            muAntiHsLower2d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2));
         require(a_lo <= a_hi, "2D ordering mu_anti_HS- <= mu_anti_HS+");
       }
     }
@@ -656,34 +656,34 @@ inline HsCheckReport check_hs_reference_math() {
           return fi.phase1_is_weak ? referenced_on_phase1
                                    : referenced_on_phase2;
         };
-        require(pick(kappa_hs_lower_3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
-                     kappa_hs_upper_3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2)) <=
-                    pick(kappa_hs_upper_3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
-                         kappa_hs_lower_3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2)),
+        require(pick(kappaHsLower3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
+                     kappaHsUpper3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2)) <=
+                    pick(kappaHsUpper3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
+                         kappaHsLower3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2)),
                 "3D ordering kappa_HS- <= kappa_HS+");
-        require(pick(mu_hs_lower_3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
-                     mu_hs_upper_3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2)) <=
-                    pick(mu_hs_upper_3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
-                         mu_hs_lower_3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2)),
+        require(pick(muHsLower3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
+                     muHsUpper3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2)) <=
+                    pick(muHsUpper3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2),
+                         muHsLower3d(fi.kappa1, fi.mu1, fi.kappa2, fi.mu2, f2)),
                 "3D ordering mu_HS- <= mu_HS+");
       }
     }
     const EshelbyDilute2d d2 =
-        eshelby_dilute_coefficients_2d(0.6, 0.6, 6.0, 6.0, 0.0);
+        eshelbyDiluteCoefficients2d(0.6, 0.6, 6.0, 6.0, 0.0);
     const EshelbyDilute3d d3 =
-        eshelby_dilute_coefficients_3d(0.6, 0.6, 6.0, 6.0, 0.0);
+        eshelbyDiluteCoefficients3d(0.6, 0.6, 6.0, 6.0, 0.0);
     for (double f2 : {0.02, 0.25}) {
       const double dil_k2 = 1.2 + f2 * (12.0 - 1.2) * d2.A_k;
       const double dil_m2 = 0.6 + f2 * (6.0 - 0.6) * d2.A_m;
-      require(dil_k2 < kappa_hs_lower_2d(1.2, 0.6, 12.0, 6.0, f2),
+      require(dil_k2 < kappaHsLower2d(1.2, 0.6, 12.0, 6.0, f2),
               "2D trap: the dilute kappa must lie strictly below kappa_HS-");
-      require(dil_m2 < mu_hs_lower_2d(1.2, 0.6, 12.0, 6.0, f2),
+      require(dil_m2 < muHsLower2d(1.2, 0.6, 12.0, 6.0, f2),
               "2D trap: the dilute mu must lie strictly below mu_HS-");
       const double dil_k3 = 1.0 + f2 * (10.0 - 1.0) * d3.A_k;
       const double dil_m3 = 0.6 + f2 * (6.0 - 0.6) * d3.A_mu;
-      require(dil_k3 < kappa_hs_lower_3d(1.0, 0.6, 10.0, 6.0, f2),
+      require(dil_k3 < kappaHsLower3d(1.0, 0.6, 10.0, 6.0, f2),
               "3D trap: the dilute kappa must lie strictly below kappa_HS-");
-      require(dil_m3 < mu_hs_lower_3d(1.0, 0.6, 10.0, 6.0, f2),
+      require(dil_m3 < muHsLower3d(1.0, 0.6, 10.0, 6.0, f2),
               "3D trap: the dilute mu must lie strictly below mu_HS-");
     }
   }

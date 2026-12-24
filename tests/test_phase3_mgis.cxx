@@ -84,7 +84,7 @@ int check(bool ok, const std::string& what) {
  * \return 0 on expected refusal, 1 otherwise.
  */
 template <typename F>
-int expect_refusal(const std::string& what, const std::string& needle,
+int expectRefusal(const std::string& what, const std::string& needle,
                    F&& body) {
   try {
     body();
@@ -108,7 +108,7 @@ int expect_refusal(const std::string& what, const std::string& needle,
  * \param val        Constant value.
  * \return Initialized Host Field.
  */
-Field<double> make_const_field(const std::string& name, int nx, int ny, int nz,
+Field<double> makeConstField(const std::string& name, int nx, int ny, int nz,
                                double val) {
   Field<double> f(name, nx, ny, nz);
   for (int k = 0; k < nz; ++k) {
@@ -128,13 +128,13 @@ Field<double> make_const_field(const std::string& name, int nx, int ny, int nz,
  * \param nx, ny, nz Slab extents.
  * \return Vector of zero-initialized Host Fields.
  */
-std::vector<Field<double>> make_zero_components(const std::string& prefix,
+std::vector<Field<double>> makeZeroComponents(const std::string& prefix,
                                                 int count, int nx, int ny,
                                                 int nz) {
   std::vector<Field<double>> out;
   out.reserve(static_cast<std::size_t>(count));
   for (int c = 0; c < count; ++c) {
-    out.push_back(make_const_field(prefix + std::to_string(c), nx, ny, nz, 0.0));
+    out.push_back(makeConstField(prefix + std::to_string(c), nx, ny, nz, 0.0));
   }
   return out;
 }
@@ -146,7 +146,7 @@ std::vector<Field<double>> make_zero_components(const std::string& prefix,
  * \param point Linear integration-point index.
  * \return Stored scalar value at `point`, or NaN if unavailable.
  */
-double read_esv_at(const mgis::behaviour::MaterialStateManager& state,
+double readEsvAt(const mgis::behaviour::MaterialStateManager& state,
                    const std::string& name, std::size_t point) {
   using State = mgis::behaviour::MaterialStateManager;
   const auto it = state.external_state_variables.find(name);
@@ -182,7 +182,7 @@ double read_esv_at(const mgis::behaviour::MaterialStateManager& state,
  * \param paths Compiled behaviour library paths.
  * \return Failure count (0 on pass).
  */
-int test_per_voxel_temperature_and_esv(const BehaviourPaths& paths) {
+int testPerVoxelTemperatureAndEsv(const BehaviourPaths& paths) {
   std::printf("\n=== Part 1: Per-voxel Temperature & Arbitrary ESVs ===\n");
   int failures = 0;
   constexpr int nx = 4, ny = 3, nz = 2;
@@ -192,10 +192,10 @@ int test_per_voxel_temperature_and_esv(const BehaviourPaths& paths) {
   constexpr double Tref = 293.15;
 
   std::map<std::string, Field<double>> props;
-  props.emplace("YoungModulus", make_const_field("YoungModulus", nx, ny, nz, E));
-  props.emplace("PoissonRatio", make_const_field("PoissonRatio", nx, ny, nz, nu));
+  props.emplace("YoungModulus", makeConstField("YoungModulus", nx, ny, nz, E));
+  props.emplace("PoissonRatio", makeConstField("PoissonRatio", nx, ny, nz, nu));
   props.emplace("ThermalExpansion",
-                make_const_field("ThermalExpansion", nx, ny, nz, alpha));
+                makeConstField("ThermalExpansion", nx, ny, nz, alpha));
 
   MgisLaw law(nx, ny, nz, paths.thermal, "ThermalElasticity",
               MgisHypothesis::Tridimensional, 1.0, props, Tref);
@@ -210,10 +210,10 @@ int test_per_voxel_temperature_and_esv(const BehaviourPaths& paths) {
       }
     }
   }
-  law.set_temperature(T_field, false);
+  law.setTemperature(T_field, false);
 
-  auto eps = make_zero_components("eps", 6, nx, ny, nz);
-  auto sigma = make_zero_components("sig", 6, nx, ny, nz);
+  auto eps = makeZeroComponents("eps", 6, nx, ny, nz);
+  auto sigma = makeZeroComponents("sig", 6, nx, ny, nz);
   law.stress(eps, sigma);
 
   const double lambda = E * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
@@ -250,27 +250,27 @@ int test_per_voxel_temperature_and_esv(const BehaviourPaths& paths) {
                                                       "Temperature"),
       "s0 Temperature remains uniform when update_s0=false");
 
-  law.set_external_state_variable("Temperature", T_field, true);
+  law.setExternalStateVariable("Temperature", T_field, true);
   failures += check(
       !mgis::behaviour::isExternalStateVariableUniform(law.manager().s0,
                                                        "Temperature"),
       "s0 Temperature becomes per-voxel when update_s0=true");
 
   // Refusals
-  failures += expect_refusal("unknown ESV scalar", "declares no 'BogusESV'", [&] {
-    law.set_external_state_variable("BogusESV", 1.0);
+  failures += expectRefusal("unknown ESV scalar", "declares no 'BogusESV'", [&] {
+    law.setExternalStateVariable("BogusESV", 1.0);
   });
-  failures += expect_refusal("non-finite scalar T", "non-finite", [&] {
-    law.set_temperature(std::numeric_limits<double>::quiet_NaN());
+  failures += expectRefusal("non-finite scalar T", "non-finite", [&] {
+    law.setTemperature(std::numeric_limits<double>::quiet_NaN());
   });
-  failures += expect_refusal("ESV shape mismatch", "expected (4, 3, 2)", [&] {
+  failures += expectRefusal("ESV shape mismatch", "expected (4, 3, 2)", [&] {
     Field<double> bad("T", nx + 1, ny, nz);
-    law.set_temperature(bad);
+    law.setTemperature(bad);
   });
-  failures += expect_refusal("ESV non-finite voxel", "non-finite", [&] {
+  failures += expectRefusal("ESV non-finite voxel", "non-finite", [&] {
     Field<double> bad = T_field;
     bad.host(1, 1, 1) = std::numeric_limits<double>::infinity();
-    law.set_external_state_variable("Temperature", bad);
+    law.setExternalStateVariable("Temperature", bad);
   });
   return failures;
 }
@@ -280,23 +280,23 @@ int test_per_voxel_temperature_and_esv(const BehaviourPaths& paths) {
  * \param paths Compiled behaviour library paths.
  * \return Failure count (0 on pass).
  */
-int test_isv_and_hdf5_checkpoint(const BehaviourPaths& paths) {
+int testIsvAndHdf5Checkpoint(const BehaviourPaths& paths) {
   std::printf("\n=== Part 2: ISV Extraction, Seeding & HDF5 Checkpoint ===\n");
   int failures = 0;
   constexpr int nx = 4, ny = 4, nz = 2;
 
   MgisLaw law(nx, ny, nz, paths.j2, "J2", MgisHypothesis::Tridimensional, 1.0,
               {}, 293.15);
-  const auto names = law.internal_state_variable_names();
+  const auto names = law.internalStateVariableNames();
   failures += check(names.size() == 2, "J2 declares 2 ISVs");
-  failures += check(law.internal_state_variable_components("ElasticStrain") == 6,
+  failures += check(law.internalStateVariableComponents("ElasticStrain") == 6,
                     "ElasticStrain has 6 components");
   failures += check(
-      law.internal_state_variable_components("EquivalentPlasticStrain") == 1,
+      law.internalStateVariableComponents("EquivalentPlasticStrain") == 1,
       "EquivalentPlasticStrain has 1 component");
 
-  auto eps = make_zero_components("eps", 6, nx, ny, nz);
-  auto sigma = make_zero_components("sig", 6, nx, ny, nz);
+  auto eps = makeZeroComponents("eps", 6, nx, ny, nz);
+  auto sigma = makeZeroComponents("sig", 6, nx, ny, nz);
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
@@ -307,26 +307,26 @@ int test_isv_and_hdf5_checkpoint(const BehaviourPaths& paths) {
   law.stress(eps, sigma);
 
   const Field<double> p_s1 =
-      law.internal_state_variable("EquivalentPlasticStrain", 0, false);
+      law.internalStateVariable("EquivalentPlasticStrain", 0, false);
   const Field<double> p_s0 =
-      law.internal_state_variable("EquivalentPlasticStrain", 0, true);
+      law.internalStateVariable("EquivalentPlasticStrain", 0, true);
   failures += check(p_s1.host(2, 1, 0) > 1e-3, "plastic strain generated in s1");
-  failures += gold::check_abs("p2.s0_before_commit", p_s0.host(2, 1, 0), 0.0, 1e-15);
+  failures += gold::checkAbs("p2.s0_before_commit", p_s0.host(2, 1, 0), 0.0, 1e-15);
 
   law.commit();
   const Field<double> p_s0_after =
-      law.internal_state_variable("EquivalentPlasticStrain", 0, true);
+      law.internalStateVariable("EquivalentPlasticStrain", 0, true);
   failures += gold::check("p2.s0_after_commit", p_s0_after.host(2, 1, 0),
                           p_s1.host(2, 1, 0), 1e-15);
 
   // Save HDF5 state checkpoint and load into a fresh MgisLaw
   const std::string ckpt_path = "/tmp/test_phase3_mgis_state.h5";
   const SpectralGrid grid(nx, ny, nz, 1.0, 1.0, 1.0);
-  law.save_state(ckpt_path, grid, nullptr);
+  law.saveState(ckpt_path, grid, nullptr);
 
   MgisLaw restored(nx, ny, nz, paths.j2, "J2", MgisHypothesis::Tridimensional,
                    0.5, {}, 293.15);
-  restored.load_state(ckpt_path, grid, nullptr);
+  restored.loadState(ckpt_path, grid, nullptr);
 
   // Advance both laws by one further plastic step and compare stresses & ISVs.
   for (int k = 0; k < nz; ++k) {
@@ -336,8 +336,8 @@ int test_isv_and_hdf5_checkpoint(const BehaviourPaths& paths) {
       }
     }
   }
-  auto sigma_ref = make_zero_components("sig_ref", 6, nx, ny, nz);
-  auto sigma_res = make_zero_components("sig_res", 6, nx, ny, nz);
+  auto sigma_ref = makeZeroComponents("sig_ref", 6, nx, ny, nz);
+  auto sigma_res = makeZeroComponents("sig_res", 6, nx, ny, nz);
   law.stress(eps, sigma_ref);
   restored.stress(eps, sigma_res);
 
@@ -353,9 +353,9 @@ int test_isv_and_hdf5_checkpoint(const BehaviourPaths& paths) {
       }
     }
   }
-  failures += gold::check_abs("p2.restart_stress_diff", max_diff, 0.0, 1e-12);
+  failures += gold::checkAbs("p2.restart_stress_diff", max_diff, 0.0, 1e-12);
 
-  // Test set_internal_state_variable seeding
+  // Test setInternalStateVariable seeding
   Field<double> seed_p("p_seed", nx, ny, nz);
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
@@ -366,20 +366,20 @@ int test_isv_and_hdf5_checkpoint(const BehaviourPaths& paths) {
   }
   MgisLaw seeded(nx, ny, nz, paths.j2, "J2", MgisHypothesis::Tridimensional,
                  1.0, {}, 293.15);
-  seeded.set_internal_state_variable("EquivalentPlasticStrain", seed_p, 0, true);
+  seeded.setInternalStateVariable("EquivalentPlasticStrain", seed_p, 0, true);
   const Field<double> read_back =
-      seeded.internal_state_variable("EquivalentPlasticStrain", 0, true);
+      seeded.internalStateVariable("EquivalentPlasticStrain", 0, true);
   failures += gold::check("p2.isv_seed_readback", read_back.host(1, 2, 1), 0.02, 1e-15);
 
-  // Transactional load_state refusal: mismatched behaviour leaves state intact
+  // Transactional loadState refusal: mismatched behaviour leaves state intact
   MgisLaw elastic_law(
       nx, ny, nz, paths.elasticity, "Elasticity", MgisHypothesis::Tridimensional,
       1.0,
-      {{"YoungModulus", make_const_field("YoungModulus", nx, ny, nz, 100.0)},
-       {"PoissonRatio", make_const_field("PoissonRatio", nx, ny, nz, 0.3)}},
+      {{"YoungModulus", makeConstField("YoungModulus", nx, ny, nz, 100.0)},
+       {"PoissonRatio", makeConstField("PoissonRatio", nx, ny, nz, 0.3)}},
       293.15);
-  failures += expect_refusal("load_state behaviour mismatch", "behaviour mismatch", [&] {
-    elastic_law.load_state(ckpt_path, grid, nullptr);
+  failures += expectRefusal("loadState behaviour mismatch", "behaviour mismatch", [&] {
+    elastic_law.loadState(ckpt_path, grid, nullptr);
   });
   std::filesystem::remove(ckpt_path);
   return failures;
@@ -390,42 +390,42 @@ int test_isv_and_hdf5_checkpoint(const BehaviourPaths& paths) {
  * \param paths Compiled behaviour library paths.
  * \return Failure count (0 on pass).
  */
-int test_polycrystal_rotations(const BehaviourPaths& paths) {
+int testPolycrystalRotations(const BehaviourPaths& paths) {
   std::printf("\n=== Part 3: Polycrystal Rotations & FD Tangent ===\n");
   int failures = 0;
   constexpr int nx = 3, ny = 2, nz = 2;
 
   std::map<std::string, Field<double>> props;
-  props.emplace("YoungModulus1", make_const_field("YoungModulus1", nx, ny, nz, 220.0));
-  props.emplace("YoungModulus2", make_const_field("YoungModulus2", nx, ny, nz, 120.0));
-  props.emplace("YoungModulus3", make_const_field("YoungModulus3", nx, ny, nz, 160.0));
-  props.emplace("PoissonRatio12", make_const_field("PoissonRatio12", nx, ny, nz, 0.30));
-  props.emplace("PoissonRatio23", make_const_field("PoissonRatio23", nx, ny, nz, 0.25));
-  props.emplace("PoissonRatio13", make_const_field("PoissonRatio13", nx, ny, nz, 0.20));
-  props.emplace("ShearModulus12", make_const_field("ShearModulus12", nx, ny, nz, 45.0));
-  props.emplace("ShearModulus23", make_const_field("ShearModulus23", nx, ny, nz, 32.0));
-  props.emplace("ShearModulus13", make_const_field("ShearModulus13", nx, ny, nz, 38.0));
+  props.emplace("YoungModulus1", makeConstField("YoungModulus1", nx, ny, nz, 220.0));
+  props.emplace("YoungModulus2", makeConstField("YoungModulus2", nx, ny, nz, 120.0));
+  props.emplace("YoungModulus3", makeConstField("YoungModulus3", nx, ny, nz, 160.0));
+  props.emplace("PoissonRatio12", makeConstField("PoissonRatio12", nx, ny, nz, 0.30));
+  props.emplace("PoissonRatio23", makeConstField("PoissonRatio23", nx, ny, nz, 0.25));
+  props.emplace("PoissonRatio13", makeConstField("PoissonRatio13", nx, ny, nz, 0.20));
+  props.emplace("ShearModulus12", makeConstField("ShearModulus12", nx, ny, nz, 45.0));
+  props.emplace("ShearModulus23", makeConstField("ShearModulus23", nx, ny, nz, 32.0));
+  props.emplace("ShearModulus13", makeConstField("ShearModulus13", nx, ny, nz, 38.0));
 
   MgisLaw law(nx, ny, nz, paths.orthotropic, "OrthotropicElasticity",
               MgisHypothesis::Tridimensional, 1.0, props, 293.15);
 
   // 1) 90-degree Z-rotation swaps crystal axes 1 and 2
-  Field<double> phi1 = make_const_field("phi1", nx, ny, nz, 0.5 * std::numbers::pi);
-  Field<double> Phi = make_const_field("Phi", nx, ny, nz, 0.0);
-  Field<double> phi2 = make_const_field("phi2", nx, ny, nz, 0.0);
-  auto r90 = MgisLaw::euler_bunge_to_rotation(phi1, Phi, phi2);
-  law.set_rotation_field(r90);
+  Field<double> phi1 = makeConstField("phi1", nx, ny, nz, 0.5 * std::numbers::pi);
+  Field<double> Phi = makeConstField("Phi", nx, ny, nz, 0.0);
+  Field<double> phi2 = makeConstField("phi2", nx, ny, nz, 0.0);
+  auto r90 = MgisLaw::eulerBungeToRotation(phi1, Phi, phi2);
+  law.setRotationField(r90);
 
-  auto eps = make_zero_components("eps", 6, nx, ny, nz);
-  auto sigma = make_zero_components("sig", 6, nx, ny, nz);
+  auto eps = makeZeroComponents("eps", 6, nx, ny, nz);
+  auto sigma = makeZeroComponents("sig", 6, nx, ny, nz);
   std::vector<Field<double>> tangent;
-  law.stress_and_tangent(eps, sigma, tangent);
+  law.stressAndTangent(eps, sigma, tangent);
 
   // Unrotated K[0] == C1111, K[7] == C2222; after 90 deg Z rotation, global xx sees C2222!
   MgisLaw unrot(nx, ny, nz, paths.orthotropic, "OrthotropicElasticity",
                 MgisHypothesis::Tridimensional, 1.0, props, 293.15);
   std::vector<Field<double>> tangent_unrot;
-  unrot.stress_and_tangent(eps, sigma, tangent_unrot);
+  unrot.stressAndTangent(eps, sigma, tangent_unrot);
 
   failures += gold::check("p3.rot90_K00_eq_unrot_K11",
                           tangent[0].host(0, 0, 0),
@@ -444,7 +444,7 @@ int test_polycrystal_rotations(const BehaviourPaths& paths) {
       }
     }
   }
-  law.set_rotation_field(MgisLaw::euler_bunge_to_rotation(phi1, Phi, phi2));
+  law.setRotationField(MgisLaw::eulerBungeToRotation(phi1, Phi, phi2));
 
   for (int c = 0; c < 6; ++c) {
     for (int k = 0; k < nz; ++k) {
@@ -455,7 +455,7 @@ int test_polycrystal_rotations(const BehaviourPaths& paths) {
       }
     }
   }
-  law.stress_and_tangent(eps, sigma, tangent);
+  law.stressAndTangent(eps, sigma, tangent);
 
   constexpr double delta = 1e-7;
   double max_fd_rel = 0.0;
@@ -470,8 +470,8 @@ int test_polycrystal_rotations(const BehaviourPaths& paths) {
         }
       }
     }
-    auto sig_p = make_zero_components("sp", 6, nx, ny, nz);
-    auto sig_m = make_zero_components("sm", 6, nx, ny, nz);
+    auto sig_p = makeZeroComponents("sp", 6, nx, ny, nz);
+    auto sig_m = makeZeroComponents("sm", 6, nx, ny, nz);
     law.stress(eps_p, sig_p);
     law.stress(eps_m, sig_m);
     for (int a = 0; a < 6; ++a) {
@@ -489,14 +489,14 @@ int test_polycrystal_rotations(const BehaviourPaths& paths) {
       }
     }
   }
-  failures += gold::check_abs("p3.rot3d_fd_tangent_rel", max_fd_rel, 0.0, 1e-8);
+  failures += gold::checkAbs("p3.rot3d_fd_tangent_rel", max_fd_rel, 0.0, 1e-8);
 
   // Refusals
-  failures += expect_refusal("non-orthogonal rotation", "not orthogonal", [&] {
-    law.set_rotation({2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0});
+  failures += expectRefusal("non-orthogonal rotation", "not orthogonal", [&] {
+    law.setRotation({2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0});
   });
-  failures += expect_refusal("improper reflection det=-1", "must be proper", [&] {
-    law.set_rotation({-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0});
+  failures += expectRefusal("improper reflection det=-1", "must be proper", [&] {
+    law.setRotation({-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0});
   });
   return failures;
 }
@@ -506,7 +506,7 @@ int test_polycrystal_rotations(const BehaviourPaths& paths) {
  * \param paths Compiled behaviour library paths.
  * \return Failure count (0 on pass).
  */
-int test_finite_strain(const BehaviourPaths& paths) {
+int testFiniteStrain(const BehaviourPaths& paths) {
   std::printf("\n=== Part 4: Finite-Strain Neo-Hookean ===\n");
   int failures = 0;
   constexpr int nx = 2, ny = 2, nz = 2;
@@ -516,28 +516,28 @@ int test_finite_strain(const BehaviourPaths& paths) {
   const double mu = E / (2.0 * (1.0 + nu));
 
   std::map<std::string, Field<double>> props;
-  props.emplace("YoungModulus", make_const_field("YoungModulus", nx, ny, nz, E));
-  props.emplace("PoissonRatio", make_const_field("PoissonRatio", nx, ny, nz, nu));
+  props.emplace("YoungModulus", makeConstField("YoungModulus", nx, ny, nz, E));
+  props.emplace("PoissonRatio", makeConstField("PoissonRatio", nx, ny, nz, nu));
 
   MgisLaw law(nx, ny, nz, paths.neo_hookean, "NeoHookean",
               MgisHypothesis::Tridimensional, 1.0, props, 293.15);
-  failures += check(law.is_finite_strain(), "NeoHookean is_finite_strain()");
+  failures += check(law.isFiniteStrain(), "NeoHookean isFiniteStrain()");
 
   // Test F = (xx, yy, zz, xy, yx, xz, zx, yz, zy)
   const std::array<double, 9> f_vals = {1.15, 0.95, 1.05, 0.20, -0.05,
                                         0.08, 0.03, -0.04, 0.06};
   std::vector<Field<double>> F9;
   for (int c = 0; c < 9; ++c) {
-    F9.push_back(make_const_field("F" + std::to_string(c), nx, ny, nz, f_vals[c]));
+    F9.push_back(makeConstField("F" + std::to_string(c), nx, ny, nz, f_vals[c]));
   }
 
   for (const auto measure :
        {MgisFiniteStrainStress::Cauchy, MgisFiniteStrainStress::PK1,
         MgisFiniteStrainStress::PK2}) {
-    law.set_finite_strain_options(measure);
-    auto stress9 = make_zero_components("S", 9, nx, ny, nz);
+    law.setFiniteStrainOptions(measure);
+    auto stress9 = makeZeroComponents("S", 9, nx, ny, nz);
     std::vector<Field<double>> tangent81;
-    law.stress_and_tangent_finite_strain(F9, stress9, tangent81);
+    law.stressAndTangentFiniteStrain(F9, stress9, tangent81);
     failures += check(tangent81.size() == 81, "tangent81 has 81 components");
 
     // Analytical Cauchy check in Cauchy mode
@@ -573,10 +573,10 @@ int test_finite_strain(const BehaviourPaths& paths) {
           }
         }
       }
-      auto sp = make_zero_components("sp", 9, nx, ny, nz);
-      auto sm = make_zero_components("sm", 9, nx, ny, nz);
-      law.stress_finite_strain(Fp, sp);
-      law.stress_finite_strain(Fm, sm);
+      auto sp = makeZeroComponents("sp", 9, nx, ny, nz);
+      auto sm = makeZeroComponents("sm", 9, nx, ny, nz);
+      law.stressFiniteStrain(Fp, sp);
+      law.stressFiniteStrain(Fm, sm);
       for (int a = 0; a < 9; ++a) {
         const double fd =
             (sp[a].host(0, 0, 0) - sm[a].host(0, 0, 0)) / (2.0 * delta);
@@ -585,7 +585,7 @@ int test_finite_strain(const BehaviourPaths& paths) {
         max_fd_err = std::max(max_fd_err, std::abs(fd - an) / scale);
       }
     }
-    failures += gold::check_abs("p4.nh_fd_tangent81_rel", max_fd_err, 0.0, 1e-6);
+    failures += gold::checkAbs("p4.nh_fd_tangent81_rel", max_fd_err, 0.0, 1e-6);
   }
 
   // Verify per-voxel Temperature survives finite-strain stress measure switches.
@@ -599,7 +599,7 @@ int test_finite_strain(const BehaviourPaths& paths) {
       }
     }
   }
-  law.set_temperature(per_voxel_T, /*update_s0=*/true);
+  law.setTemperature(per_voxel_T, /*update_s0=*/true);
 
   auto check_temperature_preserved = [&](const std::string& label) {
     failures += check(
@@ -618,11 +618,11 @@ int test_finite_strain(const BehaviourPaths& paths) {
           const double expected = per_voxel_T.host(i, j, k);
           max_err = std::max(
               max_err,
-              std::abs(read_esv_at(law.manager().s0, "Temperature", point) -
+              std::abs(readEsvAt(law.manager().s0, "Temperature", point) -
                        expected));
           max_err = std::max(
               max_err,
-              std::abs(read_esv_at(law.manager().s1, "Temperature", point) -
+              std::abs(readEsvAt(law.manager().s1, "Temperature", point) -
                        expected));
         }
       }
@@ -631,29 +631,29 @@ int test_finite_strain(const BehaviourPaths& paths) {
                       label + ": s0/s1 per-voxel Temperature values preserved");
   };
 
-  // Test LocalLaw::stress_and_tangent in Cauchy mode vs PK1 refusal
-  law.set_finite_strain_options(MgisFiniteStrainStress::PK1);
+  // Test LocalLaw::stressAndTangent in Cauchy mode vs PK1 refusal
+  law.setFiniteStrainOptions(MgisFiniteStrainStress::PK1);
   check_temperature_preserved("PK1 switch");
-  auto pk1_stress = make_zero_components("pk1_S", 9, nx, ny, nz);
-  law.stress_finite_strain(F9, pk1_stress);
+  auto pk1_stress = makeZeroComponents("pk1_S", 9, nx, ny, nz);
+  law.stressFiniteStrain(F9, pk1_stress);
   failures += check(std::isfinite(pk1_stress[0].host(0, 0, 0)),
-                    "PK1 stress_finite_strain succeeds after switch");
+                    "PK1 stressFiniteStrain succeeds after switch");
 
-  auto sym_eps = make_zero_components("sym_eps", 6, nx, ny, nz);
-  auto sym_sig = make_zero_components("sym_sig", 6, nx, ny, nz);
-  failures += expect_refusal("LocalLaw::stress refused in PK1", "Cauchy", [&] {
+  auto sym_eps = makeZeroComponents("sym_eps", 6, nx, ny, nz);
+  auto sym_sig = makeZeroComponents("sym_sig", 6, nx, ny, nz);
+  failures += expectRefusal("LocalLaw::stress refused in PK1", "Cauchy", [&] {
     law.stress(sym_eps, sym_sig);
   });
 
-  law.set_finite_strain_options(MgisFiniteStrainStress::Cauchy);
+  law.setFiniteStrainOptions(MgisFiniteStrainStress::Cauchy);
   check_temperature_preserved("Cauchy switch");
-  auto cauchy_stress = make_zero_components("cauchy_S", 9, nx, ny, nz);
-  law.stress_finite_strain(F9, cauchy_stress);
+  auto cauchy_stress = makeZeroComponents("cauchy_S", 9, nx, ny, nz);
+  law.stressFiniteStrain(F9, cauchy_stress);
   failures += check(std::isfinite(cauchy_stress[0].host(0, 0, 0)),
-                    "Cauchy stress_finite_strain succeeds after switch");
+                    "Cauchy stressFiniteStrain succeeds after switch");
 
   std::vector<Field<double>> sym_tan;
-  law.stress_and_tangent(sym_eps, sym_sig, sym_tan);
+  law.stressAndTangent(sym_eps, sym_sig, sym_tan);
   failures += gold::check("p4.nh_locallaw_K0", sym_tan[0].host(0, 0, 0),
                           lam + 2.0 * mu, 1e-12);
   failures += gold::check("p4.nh_locallaw_K21", sym_tan[21].host(0, 0, 0),
@@ -663,11 +663,11 @@ int test_finite_strain(const BehaviourPaths& paths) {
 }
 
 /**
- * \brief Part 5: MultiMaterialMgisLaw inside MechanicsCell::solve and solve_newton.
+ * \brief Part 5: MultiMaterialMgisLaw inside MechanicsCell::solve and solveNewton.
  * \param paths Compiled behaviour library paths.
  * \return Failure count (0 on pass).
  */
-int test_multimaterial_rve(const BehaviourPaths& paths) {
+int testMultimaterialRve(const BehaviourPaths& paths) {
   std::printf("\n=== Part 5: MultiMaterialMgisLaw in MechanicsCell ===\n");
   int failures = 0;
   constexpr int nx = 16, ny = 16, nz = 1;
@@ -695,71 +695,71 @@ int test_multimaterial_rve(const BehaviourPaths& paths) {
   specs[0].behaviour_name = "Elasticity";
   specs[0].hypothesis = MgisHypothesis::Tridimensional;
   specs[0].material_properties.emplace(
-      "YoungModulus", make_const_field("YoungModulus", nx, ny, nz, E0));
+      "YoungModulus", makeConstField("YoungModulus", nx, ny, nz, E0));
   specs[0].material_properties.emplace(
-      "PoissonRatio", make_const_field("PoissonRatio", nx, ny, nz, nu0));
+      "PoissonRatio", makeConstField("PoissonRatio", nx, ny, nz, nu0));
 
   specs[1].phase_id = 1;
   specs[1].library_path = paths.elasticity;
   specs[1].behaviour_name = "Elasticity";
   specs[1].hypothesis = MgisHypothesis::Tridimensional;
   specs[1].material_properties.emplace(
-      "YoungModulus", make_const_field("YoungModulus", nx, ny, nz, E1));
+      "YoungModulus", makeConstField("YoungModulus", nx, ny, nz, E1));
   specs[1].material_properties.emplace(
-      "PoissonRatio", make_const_field("PoissonRatio", nx, ny, nz, nu1));
+      "PoissonRatio", makeConstField("PoissonRatio", nx, ny, nz, nu1));
 
   MultiMaterialMgisLaw rve_law(nx, ny, nz, phase_ids, specs, 1.0);
-  failures += check(rve_law.phase_voxel_count(0) == 128 &&
-                        rve_law.phase_manager(0)->n == 128,
+  failures += check(rve_law.phaseVoxelCount(0) == 128 &&
+                        rve_law.phaseManager(0)->n == 128,
                     "phase 0 compact manager has exact 128 points");
-  failures += check(rve_law.phase_voxel_count(1) == 128 &&
-                        rve_law.phase_manager(1)->n == 128,
+  failures += check(rve_law.phaseVoxelCount(1) == 128 &&
+                        rve_law.phaseManager(1)->n == 128,
                     "phase 1 compact manager has exact 128 points");
 
   const double lam_ref = 0.5 * (lam0 + lam1);
   const double mu_ref = 0.5 * (mu0 + mu1);
-  MechanicsCell cell(grid, Runtime::mpi_comm(), rve_law,
+  MechanicsCell cell(grid, Runtime::mpiComm(), rve_law,
                      GreenOperatorKind::WillotHEX1, lam_ref, mu_ref);
 
   // Series stiffness C*_xx = harmonic mean of (lam + 2*mu) for vertical laminate
   const double m0 = lam0 + 2.0 * mu0;
   const double m1 = lam1 + 2.0 * mu1;
   const double cstar_xx_exact = 2.0 * m0 * m1 / (m0 + m1);
-  cell.set_applied_strain({1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+  cell.setAppliedStrain({1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
   const bool conv_xx = cell.solve(500, 1e-10);
   failures += check(conv_xx, "MechanicsCell::solve converged on 2-phase laminate (xx)");
-  failures += gold::check("p5.laminate_C_xxxx", cell.mean_stress(0),
+  failures += gold::check("p5.laminate_C_xxxx", cell.meanStress(0),
                           cstar_xx_exact, 1e-8);
 
   // Series shear stiffness C*_xy,xy = harmonic mean of 2*mu for x-normal laminate (true shear!)
   const double cstar_xy_exact = 4.0 * mu0 * mu1 / (mu0 + mu1);
-  cell.set_applied_strain({0.0, 0.0, 0.0, 1.0, 0.0, 0.0});
+  cell.setAppliedStrain({0.0, 0.0, 0.0, 1.0, 0.0, 0.0});
   const bool conv_xy = cell.solve(500, 1e-10);
   failures += check(conv_xy, "MechanicsCell::solve converged on 2-phase laminate (xy)");
-  failures += gold::check("p5.laminate_C_xyxy", cell.mean_stress(3),
+  failures += gold::check("p5.laminate_C_xyxy", cell.meanStress(3),
                           cstar_xy_exact, 1e-8);
 
   // Parallel shear stiffness C*_yz,yz = arithmetic mean of 2*mu for x-normal laminate
   const double cstar_yz_exact = 0.5 * (2.0 * mu0 + 2.0 * mu1);
-  cell.set_applied_strain({0.0, 0.0, 0.0, 0.0, 0.0, 1.0});
+  cell.setAppliedStrain({0.0, 0.0, 0.0, 0.0, 0.0, 1.0});
   const bool conv_yz = cell.solve(500, 1e-10);
   failures += check(conv_yz, "MechanicsCell::solve converged on 2-phase laminate (yz)");
-  failures += gold::check("p5.laminate_C_yzyz", cell.mean_stress(5),
+  failures += gold::check("p5.laminate_C_yzyz", cell.meanStress(5),
                           cstar_yz_exact, 1e-8);
 
-  // Homogeneous-tangent MultiMaterialMgisLaw inside MechanicsCell::solve_newton()
+  // Homogeneous-tangent MultiMaterialMgisLaw inside MechanicsCell::solveNewton()
   std::vector<MgisPhaseSpec> homo_specs(2);
   homo_specs[0] = specs[0];
   homo_specs[1] = specs[0];
   homo_specs[1].phase_id = 1;
   MultiMaterialMgisLaw homo_rve(nx, ny, nz, phase_ids, homo_specs, 1.0);
-  MechanicsCell newton_cell(grid, Runtime::mpi_comm(), homo_rve,
+  MechanicsCell newton_cell(grid, Runtime::mpiComm(), homo_rve,
                             GreenOperatorKind::WillotHEX1, lam0, mu0);
-  newton_cell.set_applied_strain({1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+  newton_cell.setAppliedStrain({1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
   newton_cell.strain(0).host(3, 5, 0) += 0.1;  // noisy start
-  const bool conv_newton = newton_cell.solve_newton(20, 1e-10);
-  failures += check(conv_newton, "MechanicsCell::solve_newton converged with MultiMaterialMgisLaw");
-  failures += gold::check("p5.newton_C_xxxx", newton_cell.mean_stress(0), m0, 1e-10);
+  const bool conv_newton = newton_cell.solveNewton(20, 1e-10);
+  failures += check(conv_newton, "MechanicsCell::solveNewton converged with MultiMaterialMgisLaw");
+  failures += gold::check("p5.newton_C_xxxx", newton_cell.meanStress(0), m0, 1e-10);
 
   return failures;
 }
@@ -769,7 +769,7 @@ int test_multimaterial_rve(const BehaviourPaths& paths) {
  * \param paths Compiled behaviour library paths.
  * \return Failure count (0 on pass).
  */
-int test_mpi_distributed(const BehaviourPaths& paths) {
+int testMpiDistributed(const BehaviourPaths& paths) {
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -781,9 +781,9 @@ int test_mpi_distributed(const BehaviourPaths& paths) {
   int failures = 0;
 
   constexpr int nx = 8, ny = 8, nz = 4;
-  alouette::HeffteBackendR2C fft(nx, ny, nz, Runtime::mpi_comm());
-  const auto low = fft.inbox_low();
-  const auto high = fft.inbox_high();
+  alouette::HeffteBackendR2C fft(nx, ny, nz, Runtime::mpiComm());
+  const auto low = fft.inboxLow();
+  const auto high = fft.inboxHigh();
   const int lnx = high[0] - low[0] + 1;
   const int lny = high[1] - low[1] + 1;
   const int lnz = high[2] - low[2] + 1;
@@ -791,8 +791,8 @@ int test_mpi_distributed(const BehaviourPaths& paths) {
 
   MgisLaw law(lnx, lny, lnz, paths.j2, "J2", MgisHypothesis::Tridimensional, 1.0,
               {}, 293.15);
-  auto eps = make_zero_components("eps", 6, lnx, lny, lnz);
-  auto sig = make_zero_components("sig", 6, lnx, lny, lnz);
+  auto eps = makeZeroComponents("eps", 6, lnx, lny, lnz);
+  auto sig = makeZeroComponents("sig", 6, lnx, lny, lnz);
   for (int k = 0; k < lnz; ++k) {
     for (int j = 0; j < lny; ++j) {
       for (int i = 0; i < lnx; ++i) {
@@ -805,18 +805,18 @@ int test_mpi_distributed(const BehaviourPaths& paths) {
   law.commit();
 
   const std::string ckpt = "/tmp/test_phase3_mgis_mpi_state.h5";
-  law.save_state(ckpt, grid, Runtime::mpi_comm());
+  law.saveState(ckpt, grid, Runtime::mpiComm());
 
   MgisLaw restored(lnx, lny, lnz, paths.j2, "J2",
                    MgisHypothesis::Tridimensional, 0.25, {}, 293.15);
-  restored.load_state(ckpt, grid, Runtime::mpi_comm());
+  restored.loadState(ckpt, grid, Runtime::mpiComm());
 
   for (int k = 0; k < lnz; ++k)
     for (int j = 0; j < lny; ++j)
       for (int i = 0; i < lnx; ++i) eps[0].host(i, j, k) += 0.004;
 
-  auto sig_ref = make_zero_components("sref", 6, lnx, lny, lnz);
-  auto sig_res = make_zero_components("sres", 6, lnx, lny, lnz);
+  auto sig_ref = makeZeroComponents("sref", 6, lnx, lny, lnz);
+  auto sig_res = makeZeroComponents("sres", 6, lnx, lny, lnz);
   law.stress(eps, sig_ref);
   restored.stress(eps, sig_res);
 
@@ -852,21 +852,21 @@ int test_mpi_distributed(const BehaviourPaths& paths) {
   specs[0].library_path = paths.elasticity;
   specs[0].behaviour_name = "Elasticity";
   specs[0].material_properties.emplace(
-      "YoungModulus", make_const_field("YoungModulus", lnx, lny, lnz, 100.0));
+      "YoungModulus", makeConstField("YoungModulus", lnx, lny, lnz, 100.0));
   specs[0].material_properties.emplace(
-      "PoissonRatio", make_const_field("PoissonRatio", lnx, lny, lnz, 0.25));
+      "PoissonRatio", makeConstField("PoissonRatio", lnx, lny, lnz, 0.25));
   specs[1].phase_id = 1;
   specs[1].library_path = paths.elasticity;
   specs[1].behaviour_name = "Elasticity";
   specs[1].material_properties.emplace(
-      "YoungModulus", make_const_field("YoungModulus", lnx, lny, lnz, 200.0));
+      "YoungModulus", makeConstField("YoungModulus", lnx, lny, lnz, 200.0));
   specs[1].material_properties.emplace(
-      "PoissonRatio", make_const_field("PoissonRatio", lnx, lny, lnz, 0.25));
+      "PoissonRatio", makeConstField("PoissonRatio", lnx, lny, lnz, 0.25));
 
   MultiMaterialMgisLaw dist_rve(lnx, lny, lnz, pids, specs, 1.0);
-  MechanicsCell dist_cell(grid, Runtime::mpi_comm(), dist_rve,
+  MechanicsCell dist_cell(grid, Runtime::mpiComm(), dist_rve,
                           GreenOperatorKind::WillotHEX1, 60.0, 60.0);
-  dist_cell.set_applied_strain({1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+  dist_cell.setAppliedStrain({1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
   const bool dist_conv = dist_cell.solve(500, 1e-10);
   failures += check(dist_conv, "Distributed MultiMaterialMgisLaw converged");
 
@@ -901,13 +901,13 @@ int main(int argc, char** argv) {
 
   int failures = 0;
   if (mode == "serial") {
-    failures += test_per_voxel_temperature_and_esv(paths);
-    failures += test_isv_and_hdf5_checkpoint(paths);
-    failures += test_polycrystal_rotations(paths);
-    failures += test_finite_strain(paths);
-    failures += test_multimaterial_rve(paths);
+    failures += testPerVoxelTemperatureAndEsv(paths);
+    failures += testIsvAndHdf5Checkpoint(paths);
+    failures += testPolycrystalRotations(paths);
+    failures += testFiniteStrain(paths);
+    failures += testMultimaterialRve(paths);
   } else if (mode == "mpi") {
-    failures += test_mpi_distributed(paths);
+    failures += testMpiDistributed(paths);
   } else {
     std::fprintf(stderr, "Unknown mode '%s'\n", mode.c_str());
     return 2;

@@ -43,11 +43,11 @@ struct BoundaryConduction::Impl {
        fft::RealBasis bx, fft::RealBasis by)
       : fv_op(grid, faces),
         unit_transform(std::make_unique<fft::DistributedRealTransform>(grid, bx, by)),
-        ell("bc_lift", grid.nx(), grid.local_ny()),
-        a_ell("bc_A_ell", grid.nx(), grid.local_ny()),
-        rhs("bc_rhs", grid.nx(), grid.local_ny()),
-        x("bc_theta", grid.nx(), grid.local_ny()),
-        trial_T("bc_trial_T", grid.nx(), grid.local_ny()) {}
+        ell("bc_lift", grid.nx(), grid.localNy()),
+        a_ell("bc_A_ell", grid.nx(), grid.localNy()),
+        rhs("bc_rhs", grid.nx(), grid.localNy()),
+        x("bc_theta", grid.nx(), grid.localNy()),
+        trial_T("bc_trial_T", grid.nx(), grid.localNy()) {}
 };
 /// \endcond
 
@@ -55,9 +55,9 @@ BoundaryConduction::BoundaryConduction(core::BoundaryGrid grid,
                                        BoundaryData faces)
     : grid_(grid),
       faces_(faces),
-      k_("k", grid.nx(), grid.local_ny()),
-      source_("S", grid.nx(), grid.local_ny()),
-      temperature_("T", grid.nx(), grid.local_ny()) {
+      k_("k", grid.nx(), grid.localNy()),
+      source_("S", grid.nx(), grid.localNy()),
+      temperature_("T", grid.nx(), grid.localNy()) {
   const bool x_dirichlet = (faces_.x_faces == FaceKind::Dirichlet);
   const bool y_dirichlet = (faces_.y_faces == FaceKind::Dirichlet);
 
@@ -67,7 +67,7 @@ BoundaryConduction::BoundaryConduction(core::BoundaryGrid grid,
       throw std::invalid_argument(
           "BoundaryConduction: Dirichlet data on BOTH axes is refused in v1. The "
           "lift that carries the inhomogeneous data is one-dimensional "
-          "(ell = T_bottom + (T_top - T_bottom) (y - y_origin)/Ly); a box with "
+          "(ell = T_bottom + (T_top - T_bottom) (y - yOrigin)/Ly); a box with "
           "prescribed temperatures on all four faces needs a bilinear lift and "
           "its own derivation, not a casual second term.");
     }
@@ -103,7 +103,7 @@ BoundaryConduction::BoundaryConduction(core::BoundaryGrid grid,
   } catch (const std::exception& e) {
     local_error = e.what();
   }
-  const std::string refusal = core::collective_failure(
+  const std::string refusal = core::collectiveFailure(
       local_error.empty(), local_error, grid_.communicator());
   if (!refusal.empty()) {
     throw std::invalid_argument(refusal);
@@ -115,7 +115,7 @@ BoundaryConduction::BoundaryConduction(core::BoundaryGrid grid,
     double root_faces[6] = {local_faces[0], local_faces[1], local_faces[2],
                             local_faces[3], local_faces[4], local_faces[5]};
     MPI_Bcast(root_faces, 6, MPI_DOUBLE, 0,
-              core::to_mpi_comm(grid_.communicator()));
+              core::toMpiComm(grid_.communicator()));
     bool same = true;
     for (int i = 0; i < 6; ++i) {
       if (local_faces[i] != root_faces[i]) {
@@ -123,7 +123,7 @@ BoundaryConduction::BoundaryConduction(core::BoundaryGrid grid,
         break;
       }
     }
-    const std::string mismatch = core::collective_failure(
+    const std::string mismatch = core::collectiveFailure(
         same, "BoundaryConduction: face boundary data must match on all ranks",
         grid_.communicator());
     if (!mismatch.empty()) {
@@ -137,14 +137,14 @@ BoundaryConduction::BoundaryConduction(core::BoundaryGrid grid,
                                         : fft::RealBasis::CosineII;
   impl_ = std::make_unique<Impl>(grid_, faces_, bx, by);
 
-  std::fill_n(temperature_.host_data(), temperature_.size(), 0.0);
+  std::fill_n(temperature_.hostData(), temperature_.size(), 0.0);
 }
 
 BoundaryConduction::~BoundaryConduction() = default;
 BoundaryConduction::BoundaryConduction(BoundaryConduction&&) noexcept = default;
 BoundaryConduction& BoundaryConduction::operator=(BoundaryConduction&&) noexcept = default;
 
-void BoundaryConduction::set_conductivity(const Field<double>& k) {
+void BoundaryConduction::setConductivity(const Field<double>& k) {
   const auto shape = k.shape3();
   const auto want = temperature_.shape3();
   bool local_ok = (shape == want && k.residency() == FieldResidency::Host);
@@ -156,7 +156,7 @@ void BoundaryConduction::set_conductivity(const Field<double>& k) {
           std::to_string(want[1]) + ", 1) on this rank's slab";
   } else {
     const std::size_t n = k.size();
-    const double* v = k.host_data();
+    const double* v = k.hostData();
     for (std::size_t c = 0; c < n; ++c) {
       if (!std::isfinite(v[c]) || v[c] <= 0.0) {
         local_ok = false;
@@ -170,16 +170,16 @@ void BoundaryConduction::set_conductivity(const Field<double>& k) {
     }
   }
   const std::string refusal =
-      core::collective_failure(local_ok, why, grid_.communicator());
+      core::collectiveFailure(local_ok, why, grid_.communicator());
   if (!refusal.empty()) {
-    throw std::invalid_argument("BoundaryConduction::set_conductivity: " + refusal);
+    throw std::invalid_argument("BoundaryConduction::setConductivity: " + refusal);
   }
-  k_.copy_from(k);
-  impl_->fv_op.set_conductivity(k_, false);
+  k_.copyFrom(k);
+  impl_->fv_op.setConductivity(k_, false);
   has_k_ = true;
 }
 
-void BoundaryConduction::set_source(const Field<double>& s) {
+void BoundaryConduction::setSource(const Field<double>& s) {
   const auto shape = s.shape3();
   const auto want = temperature_.shape3();
   bool local_ok = (shape == want && s.residency() == FieldResidency::Host);
@@ -191,7 +191,7 @@ void BoundaryConduction::set_source(const Field<double>& s) {
           std::to_string(want[1]) + ", 1) on this rank's slab";
   } else {
     const std::size_t n = s.size();
-    const double* v = s.host_data();
+    const double* v = s.hostData();
     for (std::size_t c = 0; c < n; ++c) {
       if (!std::isfinite(v[c])) {
         local_ok = false;
@@ -203,34 +203,34 @@ void BoundaryConduction::set_source(const Field<double>& s) {
     }
   }
   const std::string refusal =
-      core::collective_failure(local_ok, why, grid_.communicator());
+      core::collectiveFailure(local_ok, why, grid_.communicator());
   if (!refusal.empty()) {
-    throw std::invalid_argument("BoundaryConduction::set_source: " + refusal);
+    throw std::invalid_argument("BoundaryConduction::setSource: " + refusal);
   }
-  source_.copy_from(s);
+  source_.copyFrom(s);
   has_source_ = true;
 }
 
-void BoundaryConduction::apply_operator(const Field<double>& u,
+void BoundaryConduction::applyOperator(const Field<double>& u,
                                         Field<double>& out) const {
   const auto shape = u.shape3();
   const auto want = temperature_.shape3();
-  const std::string refusal = core::collective_failure(
+  const std::string refusal = core::collectiveFailure(
       shape == want && out.shape3() == want &&
           u.residency() == FieldResidency::Host &&
           out.residency() == FieldResidency::Host &&
-          has_k_ && u.host_data() != out.host_data(),
+          has_k_ && u.hostData() != out.hostData(),
       "operator requires matching local slab shapes, conductivity, and distinct buffers",
       grid_.communicator());
   if (!refusal.empty()) {
     throw std::invalid_argument(
-        "BoundaryConduction::apply_operator: " + refusal);
+        "BoundaryConduction::applyOperator: " + refusal);
   }
   impl_->fv_op.apply(nullptr, u, out);
 }
 
 int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
-  const std::string refusal = core::collective_failure(
+  const std::string refusal = core::collectiveFailure(
       has_k_ && has_source_ && max_iter >= 1 && std::isfinite(rtol) && rtol >= 0.0 &&
           std::isfinite(atol) && atol > 0.0,
       "solve requires conductivity, source, max_iter >= 1, finite rtol >= 0 and atol > 0",
@@ -242,34 +242,34 @@ int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
     const double local_params[3] = {static_cast<double>(max_iter), rtol, atol};
     double root_params[3] = {local_params[0], local_params[1], local_params[2]};
     MPI_Bcast(root_params, 3, MPI_DOUBLE, 0,
-              core::to_mpi_comm(grid_.communicator()));
+              core::toMpiComm(grid_.communicator()));
     const bool same = (local_params[0] == root_params[0] &&
                        local_params[1] == root_params[1] &&
                        local_params[2] == root_params[2]);
-    const std::string mismatch = core::collective_failure(
+    const std::string mismatch = core::collectiveFailure(
         same, "solve parameters must match on all ranks", grid_.communicator());
     if (!mismatch.empty()) {
       throw std::invalid_argument("BoundaryConduction::solve: " + mismatch);
     }
   }
 
-  const double local_min = *std::min_element(k_.host_data(), k_.host_data() + k_.size());
-  const double local_max = *std::max_element(k_.host_data(), k_.host_data() + k_.size());
+  const double local_min = *std::min_element(k_.hostData(), k_.hostData() + k_.size());
+  const double local_max = *std::max_element(k_.hostData(), k_.hostData() + k_.size());
   const double packed[2] = {local_min, -local_max};
   double reduced[2] = {0.0, 0.0};
   MPI_Allreduce(packed, reduced, 2, MPI_DOUBLE, MPI_MIN,
-                core::to_mpi_comm(grid_.communicator()));
+                core::toMpiComm(grid_.communicator()));
   k_min_ = reduced[0];
   k_max_ = -reduced[1];
   k0_ = 0.5 * (k_min_ + k_max_);
 
   const std::size_t n = temperature_.size();
-  impl_->fv_op.boundary_rhs(impl_->rhs);
-  impl_->fv_op.evaluate_lift(impl_->ell);
+  impl_->fv_op.boundaryRhs(impl_->rhs);
+  impl_->fv_op.evaluateLift(impl_->ell);
   impl_->fv_op.apply(nullptr, impl_->ell, impl_->a_ell);
-  double* rhs_v = impl_->rhs.host_data();
-  const double* s_v = source_.host_data();
-  const double* ae_v = impl_->a_ell.host_data();
+  double* rhs_v = impl_->rhs.hostData();
+  const double* s_v = source_.hostData();
+  const double* ae_v = impl_->a_ell.hostData();
   for (std::size_t c = 0; c < n; ++c) {
     rhs_v[c] += s_v[c] - ae_v[c];
   }
@@ -278,7 +278,7 @@ int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
   pcg_params.max_iter = max_iter;
   pcg_params.rtol = rtol;
   pcg_params.atol = atol;
-  pcg_params.weight = grid_.cell_measure();
+  pcg_params.weight = grid_.cellMeasure();
   pcg_params.zero_initial_guess = true;
   pcg_params.check_initial_residual = true;
   pcg_params.verify_true_residual = true;
@@ -286,35 +286,35 @@ int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
   pcg_params.throw_on_breakdown = true;
   pcg_params.label = "BoundaryConduction::solve";
 
-  const core::PcgStats stats = core::preconditioned_cg(
+  const core::PcgStats stats = core::preconditionedCg(
       [&](std::span<const double> u, std::span<double> out) {
         impl_->fv_op.apply({}, u, out);
       },
       [&](std::span<const double> r, std::span<double> z) {
-        impl_->unit_transform->apply_inverse(r.data(), z.data(), 0.0, k0_);
+        impl_->unit_transform->applyInverse(r.data(), z.data(), 0.0, k0_);
       },
-      std::span<const double>(impl_->rhs.host_data(), n),
-      std::span<double>(impl_->x.host_data(), n),
+      std::span<const double>(impl_->rhs.hostData(), n),
+      std::span<double>(impl_->x.hostData(), n),
       grid_.communicator(),
       pcg_params,
       &impl_->pcg_ws);
 
-  const double* ev = impl_->ell.host_data();
-  const double* xv = impl_->x.host_data();
-  double* trv = impl_->trial_T.host_data();
+  const double* ev = impl_->ell.hostData();
+  const double* xv = impl_->x.hostData();
+  double* trv = impl_->trial_T.hostData();
   bool finite = true;
   for (std::size_t c = 0; c < n; ++c) {
     trv[c] = ev[c] + xv[c];
     if (!std::isfinite(trv[c])) finite = false;
   }
-  const std::string finite_refusal = core::collective_failure(
+  const std::string finite_refusal = core::collectiveFailure(
       finite,
       "accepted temperature is not finite at iteration " + std::to_string(stats.iterations),
       grid_.communicator());
   if (!finite_refusal.empty()) {
     throw std::runtime_error("BoundaryConduction::solve: " + finite_refusal);
   }
-  temperature_.copy_from(impl_->trial_T);
+  temperature_.copyFrom(impl_->trial_T);
   iterations_ = stats.iterations;
   residual_ = stats.residual;
   rhs_norm_ = stats.rhs_norm;
@@ -322,33 +322,33 @@ int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
   return iterations_;
 }
 
-double BoundaryConduction::source_integral() const {
+double BoundaryConduction::sourceIntegral() const {
   if (!has_source_) {
     throw std::invalid_argument(
-        "BoundaryConduction::source_integral: no source has been set");
+        "BoundaryConduction::sourceIntegral: no source has been set");
   }
   const std::size_t n = source_.size();
-  const double* s = source_.host_data();
+  const double* s = source_.hostData();
   double local = 0.0;
   for (std::size_t c = 0; c < n; ++c) local += s[c];
-  local *= grid_.cell_measure();
+  local *= grid_.cellMeasure();
   double global = 0.0;
   MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM,
-                core::to_mpi_comm(grid_.communicator()));
+                core::toMpiComm(grid_.communicator()));
   return global;
 }
 
-double BoundaryConduction::boundary_heat_out(int face) const {
+double BoundaryConduction::boundaryHeatOut(int face) const {
   if (face < 0 || face >= kFaceCount) {
     throw std::invalid_argument(
-        "BoundaryConduction::boundary_heat_out: face must be 0 bottom, 1 top, "
+        "BoundaryConduction::boundaryHeatOut: face must be 0 bottom, 1 top, "
         "2 left, 3 right, got " + std::to_string(face));
   }
   if (!has_solution_) {
     throw std::invalid_argument(
-        "BoundaryConduction::boundary_heat_out: no accepted solve yet");
+        "BoundaryConduction::boundaryHeatOut: no accepted solve yet");
   }
-  return impl_->fv_op.boundary_flux_out(face, temperature_);
+  return impl_->fv_op.boundaryFluxOut(face, temperature_);
 }
 
 }  // namespace thermal

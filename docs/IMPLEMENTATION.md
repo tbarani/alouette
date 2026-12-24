@@ -17,10 +17,10 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
   `Field<T>` (Kokkos::View inside, backend-free interface, `host(i,j,k)` local
   slab indexing, `host(i,j)` throws on 3D), `SpectralGrid` (extents, signed
   wave-number tables, offsets), `Anderson` (AA(5), global reductions),
-  `Collective.h` (`collective_failure`: rank-local refusals are coordinated
+  `Collective.h` (`collectiveFailure`: rank-local refusals are coordinated
   before the next collective, never thrown locally; a local throw deadlocks).
 - `fft/`: `FftBackend` (backend-free interface: inbox/outbox boxes, real-in
-  `forward`, `inverse` with the global 1/N, `half_axis()`), `HeffteBackendC2C`
+  `forward`, `inverse` with the global 1/N, `halfAxis()`), `HeffteBackendC2C`
   and `HeffteBackendR2C` (default; see `THEORY_FFT.md`). The plan object must be
   destroyed before `MPI_Finalize`.
 - `models/`: generated models from `free_energies/*.json` via sympy
@@ -34,8 +34,8 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
   `ALOUETTE_WITH_MGIS=ON` (OFF means nothing; recorded so nobody flips it).
 - `time/`: `StabilizedSemiImplicit` (default; holds the FFT plumbing,
   dealiasing, source, exact spectral Lyapunov; step driver
-  `forward_state → compute_nhat → apply_update → inverse_state` with
-  `apply_update` a protected virtual hook) and `AdamsBashforthMoulton` (Marlin's
+  `forwardState → computeNhat → applyUpdate → inverseState` with
+  `applyUpdate` a protected virtual hook) and `AdamsBashforthMoulton` (Marlin's
   scheme). The separate mixed-boundary conduction path uses physical
   finite-volume faces and a heat solver in `src/thermal/`, not periodic Fourier
   differentiation.
@@ -47,7 +47,7 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
   share a point layer along split axes), HDF5 checkpoint/restart (one parallel
   HDF5 file, global `(nz,ny,nx)` datasets, transactional validation on read),
   voxel/PNG input. The user-facing post-processing API is `OutputSeries`
-  (`add`/`add_derived`: the series owns the buffer and refills it in `write()`,
+  (`add`/`addDerived`: the series owns the buffer and refills it in `write()`,
   so no stale arrays).
 - `cli/`, `python/` (M8: a leaf that links the whole core, never the reverse;
   pybind11, no `pybind11.h` outside `src/python/`, no Heffte in the module),
@@ -73,7 +73,7 @@ For the periodic solver, 2D uses `Nz = 1`. The mixed-boundary grid is 2D only.
   C-style casts (except the sanctioned `MPI_Comm ↔ void*` boundary); no magic
   numbers in production paths (named `constexpr`, checks included); errors via
   exceptions or `Result<T>`, `assert` only for "cannot happen"; MPI code uses
-  global reductions; collective-safe refusals via `core::collective_failure`.
+  global reductions; collective-safe refusals via `core::collectiveFailure`.
 - File-header blocks are minimal by policy since 2026-11-09; the long rationale
   moved to the `docs/` notes (see `docs/README.md`).
 

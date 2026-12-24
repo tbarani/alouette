@@ -4,7 +4,7 @@
     "See docs/DESIGN_M3_GRAND_POTENTIAL.md and docs/M3_CONFORMANCE_AUDIT.md.",
     "",
     "STATE: phi and c are the FIELDS; mu is recovered pointwise.",
-    "    mu(phi,c) = [c - c_eq(phi)] / chi,  c_eq = h_a*ca + h_b*cb",
+    "    mu(phi,c) = [c - c_eq(phi)] / chi,  c_eq = h_a*ca + hB*cb",
     "Evolving mu directly instead needs the FULL dphi/dt in the mu equation, and",
     "the framework's operator split only exposes its LOCAL part to a model -- the",
     "Laplacian is applied separately by the integrator. At equilibrium that",
@@ -46,7 +46,7 @@
   },
 
   "helmholtz": "W * phi**2 * (1 - phi)**2",
-  "gradient_coeff": {"phi": "kappa", "c": 0.0},
+  "gradientCoeff": {"phi": "kappa", "c": 0.0},
   "mobility": {"phi": "L", "c": "M"},
   "stabilization": {"phi": "S", "c": "S"},
 
@@ -61,13 +61,13 @@
     "the common-tangent equilibrium composition. A run started here is a real",
     "simulation, and it is reproducible from the JSON alone."
   ],
-  "initial_condition": {
+  "initialCondition": {
     "phi": {"kind": "noise", "mean": 0.5, "amplitude": 0.05},
     "c": {"kind": "uniform", "value": 0.75}
   },
 
-  "grand_potential": {
-    "composition_field": "c",
+  "grandPotential": {
+    "compositionField": "c",
     "phases": {
       "alpha": {"f": "(c - ca)**2 / (2*chi) + Ka"},
       "beta": {"f": "(c - cb)**2 / (2*chi) + Kb"}

@@ -22,7 +22,7 @@ namespace {
 constexpr int kAbmMaxEntries = 5;
 
 template <class Exec>
-void zero_spectrum_impl(const Exec& exec, ComplexSpan<Exec> dst, std::size_t count) {
+void zeroSpectrumImpl(const Exec& exec, ComplexSpan<Exec> dst, std::size_t count) {
   if (count == 0) return;
   Kokkos::parallel_for("alouette_step_zero_spectrum", RangePolicy<Exec>(exec, 0, count),
                        KOKKOS_LAMBDA(std::size_t i) {
@@ -31,7 +31,7 @@ void zero_spectrum_impl(const Exec& exec, ComplexSpan<Exec> dst, std::size_t cou
 }
 
 template <class Exec>
-void copy_filtered_impl(
+void copyFilteredImpl(
     const Exec& exec, ConstComplexSpan<Exec> src,
     typename Kokkos::View<unsigned char*, typename Exec::memory_space>::const_type mask,
     ComplexSpan<Exec> dst, std::size_t count) {
@@ -43,7 +43,7 @@ void copy_filtered_impl(
 }
 
 template <class Exec>
-void multiply_impl(const Exec& exec, ComplexSpan<Exec> dst,
+void multiplyImpl(const Exec& exec, ComplexSpan<Exec> dst,
                    ConstComplexSpan<Exec> src, std::size_t count) {
   if (count == 0) return;
   Kokkos::parallel_for("alouette_step_apply_P", RangePolicy<Exec>(exec, 0, count),
@@ -55,7 +55,7 @@ void multiply_impl(const Exec& exec, ComplexSpan<Exec> dst,
 }
 
 template <class Exec>
-void laplacian_symbol_impl(const Exec& exec, ConstComplexSpan<Exec> in,
+void laplacianSymbolImpl(const Exec& exec, ConstComplexSpan<Exec> in,
                            ComplexSpan<Exec> out, ConstRealView<Exec> squared,
                            std::size_t count) {
   if (count == 0) return;
@@ -68,7 +68,7 @@ void laplacian_symbol_impl(const Exec& exec, ConstComplexSpan<Exec> in,
 }
 
 template <class Exec>
-void derivative_symbol_impl(const Exec& exec, ConstComplexSpan<Exec> in,
+void derivativeSymbolImpl(const Exec& exec, ConstComplexSpan<Exec> in,
                             ComplexSpan<Exec> out, ConstRealView<Exec> ktab,
                             std::size_t count) {
   if (count == 0) return;
@@ -81,7 +81,7 @@ void derivative_symbol_impl(const Exec& exec, ConstComplexSpan<Exec> in,
 }
 
 template <class Exec>
-void add_impl(const Exec& exec, ComplexSpan<Exec> dst,
+void addImpl(const Exec& exec, ComplexSpan<Exec> dst,
               ConstComplexSpan<Exec> src, std::size_t count) {
   if (count == 0) return;
   Kokkos::parallel_for("alouette_step_add_source", RangePolicy<Exec>(exec, 0, count),
@@ -93,7 +93,7 @@ void add_impl(const Exec& exec, ComplexSpan<Exec> dst,
 }
 
 template <class Exec>
-void abm_combine_impl(const Exec& exec, ComplexSpan<Exec> u,
+void abmCombineImpl(const Exec& exec, ComplexSpan<Exec> u,
                       ConstComplexSpan<Exec> prev, ConstComplexSpan<Exec> now,
                       ConstComplexSpan<Exec> lin,
                       Kokkos::Array<ConstComplexSpan<Exec>, kAbmMaxEntries - 1> hv,
@@ -118,7 +118,7 @@ void abm_combine_impl(const Exec& exec, ComplexSpan<Exec> u,
 }
 
 template <class Exec>
-void update_impl(const Exec& exec, ComplexSpan<Exec> u,
+void updateImpl(const Exec& exec, ComplexSpan<Exec> u,
                  ConstComplexSpan<Exec> n, ConstComplexSpan<Exec> l,
                  StabilizedMath formula, std::size_t count) {
   if (count == 0) return;
@@ -134,7 +134,7 @@ void update_impl(const Exec& exec, ComplexSpan<Exec> u,
 }
 
 template <class Exec>
-std::pair<double, bool> sum_finite_impl(const Exec& exec, ConstRealView<Exec> view,
+std::pair<double, bool> sumFiniteImpl(const Exec& exec, ConstRealView<Exec> view,
                                         std::size_t count) {
   if (count == 0) return {0.0, true};
   double total = 0.0;
@@ -152,7 +152,7 @@ std::pair<double, bool> sum_finite_impl(const Exec& exec, ConstRealView<Exec> vi
 }
 
 template <class Exec>
-double gradient_sum_impl(const Exec& exec, ConstComplexSpan<Exec> spectrum,
+double gradientSumImpl(const Exec& exec, ConstComplexSpan<Exec> spectrum,
                          ConstRealView<Exec> squared, std::size_t count,
                          std::size_t nx, int global_nx, int ox, bool half,
                          double kappa) {
@@ -170,7 +170,7 @@ double gradient_sum_impl(const Exec& exec, ConstComplexSpan<Exec> spectrum,
 }
 
 template <class Exec>
-std::unique_ptr<StepOpsBase> make_step_ops_impl(
+std::unique_ptr<StepOpsBase> makeStepOpsImpl(
     const SpectralGrid& grid, std::optional<DeviceThermodynamics> hooks,
     FftKind kind, FieldFft&& plan) {
 #ifdef ALOUETTE_HAVE_GPU
@@ -192,7 +192,7 @@ StepOps<Exec>::StepOps(const SpectralGrid& grid,
     : StepOpsBase(std::move(hooks), kind, std::move(plan),
                   is_device_exec_v<Exec> ? FieldResidency::Device : FieldResidency::Host),
       mask_("step_dealias_mask", k2.size()) {
-  const auto [nx, ny, nz] = fft.spectral_shape();
+  const auto [nx, ny, nz] = fft.spectralShape();
   auto mask = Kokkos::create_mirror_view(mask_);
   if constexpr (is_device_exec_v<Exec>) {
     Real host_k2("host_k_squared", nx, ny, nz);
@@ -204,32 +204,32 @@ StepOps<Exec>::StepOps(const SpectralGrid& grid,
         for (int i = 0; i < nx; ++i) {
           const auto flat = (static_cast<std::size_t>(k) * ny + j) * nx + i;
           host_k2.data()[flat] = grid.ksq(i, j, k);
-          host_kx.data()[flat] = grid.kx[static_cast<std::size_t>(grid.global_i(i))];
-          host_ky.data()[flat] = grid.ky[static_cast<std::size_t>(grid.global_j(j))];
-          host_kz.data()[flat] = grid.kz[static_cast<std::size_t>(grid.global_k(k))];
-          mask(flat) = !(filtered_mode(grid.global_i(i), grid.Nx) ||
-                         filtered_mode(grid.global_j(j), grid.Ny) ||
-                         filtered_mode(grid.global_k(k), grid.Nz));
+          host_kx.data()[flat] = grid.kx[static_cast<std::size_t>(grid.globalI(i))];
+          host_ky.data()[flat] = grid.ky[static_cast<std::size_t>(grid.globalJ(j))];
+          host_kz.data()[flat] = grid.kz[static_cast<std::size_t>(grid.globalK(k))];
+          mask(flat) = !(filteredMode(grid.globalI(i), grid.Nx) ||
+                         filteredMode(grid.globalJ(j), grid.Ny) ||
+                         filteredMode(grid.globalK(k), grid.Nz));
         }
       }
     }
-    k2.copy_from(host_k2);
-    kx.copy_from(host_kx);
-    ky.copy_from(host_ky);
-    kz.copy_from(host_kz);
+    k2.copyFrom(host_k2);
+    kx.copyFrom(host_kx);
+    ky.copyFrom(host_ky);
+    kz.copyFrom(host_kz);
     Kokkos::deep_copy(mask_, mask);
   } else {
     for (int k = 0; k < nz; ++k) {
       for (int j = 0; j < ny; ++j) {
         for (int i = 0; i < nx; ++i) {
           const auto flat = (static_cast<std::size_t>(k) * ny + j) * nx + i;
-          k2.host_data()[flat] = grid.ksq(i, j, k);
-          kx.host_data()[flat] = grid.kx[static_cast<std::size_t>(grid.global_i(i))];
-          ky.host_data()[flat] = grid.ky[static_cast<std::size_t>(grid.global_j(j))];
-          kz.host_data()[flat] = grid.kz[static_cast<std::size_t>(grid.global_k(k))];
-          mask(flat) = !(filtered_mode(grid.global_i(i), grid.Nx) ||
-                         filtered_mode(grid.global_j(j), grid.Ny) ||
-                         filtered_mode(grid.global_k(k), grid.Nz));
+          k2.hostData()[flat] = grid.ksq(i, j, k);
+          kx.hostData()[flat] = grid.kx[static_cast<std::size_t>(grid.globalI(i))];
+          ky.hostData()[flat] = grid.ky[static_cast<std::size_t>(grid.globalJ(j))];
+          kz.hostData()[flat] = grid.kz[static_cast<std::size_t>(grid.globalK(k))];
+          mask(flat) = !(filteredMode(grid.globalI(i), grid.Nx) ||
+                         filteredMode(grid.globalJ(j), grid.Ny) ||
+                         filteredMode(grid.globalK(k), grid.Nz));
         }
       }
     }
@@ -242,28 +242,28 @@ FieldResidency StepOps<Exec>::residency() const noexcept {
 }
 
 template <class Exec>
-std::size_t StepOps<Exec>::metadata_bytes() const {
+std::size_t StepOps<Exec>::metadataBytes() const {
   return (k2.size() + kx.size() + ky.size() + kz.size()) * sizeof(double) +
          mask_.size() * sizeof(typename Mask::value_type);
 }
 
 template <class Exec>
-void StepOps<Exec>::zero_spectrum(Spectrum& field) const {
+void StepOps<Exec>::zeroSpectrum(Spectrum& field) const {
   FieldAccess::check<Exec>(field);
-  const ComplexSpan<Exec> dst = FieldAccess::complex_span<Exec>(field, false);
-  zero_spectrum_impl<Exec>(Exec{}, dst, field.size());
-  FieldAccess::mark_written<Exec>(field);
+  const ComplexSpan<Exec> dst = FieldAccess::complexSpan<Exec>(field, false);
+  zeroSpectrumImpl<Exec>(Exec{}, dst, field.size());
+  FieldAccess::markWritten<Exec>(field);
 }
 
 template <class Exec>
-void StepOps<Exec>::check_restart_field(const Real& field) const {
+void StepOps<Exec>::checkRestartField(const Real& field) const {
   FieldAccess::check<Exec>(field);
 }
 
 template <class Exec>
-void StepOps<Exec>::copy_filtered(const Spectrum& in, Spectrum& out, bool filter) const {
+void StepOps<Exec>::copyFiltered(const Spectrum& in, Spectrum& out, bool filter) const {
   if (!filter) {
-    copy_spectrum(in, out);
+    copySpectrum(in, out);
     return;
   }
   FieldAccess::check<Exec>(in);
@@ -271,75 +271,75 @@ void StepOps<Exec>::copy_filtered(const Spectrum& in, Spectrum& out, bool filter
   if (in.shape3() != k2.shape3() || out.shape3() != k2.shape3()) {
     throw std::invalid_argument("StepOps filter: unexpected spectrum shape");
   }
-  const ConstComplexSpan<Exec> src = FieldAccess::const_complex_span<Exec>(in, true);
-  const ComplexSpan<Exec> dst = FieldAccess::complex_span<Exec>(out, false);
+  const ConstComplexSpan<Exec> src = FieldAccess::constComplexSpan<Exec>(in, true);
+  const ComplexSpan<Exec> dst = FieldAccess::complexSpan<Exec>(out, false);
   const typename Mask::const_type mask = mask_;
-  copy_filtered_impl<Exec>(Exec{}, src, mask, dst, in.size());
-  FieldAccess::mark_written<Exec>(out);
+  copyFilteredImpl<Exec>(Exec{}, src, mask, dst, in.size());
+  FieldAccess::markWritten<Exec>(out);
 }
 
 template <class Exec>
 void StepOps<Exec>::multiply(Spectrum& target, const Spectrum& p) const {
   FieldAccess::check<Exec>(target);
   FieldAccess::check<Exec>(p);
-  const ComplexSpan<Exec> dst = FieldAccess::complex_span<Exec>(target, true);
-  const ConstComplexSpan<Exec> src = FieldAccess::const_complex_span<Exec>(p, true);
-  multiply_impl<Exec>(Exec{}, dst, src, target.size());
-  FieldAccess::mark_written<Exec>(target);
+  const ComplexSpan<Exec> dst = FieldAccess::complexSpan<Exec>(target, true);
+  const ConstComplexSpan<Exec> src = FieldAccess::constComplexSpan<Exec>(p, true);
+  multiplyImpl<Exec>(Exec{}, dst, src, target.size());
+  FieldAccess::markWritten<Exec>(target);
 }
 
 template <class Exec>
-void StepOps<Exec>::laplacian_symbol(const Spectrum& src, Spectrum& dst) const {
+void StepOps<Exec>::laplacianSymbol(const Spectrum& src, Spectrum& dst) const {
   FieldAccess::check<Exec>(src);
   FieldAccess::check<Exec>(dst);
   if (src.shape3() != k2.shape3() || dst.shape3() != k2.shape3()) {
     throw std::invalid_argument("StepOps Laplacian symbol: unexpected spectrum shape");
   }
-  const ConstComplexSpan<Exec> in = FieldAccess::const_complex_span<Exec>(src, true);
-  const ComplexSpan<Exec> out = FieldAccess::complex_span<Exec>(dst, false);
+  const ConstComplexSpan<Exec> in = FieldAccess::constComplexSpan<Exec>(src, true);
+  const ComplexSpan<Exec> out = FieldAccess::complexSpan<Exec>(dst, false);
   const ConstRealView<Exec> squared = FieldAccess::view<Exec>(k2, true);
-  laplacian_symbol_impl<Exec>(Exec{}, in, out, squared, src.size());
-  FieldAccess::mark_written<Exec>(dst);
+  laplacianSymbolImpl<Exec>(Exec{}, in, out, squared, src.size());
+  FieldAccess::markWritten<Exec>(dst);
 }
 
 template <class Exec>
-void StepOps<Exec>::derivative_symbol(int axis, const Spectrum& src, Spectrum& dst) const {
+void StepOps<Exec>::derivativeSymbol(int axis, const Spectrum& src, Spectrum& dst) const {
   if (axis < 0 || axis > 2) throw std::out_of_range("StepOps derivative axis");
   FieldAccess::check<Exec>(src);
   FieldAccess::check<Exec>(dst);
   if (src.shape3() != k2.shape3() || dst.shape3() != k2.shape3()) {
     throw std::invalid_argument("StepOps derivative symbol: unexpected spectrum shape");
   }
-  const ConstComplexSpan<Exec> in = FieldAccess::const_complex_span<Exec>(src, true);
-  const ComplexSpan<Exec> out = FieldAccess::complex_span<Exec>(dst, false);
+  const ConstComplexSpan<Exec> in = FieldAccess::constComplexSpan<Exec>(src, true);
+  const ComplexSpan<Exec> out = FieldAccess::complexSpan<Exec>(dst, false);
   const ConstRealView<Exec> ktab = axis == 0 ? FieldAccess::view<Exec>(kx, true)
                                  : axis == 1 ? FieldAccess::view<Exec>(ky, true)
                                              : FieldAccess::view<Exec>(kz, true);
-  derivative_symbol_impl<Exec>(Exec{}, in, out, ktab, src.size());
-  FieldAccess::mark_written<Exec>(dst);
+  derivativeSymbolImpl<Exec>(Exec{}, in, out, ktab, src.size());
+  FieldAccess::markWritten<Exec>(dst);
 }
 
 template <class Exec>
-void StepOps<Exec>::multiply_ik_inplace(int axis, Spectrum& buf) const {
-  derivative_symbol(axis, buf, buf);
+void StepOps<Exec>::multiplyIkInplace(int axis, Spectrum& buf) const {
+  derivativeSymbol(axis, buf, buf);
 }
 
 template <class Exec>
 void StepOps<Exec>::add(Spectrum& target, const Spectrum& source) const {
   FieldAccess::check<Exec>(target);
   FieldAccess::check<Exec>(source);
-  const ComplexSpan<Exec> dst = FieldAccess::complex_span<Exec>(target, true);
-  const ConstComplexSpan<Exec> src = FieldAccess::const_complex_span<Exec>(source, true);
-  add_impl<Exec>(Exec{}, dst, src, target.size());
-  FieldAccess::mark_written<Exec>(target);
+  const ComplexSpan<Exec> dst = FieldAccess::complexSpan<Exec>(target, true);
+  const ConstComplexSpan<Exec> src = FieldAccess::constComplexSpan<Exec>(source, true);
+  addImpl<Exec>(Exec{}, dst, src, target.size());
+  FieldAccess::markWritten<Exec>(target);
 }
 
 template <class Exec>
-void StepOps<Exec>::copy_spectrum(const Spectrum& source, Spectrum& destination) const {
+void StepOps<Exec>::copySpectrum(const Spectrum& source, Spectrum& destination) const {
   FieldAccess::check<Exec>(source);
   FieldAccess::check<Exec>(destination);
   if (source.shape3() != destination.shape3()) {
-    throw std::invalid_argument("StepOps::copy_spectrum: shape mismatch");
+    throw std::invalid_argument("StepOps::copySpectrum: shape mismatch");
   }
   if (&source == &destination || source.size() == 0) {
     return;
@@ -350,13 +350,13 @@ void StepOps<Exec>::copy_spectrum(const Spectrum& source, Spectrum& destination)
     const Exec exec;
     Kokkos::deep_copy(exec, dst, src);
   } else {
-    std::copy_n(source.data(), source.size(), destination.host_data());
+    std::copy_n(source.data(), source.size(), destination.hostData());
   }
-  FieldAccess::mark_written<Exec>(destination);
+  FieldAccess::markWritten<Exec>(destination);
 }
 
 template <class Exec>
-void StepOps<Exec>::abm_combine(Spectrum& state, const Spectrum& previous,
+void StepOps<Exec>::abmCombine(Spectrum& state, const Spectrum& previous,
                                 const Spectrum& current, const Spectrum& linear,
                                 const Spectrum* history, int entries,
                                 const double* weights, double h) const {
@@ -382,14 +382,14 @@ void StepOps<Exec>::abm_combine(Spectrum& state, const Spectrum& previous,
     if (history[i - 1].shape3() != state.shape3()) {
       throw std::invalid_argument("StepOps ABM update: history shape differs");
     }
-    hv[i - 1] = FieldAccess::const_complex_span<Exec>(history[i - 1], true);
+    hv[i - 1] = FieldAccess::constComplexSpan<Exec>(history[i - 1], true);
   }
-  const ConstComplexSpan<Exec> prev = FieldAccess::const_complex_span<Exec>(previous, true);
-  const ConstComplexSpan<Exec> now = FieldAccess::const_complex_span<Exec>(current, true);
-  const ConstComplexSpan<Exec> lin = FieldAccess::const_complex_span<Exec>(linear, true);
-  const ComplexSpan<Exec> u = FieldAccess::complex_span<Exec>(state, false);
-  abm_combine_impl<Exec>(Exec{}, u, prev, now, lin, hv, w, entries, h, state.size());
-  FieldAccess::mark_written<Exec>(state);
+  const ConstComplexSpan<Exec> prev = FieldAccess::constComplexSpan<Exec>(previous, true);
+  const ConstComplexSpan<Exec> now = FieldAccess::constComplexSpan<Exec>(current, true);
+  const ConstComplexSpan<Exec> lin = FieldAccess::constComplexSpan<Exec>(linear, true);
+  const ComplexSpan<Exec> u = FieldAccess::complexSpan<Exec>(state, false);
+  abmCombineImpl<Exec>(Exec{}, u, prev, now, lin, hv, w, entries, h, state.size());
+  FieldAccess::markWritten<Exec>(state);
 }
 
 template <class Exec>
@@ -398,30 +398,30 @@ void StepOps<Exec>::update(Spectrum& state, const Spectrum& density,
   FieldAccess::check<Exec>(state);
   FieldAccess::check<Exec>(density);
   FieldAccess::check<Exec>(linear);
-  const ComplexSpan<Exec> u = FieldAccess::complex_span<Exec>(state, true);
-  const ConstComplexSpan<Exec> n = FieldAccess::const_complex_span<Exec>(density, true);
-  const ConstComplexSpan<Exec> l = FieldAccess::const_complex_span<Exec>(linear, true);
+  const ComplexSpan<Exec> u = FieldAccess::complexSpan<Exec>(state, true);
+  const ConstComplexSpan<Exec> n = FieldAccess::constComplexSpan<Exec>(density, true);
+  const ConstComplexSpan<Exec> l = FieldAccess::constComplexSpan<Exec>(linear, true);
   const StabilizedMath formula{h, s, 1.0 + s * h};
-  update_impl<Exec>(Exec{}, u, n, l, formula, state.size());
-  FieldAccess::mark_written<Exec>(state);
+  updateImpl<Exec>(Exec{}, u, n, l, formula, state.size());
+  FieldAccess::markWritten<Exec>(state);
 }
 
 template <class Exec>
-std::pair<double, bool> StepOps<Exec>::sum_finite(const Real& field) const {
+std::pair<double, bool> StepOps<Exec>::sumFinite(const Real& field) const {
   FieldAccess::check<Exec>(field);
   if (field.size() == 0) return {0.0, true};
   const ConstRealView<Exec> view = FieldAccess::view<Exec>(field, true);
-  return sum_finite_impl<Exec>(Exec{}, view, field.size());
+  return sumFiniteImpl<Exec>(Exec{}, view, field.size());
 }
 
 template <class Exec>
-double StepOps<Exec>::gradient_sum(const SpectralGrid& grid, const Spectrum& field,
+double StepOps<Exec>::gradientSum(const SpectralGrid& grid, const Spectrum& field,
                                    double kappa) const {
   FieldAccess::check<Exec>(field);
   if (field.size() == 0) return 0.0;
-  const ConstComplexSpan<Exec> spectrum = FieldAccess::const_complex_span<Exec>(field, true);
+  const ConstComplexSpan<Exec> spectrum = FieldAccess::constComplexSpan<Exec>(field, true);
   const ConstRealView<Exec> squared = FieldAccess::view<Exec>(k2, true);
-  return gradient_sum_impl<Exec>(Exec{}, spectrum, squared, field.size(),
+  return gradientSumImpl<Exec>(Exec{}, spectrum, squared, field.size(),
                                  static_cast<std::size_t>(field.extent(0)),
                                  grid.Nx, grid.ox0, hermitian, kappa);
 }
@@ -436,12 +436,12 @@ template class StepOps<HostExec>;
 template class StepOps<DeviceExec>;
 #endif
 
-std::unique_ptr<StepOpsBase> make_step_ops(
+std::unique_ptr<StepOpsBase> makeStepOps(
     ExecutionKind exec, const SpectralGrid& grid,
     std::optional<DeviceThermodynamics> hooks, FftKind kind, FieldFft&& plan) {
-  return dispatch_exec(exec, [&](auto tag) -> std::unique_ptr<StepOpsBase> {
+  return dispatchExec(exec, [&](auto tag) -> std::unique_ptr<StepOpsBase> {
     using Exec = typename decltype(tag)::type;
-    return make_step_ops_impl<Exec>(grid, std::move(hooks), kind, std::move(plan));
+    return makeStepOpsImpl<Exec>(grid, std::move(hooks), kind, std::move(plan));
   });
 }
 

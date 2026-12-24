@@ -24,7 +24,7 @@ namespace python {
  * \brief Register the `alouette.Grid` class with pybind11.
  * \param m The pybind11 module to register the class on.
  */
-void bind_grid(py::module_& m) {
+void bindGrid(py::module_& m) {
   py::class_<alouette::SpectralGrid>(
       m, "Grid",
       "Spectral grid: extents (nx, ny[, nz]) and domain lengths "
@@ -51,10 +51,10 @@ void bind_grid(py::module_& m) {
       .def_readonly("lx", &alouette::SpectralGrid::Lx)
       .def_readonly("ly", &alouette::SpectralGrid::Ly)
       .def_readonly("lz", &alouette::SpectralGrid::Lz)
-      .def("is_2d", &alouette::SpectralGrid::is_2d,
+      .def("is2d", &alouette::SpectralGrid::is2d,
            "True when nz == 1 (a 2D problem on a single plane).")
       .def("__repr__", [](const alouette::SpectralGrid& g) {
-        if (g.is_2d()) {
+        if (g.is2d()) {
           return std::string("Grid(nx=") + std::to_string(g.Nx) +
                  ", ny=" + std::to_string(g.Ny) + ", lx=" +
                  std::to_string(g.Lx) + ", ly=" + std::to_string(g.Ly) + ")";

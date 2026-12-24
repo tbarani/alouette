@@ -164,8 +164,8 @@ constexpr const char* kComponentNames[mech::kStrainComponents] = {
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every numeric check goes through gold::check / gold::check_abs /
- * gold::check_le (computed AND reference printed); this helper carries only
+ * Every numeric check goes through gold::check / gold::checkAbs /
+ * gold::checkLe (computed AND reference printed); this helper carries only
  * the conditions that have no reference value, e.g. "the solve converged".
  *
  * \param ok   The condition under test.
@@ -193,7 +193,7 @@ int check(bool ok, const std::string& what) {
  *         needles; 1 otherwise.
  */
 template <typename F>
-int expect_refusal(const std::string& what, const std::string& needle, F&& body,
+int expectRefusal(const std::string& what, const std::string& needle, F&& body,
                    const std::string& second_needle = "") {
   try {
     body();
@@ -223,7 +223,7 @@ int expect_refusal(const std::string& what, const std::string& needle, F&& body,
  * \param mu     The shear modulus.
  * \return Young's modulus.
  */
-double young_of_lame(double lambda, double mu) {
+double youngOfLame(double lambda, double mu) {
   return mu * (3.0 * lambda + 2.0 * mu) / (lambda + mu);
 }
 
@@ -234,7 +234,7 @@ double young_of_lame(double lambda, double mu) {
  * \param mu     The shear modulus.
  * \return Poisson's ratio.
  */
-double nu_of_lame(double lambda, double mu) {
+double nuOfLame(double lambda, double mu) {
   return lambda / (2.0 * (lambda + mu));
 }
 
@@ -255,7 +255,7 @@ double nu_of_lame(double lambda, double mu) {
  * \param overall_worst_zero IN/OUT: running worst structural-zero residue.
  * \return Number of failed checks (0 when the fixture is green).
  */
-int run_elastic_fixture(const alouette::SpectralGrid& grid, const char* tag,
+int runElasticFixture(const alouette::SpectralGrid& grid, const char* tag,
                         const alouette::Field<double>& lambda,
                         const alouette::Field<double>& mu,
                         const std::string& elasticity_lib,
@@ -289,12 +289,12 @@ int run_elastic_fixture(const alouette::SpectralGrid& grid, const char* tag,
               lam_lo, mu_lo, lam_hi, mu_hi);
 
   alouette::homogenization::mechanics::MechanicsCell builtin(
-      grid, alouette::Runtime::mpi_comm(), lambda, mu);
+      grid, alouette::Runtime::mpiComm(), lambda, mu);
   std::printf("   derived reference C0 (built-in): lambda0=%.17g mu0=%.17g\n",
               builtin.lambda0(), builtin.mu0());
-  failures += gold::check_abs((std::string("el_") + tag + ".lambda0").c_str(),
+  failures += gold::checkAbs((std::string("el_") + tag + ".lambda0").c_str(),
                               builtin.lambda0(), expected_lambda0, kC0Floor);
-  failures += gold::check_abs((std::string("el_") + tag + ".mu0").c_str(),
+  failures += gold::checkAbs((std::string("el_") + tag + ".mu0").c_str(),
                               builtin.mu0(), expected_mu0, kC0Floor);
 
   // The per-voxel (E, nu) of the MgisLaw cell: converted IN-TEST from the
@@ -304,8 +304,8 @@ int run_elastic_fixture(const alouette::SpectralGrid& grid, const char* tag,
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        young.host(i, j, k) = young_of_lame(lambda.host(i, j, k), mu.host(i, j, k));
-        nu.host(i, j, k) = nu_of_lame(lambda.host(i, j, k), mu.host(i, j, k));
+        young.host(i, j, k) = youngOfLame(lambda.host(i, j, k), mu.host(i, j, k));
+        nu.host(i, j, k) = nuOfLame(lambda.host(i, j, k), mu.host(i, j, k));
       }
     }
   }
@@ -322,7 +322,7 @@ int run_elastic_fixture(const alouette::SpectralGrid& grid, const char* tag,
       alouette::materials::MgisHypothesis::Tridimensional, kMgisTimeStep,
       properties);
   alouette::homogenization::mechanics::MechanicsCell mgis(
-      grid, alouette::Runtime::mpi_comm(), law,
+      grid, alouette::Runtime::mpiComm(), law,
       alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1,
       builtin.lambda0(), builtin.mu0(), true);
   failures += check(mgis.lambda0() == builtin.lambda0() &&
@@ -334,8 +334,8 @@ int run_elastic_fixture(const alouette::SpectralGrid& grid, const char* tag,
 
   // The same protocol on both: same controls, same noisy start, same loads.
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
-  const m5ref::SweepResult sweep_builtin = m5ref::sweep_stiffness(builtin, controls);
-  const m5ref::SweepResult sweep_mgis = m5ref::sweep_stiffness(mgis, controls);
+  const m5ref::SweepResult sweep_builtin = m5ref::sweepStiffness(builtin, controls);
+  const m5ref::SweepResult sweep_mgis = m5ref::sweepStiffness(mgis, controls);
 
   for (std::size_t l = 0; l < sweep_builtin.loads.size(); ++l) {
     const m5ref::LoadEvidence& eb = sweep_builtin.loads[l];
@@ -380,7 +380,7 @@ int run_elastic_fixture(const alouette::SpectralGrid& grid, const char* tag,
             worst_rel, std::abs(computed - reference) / std::abs(reference));
       } else {
         failures +=
-            gold::check_abs(name, computed, reference, kElasticZeroFloor);
+            gold::checkAbs(name, computed, reference, kElasticZeroFloor);
         worst_zero = std::max(worst_zero, std::abs(computed - reference));
       }
     }
@@ -415,7 +415,7 @@ int run_elastic_fixture(const alouette::SpectralGrid& grid, const char* tag,
  * \param elasticity_lib The Elasticity behaviour library path (argv).
  * \return 0 on success, non-zero if any check failed.
  */
-int run_elastic(const std::string& elasticity_lib) {
+int runElastic(const std::string& elasticity_lib) {
   int failures = 0;
   double overall_worst_rel = 0.0;
   double overall_worst_zero = 0.0;
@@ -432,12 +432,12 @@ int run_elastic(const std::string& elasticity_lib) {
     const double centre = 0.5 * static_cast<double>(kNx2);
     alouette::Field<double> lambda("lambda_disk", kNx2, kNy2);
     alouette::Field<double> mu("mu_disk", kNx2, kNy2);
-    const m5ref::VoxelFractions frac = m5ref::fill_disk(
+    const m5ref::VoxelFractions frac = m5ref::fillDisk(
         lambda, mu, lam1, mu1, lam2, mu2, centre, centre, radius);
     std::printf("\n-- disk fixture: radius %.6g at (%.1f, %.1f), measured "
                 "f2=%.17g\n",
                 radius, centre, centre, frac.f2);
-    failures += run_elastic_fixture(grid, "disk2d", lambda, mu, elasticity_lib,
+    failures += runElasticFixture(grid, "disk2d", lambda, mu, elasticity_lib,
                                     &overall_worst_rel, &overall_worst_zero);
   }
 
@@ -449,12 +449,12 @@ int run_elastic(const std::string& elasticity_lib) {
     const double centre = 0.5 * static_cast<double>(kN3);
     alouette::Field<double> lambda("lambda_sphere", kN3, kN3, kN3);
     alouette::Field<double> mu("mu_sphere", kN3, kN3, kN3);
-    const m5ref::VoxelFractions frac = m5ref::fill_sphere(
+    const m5ref::VoxelFractions frac = m5ref::fillSphere(
         lambda, mu, lam1, mu1, lam2, mu2, centre, centre, centre, radius);
     std::printf("\n-- sphere fixture: radius %.6g at (%.1f, %.1f, %.1f), "
                 "measured f2=%.17g\n",
                 radius, centre, centre, centre, frac.f2);
-    failures += run_elastic_fixture(grid, "sphere3d", lambda, mu,
+    failures += runElasticFixture(grid, "sphere3d", lambda, mu,
                                     elasticity_lib, &overall_worst_rel,
                                     &overall_worst_zero);
   }
@@ -486,7 +486,7 @@ int run_elastic(const std::string& elasticity_lib) {
  * \param T The temperature.
  * \return The conductivity the property must produce.
  */
-double direct_k(double T) { return kLawBase + kLawSlope * (T - kGradedTBase); }
+double directK(double T) { return kLawBase + kLawSlope * (T - kGradedTBase); }
 
 /**
  * \brief Voxel-weighted harmonic mean `N / Sum(1 / k_voxel)`, recomputed
@@ -495,7 +495,7 @@ double direct_k(double T) { return kLawBase + kLawSlope * (T - kGradedTBase); }
  * \param f The 2D voxel field.
  * \return `N / Sum(1 / k_voxel)`.
  */
-double harmonic_mean_2d(const alouette::Field<double>& f) {
+double harmonicMean2d(const alouette::Field<double>& f) {
   double inv_sum = 0.0;
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -513,7 +513,7 @@ double harmonic_mean_2d(const alouette::Field<double>& f) {
  * \param f The 2D voxel field.
  * \return `Sum(k_voxel) / N`.
  */
-double arithmetic_mean_2d(const alouette::Field<double>& f) {
+double arithmeticMean2d(const alouette::Field<double>& f) {
   double sum = 0.0;
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -531,7 +531,7 @@ double arithmetic_mean_2d(const alouette::Field<double>& f) {
  *        zero-mean, so the solve must FIND the answer.
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-void perturb_thermal_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+void perturbThermalIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     const int ny = eps.extent(1);
@@ -560,10 +560,10 @@ void perturb_thermal_iterate(alouette::homogenization::thermal::ThermalCell& cel
  *                series case, 1,1 for the parallel one).
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-int solve_anchor(thermal::ThermalCell& cell, const std::array<double, 3>& E,
+int solveAnchor(thermal::ThermalCell& cell, const std::array<double, 3>& E,
                  const std::string& label, double* out) {
-  cell.set_applied_gradient(E);
-  perturb_thermal_iterate(cell);
+  cell.setAppliedGradient(E);
+  perturbThermalIterate(cell);
   const bool converged = cell.solve(kMaxIter, kEtaTol);
   std::printf("   %-34s iterations=%-5d eta=%.3e converged=%s\n",
               label.c_str(), cell.iterations(), cell.residual(),
@@ -584,7 +584,7 @@ int solve_anchor(thermal::ThermalCell& cell, const std::array<double, 3>& E,
  * \param conductivity_lib The ThermalConductivity library path (argv).
  * \return 0 on success, non-zero if any check failed.
  */
-int run_conductivity(const std::string& conductivity_lib) {
+int runConductivity(const std::string& conductivity_lib) {
   int failures = 0;
   const alouette::SpectralGrid grid(kNx2, kNy2, kLx2, kLy2);
   const std::string property = "Alouette_ThermalConductivity";
@@ -599,13 +599,13 @@ int run_conductivity(const std::string& conductivity_lib) {
   }
   std::map<std::string, alouette::Field<double>> table_args;
   table_args.emplace("Temperature", table_temperature);
-  alouette::Field<double> lambda_table = alouette::materials::evaluate_property(
+  alouette::Field<double> lambda_table = alouette::materials::evaluateProperty(
       conductivity_lib, property, table_args);
 
   double worst_table = 0.0;
   for (int j = 0; j < kNy2; ++j) {
     for (int i = 0; i < kNx2; ++i) {
-      const double expected = direct_k(table_temperature.host(i, j));
+      const double expected = directK(table_temperature.host(i, j));
       const double value = lambda_table.host(i, j);
       worst_table = std::max(
           worst_table, std::abs(value - expected) / std::abs(expected));
@@ -616,30 +616,30 @@ int run_conductivity(const std::string& conductivity_lib) {
               lambda_table.host(0, 0), lambda_table.host(kNx2 - 1, 0),
               worst_table, kNx2 * kNy2);
   failures +=
-      gold::check_le("conductivity.table_offby", worst_table, kPropertyTol);
-  failures += gold::check_abs("conductivity.table_k300",
-                              lambda_table.host(0, 0), direct_k(kTableT1),
+      gold::checkLe("conductivity.table_offby", worst_table, kPropertyTol);
+  failures += gold::checkAbs("conductivity.table_k300",
+                              lambda_table.host(0, 0), directK(kTableT1),
                               kPropertyTol);
-  failures += gold::check_abs("conductivity.table_k350",
-                              lambda_table.host(kNx2 - 1, 0), direct_k(kTableT2),
+  failures += gold::checkAbs("conductivity.table_k350",
+                              lambda_table.host(kNx2 - 1, 0), directK(kTableT2),
                               kPropertyTol);
 
   // The evaluated field IS the m4 laminate (0.4 / 4.0, 50/50 at i = 32):
   // the noisy solves must land on the m4.laminate_2d anchors, recomputed
   // from the voxel array (the same-bookkeeping rule).
-  const double ref_series = harmonic_mean_2d(lambda_table);
-  const double ref_parallel = arithmetic_mean_2d(lambda_table);
+  const double ref_series = harmonicMean2d(lambda_table);
+  const double ref_parallel = arithmeticMean2d(lambda_table);
   std::printf("   m4 anchors from the evaluated array: harmonic=%.17g "
               "arithmetic=%.17g\n",
               ref_series, ref_parallel);
-  thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(), lambda_table);
+  thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(), lambda_table);
   double series = 0.0;
   double parallel = 0.0;
-  failures += solve_anchor(cell, {1.0, 0.0, 0.0},
+  failures += solveAnchor(cell, {1.0, 0.0, 0.0},
                            "table series (E = e_x)", &series);
   failures += gold::check("conductivity.table_series", series, ref_series,
                           kM4RelTol);
-  failures += solve_anchor(cell, {0.0, 1.0, 0.0},
+  failures += solveAnchor(cell, {0.0, 1.0, 0.0},
                            "table parallel (E = e_y)", &parallel);
   failures += gold::check("conductivity.table_parallel", parallel, ref_parallel,
                           kM4RelTol);
@@ -661,13 +661,13 @@ int run_conductivity(const std::string& conductivity_lib) {
               graded_temperature.host(0, 0), graded_temperature.host(kNx2 - 1, 0));
   std::map<std::string, alouette::Field<double>> graded_args;
   graded_args.emplace("Temperature", graded_temperature);
-  alouette::Field<double> lambda_graded = alouette::materials::evaluate_property(
+  alouette::Field<double> lambda_graded = alouette::materials::evaluateProperty(
       conductivity_lib, property, graded_args);
 
   double worst_graded = 0.0;
   for (int j = 0; j < kNy2; ++j) {
     for (int i = 0; i < kNx2; ++i) {
-      const double expected = direct_k(graded_temperature.host(i, j));
+      const double expected = directK(graded_temperature.host(i, j));
       const double value = lambda_graded.host(i, j);
       worst_graded = std::max(
           worst_graded, std::abs(value - expected) / std::abs(expected));
@@ -677,7 +677,7 @@ int run_conductivity(const std::string& conductivity_lib) {
               lambda_graded.host(0, 0), lambda_graded.host(kNx2 - 1, 0),
               worst_graded);
   failures +=
-      gold::check_le("conductivity.graded_offby", worst_graded, kPropertyTol);
+      gold::checkLe("conductivity.graded_offby", worst_graded, kPropertyTol);
 
   // ---- story 3: the refusals ---------------------------------------------
   std::printf("\n=== (3) the MgisProperty refusals ===\n");
@@ -689,10 +689,10 @@ int run_conductivity(const std::string& conductivity_lib) {
   }
   std::map<std::string, alouette::Field<double>> hot_args;
   hot_args.emplace("Temperature", hot);
-  failures += expect_refusal(
+  failures += expectRefusal(
       "out-of-bounds T = 400 (STRICT, status -1)",
       "with status -1 (bounds status -1, argument #1)", [&]() {
-        static_cast<void>(alouette::materials::evaluate_property(
+        static_cast<void>(alouette::materials::evaluateProperty(
             conductivity_lib, property, hot_args));
       },
       "T is over its upper bound");
@@ -700,31 +700,31 @@ int run_conductivity(const std::string& conductivity_lib) {
   alouette::Field<double> bogus("Bogus", kNx2, kNy2);
   std::map<std::string, alouette::Field<double>> unknown;
   unknown.emplace("Bogus", bogus);
-  failures += expect_refusal(
+  failures += expectRefusal(
       "undeclared input key", "declares no input named 'Bogus'", [&]() {
-        static_cast<void>(alouette::materials::evaluate_property(
+        static_cast<void>(alouette::materials::evaluateProperty(
             conductivity_lib, property, unknown));
       });
 
   const std::map<std::string, alouette::Field<double>> empty;
-  failures += expect_refusal(
+  failures += expectRefusal(
       "empty argument map", "no argument fields were given", [&]() {
-        static_cast<void>(alouette::materials::evaluate_property(
+        static_cast<void>(alouette::materials::evaluateProperty(
             conductivity_lib, property, empty));
       });
 
-  failures += expect_refusal(
+  failures += expectRefusal(
       "unknown property name", "can't load material property 'NoSuchProperty'",
       [&]() {
-        static_cast<void>(alouette::materials::evaluate_property(
+        static_cast<void>(alouette::materials::evaluateProperty(
             conductivity_lib, "NoSuchProperty", table_args));
       });
 
   // Derived from a path that exists (appending a suffix cannot name an
   // existing file -- the adapter check's rule for its missing-library case).
   const std::string missing_lib = conductivity_lib + ".no_such_library";
-  failures += expect_refusal("missing library", "could not be loaded", [&]() {
-    static_cast<void>(alouette::materials::evaluate_property(
+  failures += expectRefusal("missing library", "could not be loaded", [&]() {
+    static_cast<void>(alouette::materials::evaluateProperty(
         missing_lib, property, table_args));
   });
 
@@ -765,9 +765,9 @@ int main(int argc, char** argv) {
   const std::string conductivity_lib = argv[5];
   int rc = 2;
   if (mode == "elastic") {
-    rc = run_elastic(elasticity_lib);
+    rc = runElastic(elasticity_lib);
   } else if (mode == "conductivity") {
-    rc = run_conductivity(conductivity_lib);
+    rc = runConductivity(conductivity_lib);
   } else {
     std::fprintf(stderr, "usage: %s <elastic|conductivity> <Elasticity> "
                          "<Norton> <J2> <ThermalConductivity>\n",

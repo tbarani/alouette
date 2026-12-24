@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schemaVersion": 2,
   "name": "custom_ch",
   "description": "Minimal out-of-tree Schema v2 Cahn-Hilliard model with runtime-overridable M, kappa, and W.",
   "parameters": {

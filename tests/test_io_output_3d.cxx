@@ -40,7 +40,7 @@ std::string slurp(const std::string& path) {
 }
 
 // Parse `Extent="a b c d e f"` occurrences.
-std::vector<std::array<int, 6>> parse_extents(const std::string& body,
+std::vector<std::array<int, 6>> parseExtents(const std::string& body,
                                               const std::string& key) {
   std::vector<std::array<int, 6>> out;
   std::size_t pos = 0;
@@ -78,9 +78,9 @@ static int run(const std::string& dir) {
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
 
   // A position-dependent field, so a transposed or shifted slab is visible.
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
-  const int z0 = solver.local_z0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
+  const int z0 = solver.localZ0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
   const int nz = solver.field(0).extent(2);
@@ -111,12 +111,12 @@ static int run(const std::string& dir) {
     }
   }
 
-  alouette::OutputSeries out(dir, "s3d", alouette::output_grid(solver.grid()),
-                             alouette::Runtime::mpi_comm());
+  alouette::OutputSeries out(dir, "s3d", alouette::outputGrid(solver.grid()),
+                             alouette::Runtime::mpiComm());
   out.add("u0", solver.field(0)).add("u0x2", second);
   out.write(0.0);
 
-  const std::string frame = out.frame_path(0);
+  const std::string frame = out.framePath(0);
   int failures = 0;
 
   // A12 (the 2026-11-09 audit): add() must compare the z extent as well. A
@@ -135,7 +135,7 @@ static int run(const std::string& dir) {
     probe_grid.ly = 4.0;
     probe_grid.lz = 4.0;
     alouette::OutputSeries probe(probe_dir, "extent", probe_grid,
-                                 alouette::Runtime::mpi_comm());
+                                 alouette::Runtime::mpiComm());
     alouette::Field<double> full("full", 4, 4, 4);
     alouette::Field<double> short_z("short_z", 4, 4, 2);
     probe.add("full", full);
@@ -198,7 +198,7 @@ static int run(const std::string& dir) {
                          frame.compare(frame.size() - 5, 5, ".pvti") == 0;
     const std::string key =
         is_pvti ? "<Piece Extent=\"" : "<Piece Extent=\"";
-    const auto ext = parse_extents(body, key);
+    const auto ext = parseExtents(body, key);
     if (ext.empty()) {
       std::fprintf(stderr, "FAIL: 3D frame declares no Piece extent\n");
       ++failures;
@@ -284,7 +284,7 @@ static int run(const std::string& dir) {
           continue;
         }
         // The piece's own extent gives the expected payload size.
-        const auto pe = parse_extents(pb, "<Piece Extent=\"");
+        const auto pe = parseExtents(pb, "<Piece Extent=\"");
         if (pe.empty()) {
           std::fprintf(stderr, "FAIL: %s has no Piece extent\n", piece.c_str());
           ++failures;

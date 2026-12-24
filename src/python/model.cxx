@@ -27,28 +27,28 @@ namespace python {
  * \brief Register the `alouette.Model` class with pybind11.
  * \param m The pybind11 module to register the class on.
  */
-void bind_model(py::module_& m) {
-  m.def("build_info", []() {
-    return py::module_::import("json").attr("loads")(alouette::build_info_json());
+void bindModel(py::module_& m) {
+  m.def("buildInfo", []() {
+    return py::module_::import("json").attr("loads")(alouette::buildInfoJson());
   }, "Embedded build-time provenance; needs no runtime initialization and is not a binary digest.");
   py::class_<alouette::Model, std::unique_ptr<alouette::Model>>(
       m, "Model",
       "A free-energy model from the generated registry. Construct with a "
-      "name from alouette.model_names(). Hand it to a "
+      "name from alouette.modelNames(). Hand it to a "
       "SpectralEvolutionProblem or Solver to integrate; read derived fields "
-      "with derived_field(name, state, fields=..., previous=False) or "
-      "derived_field(name, solver).")
+      "with derivedField(name, state, fields=..., previous=False) or "
+      "derivedField(name, solver).")
       .def(py::init([](const std::string& name, const py::object& declaration)
                        -> std::unique_ptr<alouette::Model> {
-             // require_init is unnecessary: make_model doesn't touch MPI
+             // requireInit is unnecessary: makeModel doesn't touch MPI
              // or Kokkos. The Solver ctor will require init.
-             auto model = alouette::python::make_model_or_throw(name);
+             auto model = alouette::python::makeModelOrThrow(name);
              if (!declaration.is_none()) {
                const std::string text = py::isinstance<py::str>(declaration)
                    ? declaration.cast<std::string>()
                    : py::module_::import("json").attr("dumps")(declaration)
                          .cast<std::string>();
-               alouette::validate_physics_definition(*model, text);
+               alouette::validatePhysicsDefinition(*model, text);
              }
              return model;
            }),
@@ -57,29 +57,29 @@ void bind_model(py::module_& m) {
            "if the name is unknown or optional declaration (dict or JSON text) "
            "differs from compiled physics. Name-only construction selects "
            "compiled coefficients; it does not read a declaration file.")
-      .def("physics_definition", [](const alouette::Model& model) {
-             const auto definition = model.physics_definition();
+      .def("physicsDefinition", [](const alouette::Model& model) {
+             const auto definition = model.physicsDefinition();
              return definition.empty() ? std::string{} :
-                 alouette::canonical_physics_definition(definition);
+                 alouette::canonicalPhysicsDefinition(definition);
            }, "Canonical compiled declaration JSON; empty when unavailable.")
-      .def("physics_fingerprint", [](const alouette::Model& model) {
-             return alouette::physics_fingerprint(model.physics_definition());
+      .def("physicsFingerprint", [](const alouette::Model& model) {
+             return alouette::physicsFingerprint(model.physicsDefinition());
            }, "Versioned diagnostic fingerprint; empty when unavailable.")
       .def("name", &alouette::Model::name,
            "The model's declared name (matched on checkpoint restart).")
-      .def("n_fields", &alouette::Model::n_fields,
-           "Total field count: n_nonconserved() + n_conserved().")
-      .def("n_nonconserved", &alouette::Model::n_nonconserved,
+      .def("nFields", &alouette::Model::nFields,
+           "Total field count: nNonconserved() + nConserved().")
+      .def("nNonconserved", &alouette::Model::nNonconserved,
            "Number of leading non-conserved (Allen-Cahn) fields.")
-      .def("n_conserved", &alouette::Model::n_conserved,
+      .def("nConserved", &alouette::Model::nConserved,
            "Number of trailing conserved (Cahn-Hilliard) fields.")
       .def(
-          "derived_field",
-          &alouette::python::derived_field,
+          "derivedField",
+          &alouette::python::derivedField,
           py::arg("name"), py::arg("solver"),
           "Recover a field the model derives from its order parameters "
           "(e.g. 'mu' on a grand-potential model) from a legacy Solver. "
-          "Prefer derived_field(name, state, fields=..., previous=False) on a "
+          "Prefer derivedField(name, state, fields=..., previous=False) on a "
           "FieldState. Returns a numpy array of shape (Nz, Ny, Nx) on every "
           "rank. Raises ValueError when the model does not provide that name "
           "(the C++ 'return false' contract, mapped to an exception here so "

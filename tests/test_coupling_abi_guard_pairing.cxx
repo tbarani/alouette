@@ -72,7 +72,7 @@ void say(int rank, const std::string& text) {
 
 /// The world rank.
 /// \return The rank in MPI_COMM_WORLD.
-int world_rank() {
+int worldRank() {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   return rank;
@@ -80,7 +80,7 @@ int world_rank() {
 
 /// The world size.
 /// \return The number of ranks in MPI_COMM_WORLD.
-int world_size() {
+int worldSize() {
   int size = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &size);
   return size;
@@ -90,7 +90,7 @@ int world_size() {
 /// \param text   The text.
 /// \param prefix The prefix.
 /// \return True on a prefix match.
-bool starts_with(const std::string& text, const char* prefix) {
+bool startsWith(const std::string& text, const char* prefix) {
   return text.rfind(prefix, 0) == 0;
 }
 
@@ -105,21 +105,21 @@ bool contains(const std::string& text, const char* needle) {
 /// Read the handle's last recorded refusal.
 /// \param handle The handle.
 /// \return The message, or a marker when even the read was refused.
-std::string last_error_of(alouette_micro* handle) {
+std::string lastErrorOf(alouette_micro* handle) {
   char buffer[1024] = {0};
-  if (alouette_micro_last_error(handle, buffer, sizeof buffer) != AL_MICRO_OK) {
-    return std::string("<alouette_micro_last_error was refused>");
+  if (alouetteMicroLastError(handle, buffer, sizeof buffer) != AL_MICRO_OK) {
+    return std::string("<alouetteMicroLastError was refused>");
   }
   return std::string(buffer);
 }
 
 /// The SELF communicator as the house's opaque `void*` (the sanctioned cast).
 /// \return MPI_COMM_SELF, type-erased.
-void* self_comm() { return reinterpret_cast<void*>(MPI_COMM_SELF); }
+void* selfComm() { return reinterpret_cast<void*>(MPI_COMM_SELF); }
 
 /// The shared FissionGas fixture configuration.
 /// \return The configuration (the handle copies it at create).
-alouette_micro_config micro_config() {
+alouette_micro_config microConfig() {
   alouette_micro_config config{};
   config.kind = AL_MICRO_PHASE_FIELD;
   config.dim = 2;
@@ -147,7 +147,7 @@ alouette_micro_config micro_config() {
 /// \param state  The state array, kFields blocks of kN*kN doubles.
 /// \param field  The block index.
 /// \param value  The uniform value.
-void fill_block(std::vector<double>& state, int field, double value) {
+void fillBlock(std::vector<double>& state, int field, double value) {
   const std::size_t cells = static_cast<std::size_t>(kN) * kN;
   for (std::size_t n = 0; n < cells; ++n) {
     state[static_cast<std::size_t>(field) * cells + n] = value;
@@ -156,18 +156,18 @@ void fill_block(std::vector<double>& state, int field, double value) {
 
 /// The healthy complete solver state: two phases, both inventories.
 /// \param state Output: kFields blocks of kN*kN doubles, x fastest.
-void make_healthy_state(std::vector<double>& state) {
+void makeHealthyState(std::vector<double>& state) {
   const std::size_t cells = static_cast<std::size_t>(kN) * kN;
   state.assign(static_cast<std::size_t>(kFields) * cells, 0.0);
-  fill_block(state, 0, kBubblePhase);
-  fill_block(state, 1, kGrainPhase);
-  fill_block(state, 2, kInventory);
-  fill_block(state, 3, kInventory);
+  fillBlock(state, 0, kBubblePhase);
+  fillBlock(state, 1, kGrainPhase);
+  fillBlock(state, 2, kInventory);
+  fillBlock(state, 3, kInventory);
 }
 
 /// The world-agnostic macro state: T0, zero gradient, one macro second.
 /// \return The macro state.
-alouette_macro_state macro_state() {
+alouette_macro_state macroState() {
   alouette_macro_state macro{};
   macro.time = 0.0;
   macro.dt = kMacroDt;
@@ -185,7 +185,7 @@ alouette_macro_state macro_state() {
  * \param rank   The world rank (0), for the failure lines.
  * \return True when every healthy check passed.
  */
-bool run_healthy(alouette_micro* handle, int rank) {
+bool runHealthy(alouette_micro* handle, int rank) {
   const int before = g_failures;
   const std::size_t cells = static_cast<std::size_t>(kN) * kN;
 
@@ -193,34 +193,34 @@ bool run_healthy(alouette_micro* handle, int rank) {
   // state blocks below are written in.
   std::vector<double> scratch(cells);
   int scratch_dims[3] = {0, 0, 0};
-  check(alouette_micro_field(handle, "u4", scratch.data(), scratch_dims) ==
+  check(alouetteMicroField(handle, "u4", scratch.data(), scratch_dims) ==
             AL_MICRO_EINVAL,
         "u4 was accepted on a two-order-parameter FissionGas handle", rank);
 
   std::vector<double> state;
-  make_healthy_state(state);
+  makeHealthyState(state);
   int dims[2] = {kN, kN};
-  check(alouette_micro_set_microstructure(handle, state.data(), 2, dims) ==
+  check(alouetteMicroSetMicrostructure(handle, state.data(), 2, dims) ==
             AL_MICRO_OK,
-        "the healthy microstructure was refused: " + last_error_of(handle),
+        "the healthy microstructure was refused: " + lastErrorOf(handle),
         rank);
 
-  const alouette_macro_state macro = macro_state();
-  check(alouette_micro_set_macro_state(handle, &macro) == AL_MICRO_OK,
-        "the healthy macro state was refused: " + last_error_of(handle), rank);
+  const alouette_macro_state macro = macroState();
+  check(alouetteMicroSetMacroState(handle, &macro) == AL_MICRO_OK,
+        "the healthy macro state was refused: " + lastErrorOf(handle), rank);
 
   for (int step = 0; step < 2; ++step) {
-    check(alouette_micro_advance(handle) == AL_MICRO_OK,
+    check(alouetteMicroAdvance(handle) == AL_MICRO_OK,
           "healthy advance " + std::to_string(step) +
-              " failed: " + last_error_of(handle),
+              " failed: " + lastErrorOf(handle),
           rank);
   }
 
   std::vector<double> u0(cells, 0.0);
-  check(alouette_micro_field(handle, "u0", u0.data(), scratch_dims) ==
+  check(alouetteMicroField(handle, "u0", u0.data(), scratch_dims) ==
             AL_MICRO_OK,
         "field(u0) after the healthy run was refused: " +
-            last_error_of(handle),
+            lastErrorOf(handle),
         rank);
   check(scratch_dims[0] == 1 && scratch_dims[1] == kN &&
             scratch_dims[2] == kN,
@@ -249,12 +249,12 @@ bool run_healthy(alouette_micro* handle, int rank) {
 
   // The derived-field path through guarded_cells on the SELF communicator: a
   // SUCCESSFUL query, not only the Q = 0 refusal the refused rank takes.
-  // FissionGas's derived_field is collective on the MODEL's communicator, so
+  // FissionGas's derivedField is collective on the MODEL's communicator, so
   // this exercises the other half of the plumb the healthy rank must survive.
   std::vector<double> mu_g(cells, 0.0);
-  check(alouette_micro_field(handle, "mu_g", mu_g.data(), scratch_dims) ==
+  check(alouetteMicroField(handle, "mu_g", mu_g.data(), scratch_dims) ==
             AL_MICRO_OK,
-        "the derived mu_g query was refused: " + last_error_of(handle), rank);
+        "the derived mu_g query was refused: " + lastErrorOf(handle), rank);
   bool mu_finite = true;
   for (double value : mu_g) {
     mu_finite = mu_finite && std::isfinite(value);
@@ -271,37 +271,37 @@ bool run_healthy(alouette_micro* handle, int rank) {
  * \param self_message Output: the SELF reduction's message.
  * \return True when every refusal check passed.
  */
-bool run_refusal(alouette_micro* handle, int rank, std::string& self_message) {
+bool runRefusal(alouette_micro* handle, int rank, std::string& self_message) {
   const int before = g_failures;
-  const alouette_macro_state macro = macro_state();
-  check(alouette_micro_set_macro_state(handle, &macro) == AL_MICRO_OK,
+  const alouette_macro_state macro = macroState();
+  check(alouetteMicroSetMacroState(handle, &macro) == AL_MICRO_OK,
         "the macro state was refused before the refused advance: " +
-            last_error_of(handle),
+            lastErrorOf(handle),
         rank);
 
-  const int first = alouette_micro_advance(handle);
-  self_message = last_error_of(handle);
+  const int first = alouetteMicroAdvance(handle);
+  self_message = lastErrorOf(handle);
   check(first == AL_MICRO_ESTATE,
         "a Q = 0 advance was not a state refusal (code " +
             std::to_string(first) + ")",
         rank);
-  check(starts_with(self_message, kSelfPrefix),
+  check(startsWith(self_message, kSelfPrefix),
         "the Q = 0 refusal is not the SELF communicator's: " + self_message,
         rank);
   say(rank, "SELF-comm ABI refusal: " + self_message);
 
   // The terminal rule: the root cause survives a second call.
-  const int second = alouette_micro_advance(handle);
+  const int second = alouetteMicroAdvance(handle);
   check(second == AL_MICRO_ESTATE,
         "a second advance on a terminal handle was not refused", rank);
-  check(last_error_of(handle) == self_message,
+  check(lastErrorOf(handle) == self_message,
         "a terminal advance clobbered the root-cause message", rank);
 
   // Every mutating or querying entry point short-circuits on a terminal
   // handle; the field query is the cheapest one to observe.
   std::vector<double> scratch(static_cast<std::size_t>(kN) * kN, 0.0);
   int dims[3] = {0, 0, 0};
-  check(alouette_micro_field(handle, "u0", scratch.data(), dims) ==
+  check(alouetteMicroField(handle, "u0", scratch.data(), dims) ==
             AL_MICRO_ESTATE,
         "field() on a terminal handle was not refused", rank);
   return g_failures == before;
@@ -317,8 +317,8 @@ bool run_refusal(alouette_micro* handle, int rank, std::string& self_message) {
  */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
-  const int rank = world_rank();
-  const int np = world_size();
+  const int rank = worldRank();
+  const int np = worldSize();
 
   std::string self_message;  ///< Rank 1's caught SELF-comm refusal.
   bool healthy_ok = false;   ///< Rank 0: the healthy run completed.
@@ -333,24 +333,24 @@ int main(int argc, char** argv) {
     }
     ++g_failures;
   } else {
-    check(alouette_micro_init() == AL_MICRO_OK,
-          "alouette_micro_init failed on a live MPI", rank);
+    check(alouetteMicroInit() == AL_MICRO_OK,
+          "alouetteMicroInit failed on a live MPI", rank);
 
     std::string unexpected;
     try {
       char err[512] = {0};
-      alouette_micro_config config = micro_config();
+      alouette_micro_config config = microConfig();
       alouette_micro* handle =
-          alouette_micro_create(&config, self_comm(), err, sizeof err);
+          alouetteMicroCreate(&config, selfComm(), err, sizeof err);
       check(handle != nullptr,
             std::string("the SELF-comm create failed: ") + err, rank);
       if (handle != nullptr) {
         if (rank == 0) {
-          healthy_ok = run_healthy(handle, rank);
+          healthy_ok = runHealthy(handle, rank);
         } else {
-          refusal_ok = run_refusal(handle, rank, self_message);
+          refusal_ok = runRefusal(handle, rank, self_message);
         }
-        alouette_micro_destroy(handle);
+        alouetteMicroDestroy(handle);
       }
 
       // The S0 serial guard, on BOTH ranks: a handle on the world
@@ -358,11 +358,11 @@ int main(int argc, char** argv) {
       // decomposed micro cell.
       char world_err[512] = {0};
       alouette_micro* world_handle =
-          alouette_micro_create(&config, nullptr, world_err, sizeof world_err);
+          alouetteMicroCreate(&config, nullptr, world_err, sizeof world_err);
       check(world_handle == nullptr,
             "create accepted a two-rank communicator", rank);
       if (world_handle != nullptr) {
-        alouette_micro_destroy(world_handle);
+        alouetteMicroDestroy(world_handle);
       }
       check(contains(std::string(world_err), "one rank"),
             std::string("the multi-rank create refusal lacks its reason: ") +
@@ -397,12 +397,12 @@ int main(int argc, char** argv) {
       message = unexpected;
     }
 
-    const std::string coordinated = alouette::core::collective_failure(
-        local_ok, message, alouette::Runtime::mpi_comm());
+    const std::string coordinated = alouette::core::collectiveFailure(
+        local_ok, message, alouette::Runtime::mpiComm());
 
     check(!coordinated.empty(),
           "the world coordination returned no refusal", rank);
-    check(starts_with(coordinated, kWorldPrefix),
+    check(startsWith(coordinated, kWorldPrefix),
           "the coordinated refusal is not the SELF text wrapped by the world "
           "reduction: " +
               coordinated,
@@ -441,12 +441,12 @@ int main(int argc, char** argv) {
 
   // The exit code is global. This reduction must precede the ABI finalize:
   // this process called Runtime::init itself, so the runtime owns MPI and
-  // alouette_micro_finalize tears it down (the test is the host here, the
+  // alouetteMicroFinalize tears it down (the test is the host here, the
   // gateway to the serial check's MPI_Init-first lifecycle).
   int rc = 0;
   MPI_Allreduce(&g_failures, &rc, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
 
-  const int finalize_rc = (np == 2) ? alouette_micro_finalize() : AL_MICRO_OK;
+  const int finalize_rc = (np == 2) ? alouetteMicroFinalize() : AL_MICRO_OK;
   // This process called Runtime::init itself, so the runtime OWNS MPI and the
   // ABI finalize must really tear it down. MPI_Finalized is one of the few
   // calls legal after MPI_Finalize, so the probe pins the owned teardown
@@ -457,10 +457,10 @@ int main(int argc, char** argv) {
   }
   const bool owned_teardown = (np != 2) || (mpi_done != 0);
   check(owned_teardown,
-        "alouette_micro_finalize left the runtime-owned MPI up", rank);
+        "alouetteMicroFinalize left the runtime-owned MPI up", rank);
   alouette::Runtime::finalize();
   if (finalize_rc != AL_MICRO_OK || !owned_teardown) {
-    std::fprintf(stderr, "[rank %d] FAIL: alouette_micro_finalize returned %d\n",
+    std::fprintf(stderr, "[rank %d] FAIL: alouetteMicroFinalize returned %d\n",
                  rank, finalize_rc);
     rc = 1;
   }

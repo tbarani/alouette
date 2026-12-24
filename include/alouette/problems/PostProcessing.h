@@ -55,7 +55,7 @@ struct FieldStateCheckpointInfo {
  *         or `t`/`dt`/geometry are invalid.
  * \throws std::runtime_error Collectively on directory, HDF5, close, or rename failure.
  */
-void save_field_state_h5(const std::string& path, const FieldState& state,
+void saveFieldStateH5(const std::string& path, const FieldState& state,
                          double t, double dt, const Parameters& metrics = {},
                          void* mpi_comm = nullptr);
 
@@ -77,7 +77,7 @@ void save_field_state_h5(const std::string& path, const FieldState& state,
  * \throws std::runtime_error Collectively on missing/malformed file, schema or
  *         layout mismatch, or HDF5 read failure (leaving `state` unchanged).
  */
-FieldStateCheckpointInfo load_field_state_h5(const std::string& path,
+FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
                                              FieldState& state,
                                              void* mpi_comm = nullptr);
 

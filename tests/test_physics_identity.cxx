@@ -54,32 +54,32 @@ void refuses(F&& action, const std::string& message) {
 
 void declarations() {
   using namespace alouette;
-  require(canonical_physics_definition(R"({"x":1,"y":[-0.0,2]})") ==
-              canonical_physics_definition(R"({"y":[0,2e0],"x":1.0})"),
+  require(canonicalPhysicsDefinition(R"({"x":1,"y":[-0.0,2]})") ==
+              canonicalPhysicsDefinition(R"({"y":[0,2e0],"x":1.0})"),
           "numeric/key-order canonicalization");
-  refuses([] { canonical_physics_definition("[]"); }, "non-object accepted");
-  for (const auto& name : generated::model_names()) {
-    auto model = generated::make_model(name);
-    const auto definition = model->physics_definition();
+  refuses([] { canonicalPhysicsDefinition("[]"); }, "non-object accepted");
+  for (const auto& name : generated::modelNames()) {
+    auto model = generated::makeModel(name);
+    const auto definition = model->physicsDefinition();
     require(!definition.empty(), "missing compiled definition: " + name);
     auto spec = nlohmann::json::parse(definition);
-    validate_physics_definition(*model, spec.dump());
-    const auto fingerprint = physics_fingerprint(spec.dump());
+    validatePhysicsDefinition(*model, spec.dump());
+    const auto fingerprint = physicsFingerprint(spec.dump());
     spec["grid"] = {{"Nx", 16}, {"Ny", 12}};
-    spec["initial_condition"] = {{"mean", 0.2}};
+    spec["initialCondition"] = {{"mean", 0.2}};
     spec["notes"] = "run annotation";
-    validate_physics_definition(*model, spec.dump());
-    require(fingerprint == physics_fingerprint(spec.dump()), "run identity leaked");
+    validatePhysicsDefinition(*model, spec.dump());
+    require(fingerprint == physicsFingerprint(spec.dump()), "run identity leaked");
     spec["parameters"]["identity_test_coefficient"] = 7.0;
-    refuses([&] { validate_physics_definition(*model, spec.dump()); },
+    refuses([&] { validatePhysicsDefinition(*model, spec.dump()); },
             "parameter mismatch accepted: " + name);
     spec = nlohmann::json::parse(definition);
     spec["source"] = {{"changed_source", "t"}};
-    refuses([&] { validate_physics_definition(*model, spec.dump()); },
+    refuses([&] { validatePhysicsDefinition(*model, spec.dump()); },
             "source mismatch accepted");
     spec = nlohmann::json::parse(definition);
     spec["conserved"] = {"different_field"};
-    refuses([&] { validate_physics_definition(*model, spec.dump()); },
+    refuses([&] { validatePhysicsDefinition(*model, spec.dump()); },
             "field semantics mismatch accepted");
   }
 }
@@ -89,20 +89,20 @@ void restart(int nz) {
   int rank = 0, size = 1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &size);
-  auto model = generated::make_model("spinodal_ch");
-  const std::string definition = canonical_physics_definition(model->physics_definition());
+  auto model = generated::makeModel("spinodal_ch");
+  const std::string definition = canonicalPhysicsDefinition(model->physicsDefinition());
   auto altered = nlohmann::json::parse(definition);
   altered["parameters"]["kappa"] = 123.0;
-  const std::string wrong = canonical_physics_definition(altered.dump());
+  const std::string wrong = canonicalPhysicsDefinition(altered.dump());
   const std::string path = "identity_" + std::to_string(size) + "_" +
                            std::to_string(nz) + ".h5";
   SpectralGrid grid(16, 12, nz, 8.0, 6.0, 2.0);
   StabilizedSemiImplicit solver(grid, *model, 0.01);
-  std::fill_n(solver.field(0).host_data(), solver.field(0).size(), 0.2);
+  std::fill_n(solver.field(0).hostData(), solver.field(0).size(), 0.2);
   solver.step();
-  solver.save_checkpoint(path);
+  solver.saveCheckpoint(path);
   StabilizedSemiImplicit restored(grid, *model, 0.01);
-  restored.load_checkpoint(path);
+  restored.loadCheckpoint(path);
   require(solver.time() == restored.time(), "restart clock differs");
   require(std::memcmp(solver.field(0).data(), restored.field(0).data(),
                       solver.field(0).size() * sizeof(double)) == 0,
@@ -118,22 +118,22 @@ void restart(int nz) {
   };
   std::vector<Field<double>*> destinations{&restored.field(0)};
   refuses([&] {
-    read_checkpoint(path, output_grid(restored.grid()), destinations,
-                    model->name(), Runtime::mpi_comm(), rank == size - 1 ? wrong : definition);
+    readCheckpoint(path, outputGrid(restored.grid()), destinations,
+                    model->name(), Runtime::mpiComm(), rank == size - 1 ? wrong : definition);
   }, "one-rank identity mismatch accepted");
   unchanged();
 
   const std::vector<NamedField> fields{{"u0", &solver.field(0)}};
   // Same name, shape and clock; only compiled physics differs.
-  write_checkpoint(path, output_grid(solver.grid()), fields, solver.time(),
-                   model->name(), Runtime::mpi_comm(), wrong);
-  refuses([&] { restored.load_checkpoint(path); }, "wrong physics accepted");
+  writeCheckpoint(path, outputGrid(solver.grid()), fields, solver.time(),
+                   model->name(), Runtime::mpiComm(), wrong);
+  refuses([&] { restored.loadCheckpoint(path); }, "wrong physics accepted");
   unchanged();
   // Low-level callers can mark a checkpoint unverified. Generated solvers
   // refuse it rather than quietly falling back to the old name-only check.
-  write_checkpoint(path, output_grid(solver.grid()), fields, solver.time(),
-                   model->name(), Runtime::mpi_comm());
-  refuses([&] { restored.load_checkpoint(path); }, "unverified physics accepted");
+  writeCheckpoint(path, outputGrid(solver.grid()), fields, solver.time(),
+                   model->name(), Runtime::mpiComm());
+  refuses([&] { restored.loadCheckpoint(path); }, "unverified physics accepted");
   unchanged();
   MPI_Barrier(MPI_COMM_WORLD);
   if (rank == 0) {
@@ -142,16 +142,16 @@ void restart(int nz) {
     const int legacy_version = 2;
     require(H5Awrite(attr.get(), H5T_NATIVE_INT, &legacy_version) >= 0,
             "cannot write legacy version");
-    require(H5Adelete(file.get(), "physics_definition") >= 0,
+    require(H5Adelete(file.get(), "physicsDefinition") >= 0,
             "cannot remove legacy identity");
   }
   MPI_Barrier(MPI_COMM_WORLD);
-  refuses([&] { restored.load_checkpoint(path); }, "legacy physics accepted");
+  refuses([&] { restored.loadCheckpoint(path); }, "legacy physics accepted");
   unchanged();
   // Explicit low-level opt-out still reads old HDF5 files for inspection or
   // migration; the generated solver never makes this unverified choice.
-  const auto legacy = read_checkpoint(path, output_grid(restored.grid()),
-      destinations, model->name(), Runtime::mpi_comm());
+  const auto legacy = readCheckpoint(path, outputGrid(restored.grid()),
+      destinations, model->name(), Runtime::mpiComm());
   require(legacy.physics_definition.empty(), "legacy identity invented");
 }
 }  // namespace

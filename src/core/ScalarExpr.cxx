@@ -43,7 +43,7 @@ constexpr BuiltinFunc kBuiltins[] = {
     {"mix", OpCode::Mix, 3},
 };
 
-const BuiltinFunc* find_builtin(std::string_view name) noexcept {
+const BuiltinFunc* findBuiltin(std::string_view name) noexcept {
   for (const auto& fn : kBuiltins) {
     if (fn.name == name) {
       return &fn;
@@ -52,21 +52,21 @@ const BuiltinFunc* find_builtin(std::string_view name) noexcept {
   return nullptr;
 }
 
-bool is_ident_start(char c) noexcept {
+bool isIdentStart(char c) noexcept {
   const auto uc = static_cast<unsigned char>(c);
   return std::isalpha(uc) != 0 || c == '_';
 }
 
-bool is_ident_char(char c) noexcept {
+bool isIdentChar(char c) noexcept {
   const auto uc = static_cast<unsigned char>(c);
   return std::isalnum(uc) != 0 || c == '_';
 }
 
-bool is_digit(char c) noexcept {
+bool isDigit(char c) noexcept {
   return std::isdigit(static_cast<unsigned char>(c)) != 0;
 }
 
-void validate_var_names(const std::vector<std::string>& var_names) {
+void validateVarNames(const std::vector<std::string>& var_names) {
   if (static_cast<int>(var_names.size()) > CompiledExpr::kMaxVars) {
     throw std::invalid_argument(
         "ScalarExpr: variable count " + std::to_string(var_names.size()) +
@@ -76,12 +76,12 @@ void validate_var_names(const std::vector<std::string>& var_names) {
   std::unordered_set<std::string> seen;
   seen.reserve(var_names.size());
   for (const auto& name : var_names) {
-    if (name.empty() || !is_ident_start(name[0])) {
+    if (name.empty() || !isIdentStart(name[0])) {
       throw std::invalid_argument(
           "ScalarExpr: invalid variable name '" + name + "'");
     }
     for (std::size_t i = 1; i < name.size(); ++i) {
-      if (!is_ident_char(name[i])) {
+      if (!isIdentChar(name[i])) {
         throw std::invalid_argument(
             "ScalarExpr: invalid variable name '" + name + "'");
       }
@@ -119,7 +119,7 @@ class Lexer {
   explicit Lexer(std::string_view input) : input_(input) {}
 
   Token next() {
-    skip_whitespace();
+    skipWhitespace();
     if (pos_ >= input_.size()) {
       return Token{TokenKind::End, {}, 0.0, pos_};
     }
@@ -156,11 +156,11 @@ class Lexer {
         break;
     }
 
-    if (is_digit(c) || c == '.') {
-      return lex_number(start);
+    if (isDigit(c) || c == '.') {
+      return lexNumber(start);
     }
-    if (is_ident_start(c)) {
-      return lex_ident(start);
+    if (isIdentStart(c)) {
+      return lexIdent(start);
     }
 
     throw std::invalid_argument(
@@ -169,22 +169,22 @@ class Lexer {
   }
 
  private:
-  void skip_whitespace() noexcept {
+  void skipWhitespace() noexcept {
     while (pos_ < input_.size() &&
            std::isspace(static_cast<unsigned char>(input_[pos_])) != 0) {
       ++pos_;
     }
   }
 
-  Token lex_number(std::size_t start) {
+  Token lexNumber(std::size_t start) {
     bool has_digits = false;
-    while (pos_ < input_.size() && is_digit(input_[pos_])) {
+    while (pos_ < input_.size() && isDigit(input_[pos_])) {
       has_digits = true;
       ++pos_;
     }
     if (pos_ < input_.size() && input_[pos_] == '.') {
       ++pos_;
-      while (pos_ < input_.size() && is_digit(input_[pos_])) {
+      while (pos_ < input_.size() && isDigit(input_[pos_])) {
         has_digits = true;
         ++pos_;
       }
@@ -201,7 +201,7 @@ class Lexer {
         ++pos_;
       }
       bool has_exp_digits = false;
-      while (pos_ < input_.size() && is_digit(input_[pos_])) {
+      while (pos_ < input_.size() && isDigit(input_[pos_])) {
         has_exp_digits = true;
         ++pos_;
       }
@@ -224,9 +224,9 @@ class Lexer {
     return Token{TokenKind::Number, text, value, start};
   }
 
-  Token lex_ident(std::size_t start) {
+  Token lexIdent(std::size_t start) {
     ++pos_;
-    while (pos_ < input_.size() && is_ident_char(input_[pos_])) {
+    while (pos_ < input_.size() && isIdentChar(input_[pos_])) {
       ++pos_;
     }
     return Token{TokenKind::Ident, std::string(input_.substr(start, pos_ - start)),
@@ -250,7 +250,7 @@ class Parser {
       throw std::invalid_argument("ScalarExpr: formula must not be empty");
     }
 
-    parse_expr();
+    parseExpr();
 
     if (cur_.kind != TokenKind::End) {
       throw std::invalid_argument(
@@ -268,7 +268,7 @@ class Parser {
  private:
   void advance() { cur_ = lexer_.next(); }
 
-  int find_var(std::string_view name) const noexcept {
+  int findVar(std::string_view name) const noexcept {
     for (std::size_t i = 0; i < var_names_.size(); ++i) {
       if (var_names_[i] == name) {
         return static_cast<int>(i);
@@ -277,7 +277,7 @@ class Parser {
     return -1;
   }
 
-  std::uint8_t intern_const(double value) {
+  std::uint8_t internConst(double value) {
     const auto bits = std::bit_cast<std::uint64_t>(value);
     for (int i = 0; i < program_.n_consts; ++i) {
       if (std::bit_cast<std::uint64_t>(program_.consts[i]) == bits) {
@@ -314,59 +314,59 @@ class Parser {
   }
 
   // expr := term (('+' | '-') term)*
-  void parse_expr() {
-    parse_term();
+  void parseExpr() {
+    parseTerm();
     while (cur_.kind == TokenKind::Plus || cur_.kind == TokenKind::Minus) {
       const TokenKind op = cur_.kind;
       advance();
-      parse_term();
+      parseTerm();
       emit(op == TokenKind::Plus ? OpCode::Add : OpCode::Sub, 0, 2, 1);
     }
   }
 
   // term := unary (('*' | '/') unary)*
-  void parse_term() {
-    parse_unary();
+  void parseTerm() {
+    parseUnary();
     while (cur_.kind == TokenKind::Star || cur_.kind == TokenKind::Slash) {
       const TokenKind op = cur_.kind;
       advance();
-      parse_unary();
+      parseUnary();
       emit(op == TokenKind::Star ? OpCode::Mul : OpCode::Div, 0, 2, 1);
     }
   }
 
   // unary := ('+' | '-') unary | power
-  void parse_unary() {
+  void parseUnary() {
     if (cur_.kind == TokenKind::Plus) {
       advance();
-      parse_unary();
+      parseUnary();
       return;
     }
     if (cur_.kind == TokenKind::Minus) {
       advance();
-      parse_unary();
+      parseUnary();
       emit(OpCode::Neg, 0, 1, 1);
       return;
     }
-    parse_power();
+    parsePower();
   }
 
   // power := primary ('^' unary)?   (right-associative; -2^2 == -(2^2), 2^-3 == 2^(-3))
-  void parse_power() {
-    parse_primary();
+  void parsePower() {
+    parsePrimary();
     if (cur_.kind == TokenKind::Caret) {
       advance();
-      parse_unary();
+      parseUnary();
       emit(OpCode::Pow, 0, 2, 1);
     }
   }
 
   // primary := NUMBER | IDENT | IDENT '(' arg_list? ')' | '(' expr ')'
-  void parse_primary() {
+  void parsePrimary() {
     if (cur_.kind == TokenKind::Number) {
       const double value = cur_.number;
       advance();
-      emit(OpCode::PushConst, intern_const(value), 0, 1);
+      emit(OpCode::PushConst, internConst(value), 0, 1);
       return;
     }
 
@@ -374,10 +374,10 @@ class Parser {
       const Token ident = cur_;
       advance();
       if (cur_.kind == TokenKind::LParen) {
-        parse_call(ident);
+        parseCall(ident);
         return;
       }
-      const int var_idx = find_var(ident.text);
+      const int var_idx = findVar(ident.text);
       if (var_idx < 0) {
         throw std::invalid_argument(
             "ScalarExpr: unknown identifier '" + ident.text +
@@ -390,7 +390,7 @@ class Parser {
     if (cur_.kind == TokenKind::LParen) {
       const std::size_t open_pos = cur_.pos;
       advance();
-      parse_expr();
+      parseExpr();
       if (cur_.kind != TokenKind::RParen) {
         throw std::invalid_argument(
             "ScalarExpr: unmatched '(' at position " + std::to_string(open_pos));
@@ -413,8 +413,8 @@ class Parser {
         "' at position " + std::to_string(cur_.pos));
   }
 
-  void parse_call(const Token& ident) {
-    const BuiltinFunc* fn = find_builtin(ident.text);
+  void parseCall(const Token& ident) {
+    const BuiltinFunc* fn = findBuiltin(ident.text);
     if (fn == nullptr) {
       throw std::invalid_argument(
           "ScalarExpr: unknown function '" + ident.text +
@@ -426,11 +426,11 @@ class Parser {
 
     int argc = 0;
     if (cur_.kind != TokenKind::RParen) {
-      parse_expr();
+      parseExpr();
       ++argc;
       while (cur_.kind == TokenKind::Comma) {
         advance();
-        parse_expr();
+        parseExpr();
         ++argc;
       }
     }
@@ -469,7 +469,7 @@ ScalarExpr::ScalarExpr(CompiledExpr program, std::string formula,
 
 ScalarExpr ScalarExpr::compile(const std::string& formula,
                                const std::vector<std::string>& var_names) {
-  validate_var_names(var_names);
+  validateVarNames(var_names);
   Parser parser(formula, var_names);
   CompiledExpr program = parser.parse();
   return ScalarExpr(program, formula, var_names);

@@ -36,7 +36,7 @@ proposed:    H = c_p T - S_L h(phi)          T = (H + S_L h(phi)) / c_p
 ```
 
 The committed sign is inconsistent with the model's own free energy, with its
-own `internal_energy()`, with the textbook form its own header quotes, and with
+own `internalEnergy()`, with the textbook form its own header quotes, and with
 the physics of freezing. The consequence is not cosmetic: the heat equation
 conserves a quantity that is not the internal energy, so the latent-heat
 feedback runs the WRONG WAY. Freezing cools the system, which increases the
@@ -60,7 +60,7 @@ Three consequences, each textbook:
 
 1. **Melting point.** For T < T_m the coupling is negative and is lower at
    h = 1, so phi -> 1 below T_m: the SOLID is phi = 1. (This is forced by f,
-   asserted by `tests/test_thermal_phase_field.cxx` CASE 4, the
+   asserted by `tests/testThermalPhaseField.cxx` CASE 4, the
    "T < T_m favours phi = 1" check, and documented in `tests/test_stefan.cxx`'s
    header, "phase identity".)
 
@@ -68,7 +68,7 @@ Three consequences, each textbook:
    At T = T_m the solid's entropy is lower by S_L/T_m. Correct.
 
 3. **Internal energy.** e = f - T df/dT, which the model itself computes in
-   `internal_energy()`:
+   `internalEnergy()`:
 
    ```
    e = W g(phi) - S_L h(phi) + c_p (T^2 - T_m^2) / (2 T_m)
@@ -251,10 +251,10 @@ grad T = ( grad H + S_L h' grad phi ) / c_p
 
 NOT changed, and this is the scope of the fix:
 
-* `free_energy()`, `internal_energy()`, `interpolation()`,
-  `interpolation_prime()`, `interpolation_double_prime()`, `conductivity()`,
+* `freeEnergy()`, `internalEnergy()`, `interpolation()`,
+  `interpolationPrime()`, `interpolationDoublePrime()`, `conductivity()`,
   `dfdphi` (the phi driving force comes from f, which is correct);
-* `reference_diffusivity()`, A = (max alpha + min alpha) / (2 c_p) and its
+* `referenceDiffusivity()`, A = (max alpha + min alpha) / (2 c_p) and its
   unconditional-stability margin depend on alpha/c_p only, not on the latent
   sign;
 * the scheme, the split, the interface, the declaration schema, the file
@@ -262,7 +262,7 @@ NOT changed, and this is the scope of the fix:
 
 The header's own comments must follow: the equation block, the "why enthalpy"
 section (which now AGREES with the implementation rather than contradicting it),
-the `enthalpy()`/`temperature()` member docs, and the note in `internal_energy`
+the `enthalpy()`/`temperature()` member docs, and the note in `internalEnergy`
 if any. Comments only, in the same commit as the sign, because the current
 comments document the wrong sign.
 
@@ -273,7 +273,7 @@ each check below is the project's gold rule: the new reference must be
 DEFENSIBLE (an analytic result, an independent recomputation, or the model's own
 energy balance), not "what the code printed after the change".
 
-### 6.1 `tests/test_thermal_phase_field.cxx` (ctest `thermal.phase_field`)
+### 6.1 `tests/testThermalPhaseField.cxx` (ctest `thermal.phaseField`)
 
 * CASE 1 (pure diffusion, latent-free): unaffected, S_L = 0 there.
 * CASE 2 (unequal alpha + latent): the `A lap H + n_H vs analytic
@@ -282,7 +282,7 @@ energy balance), not "what the code printed after the change".
   the model and must be updated by hand, not by reading the code. Note also
   line 331's fixed-enthalpy transcription `f_of_H = f(ph, H - kLatent*ph)`,
   which is still the LINEAR-phi form (it predates the h(phi) fix):
-  re-transcribe it as `f(ph, H + kLatent*h_of(ph))` when the sign flips.
+  re-transcribe it as `f(ph, H + kLatent*hOf(ph))` when the sign flips.
 * CASE 3 (latent budget): `mean T vs (mean H - S_L mean h)/c_p` becomes
   `(mean H + S_L mean h)/c_p`. The enthalpy-conservation check is unchanged in
   form and must still close to roundoff.
@@ -315,7 +315,7 @@ which is a much stronger and much more useful statement.
 
 ### 6.3 `tests/test_stefan.cxx` (ctest `stefan.validation`)
 
-* D5's reference integral is built as `kCp * t_target + kSL * h_of(phi)`: the
+* D5's reference integral is built as `kCp * tTarget + kSL * hOf(phi)`: the
   latent term's sign in the REFERENCE must flip with the model. Note that this
   is a consistency audit of the model's own H (the reference uses the same
   convention as the model), so it did not and could not catch the defect; the
@@ -323,8 +323,8 @@ which is a much stronger and much more useful statement.
   audit.
 * TWO MORE committed-convention transcriptions in this file, beyond D5, and
   they matter because they set the initial enthalpy: the run IC (line ~271,
-  `kCp * t_target + kSL * h_of(ph)`) and CASE 1's uniform-T IC (line ~446,
-  `cp_big * T_uniform + kSL * h_of(ph)`). If the model flips and these do not,
+  `kCp * tTarget + kSL * hOf(ph)`) and CASE 1's uniform-T IC (line ~446,
+  `cp_big * T_uniform + kSL * hOf(ph)`). If the model flips and these do not,
   the ICs silently initialize the WRONG T field, self-consistent wrongness,
   the pattern this project has already paid for twice.
 * D1-D4 change with the corrected thermal field, and the parked physical
@@ -397,7 +397,7 @@ The `codegen_baseline.txt` manifest is unaffected (no declaration changes).
 A reviewer who doubts the claim can settle it without trusting any of the
 above:
 
-1. **By hand.** Take the committed `free_energy()` and compute e = f - T df/dT.
+1. **By hand.** Take the committed `freeEnergy()` and compute e = f - T df/dT.
    If the h term is +S_L, this note is wrong; if it is -S_L (it is), then the
    committed `enthalpy()` has the opposite sign to the energy the model itself
    defines, and the heat equation conserves a non-energy.
@@ -410,7 +410,7 @@ above:
    H_solid - H_liquid and which sign of v it implies for a front into an
    undercooled liquid.
 4. **By the strongest counter-argument.** If the committed convention were
-   deliberate, then `internal_energy()`, the entropy of fusion, and the header's
+   deliberate, then `internalEnergy()`, the entropy of fusion, and the header's
    own textbook form would all be the things that are wrong, and the free
    energy's melting-point behaviour would have to flip with them. Check which
    of the two functions is consistent with f; that is the whole question.
@@ -431,7 +431,7 @@ The fix is in. What was measured after it, in this order:
    negative for every `k` and every `L_phi`, the determinant is unchanged, and
    the old anti-damping band `7.07 < k < 10.41` (at `L_phi = 100`) is closed.
 
-3. **`thermal.phase_field` re-pinned.** CASE 2's operator comparison now closes
+3. **`thermal.phaseField` re-pinned.** CASE 2's operator comparison now closes
    at 2.2e-16 (was 0.69 with the committed transcription), CASE 3's identity
    flips with the recovery, and CASE 5's Jacobian is re-derived and confirmed
    against the code: `J = [[-0.38, -0.60], [-1.20, -2.00]]` (j11 and j21 flip,

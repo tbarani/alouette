@@ -54,19 +54,19 @@ $c = 0.45$, the middle of the window (equal phase fractions). Starting at
 $c = 0.75$ instead, *outside* the window, makes the whole domain the $\alpha$
 phase: the run converges, $F$ stops moving, and nothing is simulated.
 
-## The workflow in `grand_potential.cxx`
+## The workflow in `grandPotential.cxx`
 
 1. **grid & state**: `SpectralGrid2D(128, 128, 8, 8)` with
-   `alouette_examples::make_periodic_state(...)`. Register `"phi"` and `"c"`
+   `alouette_examples::makePeriodicState(...)`. Register `"phi"` and `"c"`
    with history, and `"mu"` with `with_history = false`.
 2. **initial state**: `NoiseCoefficient(0.5, 0.05, 31u)` for `"phi"`, and
    `ConstantCoefficient(0.45)` for `"c"`.
 3. **model & problem**: `FreeEnergy_gp_fixture` bound to
    `SpectralEvolutionProblem("gp_fixture", grid, ...)` with
-   `set_model(model, {"phi", "c"})` — verified so `problem.writes()` only
+   `setModel(model, {"phi", "c"})` — verified so `problem.writes()` only
    contains `{"phi", "c"}` and never overwrites `"mu"`.
 4. **post-processing**: `VtiPostProcessing` writes `{"phi", "c", "mu"}`
-   (`every = 1`). Before each write, `model->derived_field("mu", ...)` refreshes
+   (`every = 1`). Before each write, `model->derivedField("mu", ...)` refreshes
    `state.current("mu")`.
 5. **explicit time loop**: 1000 steps of $\Delta t = 0.05$, calling
    `problem.solve(state, t, kDt)` and `state.update()`, with a snapshot every 50
@@ -76,9 +76,9 @@ phase: the run converges, $F$ stops moving, and nothing is simulated.
 ## Run it
 
 ```bash
-./build/examples/grand_potential [out_dir] [steps]
+./build/examples/grandPotential [out_dir] [steps]
 # defaults: out_grand_potential, 1000 steps
-paraview out_grand_potential/grand_potential.pvd
+paraview out_grand_potential/grandPotential.pvd
 ```
 
 Measured (`... out_grand_potential 1000`):
@@ -96,29 +96,29 @@ shows $\mu$ jumping across the interface at equilibrium, the coupling is wrong.
 
 ## Python mirror
 
-`grand_potential.py` runs the same composable workflow inside
+`grandPotential.py` runs the same composable workflow inside
 `with alouette.session():`, using `FieldState.periodic`, `NoiseCoefficient`,
 `ConstantCoefficient`, `SpectralEvolutionProblem`, and `VtiPostProcessing`
 (`argv[1]` overrides the step count), calling
-`model.derived_field("mu", state, ["phi", "c"])` directly on `FieldState`
+`model.derivedField("mu", state, ["phi", "c"])` directly on `FieldState`
 before `VtiPostProcessing` writes. Run from the repository root with the
 spack-env Python:
 
 ```bash
 source ./envAlouette.sh build
-OMP_NUM_THREADS=1 python examples/03_grand_potential/grand_potential.py [steps]
+OMP_NUM_THREADS=1 python examples/03_grand_potential/grandPotential.py [steps]
 # defaults: out_grand_potential, 1000 steps of dt = 0.05
-paraview out_grand_potential/grand_potential.pvd
+paraview out_grand_potential/grandPotential.pvd
 ```
 
 ## Adapt it
 
 * **A different alloy**: the two-phase window, the susceptibilities and the
-  common-tangent $\mu$ all come from the JSON's `grand_potential` block; the
+  common-tangent $\mu$ all come from the JSON's `grandPotential` block; the
   recovery formula is generated from it.
 * **Variable mobility**: make the mobility an expression of `phi` in the
   declaration (see `free_energies/gp_varmob.json`): the codegen then takes the
-  **flux-divergence** path (`has_flux()` / `flux_density()`).
+  **flux-divergence** path (`hasFlux()` / `fluxDensity()`).
 * **Conserved composition from a file**: replace `ConstantCoefficient(0.45)`
   with `VoxelCoefficient` or `NoiseCoefficient`.
 

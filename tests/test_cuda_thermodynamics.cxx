@@ -26,7 +26,7 @@
 
 namespace alouette::detail {
 /// \return The generated companion for the test-only unequal-coefficient fixture.
-const CudaThermodynamics* cuda_m7_unequal();
+const CudaThermodynamics* cudaM7Unequal();
 }
 
 namespace alouette::test_generated {
@@ -35,7 +35,7 @@ namespace alouette::test_generated {
  * \param model CPU model to match.
  * \return Its CUDA hooks.
  */
-detail::CudaThermodynamics cuda_thermodynamics(const Model& model);
+detail::CudaThermodynamics cudaThermodynamics(const Model& model);
 }
 
 namespace {
@@ -86,22 +86,22 @@ struct FissionRowOutputs {
 void require(bool ok, std::string_view message) {  if (!ok) throw std::runtime_error(std::string(message));
 }
 
-std::unique_ptr<Model> make_any_model(const std::string& name) {
-  if (auto model = generated::make_model(name)) return model;
-  return test_generated::make_model(name);
+std::unique_ptr<Model> makeAnyModel(const std::string& name) {
+  if (auto model = generated::makeModel(name)) return model;
+  return test_generated::makeModel(name);
 }
 
-CudaThermodynamics any_cuda_thermodynamics(const Model& model) {
+CudaThermodynamics anyCudaThermodynamics(const Model& model) {
   try {
-    return detail::cuda_thermodynamics(model);
+    return detail::cudaThermodynamics(model);
   } catch (const std::invalid_argument&) {
-    return test_generated::cuda_thermodynamics(model);
+    return test_generated::cudaThermodynamics(model);
   }
 }
 
-std::vector<std::string> all_model_names() {
-  auto names = generated::model_names();
-  const auto& extra = test_generated::model_names();
+std::vector<std::string> allModelNames() {
+  auto names = generated::modelNames();
+  const auto& extra = test_generated::modelNames();
   names.insert(names.end(), extra.begin(), extra.end());
   return names;
 }
@@ -120,14 +120,14 @@ Field<T> field(const char* name, Shape shape, FieldResidency space = FieldReside
 template <class T>
 void prefill(Field<T>& device, Field<T>& host, T value) {
   std::fill_n(host.data(), host.size(), value);
-  device.copy_from(host);  // Make the sentinel device-resident before launching.
+  device.copyFrom(host);  // Make the sentinel device-resident before launching.
 }
 
 template <class F>
 void resident(F run) {
-  const auto before = field_transfers();
+  const auto before = fieldTransfers();
   run();
-  const auto after = field_transfers();
+  const auto after = fieldTransfers();
   require(after.host_to_device_calls == before.host_to_device_calls &&
           after.device_to_host_calls == before.device_to_host_calls,
           "CUDA hook copied data through the host");
@@ -168,7 +168,7 @@ double reference(Case test, const std::array<double, 4>& u, std::array<double, 4
   return bulk;
 }
 
-void check_case(Case test, const Model& cpu, const CudaThermodynamics& ops, bool three_d) {
+void checkCase(Case test, const Model& cpu, const CudaThermodynamics& ops, bool three_d) {
   const Shape shape{7, 5, three_d ? 3 : 1};
   const auto [nx, ny, nz] = shape;
   const int count = test == Case::Unequal ? 3 : (test == Case::Grain ? 4 : 1);
@@ -183,7 +183,7 @@ void check_case(Case test, const Model& cpu, const CudaThermodynamics& ops, bool
   auto scratch = field<double>("scratch", shape);
   auto host_bulk = field<double>("CPU bulk", shape);
   for (int a = 0; a < count; ++a) {
-    close(ops.kappa[a], cpu.gradient_coeff(a), "kappa");
+    close(ops.kappa[a], cpu.gradientCoeff(a), "kappa");
     close(ops.stabilization[a], cpu.stabilization(a), "stabilization");
     u.push_back(field<double>("state", shape, cuda));
     n.push_back(field<double>("density", shape, cuda));
@@ -192,7 +192,7 @@ void check_case(Case test, const Model& cpu, const CudaThermodynamics& ops, bool
     for (std::size_t i = 0; i < host_u[a].size(); ++i) {
       host_u[a].data()[i] = 0.8 * std::sin(0.31 * i + 0.8 * a) + 0.07 * a;
     }
-    u[a].copy_from(host_u[a]);
+    u[a].copyFrom(host_u[a]);
     prefill(n[a], scratch, kNaN);
   }
   ConstFields inputs, host_inputs;
@@ -212,13 +212,13 @@ void check_case(Case test, const Model& cpu, const CudaThermodynamics& ops, bool
     ops.bulk(ops.parameters.get(), inputs, scalar);
   });
   auto actual_bulk = field<double>("downloaded bulk", shape);
-  actual_bulk.copy_from(scalar);
-  cpu.explicit_rhs(host_inputs, host_outputs);
-  cpu.bulk_density(host_inputs, host_bulk);
+  actual_bulk.copyFrom(scalar);
+  cpu.explicitRhs(host_inputs, host_outputs);
+  cpu.bulkDensity(host_inputs, host_bulk);
   std::vector<Field<double>> actual;
   for (int a = 0; a < count; ++a) {
     actual.push_back(field<double>("downloaded density", shape));
-    actual[a].copy_from(n[a]);
+    actual[a].copyFrom(n[a]);
   }
   for (std::size_t i = 0; i < scalar.size(); ++i) {
     std::array<double, 4> state{}, expected{};
@@ -255,18 +255,18 @@ void check_case(Case test, const Model& cpu, const CudaThermodynamics& ops, bool
           const auto z = wave(k, nz, spectral.Lz);
           host_k2.host(i, j, k) = x*x + y*y + z*z;
         }
-    k2.copy_from(host_k2);
+    k2.copyFrom(host_k2);
     for (int a = 0; a < count; ++a) {
       prefill(l, dl, Complex{kNaN, kNaN});
       prefill(p, dp, Complex{kNaN, kNaN});
       resident([&] { ops.symbols(ops.parameters.get(), a, k2, l, p); });
-      dl.copy_from(l);
-      dp.copy_from(p);
-      cpu.linear_symbol(a, spectral, hl);
-      cpu.nonlinear_symbol(a, spectral, hp);
+      dl.copyFrom(l);
+      dp.copyFrom(p);
+      cpu.linearSymbol(a, spectral, hl);
+      cpu.nonlinearSymbol(a, spectral, hp);
       for (std::size_t i = 0; i < k2.size(); ++i) {
         const auto k = host_k2.data()[i];
-        const auto linear = -mobility[a] * cpu.gradient_coeff(a) * k;
+        const auto linear = -mobility[a] * cpu.gradientCoeff(a) * k;
         close(dl.data()[i].real(), a < nc ? linear : linear*k, "independent linear symbol");
         close(dp.data()[i].real(), a < nc ? 1.0 : -mobility[a]*k, "independent nonlinear symbol");
         close(dl.data()[i].real(), hl.data()[i].real(), "CPU linear symbol");
@@ -276,7 +276,7 @@ void check_case(Case test, const Model& cpu, const CudaThermodynamics& ops, bool
     }
   }
 
-  require(static_cast<bool>(ops.source) == cpu.has_source(), "source availability");
+  require(static_cast<bool>(ops.source) == cpu.hasSource(), "source availability");
   if (ops.source) {
     auto bad_box = box;
     bad_box.oz0 = box.Nz;
@@ -287,7 +287,7 @@ void check_case(Case test, const Model& cpu, const CudaThermodynamics& ops, bool
       for (double t : {0.3, 1.1}) {
         prefill(scalar, scratch, kNaN);
         resident([&] { ops.source(ops.parameters.get(), a, box, t, scalar); });
-        scratch.copy_from(scalar);
+        scratch.copyFrom(scalar);
         cpu.source(a, box, t, host_bulk);
         for (int k = 0; k < nz; ++k)
           for (int j = 0; j < ny; ++j)
@@ -305,26 +305,26 @@ void check_case(Case test, const Model& cpu, const CudaThermodynamics& ops, bool
     }
   }
   prefill(scalar, scratch, kNaN);
-  require(!ops.derived_field("mu", inputs, scalar) &&
-          !cpu.derived_field("mu", host_inputs, scratch), "unexpected derived field");
-  scratch.copy_from(scalar);
+  require(!ops.derivedField("mu", inputs, scalar) &&
+          !cpu.derivedField("mu", host_inputs, scratch), "unexpected derived field");
+  scratch.copyFrom(scalar);
   require(std::all_of(scratch.data(), scratch.data() + scratch.size(),
                       [](double x) { return std::isnan(x); }), "derived refusal wrote output");
 }
 
-void check_builtin_sources(bool three_d) {
+void checkBuiltinSources(bool three_d) {
   const Shape shape{7, 5, three_d ? 3 : 1};
   const auto box = SpectralGrid(11, 9, three_d ? 7 : 1, 6.2, 4.5, 2.8, 2, 1, three_d ? 2 : 0);
   auto output = field<double>("MMS device", shape, cuda);
   auto readback = field<double>("MMS readback", shape);
   constexpr double t = 0.6;
   for (const std::string_view name : {"mms_ac", "mms_ch"}) {
-    const auto model = make_any_model(std::string(name));
-    const auto ops = any_cuda_thermodynamics(*model);
+    const auto model = makeAnyModel(std::string(name));
+    const auto ops = anyCudaThermodynamics(*model);
     require(ops.source != nullptr, "missing built-in source");
     prefill(output, readback, kNaN);
     resident([&] { ops.source(ops.parameters.get(), 0, box, t, output); });
-    readback.copy_from(output);
+    readback.copyFrom(output);
     for (int k = 0; k < shape[2]; ++k)
       for (int j = 0; j < shape[1]; ++j)
         for (int i = 0; i < shape[0]; ++i) {
@@ -341,10 +341,10 @@ void check_builtin_sources(bool three_d) {
   }
 }
 
-void check_gp(bool three_d) {
-  const auto model = generated::make_model("gp_fixture");
+void checkGp(bool three_d) {
+  const auto model = generated::makeModel("gp_fixture");
   const auto& gp = dynamic_cast<const generated::FreeEnergy_gp_fixture&>(*model);
-  const auto& ops = detail::cuda_thermodynamics(*model);
+  const auto& ops = detail::cudaThermodynamics(*model);
   const Shape shape{7, 5, three_d ? 3 : 1};
   const auto [nx, ny, nz] = shape;
   std::vector<Field<double>> u, n, host_u, host_n;
@@ -360,7 +360,7 @@ void check_gp(bool three_d) {
     host_n.push_back(field<double>("host density", shape));
     for (std::size_t i = 0; i < host_u[a].size(); ++i)
       host_u[a].data()[i] = 0.31 * std::sin(0.27 * i + 1.1 * a) + (a ? 0.42 : 0.08);
-    u[a].copy_from(host_u[a]);
+    u[a].copyFrom(host_u[a]);
     prefill(n[a], scratch, kNaN);
   }
   prefill(bulk_device, bulk_host, kNaN);
@@ -376,25 +376,25 @@ void check_gp(bool three_d) {
   resident([&] {
     ops.density(ops.parameters.get(), inputs, outputs);
     ops.bulk(ops.parameters.get(), inputs, bulk_device);
-    require(ops.derived_field("mu", inputs, mu_device), "GP mu hook missing");
-    require(!ops.derived_field("c", inputs, scratch), "unexpected derived name");
+    require(ops.derivedField("mu", inputs, mu_device), "GP mu hook missing");
+    require(!ops.derivedField("c", inputs, scratch), "unexpected derived name");
   });
-  model->explicit_rhs(host_inputs, host_outputs);
-  model->bulk_density(host_inputs, bulk_host);
-  require(model->derived_field("mu", host_inputs, mu_host), "CPU mu missing");
+  model->explicitRhs(host_inputs, host_outputs);
+  model->bulkDensity(host_inputs, bulk_host);
+  require(model->derivedField("mu", host_inputs, mu_host), "CPU mu missing");
   auto bulk_read = field<double>("bulk read", shape);
   auto mu_read = field<double>("mu read", shape);
-  bulk_read.copy_from(bulk_device);
-  mu_read.copy_from(mu_device);
+  bulk_read.copyFrom(bulk_device);
+  mu_read.copyFrom(mu_device);
   std::vector<Field<double>> density_read;
   for (int a = 0; a < 2; ++a) {
     density_read.push_back(field<double>("density read", shape));
-    density_read.back().copy_from(n[a]);
+    density_read.back().copyFrom(n[a]);
   }
   for (std::size_t i = 0; i < bulk_read.size(); ++i) {
     close(bulk_read.data()[i], bulk_host.data()[i], "GP Helmholtz bulk");
     close(mu_read.data()[i], mu_host.data()[i], "GP recovered mu");
-    close(mu_read.data()[i], gp.chemical_potential(host_u[0].data()[i], host_u[1].data()[i]),
+    close(mu_read.data()[i], gp.chemicalPotential(host_u[0].data()[i], host_u[1].data()[i]),
           "independent GP inversion");
     for (int a = 0; a < 2; ++a)
       close(density_read[a].data()[i], host_n[a].data()[i], "GP explicit density");
@@ -421,15 +421,15 @@ void check_gp(bool three_d) {
           const auto z = wave(k, nz, spectral.Lz);
           host_k2.host(i, j, k) = x*x + y*y + z*z;
         }
-    k2.copy_from(host_k2);
+    k2.copyFrom(host_k2);
     for (int a = 0; a < 2; ++a) {
       prefill(l, dl, Complex{kNaN, kNaN});
       prefill(p, dp, Complex{kNaN, kNaN});
       resident([&] { ops.symbols(ops.parameters.get(), a, k2, l, p); });
-      dl.copy_from(l);
-      dp.copy_from(p);
-      model->linear_symbol(a, spectral, hl);
-      model->nonlinear_symbol(a, spectral, hp);
+      dl.copyFrom(l);
+      dp.copyFrom(p);
+      model->linearSymbol(a, spectral, hl);
+      model->nonlinearSymbol(a, spectral, hp);
       for (std::size_t i = 0; i < k2.size(); ++i) {
         close(dl.data()[i].real(), hl.data()[i].real(), "GP CPU linear symbol");
         close(dp.data()[i].real(), hp.data()[i].real(), "GP CPU nonlinear symbol");
@@ -439,16 +439,16 @@ void check_gp(bool three_d) {
   }
 }
 
-void check_registry() {
-  for (const auto& name : all_model_names()) {
-    auto model = make_any_model(name);
+void checkRegistry() {
+  for (const auto& name : allModelNames()) {
+    auto model = makeAnyModel(name);
     // Constant-mobility GP companions are supported; variable mobility still needs
     // the device derivative/flux framework and stays refused.
     const bool supported = true;
     try {
-      const auto ops = any_cuda_thermodynamics(*model);
+      const auto ops = anyCudaThermodynamics(*model);
       require(supported, "unsupported model accepted");
-      require(static_cast<bool>(ops.source) == model->has_source(), "registry source mismatch");
+      require(static_cast<bool>(ops.source) == model->hasSource(), "registry source mismatch");
       if (name == "gp_varmob")
         require(ops.density3 != nullptr && ops.flux != nullptr, "varmob device hooks missing");
     } catch (const std::invalid_argument& error) {
@@ -457,11 +457,11 @@ void check_registry() {
     }
   }
 }
-void check_fission_species() {
+void checkFissionSpecies() {
   using namespace alouette::fission_gas;
   constexpr int weights = 11;
   constexpr int valid = 2 * weights;
-  const auto factory = FissionGas::kim_parameters(1);
+  const auto factory = FissionGas::kimParameters(1);
   const auto gas = factory.gas, vacancy = factory.vacancy;
   const double va = factory.atomic_volume;
   Kokkos::View<SpeciesState*, Kokkos::DefaultExecutionSpace::memory_space> states(
@@ -476,7 +476,7 @@ void check_fission_species() {
     const double h = row == valid ? -1.0 : (row % weights) / 10.0;
     const double c = row == valid + 1 ? kNaN : 0.1 + 0.015 * (row % weights);
     const double volume = row == valid + 2 ? 0.0 : row == valid + 3 ? 1e-300 : va;
-    accepted(row) = device::evaluate_species(h, c, volume,
+    accepted(row) = device::evaluateSpecies(h, c, volume,
         species.curvature_matrix, species.curvature_bubble,
         species.equilibrium_matrix, species.equilibrium_bubble, result);
     states(row) = result;
@@ -485,12 +485,12 @@ void check_fission_species() {
   const auto status = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, accepted);
   const std::array members{&SpeciesState::mu, &SpeciesState::chi, &SpeciesState::matrix_c,
       &SpeciesState::bubble_c, &SpeciesState::matrix_omega, &SpeciesState::bubble_omega,
-      &SpeciesState::helmholtz, &SpeciesState::mu_c, &SpeciesState::mu_h};
+      &SpeciesState::helmholtz, &SpeciesState::muC, &SpeciesState::mu_h};
   double error = 0;
   for (int row = 0; row < valid; ++row) {
     require(status(row) == 1, "valid CUDA fission species refused");
     const auto species = row < weights ? gas : vacancy;
-    const auto ref = evaluate_species((row % weights) / 10.0, 0.1 + 0.015 * (row % weights),
+    const auto ref = evaluateSpecies((row % weights) / 10.0, 0.1 + 0.015 * (row % weights),
         va, species.curvature_matrix, species.curvature_bubble,
         species.equilibrium_matrix, species.equilibrium_bubble);
     for (auto member : members) {
@@ -510,12 +510,12 @@ void check_fission_species() {
   std::cout << "PASS CUDA fission species: " << valid << " SI states, 4 refusals, max scaled error="
             << error << '\n';
 }
-void check_fission_interpolation() {
+void checkFissionInterpolation() {
   using namespace alouette::fission_gas;
   static_assert(device::kDeviceMaxPhases == FissionGas::max_phases,
                 "device scratch cap must mirror the model cap");
-  const auto two = FissionGas::kim_parameters(1);
-  const auto three = FissionGas::kim_parameters(2);
+  const auto two = FissionGas::kimParameters(1);
+  const auto three = FissionGas::kimParameters(2);
   const auto species = [](const FissionGasSpecies& value) {
     return SpeciesParameters{value.curvature_matrix, value.curvature_bubble,
                              value.equilibrium_matrix,
@@ -670,12 +670,12 @@ void check_fission_interpolation() {
         for (double& value : out.force) value = kNaN;
         const auto count = static_cast<std::size_t>(in.count);
         out.interpolation =
-            device::evaluate_interpolation(in.eta, count, in.gamma, in.barrier,
+            device::evaluateInterpolation(in.eta, count, in.gamma, in.barrier,
                                            out.state, out.h_interpolation,
                                            out.d_interpolation)
                 ? 1 : 0;
         out.composite =
-            device::evaluate_composite(
+            device::evaluateComposite(
                 in.eta, count, in.gamma, in.barrier, in.gas, in.vacancy,
                 in.c_gas, in.c_vacancy, in.va, out.result, out.h_composite,
                 out.d_composite, out.force)
@@ -689,7 +689,7 @@ void check_fission_interpolation() {
                            &SpeciesState::matrix_c, &SpeciesState::bubble_c,
                            &SpeciesState::matrix_omega,
                            &SpeciesState::bubble_omega,
-                           &SpeciesState::helmholtz, &SpeciesState::mu_c,
+                           &SpeciesState::helmholtz, &SpeciesState::muC,
                            &SpeciesState::mu_h};
   double error = 0.0;
   const auto compare = [&](double actual, double expected,
@@ -753,13 +753,13 @@ void check_fission_interpolation() {
     bool interpolated = true;
     bool composited = true;
     try {
-      state_ref = evaluate_interpolation(in.eta, count, in.gamma, in.barrier,
+      state_ref = evaluateInterpolation(in.eta, count, in.gamma, in.barrier,
                                          h_ref, d_ref);
     } catch (const std::exception&) {
       interpolated = false;
     }
     try {
-      result_ref = evaluate_composite(
+      result_ref = evaluateComposite(
           in.eta, count, in.gamma, in.barrier, in.gas, in.vacancy, in.c_gas,
           in.c_vacancy, in.va, h_composite_ref, d_composite_ref, force_ref);
     } catch (const std::exception&) {
@@ -842,18 +842,18 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int status = 0;
   try {
-    check_registry();
-    auto ch = generated::make_model("spinodal_ch");
-    auto ac = generated::make_model("grain_growth");
+    checkRegistry();
+    auto ch = generated::makeModel("spinodal_ch");
+    auto ac = generated::makeModel("grain_growth");
     const generated::FreeEnergy_m7_unequal mixed;
-    check_case(Case::Spinodal, *ch, detail::cuda_thermodynamics(*ch), three_d);
-    check_case(Case::Grain, *ac, detail::cuda_thermodynamics(*ac), three_d);
-    check_case(Case::Unequal, mixed, *detail::cuda_m7_unequal(), three_d);
-    check_gp(three_d);
-    check_builtin_sources(three_d);
+    checkCase(Case::Spinodal, *ch, detail::cudaThermodynamics(*ch), three_d);
+    checkCase(Case::Grain, *ac, detail::cudaThermodynamics(*ac), three_d);
+    checkCase(Case::Unequal, mixed, *detail::cudaM7Unequal(), three_d);
+    checkGp(three_d);
+    checkBuiltinSources(three_d);
     if (!three_d) {
-      check_fission_species();
-      check_fission_interpolation();
+      checkFissionSpecies();
+      checkFissionInterpolation();
     }
     std::cout << "PASS CUDA thermodynamics " << (three_d ? "3D" : "2D")
               << "; max scaled error=" << worst << '\n';

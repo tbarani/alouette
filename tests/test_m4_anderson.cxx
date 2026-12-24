@@ -63,7 +63,7 @@ constexpr double kTwoPi = 6.283185307179586;
 /// The disk radius in cells: `Nx sqrt(0.25 / pi)`. Kept as a function rather
 /// than a constexpr so the fixture's formula stays the one the design note
 /// quotes; `std::sqrt` is not constexpr under our -std=c++20.
-double disk_radius() {
+double diskRadius() {
   return static_cast<double>(kNx) * std::sqrt(kAreaFraction / kPi);
 }
 
@@ -72,7 +72,7 @@ double disk_radius() {
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every numeric check in this test goes through gold::check / gold::check_le /
+ * Every numeric check in this test goes through gold::check / gold::checkLe /
  * gold::record (computed AND reference printed); this helper carries only the
  * conditions that have no reference value, e.g. "the solve converged".
  *
@@ -99,8 +99,8 @@ static int check(bool ok, const char* what) {
  *
  * \param f The voxel conductivity field (2D, kNx x kNy).
  */
-static void fill_disk(alouette::Field<double>& f) {
-  const double radius = disk_radius();
+static void fillDisk(alouette::Field<double>& f) {
+  const double radius = diskRadius();
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
       const double dx = static_cast<double>(i) - kDiskCenter;
@@ -116,7 +116,7 @@ static void fill_disk(alouette::Field<double>& f) {
  * \param f The voxel conductivity field.
  * \return The number of cells holding kLam2.
  */
-static int count_inclusion(const alouette::Field<double>& f) {
+static int countInclusion(const alouette::Field<double>& f) {
   int n = 0;
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -134,12 +134,12 @@ static int count_inclusion(const alouette::Field<double>& f) {
  * `gradient(a).host(i,j) += A sin(2 pi i / Nx) cos(2 pi j / Ny)` with
  * A = kNoiseAmplitude. Zero mean and periodic, so it moves the iterate OFF
  * the flat start without disturbing the k = 0 bookkeeping. Call AFTER
- * `set_applied_gradient`, which resets the iterate to eps = E and clears the
+ * `setAppliedGradient`, which resets the iterate to eps = E and clears the
  * Anderson history.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+static void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -163,10 +163,10 @@ static int run() {
 
   // ---------------- the fixture -------------------------------------------
   alouette::Field<double> lambda("lambda_disk", kNx, kNy);
-  fill_disk(lambda);
+  fillDisk(lambda);
 
-  const double radius = disk_radius();
-  const int n_incl = count_inclusion(lambda);
+  const double radius = diskRadius();
+  const int n_incl = countInclusion(lambda);
   const double realised_fraction =
       static_cast<double>(n_incl) / (static_cast<double>(kNx) * kNy);
 
@@ -184,18 +184,18 @@ static int run() {
   // ---------------- the two solvers ---------------------------------------
   // Two INDEPENDENT cells on the SAME lambda field. `use_anderson` is a
   // construction-time parameter, so one cell cannot serve both schemes; and
-  // set_applied_gradient() clears the Anderson history anyway, which is why
+  // setAppliedGradient() clears the Anderson history anyway, which is why
   // sweeping a single cell twice could not yield a plain count.
   //
   // cell_aa: the shipped default -- use_anderson = true, i.e. AA(m = 5).
-  alouette::homogenization::thermal::ThermalCell cell_aa(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell_aa(grid, alouette::Runtime::mpiComm(),
                                          lambda);
   // cell_plain: the plain direct scheme. use_anderson is the LAST parameter,
   // so the preceding defaults are spelled out. lambda_ref stays NaN, i.e. the
   // SAME D4 midpoint of the field's extremes that the defaulted cell above
   // resolves; both cells print it below.
   alouette::homogenization::thermal::ThermalCell cell_plain(
-      grid, alouette::Runtime::mpi_comm(), lambda,
+      grid, alouette::Runtime::mpiComm(), lambda,
       alouette::homogenization::thermal::GreenOperatorKind::WillotFD,
       alouette::homogenization::thermal::FaceRule::HarmonicMean,
       std::numeric_limits<double>::quiet_NaN(), /*use_anderson=*/false);
@@ -207,20 +207,20 @@ static int run() {
   failures += check(cell_aa.lambda0() == cell_plain.lambda0(),
                     "m4.anderson: both cells must share one lambda0 (the "
                     "accelerator is the only difference)");
-  failures += gold::check_abs("m4.anderson.lambda0_midpoint",
+  failures += gold::checkAbs("m4.anderson.lambda0_midpoint",
                               cell_aa.lambda0(), 0.5 * (kLam1 + kLam2), 0.0);
 
   // ---------------- solve both, from the same noisy start ----------------
-  // Order matters: set_applied_gradient() resets eps to E and clears the
+  // Order matters: setAppliedGradient() resets eps to E and clears the
   // Anderson history, so the noise must follow it. solve() then re-transforms
   // the perturbed iterate before the first monitor reading, so both runs'
   // first residual describes one and the same state.
-  cell_aa.set_applied_gradient({1.0, 0.0, 0.0});
-  perturb_iterate(cell_aa);
+  cell_aa.setAppliedGradient({1.0, 0.0, 0.0});
+  perturbIterate(cell_aa);
   const bool converged_aa = cell_aa.solve(kMaxIter, kEtaTol);
 
-  cell_plain.set_applied_gradient({1.0, 0.0, 0.0});
-  perturb_iterate(cell_plain);
+  cell_plain.setAppliedGradient({1.0, 0.0, 0.0});
+  perturbIterate(cell_plain);
   const bool converged_plain = cell_plain.solve(kMaxIter, kEtaTol);
 
   std::printf("   AA    (use_anderson=true, AA(5)): iterations=%-6d final_eta=%.6e "
@@ -258,7 +258,7 @@ static int run() {
   // The check itself (design note section 6, the `m4.anderson` row). Printed
   // with BOTH full counts, so a future count drift is visible in the log even
   // though only the factor checks.
-  failures += gold::check_le("m4.anderson.speedup_ge_3x",
+  failures += gold::checkLe("m4.anderson.speedup_ge_3x",
                              kSpeedupFactor * static_cast<double>(it_aa),
                              static_cast<double>(it_plain));
 

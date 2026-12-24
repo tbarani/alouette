@@ -84,7 +84,7 @@ constexpr double kMu1 = m5ref::kWillotPhases[0].mu;
 constexpr int kContrastCount = 3;
 constexpr double kContrasts[kContrastCount] = {10.0, 100.0, 1e4};
 
-/// Five-layer stack widths (the m4 `fill_five_layer` precedent), voxel
+/// Five-layer stack widths (the m4 `fillFiveLayer` precedent), voxel
 /// aligned and tiling kNx exactly.
 constexpr int kFiveLayerCount = 5;
 constexpr int kFiveLayerWidths[kFiveLayerCount] = {8, 16, 8, 16, 16};
@@ -149,7 +149,7 @@ constexpr double kMixedNuMu0 =
 // ---------------------------------------------------------------------------
 
 /// Phase 1 first Lame coefficient of the anti-plane fixture. UNUSED by the
-/// anti-plane law -- it only exists so `fill_layers_x1` can write both
+/// anti-plane law -- it only exists so `fillLayersX1` can write both
 /// columns; the closed form's 1313/2323 entries are lambda-independent.
 constexpr double kAntiLambda1 = kLam1;
 /// Phase 2 first Lame coefficient (unused, see above).
@@ -224,8 +224,8 @@ constexpr const char* kComponentNames[alouette::homogenization::mechanics::kStra
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every numeric check goes through gold::check / gold::check_abs /
- * gold::check_le (computed AND reference printed); this helper carries only
+ * Every numeric check goes through gold::check / gold::checkAbs /
+ * gold::checkLe (computed AND reference printed); this helper carries only
  * the conditions that have no reference value, e.g. "the solve converged".
  *
  * \param ok   The condition under test.
@@ -252,7 +252,7 @@ static int check(bool ok, const char* what) {
  * \param field The voxel field (any extents; the fixture is kNx x kNy x 1).
  * \return `N / Sum(1 / value_voxel)` over all cells of the field.
  */
-static double harmonic_mean(const alouette::Field<double>& field) {
+static double harmonicMean(const alouette::Field<double>& field) {
   double inv_sum = 0.0;
   long long count = 0;
   for (int k = 0; k < field.extent(2); ++k) {
@@ -277,7 +277,7 @@ static double harmonic_mean(const alouette::Field<double>& field) {
  * \param field The voxel field (any extents; the fixture is kNx x kNy x 1).
  * \return `Sum(value_voxel) / N` over all cells of the field.
  */
-static double arithmetic_mean(const alouette::Field<double>& field) {
+static double arithmeticMean(const alouette::Field<double>& field) {
   double sum = 0.0;
   long long count = 0;
   for (int k = 0; k < field.extent(2); ++k) {
@@ -297,14 +297,14 @@ static double arithmetic_mean(const alouette::Field<double>& field) {
  * `gradient(a).host(i,j,k) += A sin(2 pi i / Nx) cos(2 pi j / Ny) cos(2 pi k
  * / Nz)` with A = `m5ref::kNoiseAmplitude`. Periodic and exactly zero-mean
  * in exact arithmetic, so it moves the iterate OFF the answer without
- * confounding the k = 0 bookkeeping. Call AFTER `set_applied_gradient`,
+ * confounding the k = 0 bookkeeping. Call AFTER `setAppliedGradient`,
  * which resets the iterate to eps = E. The m4 test's local perturber,
  * transcribed for the same noisy-start discipline on the M4 side of the
  * anti-plane cross-check.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_thermal_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+static void perturbThermalIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     const int nz = eps.extent(2);
@@ -505,7 +505,7 @@ class AntiplaneLaw : public alouette::homogenization::mechanics::LocalLaw {
  *                           structural zeros (updated in place).
  * \return Number of failed checks (0 when every component matched).
  */
-static int run_exact_fixture(const alouette::SpectralGrid& grid,
+static int runExactFixture(const alouette::SpectralGrid& grid,
                              const char* tag, bool five_layer, double contrast,
                              double* overall_worst_rel,
                              double* overall_worst_zero) {
@@ -521,10 +521,10 @@ static int run_exact_fixture(const alouette::SpectralGrid& grid,
                                   kFiveLayerWidths + kFiveLayerCount);
     const std::vector<int> phases(kFiveLayerPhases,
                                   kFiveLayerPhases + kFiveLayerCount);
-    frac = m5ref::fill_layers_x1(lambda, mu, widths, phases, kLam1, kMu1, lam2,
+    frac = m5ref::fillLayersX1(lambda, mu, widths, phases, kLam1, kMu1, lam2,
                                  mu2);
   } else {
-    frac = m5ref::fill_layers_x1(lambda, mu, kLam1, kMu1, lam2, mu2,
+    frac = m5ref::fillLayersX1(lambda, mu, kLam1, kMu1, lam2, mu2,
                                  kTwoLayerSplit);
   }
 
@@ -532,17 +532,17 @@ static int run_exact_fixture(const alouette::SpectralGrid& grid,
   // discipline): the fixture is voxel-aligned so f2 is exactly 0.5 here,
   // but the check must not depend on that.
   const m5ref::Stiffness6 ref =
-      m5ref::laminate_stiffness_x1(kLam1, kMu1, lam2, mu2, frac.f2);
+      m5ref::laminateStiffnessX1(kLam1, kMu1, lam2, mu2, frac.f2);
 
   std::printf("\n-- %s: %s laminate, phase 2 = (%g, %g), contrast %g\n", tag,
               five_layer ? "five-layer" : "two-layer", lam2, mu2, contrast);
   std::printf("   measured fractions: count1=%lld count2=%lld f2=%.17g\n",
               frac.count1, frac.count2, frac.f2);
 
-  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpiComm(),
                                           lambda, mu);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
-  const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
+  const m5ref::SweepResult sweep = m5ref::sweepStiffness(cell, controls);
 
   for (const m5ref::LoadEvidence& ev : sweep.loads) {
     std::printf("   load %-2s iterations=%-5d eta=%.3e converged=%s\n",
@@ -558,7 +558,7 @@ static int run_exact_fixture(const alouette::SpectralGrid& grid,
                        ": the noisy start must force at least one iteration")
                           .c_str());
   }
-  failures += check(sweep.all_converged(),
+  failures += check(sweep.allConverged(),
                     (std::string(tag) + ": every load must converge").c_str());
 
   // EVERY measured component: the five loaded columns (the zz column has no
@@ -578,7 +578,7 @@ static int run_exact_fixture(const alouette::SpectralGrid& grid,
       } else {
         // The closed form's structural zero: an absolute floor, because a
         // relative bound on a residue near zero is ill-posed.
-        failures += gold::check_abs(name, measured, 0.0, kZeroFloor);
+        failures += gold::checkAbs(name, measured, 0.0, kZeroFloor);
         worst_zero = std::max(worst_zero, std::abs(measured));
       }
     }
@@ -598,7 +598,7 @@ static int run_exact_fixture(const alouette::SpectralGrid& grid,
  * \brief Mode `exact`: the six fixtures, two shapes x three contrasts.
  * \return 0 on success, non-zero if any check failed.
  */
-static int run_exact() {
+static int runExact() {
   int failures = 0;
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
   double overall_worst_rel = 0.0;
@@ -608,9 +608,9 @@ static int run_exact() {
     char tag5[32];
     std::snprintf(tag2, sizeof(tag2), "2l_c%g", kContrasts[c]);
     std::snprintf(tag5, sizeof(tag5), "5l_c%g", kContrasts[c]);
-    failures += run_exact_fixture(grid, tag2, false, kContrasts[c],
+    failures += runExactFixture(grid, tag2, false, kContrasts[c],
                                   &overall_worst_rel, &overall_worst_zero);
-    failures += run_exact_fixture(grid, tag5, true, kContrasts[c],
+    failures += runExactFixture(grid, tag5, true, kContrasts[c],
                                   &overall_worst_rel, &overall_worst_zero);
   }
   std::printf("\n== m5.laminate_exact: overall worst rel=%.3e, overall worst "
@@ -670,7 +670,7 @@ static int run_exact() {
  * \param worst_dev    IN/OUT: running worst coupling deviation across legs.
  * \return Number of failed checks (0 when the fixture behaved as measured).
  */
-static int run_teeth_coupling_fixture(
+static int runTeethCouplingFixture(
     const alouette::SpectralGrid& grid, const char* tag, double lam1,
     double mu1, double lam2, double mu2, double lambda0, double mu0,
     bool expect_blind, double* worst_dev) {
@@ -678,9 +678,9 @@ static int run_teeth_coupling_fixture(
   alouette::Field<double> lambda("lambda_teeth_coupling", kNx, kNy);
   alouette::Field<double> mu("mu_teeth_coupling", kNx, kNy);
   const m5ref::VoxelFractions frac =
-      m5ref::fill_layers_x1(lambda, mu, lam1, mu1, lam2, mu2, kTwoLayerSplit);
+      m5ref::fillLayersX1(lambda, mu, lam1, mu1, lam2, mu2, kTwoLayerSplit);
   const m5ref::Stiffness6 ref =
-      m5ref::laminate_stiffness_x1(lam1, mu1, lam2, mu2, frac.f2);
+      m5ref::laminateStiffnessX1(lam1, mu1, lam2, mu2, frac.f2);
 
   std::printf("\n-- %s: two-layer laminate, phases (%g, %g)/(%g, %g), "
               "f2=%.17g, C0=(%g, %g)\n",
@@ -688,10 +688,10 @@ static int run_teeth_coupling_fixture(
 
   HarmonicFaceCrossLaw law(lambda, mu);
   alouette::homogenization::mechanics::MechanicsCell cell(
-      grid, alouette::Runtime::mpi_comm(), law,
+      grid, alouette::Runtime::mpiComm(), law,
       alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1, lambda0, mu0, true);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
-  const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
+  const m5ref::SweepResult sweep = m5ref::sweepStiffness(cell, controls);
 
   for (const m5ref::LoadEvidence& ev : sweep.loads) {
     std::printf("   load %-2s iterations=%-5d eta=%.3e converged=%s\n",
@@ -703,7 +703,7 @@ static int run_teeth_coupling_fixture(
                        " load must converge from the noisy iterate")
                           .c_str());
   }
-  failures += check(sweep.all_converged(),
+  failures += check(sweep.allConverged(),
                     (std::string(tag) + ": every load must converge").c_str());
 
   // The scalars stay exact on every fixture: the series/parallel structure
@@ -754,7 +754,7 @@ static int run_teeth_coupling_fixture(
  *        fixture; `C*_1122` is provably blind on the equal-nu pairs.
  * \return 0 on success, non-zero if any check failed.
  */
-static int run_teeth() {
+static int runTeeth() {
   int failures = 0;
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
   const double lam2 = kLam1 * kContrasts[0];
@@ -762,10 +762,10 @@ static int run_teeth() {
 
   alouette::Field<double> lambda("lambda_teeth", kNx, kNy);
   alouette::Field<double> mu("mu_teeth", kNx, kNy);
-  const m5ref::VoxelFractions frac = m5ref::fill_layers_x1(
+  const m5ref::VoxelFractions frac = m5ref::fillLayersX1(
       lambda, mu, kLam1, kMu1, lam2, mu2, kTwoLayerSplit);
   const m5ref::Stiffness6 ref =
-      m5ref::laminate_stiffness_x1(kLam1, kMu1, lam2, mu2, frac.f2);
+      m5ref::laminateStiffnessX1(kLam1, kMu1, lam2, mu2, frac.f2);
 
   std::printf("\n-- teeth: two-layer laminate, phase 2 = (%g, %g), contrast "
               "%g, f2=%.17g\n",
@@ -775,11 +775,11 @@ static int run_teeth() {
 
   HarmonicFaceCrossLaw law(lambda, mu);
   alouette::homogenization::mechanics::MechanicsCell cell(
-      grid, alouette::Runtime::mpi_comm(), law,
+      grid, alouette::Runtime::mpiComm(), law,
       alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1, kTeethLambda0,
       kTeethMu0, true);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
-  const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
+  const m5ref::SweepResult sweep = m5ref::sweepStiffness(cell, controls);
 
   for (const m5ref::LoadEvidence& ev : sweep.loads) {
     std::printf("   load %-2s iterations=%-5d eta=%.3e converged=%s\n",
@@ -790,7 +790,7 @@ static int run_teeth() {
                        " load must converge from the noisy iterate")
                           .c_str());
   }
-  failures += check(sweep.all_converged(),
+  failures += check(sweep.allConverged(),
                     "teeth: every load must converge");
 
   // LEG 1 -- the scalars stay exact. They never see a transverse strain in
@@ -863,14 +863,14 @@ static int run_teeth() {
   // 10x scaling -- so the entry is asserted EXACT again (measured 4.88e-16)
   // while C2222/C3322 still deviate, re-measured because their O(1/N) scale
   // is a different functional from the nu = 0.25 legs'.
-  failures += run_teeth_coupling_fixture(
+  failures += runTeethCouplingFixture(
       grid, "teeth_offnu", kOffNuLambda1, kOffNuMu1, kOffNuLambda2, kOffNuMu2,
       kOffNuTeethLambda0, kOffNuTeethMu0, true, &worst_dev);
 
   // LEG 2d -- the mixed-nu pair (nu = 0.25 vs 0.3): the FULL coupling bite.
   // All three coupling entries must now deviate, `C*_1122` included -- the
   // entry the design note 3(b) rejection argument is about.
-  failures += run_teeth_coupling_fixture(
+  failures += runTeethCouplingFixture(
       grid, "teeth_mixednu", kLam1, kMu1, kOffNuLambda2, kOffNuMu2,
       kMixedNuLambda0, kMixedNuMu0, false, &worst_dev);
 
@@ -907,21 +907,21 @@ static int run_teeth() {
  *
  * \return 0 on success, non-zero if any check failed.
  */
-static int run_antiplane() {
+static int runAntiplane() {
   int failures = 0;
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
 
   alouette::Field<double> lambda("lambda_anti", kNx, kNy);
   alouette::Field<double> mu("mu_anti", kNx, kNy);
-  const m5ref::VoxelFractions frac = m5ref::fill_layers_x1(
+  const m5ref::VoxelFractions frac = m5ref::fillLayersX1(
       lambda, mu, kAntiLambda1, kAntiMu1, kAntiLambda2, kAntiMu2,
       kTwoLayerSplit);
 
   // The analytic anchors, recomputed from the fixture array (same
   // bookkeeping as the thing measured): the anti-plane SERIES along x1 is
   // `2 mu_series`, the TRANSVERSE shear is `2 <mu>`.
-  const double mu_series = harmonic_mean(mu);
-  const double mu_bar = arithmetic_mean(mu);
+  const double mu_series = harmonicMean(mu);
+  const double mu_bar = arithmeticMean(mu);
   const double anchor_1313 = 2.0 * mu_series;
   const double anchor_2323 = 2.0 * mu_bar;
 
@@ -935,7 +935,7 @@ static int run_antiplane() {
   // The closed form's own entries must reproduce the anchors (the fixture is
   // an x1-laminate, so its 1313/2323 entries are lambda-independent and the
   // lambda column above is a placeholder).
-  const m5ref::Stiffness6 ref = m5ref::laminate_stiffness_x1(
+  const m5ref::Stiffness6 ref = m5ref::laminateStiffnessX1(
       kAntiLambda1, kAntiMu1, kAntiLambda2, kAntiMu2, frac.f2);
   failures += gold::check("antiplane.ref_C1313",
                           ref.at(m5ref::kCompXZ, m5ref::kCompXZ), anchor_1313,
@@ -946,16 +946,16 @@ static int run_antiplane() {
 
   AntiplaneLaw law(mu);
   alouette::homogenization::mechanics::MechanicsCell cell(
-      grid, alouette::Runtime::mpi_comm(), law,
+      grid, alouette::Runtime::mpiComm(), law,
       alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1, kAntiLambda0,
       kAntiMu0, true);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
 
   // The tensor path: the E13 and E23 unit loads, each from a noisy start.
   const m5ref::LoadEvidence ev13 =
-      m5ref::run_one_load(cell, m5ref::kCompXZ, controls);
+      m5ref::runOneLoad(cell, m5ref::kCompXZ, controls);
   const m5ref::LoadEvidence ev23 =
-      m5ref::run_one_load(cell, m5ref::kCompYZ, controls);
+      m5ref::runOneLoad(cell, m5ref::kCompYZ, controls);
   std::printf("   tensor E13: iterations=%-5d eta=%.3e converged=%s\n",
               ev13.iterations, ev13.eta, ev13.converged ? "yes" : "no");
   std::printf("   tensor E23: iterations=%-5d eta=%.3e converged=%s\n",
@@ -973,24 +973,24 @@ static int run_antiplane() {
   // fixed point these residues are solve-level roundoff (~1e-18 measured
   // with the library's three-row monitor; the pre-fix premature-stop state
   // measured ~1e-16..1e-17, and a forced-iteration probe ~7e-34).
-  failures += gold::check_abs("antiplane.C2313_tensor",
+  failures += gold::checkAbs("antiplane.C2313_tensor",
                               ev13.mean_stress[m5ref::kCompYZ], 0.0,
                               kAntiplaneZeroFloor);
-  failures += gold::check_abs("antiplane.C1323_tensor",
+  failures += gold::checkAbs("antiplane.C1323_tensor",
                               ev23.mean_stress[m5ref::kCompXZ], 0.0,
                               kAntiplaneZeroFloor);
 
   // The M4 cross-check: the SAME mu field as M4's conductivity, e_1 (series)
   // and e_2 (parallel) unit loads, each from M4's own noisy perturber.
-  alouette::homogenization::thermal::ThermalCell m4(grid, alouette::Runtime::mpi_comm(), mu);
-  m4.set_applied_gradient({1.0, 0.0, 0.0});
-  perturb_thermal_iterate(m4);
+  alouette::homogenization::thermal::ThermalCell m4(grid, alouette::Runtime::mpiComm(), mu);
+  m4.setAppliedGradient({1.0, 0.0, 0.0});
+  perturbThermalIterate(m4);
   const bool m4_conv1 = m4.solve(kMaxIter, kEtaTol);
   const double m4_11 = m4.effective(0, 0);
   std::printf("   m4 E1: iterations=%-5d eta=%.3e converged=%s\n",
               m4.iterations(), m4.residual(), m4_conv1 ? "yes" : "no");
-  m4.set_applied_gradient({0.0, 1.0, 0.0});
-  perturb_thermal_iterate(m4);
+  m4.setAppliedGradient({0.0, 1.0, 0.0});
+  perturbThermalIterate(m4);
   const bool m4_conv2 = m4.solve(kMaxIter, kEtaTol);
   const double m4_22 = m4.effective(1, 1);
   std::printf("   m4 E2: iterations=%-5d eta=%.3e converged=%s\n",
@@ -1036,7 +1036,7 @@ static int run_antiplane() {
  *        every eta_final below the pinned floor.
  * \return 0 on success, non-zero if any check failed.
  */
-static int run_monitor() {
+static int runMonitor() {
   int failures = 0;
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
   const double radius = static_cast<double>(kNx) *
@@ -1046,7 +1046,7 @@ static int run_monitor() {
   alouette::Field<double> lambda("lambda_monitor", kNx, kNy);
   alouette::Field<double> mu("mu_monitor", kNx, kNy);
   const m5ref::VoxelFractions frac =
-      m5ref::fill_disk(lambda, mu, kOffNuLambda1, kOffNuMu1, kOffNuLambda2,
+      m5ref::fillDisk(lambda, mu, kOffNuLambda1, kOffNuMu1, kOffNuLambda2,
                        kOffNuMu2, centre, centre, radius);
 
   std::printf("\n-- monitor: disk radius %.6g at (%.1f, %.1f), phases "
@@ -1054,13 +1054,13 @@ static int run_monitor() {
               radius, centre, centre, kOffNuLambda1, kOffNuMu1, kOffNuLambda2,
               kOffNuMu2, frac.f2);
 
-  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpiComm(),
                                           lambda, mu);
   std::printf("   derived reference C0: lambda0=%.17g mu0=%.17g\n",
               cell.lambda0(), cell.mu0());
-  failures += gold::check_abs("monitor.lambda0", cell.lambda0(),
+  failures += gold::checkAbs("monitor.lambda0", cell.lambda0(),
                               kMonitorLambda0, kZeroFloor);
-  failures += gold::check_abs("monitor.mu0", cell.mu0(), kMonitorMu0,
+  failures += gold::checkAbs("monitor.mu0", cell.mu0(), kMonitorMu0,
                               kZeroFloor);
   // The blinding condition: at lambda0 == mu0 the eq. (24) transposition is
   // invisible, so the fixture MUST have lambda0 != mu0.
@@ -1069,7 +1069,7 @@ static int run_monitor() {
                     "check is blind to the eq. (24) transposition class");
 
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
-  const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
+  const m5ref::SweepResult sweep = m5ref::sweepStiffness(cell, controls);
 
   double worst_eta = 0.0;
   for (const m5ref::LoadEvidence& ev : sweep.loads) {
@@ -1086,7 +1086,7 @@ static int run_monitor() {
                           .c_str());
     // eta IS the discrete-equilibrium residual: the quantity every
     // operator-assembly error class violates at a measurable scale.
-    failures += gold::check_le(name, ev.eta, kMonitorEtaFloor);
+    failures += gold::checkLe(name, ev.eta, kMonitorEtaFloor);
     worst_eta = std::max(worst_eta, ev.eta);
   }
   std::printf("   SUMMARY monitor: worst eta_final=%.3e (floor %.1e)\n",
@@ -1115,13 +1115,13 @@ int main(int argc, char** argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   int rc = 2;
   if (mode == "exact") {
-    rc = run_exact();
+    rc = runExact();
   } else if (mode == "teeth") {
-    rc = run_teeth();
+    rc = runTeeth();
   } else if (mode == "antiplane") {
-    rc = run_antiplane();
+    rc = runAntiplane();
   } else if (mode == "monitor") {
-    rc = run_monitor();
+    rc = runMonitor();
   } else {
     std::fprintf(stderr,
                  "usage: %s [exact|teeth|antiplane|monitor]\n", argv[0]);

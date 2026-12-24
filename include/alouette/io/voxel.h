@@ -59,7 +59,7 @@ struct VoxelSlab {
    * \brief Local voxel count of this slab.
    * \return Size of the populated payload vector.
    */
-  std::size_t voxel_count() const {
+  std::size_t voxelCount() const {
     return header.integral ? ids.size() : values.size();
   }
 };
@@ -68,7 +68,7 @@ struct VoxelSlab {
  * \brief A voxelized structure read from a VTK-legacy file.
  *
  * The invariant: `integral` selects which payload vector is populated
- * (exactly one, fully); the other is empty. `voxel_count()` is the size of
+ * (exactly one, fully); the other is empty. `voxelCount()` is the size of
  * the populated one. Ids are opaque -- a phase index to Mérope, but the map
  * (PhaseMap) assigns meaning, which is what lets M5 reuse this structure
  * for grain-indexed voxels without a format change.
@@ -99,7 +99,7 @@ struct VoxelStructure {
    * \brief The voxel count (the size of the populated payload vector).
    * \return nx*ny*nz, which equals the file's CELL_DATA.
    */
-  std::size_t voxel_count() const { return integral ? ids.size() : values.size(); }
+  std::size_t voxelCount() const { return integral ? ids.size() : values.size(); }
 };
 
 /**
@@ -122,13 +122,13 @@ struct VoxelStructure {
  * \return The structure with VOXEL dims, spacing, scalar name and payload.
  * \throws std::runtime_error On any malformed input, with the reason.
  */
-VoxelStructure read_structure(const std::string& path);
+VoxelStructure readStructure(const std::string& path);
 
 /**
  * \brief The id -> lambda table (the Coeffs.txt contract).
  *
- * `from_coeffs` implements the AMITEX convention: line i (0-based) is the
- * coefficient of phase i. `from_json` takes explicit pairs, which is also
+ * `fromCoeffs` implements the AMITEX convention: line i (0-based) is the
+ * coefficient of phase i. `fromJson` takes explicit pairs, which is also
  * how a `removeUnusedPhase` Coeffs.txt (whose values are an id map, not
  * coefficients) must be consumed -- the path dependence is documented in
  * the design note's section 2.6.
@@ -148,7 +148,7 @@ class PhaseMap {
    *         non-finite or non-positive coefficient (a conductivity must be
    *         physical; refused at the cause, not downstream).
    */
-  static PhaseMap from_coeffs(const std::string& path);
+  static PhaseMap fromCoeffs(const std::string& path);
 
   /**
    * \brief Read a JSON phase map.
@@ -162,7 +162,7 @@ class PhaseMap {
    * \return The map.
    * \throws std::runtime_error On schema, value or duplicate violations.
    */
-  static PhaseMap from_json(const std::string& path);
+  static PhaseMap fromJson(const std::string& path);
 
   /**
    * \brief Define (or redefine) one phase.
@@ -221,11 +221,11 @@ class PhaseMap {
  * \param out The slab field to fill; its shape3() gives the extents.
  * \throws std::invalid_argument If the structure is not integral, its
  *         payload length disagrees with its declared voxel count (a corrupt
- *         VoxelStructure; read_structure never produces one), the shape is
+ *         VoxelStructure; readStructure never produces one), the shape is
  *         non-positive, or the box lies outside the structure.
  * \throws std::out_of_range If an id in the box is unmapped.
  */
-void fill_local(const VoxelStructure& s, const PhaseMap& m, int ox, int oy,
+void fillLocal(const VoxelStructure& s, const PhaseMap& m, int ox, int oy,
                 int oz, Field<double>& out);
 
 /**
@@ -244,11 +244,11 @@ void fill_local(const VoxelStructure& s, const PhaseMap& m, int ox, int oy,
  * \param out The slab field to fill; its shape3() gives the extents.
  * \throws std::invalid_argument If the structure is integral, its payload
  *         length disagrees with its declared voxel count (a corrupt
- *         VoxelStructure; read_structure never produces one), the shape is
+ *         VoxelStructure; readStructure never produces one), the shape is
  *         non-positive, the box lies outside the structure, or a payload
  *         value is non-finite or non-positive.
  */
-void fill_local(const VoxelStructure& s, int ox, int oy, int oz,
+void fillLocal(const VoxelStructure& s, int ox, int oy, int oz,
                 Field<double>& out);
 
 /**
@@ -273,33 +273,33 @@ void fill_local(const VoxelStructure& s, int ox, int oy, int oz,
  * \throws std::runtime_error If the file cannot be opened, its header or payload
  *         is malformed/truncated, or MPI-IO fails.
  */
-VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
+VoxelSlab readStructureParallel(const std::string& path, void* mpi_comm,
                                   const std::array<int, 3>& origin,
                                   const std::array<int, 3>& local_extents);
 
 /**
  * \brief Fill a Host Field from an integral local `VoxelSlab` through `map`.
  *
- * \param slab Integral local slab read by `read_structure_parallel`.
+ * \param slab Integral local slab read by `readStructureParallel`.
  * \param map  Phase map covering every phase id in `slab`.
  * \param out  Destination Host field whose `shape3()` matches `slab.extents`.
  * \throws std::invalid_argument If `slab` is not integral, `out` is not Host
  *         or mismatches `slab.extents`, or the payload length is corrupt.
  * \throws std::out_of_range If an id in `slab` is not covered by `map`.
  */
-void fill_local_slab(const VoxelSlab& slab, const PhaseMap& map,
+void fillLocalSlab(const VoxelSlab& slab, const PhaseMap& map,
                      Field<double>& out);
 
 /**
  * \brief Fill a Host Field from a real-valued local `VoxelSlab` 1:1.
  *
- * \param slab Real-valued local slab read by `read_structure_parallel`.
+ * \param slab Real-valued local slab read by `readStructureParallel`.
  * \param out  Destination Host field whose `shape3()` matches `slab.extents`.
  * \throws std::invalid_argument If `slab` is integral, `out` is not Host or
  *         mismatches `slab.extents`, the payload length is corrupt, or a value
  *         is non-finite or non-positive.
  */
-void fill_local_slab(const VoxelSlab& slab, Field<double>& out);
+void fillLocalSlab(const VoxelSlab& slab, Field<double>& out);
 
 }  // namespace voxel
 }  // namespace alouette

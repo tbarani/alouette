@@ -156,14 +156,14 @@ classify:
 - GLOBAL high-mode ringing, growing everywhere -> H3/aliasing;
 - growth localised in the interface band without sharpening -> H1's loop.
 
-Plus one cheap aliasing knob: a run with `set_dealiasing(false)`. If the blow-up
+Plus one cheap aliasing knob: a run with `setDealiasing(false)`. If the blow-up
 time moves materially, truncated-mode aliasing is implicated.
 
 **E2 (only if E1 suggests H1), the direct linear test.** The semi-discrete
 coupled operator linearised at the actual interface profile has a spectrum; if
 it has an eigenvalue with positive real part, H1 is proven, and the growth rate
 prediction can be checked against the measured blow-up times. The codebase has
-precedent for exactly this analysis (`thermal.phase_field` CASE 5 builds the
+precedent for exactly this analysis (`thermal.phaseField` CASE 5 builds the
 linearisation and compares trajectories against `expm(J dt)`), so this is an
 extension of an existing check, not a new method.
 

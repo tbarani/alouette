@@ -48,14 +48,14 @@ void require(bool value, const char* name) {
 }
 
 /// The reference switching weight, transcribed from Kim's Eq. (8).
-double reference_h(const std::vector<double>& eta) {
+double referenceH(const std::vector<double>& eta) {
   double q = 0.0;
   for (double value : eta) q += value * value;
   return eta[0] * eta[0] / q;
 }
 
 /// The reference switching derivative, transcribed from Kim's Eq. (8).
-double reference_h_eta(const std::vector<double>& eta, std::size_t index) {
+double referenceHEta(const std::vector<double>& eta, std::size_t index) {
   double q = 0.0;
   for (double value : eta) q += value * value;
   if (index == 0)
@@ -73,7 +73,7 @@ double reference_h_eta(const std::vector<double>& eta, std::size_t index) {
 /// The stage-2 revision that moved the pair terms outside m and gave every
 /// phase its own coefficient was a misreading of both papers; the evidence
 /// is docs/DESIGN_STAGE4_INTERFACE.md.
-double reference_barrier(const std::vector<double>& eta,
+double referenceBarrier(const std::vector<double>& eta,
                          const std::vector<double>& gamma,
                          double barrier_coeff) {
   const std::size_t count = eta.size();
@@ -88,7 +88,7 @@ double reference_barrier(const std::vector<double>& eta,
 
 /// The reference barrier derivative, from the 2019 Eq. (23) as printed:
 /// dB/deta_k = m (eta_k^3 - eta_k + 2 eta_k sum_{j != k} gamma_kj eta_j^2).
-double reference_dbarrier_deta(const std::vector<double>& eta,
+double referenceDbarrierDeta(const std::vector<double>& eta,
                                const std::vector<double>& gamma,
                                double barrier_coeff,
                                std::size_t index) {
@@ -119,19 +119,19 @@ constexpr double kBarrierCoefficient = 1.875e7;   // J/m^3
 constexpr double kGrainInteraction = 1.5;         // gamma_ij, grain-grain
 constexpr double kBubbleInteraction = 0.922;      // gamma_0i, bubble-grain
 
-alouette::fission_gas::SpeciesParameters gas_parameters() {
+alouette::fission_gas::SpeciesParameters gasParameters() {
   return {kGasCurvatureMatrix, kGasCurvatureBubble, kMatrixEquilibrium,
           kGasEquilibriumBubble};
 }
 
-alouette::fission_gas::SpeciesParameters vacancy_parameters() {
+alouette::fission_gas::SpeciesParameters vacancyParameters() {
   return {kVacancyCurvatureMatrix, kVacancyCurvatureBubble,
           kMatrixEquilibrium, kVacancyEquilibriumBubble};
 }
 
 /// A symmetric interaction table with the given bubble-grain and grain-grain
 /// coefficients, built the way the sources build it.
-std::vector<double> interaction_table(std::size_t count,
+std::vector<double> interactionTable(std::size_t count,
                                       double grain, double bubble) {
   std::vector<double> gamma(count * count, 0.0);
   for (std::size_t i = 0; i < count; ++i)
@@ -149,18 +149,18 @@ std::vector<double> interaction_table(std::size_t count,
 /// separately against hand-written parabolas and the Legendre identity.
 /// (Re-transcribing the thermodynamics here would be a SECOND copy of it,
 /// and two copies are two chances to disagree.)
-double reference_energy(const std::vector<double>& eta,
+double referenceEnergy(const std::vector<double>& eta,
                         const std::vector<double>& gamma,
                         double barrier_coeff,
                         double c_gas, double c_vacancy) {
-  const double h = reference_h(eta);
-  const auto gas = alouette::fission_gas::evaluate_species(
+  const double h = referenceH(eta);
+  const auto gas = alouette::fission_gas::evaluateSpecies(
       h, c_gas, kVa, kGasCurvatureMatrix, kGasCurvatureBubble,
       kMatrixEquilibrium, kGasEquilibriumBubble);
-  const auto vacancy = alouette::fission_gas::evaluate_species(
+  const auto vacancy = alouette::fission_gas::evaluateSpecies(
       h, c_vacancy, kVa, kVacancyCurvatureMatrix, kVacancyCurvatureBubble,
       kMatrixEquilibrium, kVacancyEquilibriumBubble);
-  return reference_barrier(eta, gamma, barrier_coeff) + gas.helmholtz +
+  return referenceBarrier(eta, gamma, barrier_coeff) + gas.helmholtz +
          vacancy.helmholtz;
 }
 
@@ -190,7 +190,7 @@ PointState evaluate(const std::vector<double>& eta,
   PointState out;
   out.h_eta.assign(eta.size(), 0.0);
   out.dbarrier_deta.assign(eta.size(), 0.0);
-  out.state = alouette::fission_gas::evaluate_interpolation(
+  out.state = alouette::fission_gas::evaluateInterpolation(
       eta.data(), eta.size(), gamma.data(), barrier_coeff,
       out.h_eta.data(), out.dbarrier_deta.data());
   return out;
@@ -204,9 +204,9 @@ CompositePoint evaluate(const std::vector<double>& eta,
   out.h_eta.assign(eta.size(), 0.0);
   out.dbarrier_deta.assign(eta.size(), 0.0);
   out.eta_force.assign(eta.size(), 0.0);
-  out.state = alouette::fission_gas::evaluate_composite(
+  out.state = alouette::fission_gas::evaluateComposite(
       eta.data(), eta.size(), gamma.data(), barrier_coeff,
-      gas_parameters(), vacancy_parameters(), c_gas, c_vacancy, kVa,
+      gasParameters(), vacancyParameters(), c_gas, c_vacancy, kVa,
       out.h_eta.data(), out.dbarrier_deta.data(), out.eta_force.data());
   return out;
 }
@@ -218,9 +218,9 @@ CompositePoint evaluate(const std::vector<double>& eta,
  * \return 0 when every check passed, 1 on the first failure.
  */
 int main() {
-  using alouette::fission_gas::evaluate_composite;
-  using alouette::fission_gas::evaluate_interpolation;
-  using alouette::fission_gas::evaluate_species;
+  using alouette::fission_gas::evaluateComposite;
+  using alouette::fission_gas::evaluateInterpolation;
+  using alouette::fission_gas::evaluateSpecies;
   try {
     // ---- G1: exact rational fixtures ----------------------------------
     // Fixture A: two phases, eta = (1/2, 1/3), gamma_01 = 3/10, and ONE
@@ -245,16 +245,16 @@ int main() {
       close(point.dbarrier_deta[1], -133.0 / 270.0, 2e-14, "G1.a dB_1");
       // The same quantities against the hand-transcribed reference, which is
       // the callable-versus-kernel comparison the plan asks for.
-      close(point.state.h, reference_h(eta), 1e-15,
+      close(point.state.h, referenceH(eta), 1e-15,
             "G1.a h against the reference");
       for (std::size_t k = 0; k < eta.size(); ++k) {
-        close(point.h_eta[k], reference_h_eta(eta, k), 1e-15,
+        close(point.h_eta[k], referenceHEta(eta, k), 1e-15,
               "G1.a h_eta against the reference");
         close(point.dbarrier_deta[k],
-              reference_dbarrier_deta(eta, gamma, coeff, k), 1e-15,
+              referenceDbarrierDeta(eta, gamma, coeff, k), 1e-15,
               "G1.a dB against the reference");
       }
-      close(point.state.barrier, reference_barrier(eta, gamma, coeff), 1e-15,
+      close(point.state.barrier, referenceBarrier(eta, gamma, coeff), 1e-15,
             "G1.a barrier against the reference");
       std::cout << "GOLD fission_gas.h computed=" << point.state.h
                 << " reference=" << 9.0 / 13.0 << '\n';
@@ -299,7 +299,7 @@ int main() {
       const double nan = std::numeric_limits<double>::quiet_NaN();
       std::vector<double> h_eta(2, nan);
       std::vector<double> dbarrier(2, nan);
-      const auto state = evaluate_interpolation(eta.data(), eta.size(),
+      const auto state = evaluateInterpolation(eta.data(), eta.size(),
                                                  gamma.data(), coeff,
                                                  h_eta.data(), dbarrier.data());
       close(h_eta[0], 144.0 / 169.0, 2e-14, "G1b h_eta_0 written");
@@ -316,15 +316,15 @@ int main() {
         std::vector<double> h_nan(2, nan);
         std::vector<double> db_nan(2, nan);
         std::vector<double> force_nan(2, nan);
-        evaluate_composite(eta.data(), eta.size(), gamma.data(), coeff,
-                           gas_parameters(), vacancy_parameters(), 0.2, 0.3,
+        evaluateComposite(eta.data(), eta.size(), gamma.data(), coeff,
+                           gasParameters(), vacancyParameters(), 0.2, 0.3,
                            kVa, h_nan.data(), db_nan.data(),
                            force_nan.data());
         std::vector<double> h_zero(2, 0.0);
         std::vector<double> db_zero(2, 0.0);
         std::vector<double> force_zero(2, 0.0);
-        evaluate_composite(eta.data(), eta.size(), gamma.data(), coeff,
-                           gas_parameters(), vacancy_parameters(), 0.2, 0.3,
+        evaluateComposite(eta.data(), eta.size(), gamma.data(), coeff,
+                           gasParameters(), vacancyParameters(), 0.2, 0.3,
                            kVa, h_zero.data(), db_zero.data(),
                            force_zero.data());
         for (std::size_t k = 0; k < 2; ++k) {
@@ -351,7 +351,7 @@ int main() {
     // which left 1/4 - m_i/4; that is wrong, and these assertions are its
     // replacement.
     {
-      const std::vector<double> gamma = interaction_table(2, kGrainInteraction,
+      const std::vector<double> gamma = interactionTable(2, kGrainInteraction,
                                                           kBubbleInteraction);
       const auto bubble = evaluate(std::vector<double>{1.0, 0.0}, gamma,
                                    kBarrierCoefficient, 0.2, 0.3);
@@ -395,7 +395,7 @@ int main() {
     // weighted sum of its partials vanishes exactly.
     {
       const std::vector<double> eta{0.5, 0.3, 0.7, -0.2};
-      const std::vector<double> gamma = interaction_table(4, kGrainInteraction,
+      const std::vector<double> gamma = interactionTable(4, kGrainInteraction,
                                                           kBubbleInteraction);
       const double coeff = kBarrierCoefficient;
       const auto point = evaluate(eta, gamma, coeff);
@@ -444,7 +444,7 @@ int main() {
     // energy it must dissipate, assembled independently above.
     {
       const std::vector<double> eta{0.45, 0.6, 0.35};
-      const std::vector<double> gamma = interaction_table(3, kGrainInteraction,
+      const std::vector<double> gamma = interactionTable(3, kGrainInteraction,
                                                           kBubbleInteraction);
       const double coeff = kBarrierCoefficient;
       const double c_gas = 0.12;
@@ -457,9 +457,9 @@ int main() {
           std::vector<double> minus = eta;
           plus[k] += eps;
           minus[k] -= eps;
-          const double up = reference_energy(plus, gamma, coeff, c_gas,
+          const double up = referenceEnergy(plus, gamma, coeff, c_gas,
                                              c_vacancy);
-          const double down = reference_energy(minus, gamma, coeff, c_gas,
+          const double down = referenceEnergy(minus, gamma, coeff, c_gas,
                                                c_vacancy);
           const double derivative = (up - down) / (2.0 * eps);
           const double scale = std::max(std::abs(derivative),
@@ -479,7 +479,7 @@ int main() {
     // merely different.
     {
       const std::vector<double> eta{0.45, 0.6, 0.35};
-      const std::vector<double> gamma = interaction_table(3, kGrainInteraction,
+      const std::vector<double> gamma = interactionTable(3, kGrainInteraction,
                                                           kBubbleInteraction);
       const double coeff = kBarrierCoefficient;
       const double c_gas = 0.12;
@@ -492,24 +492,24 @@ int main() {
       // c -- the DEFINITION of mu_h, but through the mu assembly rather than
       // through the derivative machinery.
       const double eps_h = 1e-6;
-      const double h_mix = reference_h(eta);
+      const double h_mix = referenceH(eta);
       const double mu_h_gas =
-          (evaluate_species(h_mix + eps_h, c_gas, kVa, kGasCurvatureMatrix,
+          (evaluateSpecies(h_mix + eps_h, c_gas, kVa, kGasCurvatureMatrix,
                             kGasCurvatureBubble, kMatrixEquilibrium,
                             kGasEquilibriumBubble)
                .mu -
-           evaluate_species(h_mix - eps_h, c_gas, kVa, kGasCurvatureMatrix,
+           evaluateSpecies(h_mix - eps_h, c_gas, kVa, kGasCurvatureMatrix,
                             kGasCurvatureBubble, kMatrixEquilibrium,
                             kGasEquilibriumBubble)
                .mu) /
           (2.0 * eps_h);
       const double mu_h_vacancy =
-          (evaluate_species(h_mix + eps_h, c_vacancy, kVa,
+          (evaluateSpecies(h_mix + eps_h, c_vacancy, kVa,
                             kVacancyCurvatureMatrix,
                             kVacancyCurvatureBubble, kMatrixEquilibrium,
                             kVacancyEquilibriumBubble)
                .mu -
-           evaluate_species(h_mix - eps_h, c_vacancy, kVa,
+           evaluateSpecies(h_mix - eps_h, c_vacancy, kVa,
                             kVacancyCurvatureMatrix,
                             kVacancyCurvatureBubble, kMatrixEquilibrium,
                             kVacancyEquilibriumBubble)
@@ -538,18 +538,18 @@ int main() {
     // shared one mu between the species would give a different gap.
     {
       const std::vector<double> eta{0.45, 0.6, 0.35};
-      const std::vector<double> gamma = interaction_table(3, kGrainInteraction,
+      const std::vector<double> gamma = interactionTable(3, kGrainInteraction,
                                                           kBubbleInteraction);
       const double coeff = kBarrierCoefficient;
       const double c_gas = 0.12;
       const double c_vacancy = 0.21;
       const auto point = evaluate(eta, gamma, coeff, c_gas, c_vacancy);
-      const auto gas = evaluate_species(point.state.h, c_gas, kVa,
+      const auto gas = evaluateSpecies(point.state.h, c_gas, kVa,
                                          kGasCurvatureMatrix,
                                          kGasCurvatureBubble,
                                          kMatrixEquilibrium,
                                          kGasEquilibriumBubble);
-      const auto vacancy = evaluate_species(point.state.h, c_vacancy, kVa,
+      const auto vacancy = evaluateSpecies(point.state.h, c_vacancy, kVa,
                                             kVacancyCurvatureMatrix,
                                             kVacancyCurvatureBubble,
                                             kMatrixEquilibrium,
@@ -571,7 +571,7 @@ int main() {
     // ---- G8: the composite Legendre identity and the mu = 0 canary ------
     {
       const std::vector<double> eta{0.45, 0.6, 0.35};
-      const std::vector<double> gamma = interaction_table(3, kGrainInteraction,
+      const std::vector<double> gamma = interactionTable(3, kGrainInteraction,
                                                           kBubbleInteraction);
       const double coeff = kBarrierCoefficient;
       const double c_gas = 0.12;
@@ -584,7 +584,7 @@ int main() {
       // mu = 0, whatever the switching weight is. That is the canary for
       // the offsets question. The chemical potential is zero when the site
       // fraction is the mixture's equilibrium value, c_eq = (1-h) c_m + h c_b.
-      const double h_mix = reference_h(eta);
+      const double h_mix = referenceH(eta);
       const auto zero_mu =
           evaluate(eta, gamma, coeff, h_mix * kGasEquilibriumBubble,
                    h_mix * kVacancyEquilibriumBubble);
@@ -639,7 +639,7 @@ int main() {
 
     // ---- G9: the refusals ----------------------------------------------
     {
-      const std::vector<double> gamma = interaction_table(2, kGrainInteraction,
+      const std::vector<double> gamma = interactionTable(2, kGrainInteraction,
                                                           kBubbleInteraction);
       const double coeff = kBarrierCoefficient;
       bool refused = false;

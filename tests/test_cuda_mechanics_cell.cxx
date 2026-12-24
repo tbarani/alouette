@@ -29,9 +29,9 @@ void check(int rank, bool three_d, FftKind fft) {
   const std::array n{16, 12, three_d ? 4 : 1};
   const std::array h{0.6, 1.3, 2.1};
   const SpectralGrid grid(n[0], n[1], n[2], n[0]*h[0], n[1]*h[1], n[2]*h[2]);
-  void* comm = Runtime::mpi_comm();
-  auto layout = make_heffte_backend(fft, n[0], n[1], n[2], comm);
-  const auto low = layout->inbox_low(), high = layout->inbox_high();
+  void* comm = Runtime::mpiComm();
+  auto layout = makeHeffteBackend(fft, n[0], n[1], n[2], comm);
+  const auto low = layout->inboxLow(), high = layout->inboxHigh();
   const std::array local{high[0]-low[0]+1, high[1]-low[1]+1, high[2]-low[2]+1};
   const auto mu = [three_d](int i, int j, int k) {
     if (three_d) return k < 2 ? 1.0 : 20.0;
@@ -48,29 +48,29 @@ void check(int rank, bool three_d, FftKind fft) {
       }
   // Test input-residency independence: lambda is uploaded, mu is already device-current.
   Field<double> shear_device("mu CUDA", local[0], local[1], local[2], FieldResidency::Cuda);
-  shear_device.copy_from(shear);
+  shear_device.copyFrom(shear);
   MechanicsCell gpu(grid, comm, lam, shear_device, GreenOperatorKind::WillotHEX1,
       NAN, NAN, true, fft, ExecutionKind::Cuda);
   MechanicsCell cpu(grid, comm, lam, shear, GreenOperatorKind::WillotHEX1, NAN, NAN, true, fft);
   bool refused = false;
-  try { gpu.solve_newton(2, 1e-10); }
+  try { gpu.solveNewton(2, 1e-10); }
   catch (const std::runtime_error& e) {
     refused = std::string_view(e.what()).find("no applied load") != std::string_view::npos;
   }
   require(refused, "CUDA Newton before load was not explicitly refused");
   {
     const std::array<double, kSymComponents> newton_load{1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-    gpu.set_applied_strain(newton_load);
-    cpu.set_applied_strain(newton_load);
-    const auto before_nk = field_transfers();
-    require(gpu.solve_newton(20, 1e-10), "CUDA Newton heterogeneous solve did not converge");
-    const auto after_nk = field_transfers();
+    gpu.setAppliedStrain(newton_load);
+    cpu.setAppliedStrain(newton_load);
+    const auto before_nk = fieldTransfers();
+    require(gpu.solveNewton(20, 1e-10), "CUDA Newton heterogeneous solve did not converge");
+    const auto after_nk = fieldTransfers();
     require(before_nk.host_to_device_calls == after_nk.host_to_device_calls &&
             before_nk.device_to_host_calls == after_nk.device_to_host_calls,
             "CUDA Newton solve staged a Field");
-    require(cpu.solve_newton(20, 1e-10), "Host Newton heterogeneous solve did not converge");
+    require(cpu.solveNewton(20, 1e-10), "Host Newton heterogeneous solve did not converge");
     for (int a = 0; a < kSymComponents; ++a) {
-      require(std::abs(gpu.mean_stress(a) - cpu.mean_stress(a)) < 1e-9,
+      require(std::abs(gpu.meanStress(a) - cpu.meanStress(a)) < 1e-9,
               "CUDA vs Host Newton mean stress mismatch");
     }
   }
@@ -83,8 +83,8 @@ void check(int rank, bool three_d, FftKind fft) {
     if (!three_d && load == 2) continue;
     std::array<double,kSymComponents> e{};
     e[load] = 1.0;
-    gpu.set_applied_strain(e);
-    cpu.set_applied_strain(e);
+    gpu.setAppliedStrain(e);
+    cpu.setAppliedStrain(e);
     for (int a = 0; a < kSymComponents; ++a) {
       auto& x = cpu.strain(a);
       for (int k = 0; k < local[2]; ++k)
@@ -92,11 +92,11 @@ void check(int rank, bool three_d, FftKind fft) {
           for (int i = 0; i < local[0]; ++i)
             x.host(i,j,k) = e[a] + 0.007*(a+1) *
                 std::sin(0.63*(i+low[0])+0.41*(j+low[1])+0.77*(k+low[2]));
-      gpu.strain(a).copy_from(x);
+      gpu.strain(a).copyFrom(x);
     }
-    const auto before = field_transfers();
+    const auto before = fieldTransfers();
     require(gpu.solve(1500, tol), "CUDA mechanics solve did not converge");
-    const auto after = field_transfers();
+    const auto after = fieldTransfers();
     require(before.host_to_device_calls == after.host_to_device_calls &&
             before.device_to_host_calls == after.device_to_host_calls,
             "CUDA mechanics solve staged a Field");
@@ -105,7 +105,7 @@ void check(int rank, bool three_d, FftKind fft) {
     for (int a = 0; a < kSymComponents; ++a) {
       strain[a].resize(count);
       stress[a].resize(count);
-      auto f = gpu.strain(a).read_host();
+      auto f = gpu.strain(a).readHost();
       int p = 0;
       for (int k = 0; k < local[2]; ++k)
         for (int j = 0; j < local[1]; ++j)
@@ -150,13 +150,13 @@ void check(int rank, bool three_d, FftKind fft) {
     require(eta < 1.02*tol && std::abs(eta-gpu.residual()) < 2e-12,
             "CUDA elastic monitor does not match real-space stress divergence");
     for (int a = 0; a < kSymComponents; ++a) {
-      require(std::abs(gpu.mean_strain(a)-e[a]) < 2e-12, "incorrect pinned strain");
-      require(std::abs(gpu.mean_stress(a)-mean[a]) < 1e-11*std::abs(mean[load]), "wrong stress");
+      require(std::abs(gpu.meanStrain(a)-e[a]) < 2e-12, "incorrect pinned strain");
+      require(std::abs(gpu.meanStress(a)-mean[a]) < 1e-11*std::abs(mean[load]), "wrong stress");
       stiffness[a][load] = mean[a];
     }
     if (three_d && load >= 3) {
       const double exact = load == 3 ? 21.0 : 4.0/(1.0+1.0/20.0);
-      require(std::abs(gpu.mean_stress(load)-exact) < 3e-8, "incorrect true-shear laminate");
+      require(std::abs(gpu.meanStress(load)-exact) < 3e-8, "incorrect true-shear laminate");
     }
     if (rank == 0) std::printf("elastic %dD load %d %s: %.12g eta=%.3g\n",
         gpu.d(), load, fft == FftKind::R2C ? "r2c" : "c2c", mean[load], eta);
@@ -173,7 +173,7 @@ void check(int rank, bool three_d, FftKind fft) {
     const std::array<double,kSymComponents> load{1,0,0,0,0,0};
     MechanicsCell control(grid, comm, lam, shear_device, GreenOperatorKind::Continuum,
         NAN, NAN, false, fft, ExecutionKind::Cuda);
-    control.set_applied_strain(load);
+    control.setAppliedStrain(load);
     require(!control.solve(150, tol), "continuum negative control met discrete tolerance");
     if (rank == 0) std::printf("elastic continuum control: eta %.3g after %d steps\n",
                               control.residual(), control.iterations());
@@ -192,13 +192,13 @@ void check(int rank, bool three_d, FftKind fft) {
           GreenOperatorKind::WillotHEX1, NAN, NAN, false, fft, ExecutionKind::Cuda);
       constexpr int steps = 7;
       for (auto* cell : {&serial, &distributed}) {
-        cell->set_applied_strain(load);
+        cell->setAppliedStrain(load);
         require(!cell->solve(steps, 0.0) && cell->iterations() == steps,
                 "plain elastic rank comparison did not run its fixed schedule");
       }
       for (int a = 0; a < kSymComponents; ++a) {
-        auto s = serial.strain(a).read_host();
-        auto p = distributed.strain(a).read_host();
+        auto s = serial.strain(a).readHost();
+        auto p = distributed.strain(a).readHost();
         for (int j = 0; j < local[1]; ++j)
           for (int i = 0; i < local[0]; ++i)
             require(std::abs(s.values()[flat(i+low[0],j+low[1],0)]-p.values()[j*local[0]+i]) < 1e-12,
@@ -219,7 +219,7 @@ int main(int argc, char** argv) {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   try {
-    Runtime::configure_cuda(Runtime::mpi_comm(), true);
+    Runtime::configureCuda(Runtime::mpiComm(), true);
     Runtime::init(argc, argv);
     for (auto kind : {FftKind::R2C, FftKind::C2C}) check(rank, three_d, kind);
     Runtime::finalize();

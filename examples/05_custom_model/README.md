@@ -53,34 +53,34 @@ $n_a$. For this model (one conserved field):
 
 | override | what it is here |
 |---|---|
-| `n_conserved()` / `n_nonconserved()` | `1` / `0`, the field layout |
-| `field_name(0)` | `"phi"`, resolved automatically by `SpectralEvolutionProblem::set_model(model)` |
-| `field_capabilities(0)` | `needs_gradient = true` (selective per-field capability hook; allocates gradient buffers without Laplacians or fluxes) |
-| `linear_symbol` | $L = -M\kappa k^4$ (conserved ⇒ $k^4$) |
+| `nConserved()` / `nNonconserved()` | `1` / `0`, the field layout |
+| `fieldName(0)` | `"phi"`, resolved automatically by `SpectralEvolutionProblem::setModel(model)` |
+| `fieldCapabilities(0)` | `needs_gradient = true` (selective per-field capability hook; allocates gradient buffers without Laplacians or fluxes) |
+| `linearSymbol` | $L = -M\kappa k^4$ (conserved ⇒ $k^4$) |
 | `explicit_rhs` | $n = f'(\phi)$, the density |
-| `nonlinear_symbol` | $P = -Mk^2$, the Laplacian applied to $n$ |
+| `nonlinearSymbol` | $P = -Mk^2$, the Laplacian applied to $n$ |
 | `stabilization` | $S = 0$ (CH needs none) |
-| `bulk_density` | $f(\phi)$, for the Lyapunov functional |
+| `bulkDensity` | $f(\phi)$, for the Lyapunov functional |
 | `gradient_coeff` | $\kappa$ |
-| `conserves_mass` | `true` |
-| `derived_field("mu")` | $f'(\phi)$, the chemical potential, stored into `FieldState`'s `"mu"` field before `VtiPostProcessing` writes |
+| `conservesMass` | `true` |
+| `derivedField("mu")` | $f'(\phi)$, the chemical potential, stored into `FieldState`'s `"mu"` field before `VtiPostProcessing` writes |
 
 Two design points worth copying:
 
-* **the kernels call the same callables the diagnostics do.** `f_density()` and
+* **the kernels call the same callables the diagnostics do.** `fDensity()` and
   `dfdphi()` are the single implementation used by the evolution kernels *and* by
-  `derived_field("mu")`, so a frame's `mu` and the dynamics cannot disagree;
+  `derivedField("mu")`, so a frame's `mu` and the dynamics cannot disagree;
 * **the model refuses instead of clamping.** $f$ diverges at $\phi = 0,1$, so the
   domain is documented and the example's IC stays well inside it. A silent clamp
   would change the physics.
 
 ## The composable driver
 
-1. `alouette_examples::make_periodic_state(grid, ExecutionKind::Host, FftKind::R2C, comm)` builds a `FieldState` matched to heFFTe's pencil slab.
+1. `alouette_examples::makePeriodicState(grid, ExecutionKind::Host, FftKind::R2C, comm)` builds a `FieldState` matched to heFFTe's pencil slab.
 2. `"phi"` is registered with history (`with_history = true`), and `"mu"` without history (`with_history = false`) to carry the derived chemical potential for VTI output.
-3. `NoiseCoefficient(0.5, 0.05, kSeed)` initializes `"phi"` via `state.initialize_field(...)` using the MPI-invariant global-index hash.
-4. `SpectralEvolutionProblem` wraps `StabilizedSemiImplicit` (`r2c`); leaving `field_names` empty in `set_model(model)` automatically resolves `"phi"` from `RegularSolutionCH::field_name(0)`.
-5. On snapshot steps, `model->derived_field("mu", ...)` refreshes `"mu"` in `FieldState` before `VtiPostProcessing` writes both `phi` and `mu`.
+3. `NoiseCoefficient(0.5, 0.05, kSeed)` initializes `"phi"` via `state.initializeField(...)` using the MPI-invariant global-index hash.
+4. `SpectralEvolutionProblem` wraps `StabilizedSemiImplicit` (`r2c`); leaving `field_names` empty in `setModel(model)` automatically resolves `"phi"` from `RegularSolutionCH::fieldName(0)`.
+5. On snapshot steps, `model->derivedField("mu", ...)` refreshes `"mu"` in `FieldState` before `VtiPostProcessing` writes both `phi` and `mu`.
 
 ## Run it
 
@@ -93,7 +93,7 @@ paraview out_custom_model/custom_model.pvd
 Measured (`... out_custom_model 300`), printed by the example itself:
 
 ```
-  field_name(0)='phi'  needs_gradient=true
+  fieldName(0)='phi'  needs_gradient=true
   analytic: f''(1/2) = 4T - 2 Omega = -0.8 < 0  -> spinodal
   analytic: fastest mode lambda* = 7.025, growth rate sigma* = 0.320
   F(0) = 45.45000371, F(300) = 19.51805975
@@ -110,7 +110,7 @@ Measured (`... out_custom_model 300`), printed by the example itself:
 plainly: **Python cannot hand-write a `Model`** (M8 ships no model
 trampolines). The supported route to "your own model" in Python is a JSON
 declaration plus build-time codegen, constructed by name from
-`alouette.model_names()`. Needs the **spack-env Python**, with the env
+`alouette.modelNames()`. Needs the **spack-env Python**, with the env
 activated, from the repo root:
 
 ```bash
@@ -137,12 +137,12 @@ Measured (`... custom_model.py 300`):
 
 * **Standard multiphysics terms**: try `alouette::ComposedModel` before
   hand-writing a `Model` subclass.
-* **Your free energy**: replace `f_density()` and `dfdphi()`; transcribe the
+* **Your free energy**: replace `fDensity()` and `dfdphi()`; transcribe the
   derivative by hand and add a finite-difference check in your own driver
-  (`tests/test_thermal_phase_field.cxx` CASE 2).
+  (`tests/testThermalPhaseField.cxx` CASE 2).
 * **Your parameters**: `RegularSolutionParams` is filled by the caller; a
   hand-written model's parameters do not have to live in a JSON.
-* **A non-conserved field**: set `n_nonconserved() = 1`, `L = -M\kappa k^2`,
+* **A non-conserved field**: set `nNonconserved() = 1`, `L = -M\kappa k^2`,
   `P = 1`, and flip the sign of the density (`n = -M f'`). That is Allen–Cahn.
 
 ## Go deeper

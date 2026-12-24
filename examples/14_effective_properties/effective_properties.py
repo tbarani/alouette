@@ -34,7 +34,7 @@ COMPONENT_NAMES = ("xx", "yy", "zz", "xy", "xz", "yz")
 ZZ_INDEX = 2
 
 
-def make_global_noise(nx, ny, amplitude, seed):
+def makeGlobalNoise(nx, ny, amplitude, seed):
     """Build deterministic global (1, ny, nx) noise around zero.
 
     \\param nx        Global cell count along x.
@@ -54,7 +54,7 @@ def make_global_noise(nx, ny, amplitude, seed):
     return np.ascontiguousarray((amplitude * vals)[None, :, :])
 
 
-def print_cstar(c_eff):
+def printCstar(c_eff):
     """Print the 6x6 effective stiffness matrix in TFEL true-shear order.
 
     \\param c_eff NumPy array of shape (6, 6).
@@ -84,28 +84,28 @@ def _run_body(steps):
     """
     grid = alouette.Grid(nx=KNX, ny=KNY, lx=KLX, ly=KLY)
     state = alouette.FieldState.periodic(grid, fft="r2c")
-    state.add_field("phi", with_history=True)
-    state.set_field_global("phi", make_global_noise(KNX, KNY, NOISE_AMPLITUDE, SEED))
+    state.addField("phi", with_history=True)
+    state.setFieldGlobal("phi", makeGlobalNoise(KNX, KNY, NOISE_AMPLITUDE, SEED))
     state.update()
 
     evolution = alouette.SpectralEvolutionProblem("ch", grid)
-    evolution.set_model("spinodal_ch", ["phi"])
+    evolution.setModel("spinodal_ch", ["phi"])
     evo_params = alouette.Parameters()
-    evo_params.set_str("fft", "r2c")
-    evo_params.set_double("dt", DT)
-    evolution.set_time_integrator("StabilizedSemiImplicit", evo_params)
+    evo_params.setStr("fft", "r2c")
+    evo_params.setDouble("dt", DT)
+    evolution.setTimeIntegrator("StabilizedSemiImplicit", evo_params)
 
     hom_every = max(1, min(5, steps))
     hom = alouette.HomogenizationProblem(
         "thermal", grid, alouette.HomogenizationKind.Thermal
     )
-    hom.set_phase_field("phi", C1, C2)
-    hom.set_scalar_map(alouette.ScalarMap.ReussMixture, COND1, COND2)
-    hom.set_cadence(hom_every)
+    hom.setPhaseField("phi", C1, C2)
+    hom.setScalarMap(alouette.ScalarMap.ReussMixture, COND1, COND2)
+    hom.setCadence(hom_every)
 
     coupling = alouette.StaggeredCoupling()
-    coupling.add_problem(evolution)
-    coupling.add_problem(hom)
+    coupling.addProblem(evolution)
+    coupling.addProblem(hom)
     coupling.initialize(state)
 
     if alouette.rank() == 0:
@@ -122,7 +122,7 @@ def _run_body(steps):
         coupling.execute(state, t, DT)
         t += DT
         if (step - 1) % hom_every == 0 or step == steps:
-            k_eff = hom.last_effective_tensor()
+            k_eff = hom.lastEffectiveTensor()
             if alouette.rank() == 0 and k_eff.shape == (3, 3):
                 print(
                     f"   {step:6d} {t:10.4f} {k_eff[0, 0]:13.8g} {k_eff[1, 1]:13.8g}"
@@ -130,7 +130,7 @@ def _run_body(steps):
 
     # Final elastic composite stiffness via PhaseFieldMap + LaminateLaw + MechanicsCell.
     pf_map = alouette.PhaseFieldMap(grid, C1, C2, fft="r2c")
-    geom = pf_map.compute(state.field_snapshot("phi"))
+    geom = pf_map.compute(state.fieldSnapshot("phi"))
     law = alouette.LaminateLaw(geom, LAMBDA1, MU1, LAMBDA2, MU2)
     cell = alouette.MechanicsCell(
         grid,
@@ -141,7 +141,7 @@ def _run_body(steps):
         fft="r2c",
     )
     try:
-        c_eff = cell.effective_stiffness(max_iter=500, eta_tol=1e-8)
+        c_eff = cell.effectiveStiffness(max_iter=500, eta_tol=1e-8)
     except RuntimeError as exc:
         if alouette.rank() == 0:
             print(f"   elastic solve did not converge: {exc}")
@@ -150,9 +150,9 @@ def _run_body(steps):
     if alouette.rank() == 0:
         print(
             f"   final lyapunov = {evolution.lyapunov():.10g}, "
-            f"band_voxels = {geom.band_voxels}"
+            f"bandVoxels = {geom.bandVoxels}"
         )
-        print_cstar(c_eff)
+        printCstar(c_eff)
 
 
 def run(steps):

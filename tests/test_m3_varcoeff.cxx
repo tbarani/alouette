@@ -39,7 +39,7 @@ void check(const char* what, double got, double want, double tol) {
   }
 }
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   std::printf("  %-66s %s\n", what, ok ? "ok" : "FAIL");
   if (!ok) {
     ++failures;
@@ -49,15 +49,15 @@ void check_true(const char* what, bool ok) {
 // ---- the manufactured state, and its analytic derivatives -------------------
 // phi = 0.5 + 0.2 cos x + 0.1 sin y            modes (1,0), (0,1)
 // T   = 0.3 + 0.1 cos 2x sin y + 0.05 cos y    modes (2,1), (0,1)
-double phi_of(double x, double y) {
+double phiOf(double x, double y) {
   return 0.5 + 0.2 * std::cos(x) + 0.1 * std::sin(y);
 }
-double t_of(double x, double y) {
+double tOf(double x, double y) {
   return 0.3 + 0.1 * std::cos(2.0 * x) * std::sin(y) + 0.05 * std::cos(y);
 }
-double h_of(double p) { return p * p * (3.0 - 2.0 * p); }
-double hp_of(double p) { return 6.0 * p * (1.0 - p); }
-double alpha_of(double p) { return kAa * h_of(p) + kAb * (1.0 - h_of(p)); }
+double hOf(double p) { return p * p * (3.0 - 2.0 * p); }
+double hpOf(double p) { return 6.0 * p * (1.0 - p); }
+double alphaOf(double p) { return kAa * hOf(p) + kAb * (1.0 - hOf(p)); }
 
 // d phi / dx, d phi / dy
 double dphidx(double x) { return -0.2 * std::sin(x); }
@@ -69,7 +69,7 @@ double dTdx(double x, double y) {
 double dTdy(double x, double y) {
   return 0.1 * std::cos(2.0 * x) * std::cos(y) - 0.05 * std::sin(y);
 }
-double lapT_of(double x, double y) {
+double lapTOf(double x, double y) {
   // d2/dx2 of 0.1 cos2x siny is -0.4 cos2x siny, d2/dy2 is -0.1 cos2x siny:
   // the total is -0.5, and writing -0.4 was my transcription error -- the
   // framework was right and the reference was wrong.
@@ -77,11 +77,11 @@ double lapT_of(double x, double y) {
 }
 
 /// The independent closed form of div( alpha(phi) grad T ).
-double div_alpha_grad_T(double x, double y) {
-  const double p = phi_of(x, y);
-  const double a = alpha_of(p);
-  const double dap = hp_of(p) * (kAa - kAb);  // d alpha / d phi
-  return a * lapT_of(x, y) + (dap * dphidx(x)) * dTdx(x, y) +
+double divAlphaGradT(double x, double y) {
+  const double p = phiOf(x, y);
+  const double a = alphaOf(p);
+  const double dap = hpOf(p) * (kAa - kAb);  // d alpha / d phi
+  return a * lapTOf(x, y) + (dap * dphidx(x)) * dTdx(x, y) +
          (dap * dphidy(y)) * dTdy(x, y);
 }
 
@@ -100,11 +100,11 @@ class VarCoeffModel : public alouette::Model {
   mutable std::vector<std::vector<double>> seen_grad;
   mutable std::vector<std::vector<double>> seen_lap;
 
-  int n_nonconserved() const override { return 1; }  ///< phi
-  int n_conserved() const override { return 1; }     ///< T
-  bool needs_gradients() const override { return true; }
+  int nNonconserved() const override { return 1; }  ///< phi
+  int nConserved() const override { return 1; }     ///< T
+  bool needsGradients() const override { return true; }
 
-  void linear_symbol(int field, const alouette::SpectralGrid2D&,
+  void linearSymbol(int field, const alouette::SpectralGrid2D&,
                      alouette::Field<std::complex<double>>& L) const override {
     // L = 0 for BOTH fields: the whole operator is explicit here, so that one
     // step reproduces it exactly and there is nothing to disentangle.
@@ -121,7 +121,7 @@ class VarCoeffModel : public alouette::Model {
     }
   }
 
-  void nonlinear_symbol(int field, const alouette::SpectralGrid2D&,
+  void nonlinearSymbol(int field, const alouette::SpectralGrid2D&,
                         alouette::Field<std::complex<double>>& P) const override {
     // P = 1 for both: the pointwise density IS the right-hand side. This is the
     // whole point -- the variable-coefficient operator has become pointwise.
@@ -143,7 +143,7 @@ class VarCoeffModel : public alouette::Model {
     return 0.0;  // so one step is exactly u + dt*n
   }
 
-  void bulk_density(const alouette::ConstFields&,
+  void bulkDensity(const alouette::ConstFields&,
                     alouette::Field<double>& out) const override {
     const int nx = out.extent(0);
     const int ny = out.extent(1);
@@ -157,23 +157,23 @@ class VarCoeffModel : public alouette::Model {
     }
   }
 
-  double gradient_coeff(int field) const override {
+  double gradientCoeff(int field) const override {
     (void)field;
     return 0.0;
   }
 
-  bool conserves_mass(int field) const override { return field == 1; }
+  bool conservesMass(int field) const override { return field == 1; }
 
-  void explicit_rhs(const alouette::ConstFields& u,
+  void explicitRhs(const alouette::ConstFields& u,
                     const alouette::Fields& N) const override {
     (void)u;
     (void)N;
     throw std::logic_error(
         "VarCoeffModel: the framework called the derivative-free "
-        "explicit_rhs, but needs_gradients() is true");
+        "explicitRhs, but needsGradients() is true");
   }
 
-  void explicit_rhs(const alouette::ConstFields& u,
+  void explicitRhs(const alouette::ConstFields& u,
                     const alouette::FieldDerivatives& d,
                     const alouette::Fields& N) const override {
     const int nx = N[0].get().extent(0);
@@ -190,8 +190,8 @@ class VarCoeffModel : public alouette::Model {
       for (int j = 0; j < ny; ++j) {
         for (int i = 0; i < nx; ++i) {
           const double p = u[0].get().host(i, j, k);
-          const double a = alpha_of(p);
-          const double dap = hp_of(p) * (kAa - kAb);
+          const double a = alphaOf(p);
+          const double dap = hpOf(p) * (kAa - kAb);
 
           const double gpx = d.d(0, 0).host(i, j, k);
           const double gpy = d.d(0, 1).host(i, j, k);
@@ -240,8 +240,8 @@ static int run() {
   const alouette::SpectralGrid grid(kN, kN, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
 
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
 
@@ -251,9 +251,9 @@ static int run() {
     for (int i = 0; i < nx; ++i) {
       const double x = static_cast<double>(x0 + i) * grid.dx;
       const double y = static_cast<double>(y0 + j) * grid.dy;
-      solver.field(0).host(i, j) = phi_of(x, y);
-      solver.field(1).host(i, j) = t_of(x, y);
-      T0.push_back(t_of(x, y));
+      solver.field(0).host(i, j) = phiOf(x, y);
+      solver.field(1).host(i, j) = tOf(x, y);
+      T0.push_back(tOf(x, y));
     }
   }
 
@@ -261,7 +261,7 @@ static int run() {
   solver.step();
 
   // The derivatives the framework computed, against the analytic ones. This
-  // isolates compute_derivs from the model, which is the point: a wrong
+  // isolates computeDerivs from the model, which is the point: a wrong
   // gradient would otherwise show up only as a slightly wrong operator.
   Reducer rg, rl;
   for (int j = 0; j < ny; ++j) {
@@ -273,7 +273,7 @@ static int run() {
       rg.note(std::abs(model.seen_grad[1][n] - dphidy(y)));
       rg.note(std::abs(model.seen_grad[2][n] - dTdx(x, y)));
       rg.note(std::abs(model.seen_grad[3][n] - dTdy(x, y)));
-      rl.note(std::abs(model.seen_lap[1][n] - lapT_of(x, y)));
+      rl.note(std::abs(model.seen_lap[1][n] - lapTOf(x, y)));
     }
   }
   check("framework grad(phi), grad(T) vs analytic", rg.all(), 0.0, 1e-12);
@@ -288,8 +288,8 @@ static int run() {
       const double y = static_cast<double>(y0 + j) * grid.dy;
       const std::size_t n = static_cast<std::size_t>(j) * nx + i;
       const double rate = (solver.field(1).host(i, j) - T0[n]) / kDt;
-      rop.note(std::abs(rate - div_alpha_grad_T(x, y)));
-      local_scale = std::max(local_scale, std::abs(div_alpha_grad_T(x, y)));
+      rop.note(std::abs(rate - divAlphaGradT(x, y)));
+      local_scale = std::max(local_scale, std::abs(divAlphaGradT(x, y)));
     }
   }
   double scale = 0.0;
@@ -307,15 +307,15 @@ static int run() {
       for (int i = 0; i < nx; ++i) {
         const double x = static_cast<double>(x0 + i) * grid.dx;
         const double y = static_cast<double>(y0 + j) * grid.dy;
-        const double p = phi_of(x, y);
-        const double dap = hp_of(p) * (kAa - kAb);
+        const double p = phiOf(x, y);
+        const double dap = hpOf(p) * (kAa - kAb);
         rv.note(std::abs((dap * dphidx(x)) * dTdx(x, y) +
                          (dap * dphidy(y)) * dTdy(x, y)));
       }
     }
     const double cross = rv.all();
     std::printf("  the grad(alpha).grad(T) term is worth up to %.6g\n", cross);
-    check_true("the variable-coefficient term is non-trivial", cross > 1e-3);
+    checkTrue("the variable-coefficient term is non-trivial", cross > 1e-3);
   }
 
   // ---- the operator must NOT be expressible without the correction --------
@@ -331,13 +331,13 @@ static int run() {
       for (int i = 0; i < nx; ++i) {
         const double x = static_cast<double>(x0 + i) * grid.dx;
         const double y = static_cast<double>(y0 + j) * grid.dy;
-        rn.note(std::abs(amean * lapT_of(x, y) - div_alpha_grad_T(x, y)));
+        rn.note(std::abs(amean * lapTOf(x, y) - divAlphaGradT(x, y)));
       }
     }
     const double naive = rn.all();
     std::printf("  a constant-alpha model would be wrong by up to %.6g\n",
                 naive);
-    check_true("the constant-coefficient answer is measurably different",
+    checkTrue("the constant-coefficient answer is measurably different",
                naive > 1e-3);
   }
 

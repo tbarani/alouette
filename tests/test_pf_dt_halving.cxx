@@ -28,7 +28,7 @@ double manufactured(double x, double y, double t) {
   return std::exp(-t) * std::sin(x) * std::sin(y);
 }
 
-double l2_error(const alouette::Field<double>& f,
+double l2Error(const alouette::Field<double>& f,
                 const alouette::SpectralGrid2D& g, double t) {
   double s = 0.0;
   for (int j = 0; j < g.Ny; ++j) {
@@ -40,7 +40,7 @@ double l2_error(const alouette::Field<double>& f,
   return std::sqrt(s / static_cast<double>(g.Nx) / static_cast<double>(g.Ny));
 }
 
-double run_error(double dt) {
+double runError(double dt) {
   alouette::generated::FreeEnergy_mms_ac model;
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, dt);
@@ -54,7 +54,7 @@ double run_error(double dt) {
   for (int n = 0; n < steps; ++n) {
     solver.step();
   }
-  return l2_error(solver.field(0), grid, kT);
+  return l2Error(solver.field(0), grid, kT);
 }
 }  // namespace
 
@@ -63,8 +63,8 @@ double run_error(double dt) {
  * \return 0 on success, non-zero if any check failed.
  */
 static int run() {
-  const double e_coarse = run_error(kDtCoarse);
-  const double e_fine = run_error(kDtFine);
+  const double e_coarse = runError(kDtCoarse);
+  const double e_fine = runError(kDtFine);
   const double ratio = e_coarse / e_fine;
   std::printf("MMS AC dt-halving: E(dt=%.0e)=%.6e E(dt/2)=%.6e ratio=%.4f\n",
               kDtCoarse, e_coarse, e_fine, ratio);

@@ -27,7 +27,7 @@ constexpr int kSteps = 12;
 constexpr int kTrials = 5;
 constexpr double kTolerance = 1e-10;
 
-double timed_steps(StabilizedSemiImplicit& solver) {
+double timedSteps(StabilizedSemiImplicit& solver) {
   const auto start = Clock::now();
   for (int i = 0; i < kSteps; ++i) solver.step();
   const auto elapsed = Clock::now() - start;
@@ -52,12 +52,12 @@ void run(const Model& model, const Shape& shape, FftKind kind) {
                                0.02 * std::cos(5*x + 9*y - 2*z);
       }
   const auto measured = [&](StabilizedSemiImplicit& solver) {
-    solver.field(0).copy_from(initial);
-    solver.set_time(0);
+    solver.field(0).copyFrom(initial);
+    solver.setTime(0);
     for (int i = 0; i < kWarm; ++i) solver.step();
-    const auto before = field_transfers();
-    const auto ms = timed_steps(solver);
-    const auto after = field_transfers();
+    const auto before = fieldTransfers();
+    const auto ms = timedSteps(solver);
+    const auto after = fieldTransfers();
     if (before.host_to_device_bytes != after.host_to_device_bytes ||
         before.device_to_host_bytes != after.device_to_host_bytes) {
       throw std::runtime_error("bulk transfers during timed steps");
@@ -74,7 +74,7 @@ void run(const Model& model, const Shape& shape, FftKind kind) {
       cuda[i] = measured(gpu);
       cpu[i] = measured(host);
     }
-    result.copy_from(gpu.field(0));
+    result.copyFrom(gpu.field(0));
     const auto* reference = host.field(0).data();
     const auto* tested = result.data();
     for (std::size_t j = 0; j < result.size(); ++j) {
@@ -104,7 +104,7 @@ int main(int argc, char** argv) {
   Runtime::init(argc, argv);
   int status = 0;
   try {
-    const auto model = generated::make_model("spinodal_ch");
+    const auto model = generated::makeModel("spinodal_ch");
     std::cout << std::setprecision(6) << "CH: " << kTrials << " trials, " << kWarm
               << " warmup and " << kSteps << " timed steps per trial; median [min,max]\n";
     for (const Shape shape : {Shape{256,256,1}, Shape{1024,1024,1}, Shape{128,128,128}}) {

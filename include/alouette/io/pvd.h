@@ -84,13 +84,13 @@ class PvdWriter {
    * \brief Number of DataSet entries currently recorded in the collector.
    * \return Entry count (retained + appended).
    */
-  std::size_t entry_count() const noexcept { return count_; }
+  std::size_t entryCount() const noexcept { return count_; }
 
   /**
    * \brief Next frame index inferred from retained/appended entries.
    * \return Zero-based frame index for the next snapshot.
    */
-  int next_frame_index() const noexcept { return next_frame_; }
+  int nextFrameIndex() const noexcept { return next_frame_; }
 
  private:
   std::ofstream out_;     ///< The open collector stream.
@@ -103,7 +103,7 @@ class PvdWriter {
   /// a run killed by a wall-clock limit still leaves a readable time series.
   /// Flushing alone did not deliver that, because the closing tags were only
   /// written in close().
-  void write_footer();
+  void writeFooter();
 };
 
 }  // namespace alouette

@@ -252,14 +252,14 @@ inline constexpr double kNoisePhaseStep = kTwoPi / 12.0;
  * \return The MEASURED voxel counts and volume fractions of the two phases.
  * \throws std::invalid_argument If the two fields' extents differ.
  */
-inline VoxelFractions fill_disk(alouette::Field<double>& lambda,
+inline VoxelFractions fillDisk(alouette::Field<double>& lambda,
                                 alouette::Field<double>& mu, double lambda1,
                                 double mu1, double lambda2, double mu2,
                                 double cx, double cy, double radius) {
   if (lambda.extent(0) != mu.extent(0) || lambda.extent(1) != mu.extent(1) ||
       lambda.extent(2) != mu.extent(2)) {
     throw std::invalid_argument(
-        "m5ref::fill_disk: lambda and mu must have the same extents");
+        "m5ref::fillDisk: lambda and mu must have the same extents");
   }
   const double r2 = radius * radius;
   VoxelFractions frac;
@@ -288,7 +288,7 @@ inline VoxelFractions fill_disk(alouette::Field<double>& lambda,
 
 /**
  * \brief Fill a 3D sphere inclusion into (lambda, mu) fields, cell-centre
- *        rule (the 3D analogue of fill_disk).
+ *        rule (the 3D analogue of fillDisk).
  *
  * A voxel is phase 2 iff its centre `(i + 0.5, j + 0.5, k + 0.5)` lies within
  * `radius` of `(cx, cy, cz)`.
@@ -306,7 +306,7 @@ inline VoxelFractions fill_disk(alouette::Field<double>& lambda,
  * \return The MEASURED voxel counts and volume fractions of the two phases.
  * \throws std::invalid_argument If the two fields' extents differ.
  */
-inline VoxelFractions fill_sphere(alouette::Field<double>& lambda,
+inline VoxelFractions fillSphere(alouette::Field<double>& lambda,
                                   alouette::Field<double>& mu, double lambda1,
                                   double mu1, double lambda2, double mu2,
                                   double cx, double cy, double cz,
@@ -314,7 +314,7 @@ inline VoxelFractions fill_sphere(alouette::Field<double>& lambda,
   if (lambda.extent(0) != mu.extent(0) || lambda.extent(1) != mu.extent(1) ||
       lambda.extent(2) != mu.extent(2)) {
     throw std::invalid_argument(
-        "m5ref::fill_sphere: lambda and mu must have the same extents");
+        "m5ref::fillSphere: lambda and mu must have the same extents");
   }
   const double r2 = radius * radius;
   VoxelFractions frac;
@@ -352,9 +352,9 @@ inline VoxelFractions fill_sphere(alouette::Field<double>& lambda,
  * fixture whose layers do not tile the grid would silently leave voxels
  * unassigned). Layers span every y and z. The widths and phases are given per
  * layer; the two phase moduli are the only two `(lambda, mu)` pairs (the
- * closed form `laminate_stiffness_x1` is two-phase; an N-layer stack of two
+ * closed form `laminateStiffnessX1` is two-phase; an N-layer stack of two
  * phases is still a two-phase medium, and its measured f2 is what the closed
- * form consumes -- the m4 five-layer precedent, `fill_five_layer`).
+ * form consumes -- the m4 five-layer precedent, `fillFiveLayer`).
  *
  * \param lambda         OUT: the per-voxel first Lame coefficient.
  * \param mu             OUT: the per-voxel shear modulus.
@@ -369,7 +369,7 @@ inline VoxelFractions fill_sphere(alouette::Field<double>& lambda,
  *         width, a phase other than 1 or 2, differing field extents, or a
  *         slab voxel not covered by the layer table.
  */
-inline VoxelFractions fill_layers_x1(alouette::Field<double>& lambda,
+inline VoxelFractions fillLayersX1(alouette::Field<double>& lambda,
                                      alouette::Field<double>& mu,
                                      const std::vector<int>& widths,
                                      const std::vector<int>& phase_of_layer,
@@ -378,21 +378,21 @@ inline VoxelFractions fill_layers_x1(alouette::Field<double>& lambda,
   if (lambda.extent(0) != mu.extent(0) || lambda.extent(1) != mu.extent(1) ||
       lambda.extent(2) != mu.extent(2)) {
     throw std::invalid_argument(
-        "m5ref::fill_layers_x1: lambda and mu must have the same extents");
+        "m5ref::fillLayersX1: lambda and mu must have the same extents");
   }
   if (widths.size() != phase_of_layer.size() || widths.empty()) {
     throw std::invalid_argument(
-        "m5ref::fill_layers_x1: widths and phase_of_layer must have the same "
+        "m5ref::fillLayersX1: widths and phase_of_layer must have the same "
         "non-zero length");
   }
   for (std::size_t l = 0; l < widths.size(); ++l) {
     if (widths[l] <= 0) {
       throw std::invalid_argument(
-          "m5ref::fill_layers_x1: layer widths must be positive");
+          "m5ref::fillLayersX1: layer widths must be positive");
     }
     if (phase_of_layer[l] != 1 && phase_of_layer[l] != 2) {
       throw std::invalid_argument(
-          "m5ref::fill_layers_x1: phases must be 1 or 2");
+          "m5ref::fillLayersX1: phases must be 1 or 2");
     }
   }
   VoxelFractions frac;
@@ -412,7 +412,7 @@ inline VoxelFractions fill_layers_x1(alouette::Field<double>& lambda,
         }
         if (phase == 0) {
           throw std::invalid_argument(
-              "m5ref::fill_layers_x1: the layer widths do not cover voxel i = " +
+              "m5ref::fillLayersX1: the layer widths do not cover voxel i = " +
               std::to_string(i) + " of the field (the table must tile the "
               "field's x extent exactly)");
         }
@@ -437,7 +437,7 @@ inline VoxelFractions fill_layers_x1(alouette::Field<double>& lambda,
  * \brief Fill a two-layer laminate with layers normal to x1: voxels with
  *        `i < split` are phase 1, the rest phase 2.
  *
- * The m4 `fill_two_layer` shape (`tests/test_m4_laminate_2d.cxx`), extended to
+ * The m4 `fillTwoLayer` shape (`tests/test_m4_laminate_2d.cxx`), extended to
  * the `(lambda, mu)` pair. Delegating to the N-layer variant would need the
  * global x extent (unknown to a slab), so this overload partitions on the
  * global x index directly: with the serial frame, `split` is the plain
@@ -453,14 +453,14 @@ inline VoxelFractions fill_layers_x1(alouette::Field<double>& lambda,
  * \return The MEASURED voxel counts and volume fractions of the two phases.
  * \throws std::invalid_argument If the two fields' extents differ.
  */
-inline VoxelFractions fill_layers_x1(alouette::Field<double>& lambda,
+inline VoxelFractions fillLayersX1(alouette::Field<double>& lambda,
                                      alouette::Field<double>& mu,
                                      double lambda1, double mu1, double lambda2,
                                      double mu2, int split) {
   if (lambda.extent(0) != mu.extent(0) || lambda.extent(1) != mu.extent(1) ||
       lambda.extent(2) != mu.extent(2)) {
     throw std::invalid_argument(
-        "m5ref::fill_layers_x1: lambda and mu must have the same extents");
+        "m5ref::fillLayersX1: lambda and mu must have the same extents");
   }
   VoxelFractions frac;
   for (int k = 0; k < lambda.extent(2); ++k) {
@@ -511,9 +511,9 @@ inline VoxelFractions fill_layers_x1(alouette::Field<double>& lambda,
  * driver's k = 0 pin (`eps_zz == 0`) removes it on the first operator
  * application -- perturbing it is permitted, not required.
  *
- * ORDER MATTERS: `set_applied_strain` resets the iterate to `eps = E` and
+ * ORDER MATTERS: `setAppliedStrain` resets the iterate to `eps = E` and
  * clears the Anderson history, so the perturbation must FOLLOW it and PRECEDE
- * `solve()` -- the `run_one_load` harness below does exactly that. Call this
+ * `solve()` -- the `runOneLoad` harness below does exactly that. Call this
  * helper only on the serial frame: the noise is a function of the field's own
  * indices, so at np > 1 it is not a function of the global index (an MPI
  * rank-invariance check builds its own global-index perturbation, the m4
@@ -522,7 +522,7 @@ inline VoxelFractions fill_layers_x1(alouette::Field<double>& lambda,
  * \param cell      The solver; its six `strain(a)` views are perturbed.
  * \param amplitude The perturbation amplitude; 0.0 leaves the iterate clean.
  */
-inline void perturb_iterate(alouette::homogenization::mechanics::MechanicsCell& cell,
+inline void perturbIterate(alouette::homogenization::mechanics::MechanicsCell& cell,
                             double amplitude = kNoiseAmplitude) {
   const int nx = cell.strain(0).extent(0);
   const int ny = cell.strain(0).extent(1);
@@ -595,11 +595,11 @@ struct LoadEvidence {
  * \brief Run ONE unit load: set the load, perturb the iterate, solve, and
  *        record the column and the solve evidence.
  *
- * The order is the load protocol: `set_applied_strain` (which resets
+ * The order is the load protocol: `setAppliedStrain` (which resets
  * `eps = E` and clears the Anderson history), then the perturbation when
  * `controls.noise_amplitude != 0.0` (the checks must FIND the answer), then
  * `solve`. One solve writes one effective-stiffness column; sweep the loads
- * (`sweep_stiffness`) to fill the matrix.
+ * (`sweepStiffness`) to fill the matrix.
  *
  * \param cell      The solver (reused across loads; a fresh load resets the
  *                  iterate and the accelerator history).
@@ -610,24 +610,24 @@ struct LoadEvidence {
  * \throws std::invalid_argument If the component is out of range, or on the
  *         2D zz load (from the driver, with its own message).
  */
-inline LoadEvidence run_one_load(alouette::homogenization::mechanics::MechanicsCell& cell,
+inline LoadEvidence runOneLoad(alouette::homogenization::mechanics::MechanicsCell& cell,
                                  int component, const LoadControls& controls) {
   if (component < 0 || component >= alouette::homogenization::mechanics::kStrainComponents) {
     throw std::invalid_argument(
-        "m5ref::run_one_load: component out of range for a 6-component strain "
+        "m5ref::runOneLoad: component out of range for a 6-component strain "
         "vector (TFEL order)");
   }
   std::array<double, alouette::homogenization::mechanics::kStrainComponents> E{};
   E[static_cast<std::size_t>(component)] = 1.0;
-  cell.set_applied_strain(E);
+  cell.setAppliedStrain(E);
   if (controls.noise_amplitude != 0.0) {
-    perturb_iterate(cell, controls.noise_amplitude);
+    perturbIterate(cell, controls.noise_amplitude);
   }
   const bool converged = cell.solve(controls.max_iter, controls.eta_tol);
   LoadEvidence ev;
   ev.component = component;
   for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
-    ev.mean_stress[static_cast<std::size_t>(ij)] = cell.mean_stress(ij);
+    ev.mean_stress[static_cast<std::size_t>(ij)] = cell.meanStress(ij);
   }
   ev.eta = cell.residual();
   ev.iterations = cell.iterations();
@@ -652,7 +652,7 @@ struct SweepResult {
    * \return true when `loads` is non-empty and no load exhausted its budget
    *         (an empty sweep is not a converged sweep).
    */
-  bool all_converged() const {
+  bool allConverged() const {
     for (const LoadEvidence& ev : loads) {
       if (!ev.converged) {
         return false;
@@ -668,7 +668,7 @@ struct SweepResult {
  *
  * The 2D set is the generalized-plane-strain five `{xx, yy, xy, xz, yz}`; the
  * 3D set is all six (docs/DESIGN_M5_ELASTICITY.md section 2), chosen from
- * `cell.d()`. Each load takes the full protocol (`run_one_load`): reset,
+ * `cell.d()`. Each load takes the full protocol (`runOneLoad`): reset,
  * deterministic perturbation, solve, record. The stiffness is assembled from
  * the recorded columns, not re-read off the cell, so the matrix and the
  * evidence describe the same solves.
@@ -677,7 +677,7 @@ struct SweepResult {
  * \param controls The pre-registered solve controls.
  * \return The measured stiffness and the per-load evidence.
  */
-inline SweepResult sweep_stiffness(alouette::homogenization::mechanics::MechanicsCell& cell,
+inline SweepResult sweepStiffness(alouette::homogenization::mechanics::MechanicsCell& cell,
                                    const LoadControls& controls) {
   SweepResult out;
   const bool is_2d = (cell.d() == 2);
@@ -686,7 +686,7 @@ inline SweepResult sweep_stiffness(alouette::homogenization::mechanics::Mechanic
   out.loads.reserve(n_loads);
   for (std::size_t l = 0; l < n_loads; ++l) {
     const int component = is_2d ? kLoadComponents2d[l] : kLoadComponents3d[l];
-    const LoadEvidence ev = run_one_load(cell, component, controls);
+    const LoadEvidence ev = runOneLoad(cell, component, controls);
     for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
       out.stiffness.at(ij, component) = ev.mean_stress[static_cast<std::size_t>(ij)];
     }

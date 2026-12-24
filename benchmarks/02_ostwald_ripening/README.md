@@ -53,7 +53,7 @@ set of grain indicators, so the energy at t=0 is correspondingly large.
 ```bash
 # alouette's own scheme (stabilized semi-implicit)
 ../../build/benchmarks/alouette_2a alouette_2a.csv 0.005 10 si
-# Marlin's scheme: Adams-Bashforth-Moulton (predictor_order 2, no corrector)
+# Marlin's scheme: Adams-Bashforth-Moulton (predictorOrder 2, no corrector)
 ../../build/benchmarks/alouette_2a alouette_2a.csv 0.005 10 abm
 python3 compare_2a.py alouette_2a.csv
 ```

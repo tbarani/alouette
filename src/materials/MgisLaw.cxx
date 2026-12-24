@@ -39,20 +39,20 @@ namespace {
 constexpr int kStateFormatVersion = 1;
 constexpr int kMaxStateComponents = 1024;
 
-void fail_h5(const std::string& what) {
+void failH5(const std::string& what) {
   throw std::runtime_error("MgisLaw checkpoint: HDF5 failed to " + what);
 }
 
-hid_t require_h5(hid_t id, const std::string& what) {
+hid_t requireH5(hid_t id, const std::string& what) {
   if (id < 0) {
-    fail_h5(what);
+    failH5(what);
   }
   return id;
 }
 
-void check_h5(herr_t status, const std::string& what) {
+void checkH5(herr_t status, const std::string& what) {
   if (status < 0) {
-    fail_h5(what);
+    failH5(what);
   }
 }
 
@@ -86,7 +86,7 @@ class H5Id {
       id_ = -1;
       closer_ = nullptr;
       if (closer(id) < 0) {
-        fail_h5(what);
+        failH5(what);
       }
     }
   }
@@ -104,9 +104,9 @@ class H5Id {
   herr_t (*closer_)(hid_t){nullptr};
 };
 
-void require_scalar_attr(hid_t attr, const char* name, H5T_class_t want,
+void requireScalarAttr(hid_t attr, const char* name, H5T_class_t want,
                          const char* want_name) {
-  H5Id space(require_h5(H5Aget_space(attr),
+  H5Id space(requireH5(H5Aget_space(attr),
                         std::string("get dataspace of attribute ") + name),
              H5Sclose);
   const H5S_class_t sc = H5Sget_simple_extent_type(space.get());
@@ -119,7 +119,7 @@ void require_scalar_attr(hid_t attr, const char* name, H5T_class_t want,
         std::string("MgisLaw checkpoint: attribute '") + name +
         "' is not a single scalar");
   }
-  H5Id type(require_h5(H5Aget_type(attr),
+  H5Id type(requireH5(H5Aget_type(attr),
                        std::string("get type of attribute ") + name),
             H5Tclose);
   if (H5Tget_class(type.get()) != want) {
@@ -129,74 +129,74 @@ void require_scalar_attr(hid_t attr, const char* name, H5T_class_t want,
   }
 }
 
-void write_int_attr(hid_t loc, const char* name, int value) {
-  H5Id space(require_h5(H5Screate(H5S_SCALAR), "create scalar dataspace"),
+void writeIntAttr(hid_t loc, const char* name, int value) {
+  H5Id space(requireH5(H5Screate(H5S_SCALAR), "create scalar dataspace"),
              H5Sclose);
-  H5Id attr(require_h5(H5Acreate2(loc, name, H5T_NATIVE_INT, space.get(),
+  H5Id attr(requireH5(H5Acreate2(loc, name, H5T_NATIVE_INT, space.get(),
                                   H5P_DEFAULT, H5P_DEFAULT),
                        std::string("create attribute ") + name),
             H5Aclose);
-  check_h5(H5Awrite(attr.get(), H5T_NATIVE_INT, &value), name);
+  checkH5(H5Awrite(attr.get(), H5T_NATIVE_INT, &value), name);
 }
 
-void write_double_attr(hid_t loc, const char* name, double value) {
-  H5Id space(require_h5(H5Screate(H5S_SCALAR), "create scalar dataspace"),
+void writeDoubleAttr(hid_t loc, const char* name, double value) {
+  H5Id space(requireH5(H5Screate(H5S_SCALAR), "create scalar dataspace"),
              H5Sclose);
-  H5Id attr(require_h5(H5Acreate2(loc, name, H5T_NATIVE_DOUBLE, space.get(),
+  H5Id attr(requireH5(H5Acreate2(loc, name, H5T_NATIVE_DOUBLE, space.get(),
                                   H5P_DEFAULT, H5P_DEFAULT),
                        std::string("create attribute ") + name),
             H5Aclose);
-  check_h5(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
+  checkH5(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
 }
 
-void write_string_attr(hid_t loc, const char* name, const std::string& value) {
-  H5Id strtype(require_h5(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
-  check_h5(H5Tset_size(strtype.get(), H5T_VARIABLE), "size string type");
-  H5Id space(require_h5(H5Screate(H5S_SCALAR), "create scalar dataspace"),
+void writeStringAttr(hid_t loc, const char* name, const std::string& value) {
+  H5Id strtype(requireH5(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
+  checkH5(H5Tset_size(strtype.get(), H5T_VARIABLE), "size string type");
+  H5Id space(requireH5(H5Screate(H5S_SCALAR), "create scalar dataspace"),
              H5Sclose);
-  H5Id attr(require_h5(H5Acreate2(loc, name, strtype.get(), space.get(),
+  H5Id attr(requireH5(H5Acreate2(loc, name, strtype.get(), space.get(),
                                   H5P_DEFAULT, H5P_DEFAULT),
                        std::string("create attribute ") + name),
             H5Aclose);
   const char* p = value.c_str();
-  check_h5(H5Awrite(attr.get(), strtype.get(), &p), name);
+  checkH5(H5Awrite(attr.get(), strtype.get(), &p), name);
 }
 
-int read_int_attr(hid_t loc, const char* name) {
+int readIntAttr(hid_t loc, const char* name) {
   H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
   if (attr.get() < 0) {
     throw std::runtime_error(std::string("MgisLaw checkpoint: missing attribute ") +
                              name);
   }
-  require_scalar_attr(attr.get(), name, H5T_INTEGER, "integer");
+  requireScalarAttr(attr.get(), name, H5T_INTEGER, "integer");
   int v = 0;
-  check_h5(H5Aread(attr.get(), H5T_NATIVE_INT, &v), name);
+  checkH5(H5Aread(attr.get(), H5T_NATIVE_INT, &v), name);
   return v;
 }
 
-double read_double_attr(hid_t loc, const char* name) {
+double readDoubleAttr(hid_t loc, const char* name) {
   H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
   if (attr.get() < 0) {
     throw std::runtime_error(std::string("MgisLaw checkpoint: missing attribute ") +
                              name);
   }
-  require_scalar_attr(attr.get(), name, H5T_FLOAT, "float");
+  requireScalarAttr(attr.get(), name, H5T_FLOAT, "float");
   double v = 0.0;
-  check_h5(H5Aread(attr.get(), H5T_NATIVE_DOUBLE, &v), name);
+  checkH5(H5Aread(attr.get(), H5T_NATIVE_DOUBLE, &v), name);
   return v;
 }
 
-std::string read_string_attr(hid_t loc, const char* name) {
-  H5Id strtype(require_h5(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
-  check_h5(H5Tset_size(strtype.get(), H5T_VARIABLE), "size string type");
+std::string readStringAttr(hid_t loc, const char* name) {
+  H5Id strtype(requireH5(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
+  checkH5(H5Tset_size(strtype.get(), H5T_VARIABLE), "size string type");
   H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
   if (attr.get() < 0) {
     throw std::runtime_error(std::string("MgisLaw checkpoint: missing attribute ") +
                              name);
   }
-  require_scalar_attr(attr.get(), name, H5T_STRING, "string");
+  requireScalarAttr(attr.get(), name, H5T_STRING, "string");
   char* raw = nullptr;
-  check_h5(H5Aread(attr.get(), strtype.get(), &raw), name);
+  checkH5(H5Aread(attr.get(), strtype.get(), &raw), name);
   const std::string out = (raw != nullptr) ? raw : "";
   if (raw != nullptr) {
     H5free_memory(raw);
@@ -204,7 +204,7 @@ std::string read_string_attr(hid_t loc, const char* name) {
   return out;
 }
 
-void validate_dataset_space_3d(hid_t fspace, const std::string& name, int nx,
+void validateDatasetSpace3d(hid_t fspace, const std::string& name, int nx,
                                int ny, int nz) {
   if (H5Sget_simple_extent_type(fspace) != H5S_SIMPLE ||
       H5Sget_simple_extent_ndims(fspace) != 3) {
@@ -212,7 +212,7 @@ void validate_dataset_space_3d(hid_t fspace, const std::string& name, int nx,
                              "' is not a 3D (nz, ny, nx) array");
   }
   hsize_t dims[3] = {0, 0, 0};
-  check_h5(H5Sget_simple_extent_dims(fspace, dims, nullptr),
+  checkH5(H5Sget_simple_extent_dims(fspace, dims, nullptr),
            "get dimensions of dataset " + name);
   if (dims[0] != static_cast<hsize_t>(nz) ||
       dims[1] != static_cast<hsize_t>(ny) ||
@@ -225,15 +225,15 @@ void validate_dataset_space_3d(hid_t fspace, const std::string& name, int nx,
   }
 }
 
-void write_temperature_initial(mgis::behaviour::MaterialStateManager& state,
+void writeTemperatureInitial(mgis::behaviour::MaterialStateManager& state,
                                const mgis::behaviour::Behaviour& behaviour,
                                double temperature) {
-  detail::validate_scalar_esv(behaviour, "Temperature", "MgisLaw");
+  detail::validateScalarEsv(behaviour, "Temperature", "MgisLaw");
   mgis::behaviour::setExternalStateVariable(
       state, "Temperature", static_cast<mgis::real>(temperature));
 }
 
-void check_behaviour_supported(const mgis::behaviour::Behaviour& behaviour) {
+void checkBehaviourSupported(const mgis::behaviour::Behaviour& behaviour) {
   if (behaviour.btype !=
           mgis::behaviour::Behaviour::STANDARDSTRAINBASEDBEHAVIOUR &&
       behaviour.btype !=
@@ -260,18 +260,18 @@ MgisLaw::MgisLaw(int nx, int ny, int nz, const std::string& library_path,
                  double time_step,
                  const std::map<std::string, Field<double>>& material_properties,
                  double temperature)
-    : nx_(detail::checked_extent(nx, "nx", "MgisLaw")),
-      ny_(detail::checked_extent(ny, "ny", "MgisLaw")),
-      nz_(detail::checked_extent(nz, "nz", "MgisLaw")),
-      ng_(detail::mgis_component_count(hypothesis)),
-      hypothesis_(detail::to_mgis_hypothesis(hypothesis)),
+    : nx_(detail::checkedExtent(nx, "nx", "MgisLaw")),
+      ny_(detail::checkedExtent(ny, "ny", "MgisLaw")),
+      nz_(detail::checkedExtent(nz, "nz", "MgisLaw")),
+      ng_(detail::mgisComponentCount(hypothesis)),
+      hypothesis_(detail::toMgisHypothesis(hypothesis)),
       dt_(time_step),
       temperature_(temperature),
       library_path_(library_path),
       behaviour_name_(behaviour_name),
       material_properties_(material_properties),
       behaviour_(std::make_unique<mgis::behaviour::Behaviour>(
-          detail::load_behaviour_or_throw(
+          detail::loadBehaviourOrThrow(
               library_path_, behaviour_name_, hypothesis_,
               finite_strain_stress_, "MgisLaw"))),
       manager_(std::make_unique<mgis::behaviour::MaterialDataManager>(
@@ -279,8 +279,8 @@ MgisLaw::MgisLaw(int nx, int ny, int nz, const std::string& library_path,
                            static_cast<std::size_t>(nx_) *
                            static_cast<std::size_t>(ny_) *
                            static_cast<std::size_t>(nz_)))) {
-  check_behaviour_supported(*behaviour_);
-  if (!detail::is_physical_time_step(dt_)) {
+  checkBehaviourSupported(*behaviour_);
+  if (!detail::isPhysicalTimeStep(dt_)) {
     throw std::runtime_error("MgisLaw: non-physical time step " +
                              std::to_string(dt_) +
                              " (must be finite and > 0)");
@@ -289,17 +289,17 @@ MgisLaw::MgisLaw(int nx, int ny, int nz, const std::string& library_path,
     throw std::invalid_argument("MgisLaw: non-finite temperature " +
                                 std::to_string(temperature_));
   }
-  detail::write_material_properties(manager_->s1, *behaviour_, nx_, ny_, nz_,
+  detail::writeMaterialProperties(manager_->s1, *behaviour_, nx_, ny_, nz_,
                                     material_properties_, nullptr, "MgisLaw");
-  write_temperature_initial(manager_->s1, *behaviour_, temperature_);
+  writeTemperatureInitial(manager_->s1, *behaviour_, temperature_);
   // Seed s0 from s1: material properties and Temperature must exist at s0 too.
   mgis::behaviour::update(*manager_);
 }
 
-void MgisLaw::set_time_step(double dt) {
-  if (!detail::is_physical_time_step(dt)) {
+void MgisLaw::setTimeStep(double dt) {
+  if (!detail::isPhysicalTimeStep(dt)) {
     throw std::invalid_argument(
-        "MgisLaw::set_time_step: non-physical time step " + std::to_string(dt) +
+        "MgisLaw::setTimeStep: non-physical time step " + std::to_string(dt) +
         " (must be finite and > 0)");
   }
   dt_ = dt;
@@ -310,27 +310,27 @@ void MgisLaw::commit() {
   esv_s0_ = esv_s1_;
 }
 
-void MgisLaw::set_temperature(double temperature, bool update_s0) {
+void MgisLaw::setTemperature(double temperature, bool update_s0) {
   if (!std::isfinite(temperature)) {
-    throw std::invalid_argument("MgisLaw::set_temperature: non-finite value " +
+    throw std::invalid_argument("MgisLaw::setTemperature: non-finite value " +
                                 std::to_string(temperature));
   }
-  set_external_state_variable("Temperature", temperature, update_s0);
+  setExternalStateVariable("Temperature", temperature, update_s0);
   temperature_ = temperature;
 }
 
-void MgisLaw::set_temperature(const Field<double>& temperature,
+void MgisLaw::setTemperature(const Field<double>& temperature,
                               bool update_s0) {
-  set_external_state_variable("Temperature", temperature, update_s0);
+  setExternalStateVariable("Temperature", temperature, update_s0);
 }
 
-void MgisLaw::set_external_state_variable(const std::string& name, double value,
+void MgisLaw::setExternalStateVariable(const std::string& name, double value,
                                           bool update_s0) {
-  detail::validate_scalar_esv(*behaviour_, name,
-                              "MgisLaw::set_external_state_variable");
+  detail::validateScalarEsv(*behaviour_, name,
+                              "MgisLaw::setExternalStateVariable");
   if (!std::isfinite(value)) {
     throw std::invalid_argument(
-        "MgisLaw::set_external_state_variable: non-finite value for '" + name +
+        "MgisLaw::setExternalStateVariable: non-finite value for '" + name +
         "': " + std::to_string(value));
   }
   const auto val = static_cast<mgis::real>(value);
@@ -349,14 +349,14 @@ void MgisLaw::set_external_state_variable(const std::string& name, double value,
   }
 }
 
-void MgisLaw::set_external_state_variable(const std::string& name,
+void MgisLaw::setExternalStateVariable(const std::string& name,
                                           const Field<double>& field,
                                           bool update_s0) {
-  detail::validate_scalar_esv(*behaviour_, name,
-                              "MgisLaw::set_external_state_variable");
-  detail::require_host_slab_shape(field, nx_, ny_, nz_,
+  detail::validateScalarEsv(*behaviour_, name,
+                              "MgisLaw::setExternalStateVariable");
+  detail::requireHostSlabShape(field, nx_, ny_, nz_,
                                   "external state variable '" + name + "'",
-                                  "MgisLaw::set_external_state_variable");
+                                  "MgisLaw::setExternalStateVariable");
   std::vector<mgis::real> values(field.size());
   std::size_t point = 0;
   for (int k = 0; k != nz_; ++k) {
@@ -365,7 +365,7 @@ void MgisLaw::set_external_state_variable(const std::string& name,
         const double v = field.host(i, j, k);
         if (!std::isfinite(v)) {
           throw std::invalid_argument(
-              "MgisLaw::set_external_state_variable: non-finite value for '" +
+              "MgisLaw::setExternalStateVariable: non-finite value for '" +
               name + "' at voxel (i=" + std::to_string(i) + ", j=" +
               std::to_string(j) + ", k=" + std::to_string(k) + "): " +
               std::to_string(v));
@@ -393,7 +393,7 @@ void MgisLaw::set_external_state_variable(const std::string& name,
   esv_s1_[name] = std::move(entry);
 }
 
-std::vector<std::string> MgisLaw::internal_state_variable_names() const {
+std::vector<std::string> MgisLaw::internalStateVariableNames() const {
   std::vector<std::string> names;
   names.reserve(behaviour_->isvs.size());
   for (const auto& isv : behaviour_->isvs) {
@@ -402,21 +402,21 @@ std::vector<std::string> MgisLaw::internal_state_variable_names() const {
   return names;
 }
 
-int MgisLaw::internal_state_variable_components(
+int MgisLaw::internalStateVariableComponents(
     const std::string& name) const {
-  const auto [offset, ncomp] = detail::resolve_isv(
+  const auto [offset, ncomp] = detail::resolveIsv(
       *behaviour_, hypothesis_, name, -1,
-      "MgisLaw::internal_state_variable_components");
+      "MgisLaw::internalStateVariableComponents");
   (void)offset;
   return ncomp;
 }
 
-Field<double> MgisLaw::internal_state_variable(const std::string& name,
+Field<double> MgisLaw::internalStateVariable(const std::string& name,
                                                int component,
                                                bool committed) const {
   const auto [offset, ncomp] =
-      detail::resolve_isv(*behaviour_, hypothesis_, name, component,
-                          "MgisLaw::internal_state_variable");
+      detail::resolveIsv(*behaviour_, hypothesis_, name, component,
+                          "MgisLaw::internalStateVariable");
   (void)ncomp;
   const auto& state = committed ? manager_->s0 : manager_->s1;
   const auto stride =
@@ -435,16 +435,16 @@ Field<double> MgisLaw::internal_state_variable(const std::string& name,
   return out;
 }
 
-void MgisLaw::set_internal_state_variable(const std::string& name,
+void MgisLaw::setInternalStateVariable(const std::string& name,
                                           const Field<double>& field,
                                           int component, bool also_commit_s0) {
   const auto [offset, ncomp] =
-      detail::resolve_isv(*behaviour_, hypothesis_, name, component,
-                          "MgisLaw::set_internal_state_variable");
+      detail::resolveIsv(*behaviour_, hypothesis_, name, component,
+                          "MgisLaw::setInternalStateVariable");
   (void)ncomp;
-  detail::require_host_slab_shape(field, nx_, ny_, nz_,
+  detail::requireHostSlabShape(field, nx_, ny_, nz_,
                                   "internal state variable '" + name + "'",
-                                  "MgisLaw::set_internal_state_variable");
+                                  "MgisLaw::setInternalStateVariable");
   std::vector<mgis::real> values(field.size());
   std::size_t point = 0;
   for (int k = 0; k != nz_; ++k) {
@@ -453,7 +453,7 @@ void MgisLaw::set_internal_state_variable(const std::string& name,
         const double v = field.host(i, j, k);
         if (!std::isfinite(v)) {
           throw std::invalid_argument(
-              "MgisLaw::set_internal_state_variable: non-finite value for '" +
+              "MgisLaw::setInternalStateVariable: non-finite value for '" +
               name + "' at voxel (i=" + std::to_string(i) + ", j=" +
               std::to_string(j) + ", k=" + std::to_string(k) + "): " +
               std::to_string(v));
@@ -478,37 +478,37 @@ void MgisLaw::set_internal_state_variable(const std::string& name,
   }
 }
 
-void MgisLaw::save_state(const std::string& path, const SpectralGrid& grid,
+void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
                          void* mpi_comm) const {
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
-  void* const opaque_comm = core::from_mpi_comm(comm);
+  MPI_Comm comm = core::toMpiComm(mpi_comm);
+  void* const opaque_comm = core::fromMpiComm(comm);
 
-  core::collective_guard(opaque_comm, "MgisLaw::save_state preflight", [&] {
+  core::collectiveGuard(opaque_comm, "MgisLaw::saveState preflight", [&] {
     if (path.empty()) {
-      throw std::invalid_argument("MgisLaw::save_state: path must not be empty");
+      throw std::invalid_argument("MgisLaw::saveState: path must not be empty");
     }
     if (grid.Nx <= 0 || grid.Ny <= 0 || grid.Nz <= 0) {
       throw std::invalid_argument(
-          "MgisLaw::save_state: global grid extents must be positive");
+          "MgisLaw::saveState: global grid extents must be positive");
     }
     if (grid.ox0 < 0 || grid.oy0 < 0 || grid.oz0 < 0 ||
         grid.ox0 + nx_ > grid.Nx || grid.oy0 + ny_ > grid.Ny ||
         grid.oz0 + nz_ > grid.Nz) {
       throw std::invalid_argument(
-          "MgisLaw::save_state: local slab does not fit global grid");
+          "MgisLaw::saveState: local slab does not fit global grid");
     }
   });
 
-  H5Id fapl(require_h5(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
+  H5Id fapl(requireH5(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
             H5Pclose);
-  check_h5(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
+  checkH5(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
            "enable parallel file access");
 
   const std::string tmp = path + ".tmp";
   H5Id file(H5Fcreate(tmp.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl.get()),
             H5Fclose);
-  const std::string create_failure = core::collective_failure(
-      file.get() >= 0, "MgisLaw::save_state: HDF5 failed to create " + tmp,
+  const std::string create_failure = core::collectiveFailure(
+      file.get() >= 0, "MgisLaw::saveState: HDF5 failed to create " + tmp,
       opaque_comm);
   if (!create_failure.empty()) {
     throw std::runtime_error(create_failure);
@@ -520,25 +520,25 @@ void MgisLaw::save_state(const std::string& path, const SpectralGrid& grid,
   const int n_isv =
       static_cast<int>(manager_->s0.internal_state_variables_stride);
 
-  write_int_attr(file.get(), "format_version", kStateFormatVersion);
-  write_int_attr(file.get(), "nx", grid.Nx);
-  write_int_attr(file.get(), "ny", grid.Ny);
-  write_int_attr(file.get(), "nz", grid.Nz);
-  write_double_attr(file.get(), "dt", dt_);
-  write_string_attr(file.get(), "behaviour_name", behaviour_->behaviour);
-  write_string_attr(file.get(), "hypothesis",
+  writeIntAttr(file.get(), "format_version", kStateFormatVersion);
+  writeIntAttr(file.get(), "nx", grid.Nx);
+  writeIntAttr(file.get(), "ny", grid.Ny);
+  writeIntAttr(file.get(), "nz", grid.Nz);
+  writeDoubleAttr(file.get(), "dt", dt_);
+  writeStringAttr(file.get(), "behaviour_name", behaviour_->behaviour);
+  writeStringAttr(file.get(), "hypothesis",
                     mgis::behaviour::toString(hypothesis_));
-  write_int_attr(file.get(), "is_finite_strain",
-                 is_finite_strain() ? 1 : 0);
-  write_int_attr(file.get(), "finite_strain_stress",
+  writeIntAttr(file.get(), "isFiniteStrain",
+                 isFiniteStrain() ? 1 : 0);
+  writeIntAttr(file.get(), "finiteStrainStress",
                  static_cast<int>(finite_strain_stress_));
-  write_int_attr(file.get(), "n_gradients", n_grad);
-  write_int_attr(file.get(), "n_thermodynamic_forces", n_force);
-  write_int_attr(file.get(), "n_isvs", n_isv);
-  write_int_attr(file.get(), "n_isv_vars",
+  writeIntAttr(file.get(), "n_gradients", n_grad);
+  writeIntAttr(file.get(), "n_thermodynamic_forces", n_force);
+  writeIntAttr(file.get(), "n_isvs", n_isv);
+  writeIntAttr(file.get(), "n_isv_vars",
                  static_cast<int>(behaviour_->isvs.size()));
   for (std::size_t i = 0; i < behaviour_->isvs.size(); ++i) {
-    write_string_attr(file.get(), ("isv_var_" + std::to_string(i)).c_str(),
+    writeStringAttr(file.get(), ("isv_var_" + std::to_string(i)).c_str(),
                       behaviour_->isvs[i].name);
   }
 
@@ -555,20 +555,20 @@ void MgisLaw::save_state(const std::string& path, const SpectralGrid& grid,
   H5Id fspace;
   H5Id mspace;
   H5Id dxpl;
-  core::collective_guard(opaque_comm, "MgisLaw::save_state", [&] {
+  core::collectiveGuard(opaque_comm, "MgisLaw::saveState", [&] {
     fspace = H5Id(
-        require_h5(H5Screate_simple(3, gdims, nullptr), "create dataspace"),
+        requireH5(H5Screate_simple(3, gdims, nullptr), "create dataspace"),
         H5Sclose);
     mspace = H5Id(
-        require_h5(H5Screate_simple(3, mdims, nullptr), "create memory space"),
+        requireH5(H5Screate_simple(3, mdims, nullptr), "create memory space"),
         H5Sclose);
-    check_h5(H5Sselect_hyperslab(fspace.get(), H5S_SELECT_SET, start, nullptr,
+    checkH5(H5Sselect_hyperslab(fspace.get(), H5S_SELECT_SET, start, nullptr,
                                  mdims, nullptr),
              "select hyperslab");
     dxpl = H5Id(
-        require_h5(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
+        requireH5(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
         H5Pclose);
-    check_h5(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
+    checkH5(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
              "enable collective transfer");
   });
 
@@ -590,9 +590,9 @@ void MgisLaw::save_state(const std::string& path, const SpectralGrid& grid,
                            fspace.get(), H5P_DEFAULT, H5P_DEFAULT,
                            H5P_DEFAULT),
                 H5Oclose);
-      const std::string dcreate_fail = core::collective_failure(
+      const std::string dcreate_fail = core::collectiveFailure(
           dset.get() >= 0,
-          "MgisLaw::save_state: HDF5 failed to create dataset " + dname,
+          "MgisLaw::saveState: HDF5 failed to create dataset " + dname,
           opaque_comm);
       if (!dcreate_fail.empty()) {
         throw std::runtime_error(dcreate_fail);
@@ -600,12 +600,12 @@ void MgisLaw::save_state(const std::string& path, const SpectralGrid& grid,
       const herr_t write_status =
           H5Dwrite(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                    dxpl.get(), slab_buf.data());
-      core::collective_guard(opaque_comm, "MgisLaw::save_state", [&] {
+      core::collectiveGuard(opaque_comm, "MgisLaw::saveState", [&] {
         dset.close(("close dataset " + dname).c_str());
       });
-      const std::string write_fail = core::collective_failure(
+      const std::string write_fail = core::collectiveFailure(
           write_status >= 0,
-          "MgisLaw::save_state: HDF5 failed to write dataset " + dname,
+          "MgisLaw::saveState: HDF5 failed to write dataset " + dname,
           opaque_comm);
       if (!write_fail.empty()) {
         throw std::runtime_error(write_fail);
@@ -620,7 +620,7 @@ void MgisLaw::save_state(const std::string& path, const SpectralGrid& grid,
   write_component_group("s0_isv_", n_isv,
                         manager_->s0.internal_state_variables.data(), n_isv);
 
-  core::collective_guard(opaque_comm, "MgisLaw::save_state",
+  core::collectiveGuard(opaque_comm, "MgisLaw::saveState",
                          [&] { file.close("close checkpoint file"); });
   MPI_Barrier(comm);
 
@@ -634,51 +634,51 @@ void MgisLaw::save_state(const std::string& path, const SpectralGrid& grid,
       std::filesystem::rename(tmp, path, ec);
       if (ec) {
         renamed = false;
-        rename_error = "MgisLaw::save_state: cannot rename " + tmp + " to " +
+        rename_error = "MgisLaw::saveState: cannot rename " + tmp + " to " +
                        path + ": " + ec.message();
       }
     }
   } catch (const std::exception& error) {
     renamed = false;
     rename_error =
-        std::string("MgisLaw::save_state: rename failed: ") + error.what();
+        std::string("MgisLaw::saveState: rename failed: ") + error.what();
   }
   const std::string rename_fail =
-      core::collective_failure(renamed, rename_error, opaque_comm);
+      core::collectiveFailure(renamed, rename_error, opaque_comm);
   if (!rename_fail.empty()) {
     throw std::runtime_error(rename_fail);
   }
 }
 
-void MgisLaw::load_state(const std::string& path, const SpectralGrid& grid,
+void MgisLaw::loadState(const std::string& path, const SpectralGrid& grid,
                          void* mpi_comm) {
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
-  void* const opaque_comm = core::from_mpi_comm(comm);
+  MPI_Comm comm = core::toMpiComm(mpi_comm);
+  void* const opaque_comm = core::fromMpiComm(comm);
 
-  core::collective_guard(opaque_comm, "MgisLaw::load_state preflight", [&] {
+  core::collectiveGuard(opaque_comm, "MgisLaw::loadState preflight", [&] {
     if (path.empty()) {
-      throw std::invalid_argument("MgisLaw::load_state: path must not be empty");
+      throw std::invalid_argument("MgisLaw::loadState: path must not be empty");
     }
     if (grid.Nx <= 0 || grid.Ny <= 0 || grid.Nz <= 0) {
       throw std::invalid_argument(
-          "MgisLaw::load_state: global grid extents must be positive");
+          "MgisLaw::loadState: global grid extents must be positive");
     }
     if (grid.ox0 < 0 || grid.oy0 < 0 || grid.oz0 < 0 ||
         grid.ox0 + nx_ > grid.Nx || grid.oy0 + ny_ > grid.Ny ||
         grid.oz0 + nz_ > grid.Nz) {
       throw std::invalid_argument(
-          "MgisLaw::load_state: local slab does not fit global grid");
+          "MgisLaw::loadState: local slab does not fit global grid");
     }
   });
 
-  H5Id fapl(require_h5(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
+  H5Id fapl(requireH5(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
             H5Pclose);
-  check_h5(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
+  checkH5(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
            "enable parallel file access");
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
-  const std::string open_fail = core::collective_failure(
-      file.get() >= 0, "MgisLaw::load_state: cannot open " + path,
+  const std::string open_fail = core::collectiveFailure(
+      file.get() >= 0, "MgisLaw::loadState: cannot open " + path,
       opaque_comm);
   if (!open_fail.empty()) {
     throw std::runtime_error(open_fail);
@@ -688,56 +688,56 @@ void MgisLaw::load_state(const std::string& path, const SpectralGrid& grid,
   int n_grad = 0;
   int n_force = 0;
   int n_isv = 0;
-  core::collective_guard(opaque_comm, "", [&] {
-    const int version = read_int_attr(file.get(), "format_version");
+  core::collectiveGuard(opaque_comm, "", [&] {
+    const int version = readIntAttr(file.get(), "format_version");
     if (version != kStateFormatVersion) {
-      throw std::runtime_error("MgisLaw::load_state: unsupported version " +
+      throw std::runtime_error("MgisLaw::loadState: unsupported version " +
                                std::to_string(version));
     }
-    const int fnx = read_int_attr(file.get(), "nx");
-    const int fny = read_int_attr(file.get(), "ny");
-    const int fnz = read_int_attr(file.get(), "nz");
+    const int fnx = readIntAttr(file.get(), "nx");
+    const int fny = readIntAttr(file.get(), "ny");
+    const int fnz = readIntAttr(file.get(), "nz");
     if (fnx != grid.Nx || fny != grid.Ny || fnz != grid.Nz) {
       throw std::runtime_error(
-          "MgisLaw::load_state: grid mismatch (file " + std::to_string(fnx) +
+          "MgisLaw::loadState: grid mismatch (file " + std::to_string(fnx) +
           "x" + std::to_string(fny) + "x" + std::to_string(fnz) +
           ", solver " + std::to_string(grid.Nx) + "x" +
           std::to_string(grid.Ny) + "x" + std::to_string(grid.Nz) + ")");
     }
-    loaded_dt = read_double_attr(file.get(), "dt");
-    if (!detail::is_physical_time_step(loaded_dt)) {
-      throw std::runtime_error("MgisLaw::load_state: invalid dt in file");
+    loaded_dt = readDoubleAttr(file.get(), "dt");
+    if (!detail::isPhysicalTimeStep(loaded_dt)) {
+      throw std::runtime_error("MgisLaw::loadState: invalid dt in file");
     }
-    const std::string fbeh = read_string_attr(file.get(), "behaviour_name");
+    const std::string fbeh = readStringAttr(file.get(), "behaviour_name");
     if (fbeh != behaviour_->behaviour) {
-      throw std::runtime_error("MgisLaw::load_state: behaviour mismatch (file '" +
+      throw std::runtime_error("MgisLaw::loadState: behaviour mismatch (file '" +
                                fbeh + "', law '" + behaviour_->behaviour + "')");
     }
-    const std::string fhyp = read_string_attr(file.get(), "hypothesis");
+    const std::string fhyp = readStringAttr(file.get(), "hypothesis");
     const std::string expected_hyp = mgis::behaviour::toString(hypothesis_);
     if (fhyp != expected_hyp) {
-      throw std::runtime_error("MgisLaw::load_state: hypothesis mismatch (file '" +
+      throw std::runtime_error("MgisLaw::loadState: hypothesis mismatch (file '" +
                                fhyp + "', law '" + expected_hyp + "')");
     }
-    const int f_fs = read_int_attr(file.get(), "is_finite_strain");
-    if ((f_fs != 0) != is_finite_strain()) {
+    const int f_fs = readIntAttr(file.get(), "isFiniteStrain");
+    if ((f_fs != 0) != isFiniteStrain()) {
       throw std::runtime_error(
-          "MgisLaw::load_state: finite-strain mode mismatch");
+          "MgisLaw::loadState: finite-strain mode mismatch");
     }
-    if (is_finite_strain()) {
-      const int f_fsm = read_int_attr(file.get(), "finite_strain_stress");
+    if (isFiniteStrain()) {
+      const int f_fsm = readIntAttr(file.get(), "finiteStrainStress");
       if (f_fsm != static_cast<int>(finite_strain_stress_)) {
         throw std::runtime_error(
-            "MgisLaw::load_state: finite-strain stress measure mismatch");
+            "MgisLaw::loadState: finite-strain stress measure mismatch");
       }
     }
-    n_grad = read_int_attr(file.get(), "n_gradients");
-    n_force = read_int_attr(file.get(), "n_thermodynamic_forces");
-    n_isv = read_int_attr(file.get(), "n_isvs");
+    n_grad = readIntAttr(file.get(), "n_gradients");
+    n_force = readIntAttr(file.get(), "n_thermodynamic_forces");
+    n_isv = readIntAttr(file.get(), "n_isvs");
     if (n_grad < 0 || n_grad > kMaxStateComponents || n_force < 0 ||
         n_force > kMaxStateComponents || n_isv < 0 ||
         n_isv > kMaxStateComponents) {
-      throw std::runtime_error("MgisLaw::load_state: invalid component count");
+      throw std::runtime_error("MgisLaw::loadState: invalid component count");
     }
     if (n_grad != static_cast<int>(manager_->s0.gradients_stride) ||
         n_force !=
@@ -745,17 +745,17 @@ void MgisLaw::load_state(const std::string& path, const SpectralGrid& grid,
         n_isv !=
             static_cast<int>(manager_->s0.internal_state_variables_stride)) {
       throw std::runtime_error(
-          "MgisLaw::load_state: state stride mismatch with loaded behaviour");
+          "MgisLaw::loadState: state stride mismatch with loaded behaviour");
     }
-    const int n_isv_vars = read_int_attr(file.get(), "n_isv_vars");
+    const int n_isv_vars = readIntAttr(file.get(), "n_isv_vars");
     if (n_isv_vars != static_cast<int>(behaviour_->isvs.size())) {
-      throw std::runtime_error("MgisLaw::load_state: ISV variable count mismatch");
+      throw std::runtime_error("MgisLaw::loadState: ISV variable count mismatch");
     }
     for (int i = 0; i < n_isv_vars; ++i) {
       const std::string fname =
-          read_string_attr(file.get(), ("isv_var_" + std::to_string(i)).c_str());
+          readStringAttr(file.get(), ("isv_var_" + std::to_string(i)).c_str());
       if (fname != behaviour_->isvs[static_cast<std::size_t>(i)].name) {
-        throw std::runtime_error("MgisLaw::load_state: ISV name mismatch at " +
+        throw std::runtime_error("MgisLaw::loadState: ISV name mismatch at " +
                                  std::to_string(i));
       }
     }
@@ -776,14 +776,14 @@ void MgisLaw::load_state(const std::string& path, const SpectralGrid& grid,
   std::vector<std::vector<double>> grad_stage;
   std::vector<std::vector<double>> force_stage;
   std::vector<std::vector<double>> isv_stage;
-  core::collective_guard(opaque_comm, "MgisLaw::load_state", [&] {
+  core::collectiveGuard(opaque_comm, "MgisLaw::loadState", [&] {
     mspace = H5Id(
-        require_h5(H5Screate_simple(3, mdims, nullptr), "create memory space"),
+        requireH5(H5Screate_simple(3, mdims, nullptr), "create memory space"),
         H5Sclose);
     dxpl = H5Id(
-        require_h5(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
+        requireH5(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
         H5Pclose);
-    check_h5(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
+    checkH5(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
              "enable collective transfer");
     grad_stage.assign(static_cast<std::size_t>(n_grad),
                       std::vector<double>(npoints, 0.0));
@@ -798,40 +798,40 @@ void MgisLaw::load_state(const std::string& path, const SpectralGrid& grid,
     for (int c = 0; c < count; ++c) {
       const std::string dname = prefix + std::to_string(c);
       H5Id dset(H5Dopen2(file.get(), dname.c_str(), H5P_DEFAULT), H5Oclose);
-      const std::string dopen_fail = core::collective_failure(
-          dset.get() >= 0, "MgisLaw::load_state: missing dataset " + dname,
+      const std::string dopen_fail = core::collectiveFailure(
+          dset.get() >= 0, "MgisLaw::loadState: missing dataset " + dname,
           opaque_comm);
       if (!dopen_fail.empty()) {
         throw std::runtime_error(dopen_fail);
       }
       H5Id fspace;
-      core::collective_guard(opaque_comm, "MgisLaw::load_state", [&] {
+      core::collectiveGuard(opaque_comm, "MgisLaw::loadState", [&] {
         fspace = H5Id(
-            require_h5(H5Dget_space(dset.get()), "get dataspace of " + dname),
+            requireH5(H5Dget_space(dset.get()), "get dataspace of " + dname),
             H5Sclose);
-        validate_dataset_space_3d(fspace.get(), dname, grid.Nx, grid.Ny,
+        validateDatasetSpace3d(fspace.get(), dname, grid.Nx, grid.Ny,
                                   grid.Nz);
-        check_h5(H5Sselect_hyperslab(fspace.get(), H5S_SELECT_SET, start,
+        checkH5(H5Sselect_hyperslab(fspace.get(), H5S_SELECT_SET, start,
                                      nullptr, mdims, nullptr),
                  "select hyperslab");
       });
       const herr_t read_status =
           H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                   dxpl.get(), stage[static_cast<std::size_t>(c)].data());
-      core::collective_guard(opaque_comm, "MgisLaw::load_state", [&] {
+      core::collectiveGuard(opaque_comm, "MgisLaw::loadState", [&] {
         dset.close(("close dataset " + dname).c_str());
       });
-      const std::string read_fail = core::collective_failure(
+      const std::string read_fail = core::collectiveFailure(
           read_status >= 0,
-          "MgisLaw::load_state: HDF5 failed to read dataset " + dname,
+          "MgisLaw::loadState: HDF5 failed to read dataset " + dname,
           opaque_comm);
       if (!read_fail.empty()) {
         throw std::runtime_error(read_fail);
       }
-      core::collective_guard(opaque_comm, "MgisLaw::load_state", [&] {
+      core::collectiveGuard(opaque_comm, "MgisLaw::loadState", [&] {
         for (double v : stage[static_cast<std::size_t>(c)]) {
           if (!std::isfinite(v)) {
-            throw std::runtime_error("MgisLaw::load_state: non-finite entry in " +
+            throw std::runtime_error("MgisLaw::loadState: non-finite entry in " +
                                      dname);
           }
         }
@@ -843,7 +843,7 @@ void MgisLaw::load_state(const std::string& path, const SpectralGrid& grid,
   read_component_group("s0_force_", n_force, force_stage);
   read_component_group("s0_isv_", n_isv, isv_stage);
 
-  core::collective_guard(opaque_comm, "MgisLaw::load_state",
+  core::collectiveGuard(opaque_comm, "MgisLaw::loadState",
                          [&] { file.close("close checkpoint file"); });
 
   // Commit staged data to s0 and s1 only after all checks succeeded.
@@ -869,10 +869,10 @@ void MgisLaw::load_state(const std::string& path, const SpectralGrid& grid,
                 manager_->s1.internal_state_variables.data(), n_isv);
 }
 
-void MgisLaw::set_rotation(const std::array<double, 9>& r_row_major) {
-  detail::validate_rotation_matrix(r_row_major, "MgisLaw::set_rotation");
+void MgisLaw::setRotation(const std::array<double, 9>& r_row_major) {
+  detail::validateRotationMatrix(r_row_major, "MgisLaw::setRotation");
   if (hypothesis_ == mgis::behaviour::Hypothesis::PLANESTRAIN) {
-    detail::check_plane_strain_rotation(r_row_major, "MgisLaw::set_rotation");
+    detail::checkPlaneStrainRotation(r_row_major, "MgisLaw::setRotation");
   }
   has_rotation_ = true;
   rotation_is_field_ = false;
@@ -880,29 +880,29 @@ void MgisLaw::set_rotation(const std::array<double, 9>& r_row_major) {
   field_rotations_.clear();
 }
 
-void MgisLaw::set_rotation_field(const std::vector<Field<double>>& r9_fields) {
+void MgisLaw::setRotationField(const std::vector<Field<double>>& r9_fields) {
   const bool plane_strain =
       hypothesis_ == mgis::behaviour::Hypothesis::PLANESTRAIN;
-  auto packed = detail::validate_and_pack_rotation_fields(
-      r9_fields, nx_, ny_, nz_, plane_strain, "MgisLaw::set_rotation_field");
+  auto packed = detail::validateAndPackRotationFields(
+      r9_fields, nx_, ny_, nz_, plane_strain, "MgisLaw::setRotationField");
   has_rotation_ = true;
   rotation_is_field_ = true;
   field_rotations_ = std::move(packed);
 }
 
-std::vector<Field<double>> MgisLaw::euler_bunge_to_rotation(
+std::vector<Field<double>> MgisLaw::eulerBungeToRotation(
     const Field<double>& phi1, const Field<double>& Phi,
     const Field<double>& phi2) {
   if (phi1.residency() != FieldResidency::Host ||
       Phi.residency() != FieldResidency::Host ||
       phi2.residency() != FieldResidency::Host) {
     throw std::invalid_argument(
-        "MgisLaw::euler_bunge_to_rotation: angle fields must be Host-resident");
+        "MgisLaw::eulerBungeToRotation: angle fields must be Host-resident");
   }
   const auto shape = phi1.shape3();
   if (Phi.shape3() != shape || phi2.shape3() != shape) {
     throw std::invalid_argument(
-        "MgisLaw::euler_bunge_to_rotation: angle fields must share one shape");
+        "MgisLaw::eulerBungeToRotation: angle fields must share one shape");
   }
   const int nx = shape[0];
   const int ny = shape[1];
@@ -923,7 +923,7 @@ std::vector<Field<double>> MgisLaw::euler_bunge_to_rotation(
         const double a3 = phi2.host(i, j, k);
         if (!std::isfinite(a1) || !std::isfinite(a2) || !std::isfinite(a3)) {
           throw std::invalid_argument(
-              "MgisLaw::euler_bunge_to_rotation: non-finite Euler angle at "
+              "MgisLaw::eulerBungeToRotation: non-finite Euler angle at "
               "voxel (i=" +
               std::to_string(i) + ", j=" + std::to_string(j) + ", k=" +
               std::to_string(k) + ")");
@@ -949,25 +949,25 @@ std::vector<Field<double>> MgisLaw::euler_bunge_to_rotation(
   return r9;
 }
 
-bool MgisLaw::is_finite_strain() const noexcept {
+bool MgisLaw::isFiniteStrain() const noexcept {
   return behaviour_->btype ==
          mgis::behaviour::Behaviour::STANDARDFINITESTRAINBEHAVIOUR;
 }
 
-void MgisLaw::set_finite_strain_options(
+void MgisLaw::setFiniteStrainOptions(
     MgisFiniteStrainStress stress_measure) {
-  if (!is_finite_strain()) {
+  if (!isFiniteStrain()) {
     throw std::logic_error(
-        "MgisLaw::set_finite_strain_options: behaviour '" +
+        "MgisLaw::setFiniteStrainOptions: behaviour '" +
         behaviour_->behaviour + "' is not a finite-strain behaviour");
   }
   if (stress_measure == finite_strain_stress_) {
     return;
   }
   auto new_behaviour = std::make_unique<mgis::behaviour::Behaviour>(
-      detail::load_behaviour_or_throw(library_path_, behaviour_name_,
+      detail::loadBehaviourOrThrow(library_path_, behaviour_name_,
                                       hypothesis_, stress_measure,
-                                      "MgisLaw::set_finite_strain_options"));
+                                      "MgisLaw::setFiniteStrainOptions"));
   const mgis::size_type npoints = static_cast<mgis::size_type>(
       static_cast<std::size_t>(nx_) * static_cast<std::size_t>(ny_) *
       static_cast<std::size_t>(nz_));
@@ -975,10 +975,10 @@ void MgisLaw::set_finite_strain_options(
   // binding remains stable, and perform every fallible step before committing.
   auto new_manager = std::make_unique<mgis::behaviour::MaterialDataManager>(
       *new_behaviour, npoints);
-  detail::write_material_properties(new_manager->s1, *new_behaviour, nx_, ny_,
+  detail::writeMaterialProperties(new_manager->s1, *new_behaviour, nx_, ny_,
                                     nz_, material_properties_, nullptr,
-                                    "MgisLaw::set_finite_strain_options");
-  write_temperature_initial(new_manager->s1, *new_behaviour, temperature_);
+                                    "MgisLaw::setFiniteStrainOptions");
+  writeTemperatureInitial(new_manager->s1, *new_behaviour, temperature_);
   mgis::behaviour::update(*new_manager);
 
   auto replay_esvs = [](mgis::behaviour::MaterialStateManager& state,
@@ -1008,114 +1008,114 @@ void MgisLaw::set_finite_strain_options(
 
 void MgisLaw::stress(const std::vector<Field<double>>& strain,
                      std::vector<Field<double>>& sigma) {
-  if (is_finite_strain() &&
+  if (isFiniteStrain() &&
       finite_strain_stress_ != MgisFiniteStrainStress::Cauchy) {
     throw std::logic_error(
         "MgisLaw::stress: symmetric LocalLaw::stress requires "
         "MgisFiniteStrainStress::Cauchy for finite-strain behaviours "
-        "(use stress_finite_strain for PK1/PK2)");
+        "(use stressFiniteStrain for PK1/PK2)");
   }
-  detail::require_component_buffers(
+  detail::requireComponentBuffers(
       strain, sigma, detail::kStrainComponentCount,
       detail::kStrainComponentCount, "strain", "stress", nx_, ny_, nz_,
       "MgisLaw::stress");
-  detail::require_finite_components(strain, nx_, ny_, nz_, "strain",
+  detail::requireFiniteComponents(strain, nx_, ny_, nz_, "strain",
                                     "MgisLaw::stress");
-  if (is_finite_strain()) {
-    pack_sym_as_finite_gradients(strain);
-    detail::integrate_from_s0(
+  if (isFiniteStrain()) {
+    packSymAsFiniteGradients(strain);
+    detail::integrateFromS0(
         *manager_, *behaviour_,
         mgis::behaviour::IntegrationType::INTEGRATION_NO_TANGENT_OPERATOR, dt_,
         "MgisLaw::stress");
-    unpack_finite_cauchy_as_sym(sigma);
+    unpackFiniteCauchyAsSym(sigma);
     return;
   }
-  pack_gradients(strain);
-  detail::integrate_from_s0(
+  packGradients(strain);
+  detail::integrateFromS0(
       *manager_, *behaviour_,
       mgis::behaviour::IntegrationType::INTEGRATION_NO_TANGENT_OPERATOR, dt_,
       "MgisLaw::stress");
-  unpack_forces(sigma);
+  unpackForces(sigma);
 }
 
-void MgisLaw::stress_and_tangent(const std::vector<Field<double>>& strain,
+void MgisLaw::stressAndTangent(const std::vector<Field<double>>& strain,
                                  std::vector<Field<double>>& sigma,
                                  std::vector<Field<double>>& tangent) {
-  if (is_finite_strain() &&
+  if (isFiniteStrain() &&
       finite_strain_stress_ != MgisFiniteStrainStress::Cauchy) {
     throw std::logic_error(
-        "MgisLaw::stress_and_tangent: symmetric LocalLaw::stress_and_tangent "
+        "MgisLaw::stressAndTangent: symmetric LocalLaw::stressAndTangent "
         "requires MgisFiniteStrainStress::Cauchy for finite-strain behaviours "
-        "(use stress_and_tangent_finite_strain for PK1/PK2)");
+        "(use stressAndTangentFiniteStrain for PK1/PK2)");
   }
-  detail::require_component_buffers(
+  detail::requireComponentBuffers(
       strain, sigma, detail::kStrainComponentCount,
       detail::kStrainComponentCount, "strain", "stress", nx_, ny_, nz_,
-      "MgisLaw::stress_and_tangent");
-  detail::require_finite_components(strain, nx_, ny_, nz_, "strain",
-                                    "MgisLaw::stress_and_tangent");
-  if (is_finite_strain()) {
-    pack_sym_as_finite_gradients(strain);
-    detail::integrate_from_s0(
+      "MgisLaw::stressAndTangent");
+  detail::requireFiniteComponents(strain, nx_, ny_, nz_, "strain",
+                                    "MgisLaw::stressAndTangent");
+  if (isFiniteStrain()) {
+    packSymAsFiniteGradients(strain);
+    detail::integrateFromS0(
         *manager_, *behaviour_,
         mgis::behaviour::IntegrationType::INTEGRATION_CONSISTENT_TANGENT_OPERATOR,
-        dt_, "MgisLaw::stress_and_tangent");
-    unpack_finite_cauchy_tangent_as_sym(sigma, tangent);
+        dt_, "MgisLaw::stressAndTangent");
+    unpackFiniteCauchyTangentAsSym(sigma, tangent);
     return;
   }
-  pack_gradients(strain);
-  detail::integrate_from_s0(
+  packGradients(strain);
+  detail::integrateFromS0(
       *manager_, *behaviour_,
       mgis::behaviour::IntegrationType::INTEGRATION_CONSISTENT_TANGENT_OPERATOR,
-      dt_, "MgisLaw::stress_and_tangent");
-  unpack_forces_and_tangent(sigma, tangent);
+      dt_, "MgisLaw::stressAndTangent");
+  unpackForcesAndTangent(sigma, tangent);
 }
 
-void MgisLaw::stress_finite_strain(const std::vector<Field<double>>& F9,
+void MgisLaw::stressFiniteStrain(const std::vector<Field<double>>& F9,
                                    std::vector<Field<double>>& stress9) {
-  if (!is_finite_strain()) {
+  if (!isFiniteStrain()) {
     throw std::logic_error(
-        "MgisLaw::stress_finite_strain: behaviour '" + behaviour_->behaviour +
+        "MgisLaw::stressFiniteStrain: behaviour '" + behaviour_->behaviour +
         "' is not a finite-strain behaviour");
   }
-  detail::require_component_buffers(
+  detail::requireComponentBuffers(
       F9, stress9, detail::kTensorComponentCount, detail::kTensorComponentCount,
       "deformation gradient", "stress", nx_, ny_, nz_,
-      "MgisLaw::stress_finite_strain");
-  detail::require_finite_components(F9, nx_, ny_, nz_, "deformation gradient",
-                                    "MgisLaw::stress_finite_strain");
-  pack_finite_gradients(F9);
-  detail::integrate_from_s0(
+      "MgisLaw::stressFiniteStrain");
+  detail::requireFiniteComponents(F9, nx_, ny_, nz_, "deformation gradient",
+                                    "MgisLaw::stressFiniteStrain");
+  packFiniteGradients(F9);
+  detail::integrateFromS0(
       *manager_, *behaviour_,
       mgis::behaviour::IntegrationType::INTEGRATION_NO_TANGENT_OPERATOR, dt_,
-      "MgisLaw::stress_finite_strain");
-  unpack_finite_forces(stress9);
+      "MgisLaw::stressFiniteStrain");
+  unpackFiniteForces(stress9);
 }
 
-void MgisLaw::stress_and_tangent_finite_strain(
+void MgisLaw::stressAndTangentFiniteStrain(
     const std::vector<Field<double>>& F9, std::vector<Field<double>>& stress9,
     std::vector<Field<double>>& tangent81) {
-  if (!is_finite_strain()) {
+  if (!isFiniteStrain()) {
     throw std::logic_error(
-        "MgisLaw::stress_and_tangent_finite_strain: behaviour '" +
+        "MgisLaw::stressAndTangentFiniteStrain: behaviour '" +
         behaviour_->behaviour + "' is not a finite-strain behaviour");
   }
-  detail::require_component_buffers(
+  detail::requireComponentBuffers(
       F9, stress9, detail::kTensorComponentCount, detail::kTensorComponentCount,
       "deformation gradient", "stress", nx_, ny_, nz_,
-      "MgisLaw::stress_and_tangent_finite_strain");
-  detail::require_finite_components(
+      "MgisLaw::stressAndTangentFiniteStrain");
+  detail::requireFiniteComponents(
       F9, nx_, ny_, nz_, "deformation gradient",
-      "MgisLaw::stress_and_tangent_finite_strain");
-  pack_finite_gradients(F9);
-  detail::integrate_from_s0(
+      "MgisLaw::stressAndTangentFiniteStrain");
+  packFiniteGradients(F9);
+  detail::integrateFromS0(
       *manager_, *behaviour_,
       mgis::behaviour::IntegrationType::INTEGRATION_CONSISTENT_TANGENT_OPERATOR,
-      dt_, "MgisLaw::stress_and_tangent_finite_strain");
-  unpack_finite_forces_and_tangent(F9, stress9, tangent81);
+      dt_, "MgisLaw::stressAndTangentFiniteStrain");
+  unpackFiniteForcesAndTangent(F9, stress9, tangent81);
 }
 
-void MgisLaw::pack_gradients(const std::vector<Field<double>>& strain) const {
+void MgisLaw::packGradients(const std::vector<Field<double>>& strain) const {
   const bool plane_strain =
       hypothesis_ == mgis::behaviour::Hypothesis::PLANESTRAIN;
   if (plane_strain) {
@@ -1161,7 +1161,7 @@ void MgisLaw::pack_gradients(const std::vector<Field<double>>& strain) const {
           const auto& r =
               rotation_is_field_ ? field_rotations_[point] : uniform_rotation_;
           double eps_m[6] = {};
-          detail::rotate_sym_global_to_material(r, eps_g, eps_m);
+          detail::rotateSymGlobalToMaterial(r, eps_g, eps_m);
           for (int c = 0; c != ng_; ++c) {
             gradients[base + static_cast<std::size_t>(c)] =
                 static_cast<mgis::real>(eps_m[c]);
@@ -1172,7 +1172,7 @@ void MgisLaw::pack_gradients(const std::vector<Field<double>>& strain) const {
   }
 }
 
-void MgisLaw::unpack_forces(std::vector<Field<double>>& sigma) const {
+void MgisLaw::unpackForces(std::vector<Field<double>>& sigma) const {
   const auto stride =
       static_cast<std::size_t>(manager_->s1.thermodynamic_forces_stride);
   const mgis::real* const forces =
@@ -1221,7 +1221,7 @@ void MgisLaw::unpack_forces(std::vector<Field<double>>& sigma) const {
           const auto& r =
               rotation_is_field_ ? field_rotations_[point] : uniform_rotation_;
           double sig_g[6] = {};
-          detail::rotate_sym_material_to_global(r, sig_m, sig_g);
+          detail::rotateSymMaterialToGlobal(r, sig_m, sig_g);
           for (int c = 0; c < detail::kStrainComponentCount; ++c) {
             sigma[static_cast<std::size_t>(c)].host(i, j, k) = sig_g[c];
           }
@@ -1235,10 +1235,10 @@ void MgisLaw::unpack_forces(std::vector<Field<double>>& sigma) const {
   }
 }
 
-void MgisLaw::unpack_forces_and_tangent(
+void MgisLaw::unpackForcesAndTangent(
     std::vector<Field<double>>& sigma,
     std::vector<Field<double>>& tangent) const {
-  unpack_forces(sigma);
+  unpackForces(sigma);
   const auto kstride = static_cast<std::size_t>(manager_->K_stride);
   const mgis::real* const K = manager_->K.data();
   const bool plane_strain =
@@ -1274,10 +1274,10 @@ void MgisLaw::unpack_forces_and_tangent(
     }
   } else {
     for (std::size_t a = 0; a != tangent.size(); ++a) {
-      detail::require_host_slab_shape(
+      detail::requireHostSlabShape(
           tangent[a], nx_, ny_, nz_,
           "tangent component " + std::to_string(a),
-          "MgisLaw::stress_and_tangent");
+          "MgisLaw::stressAndTangent");
     }
   }
   point = 0;
@@ -1302,7 +1302,7 @@ void MgisLaw::unpack_forces_and_tangent(
           const auto& r =
               rotation_is_field_ ? field_rotations_[point] : uniform_rotation_;
           double k_g[36] = {};
-          detail::rotate_sym_tangent_material_to_global(r, k_m, k_g);
+          detail::rotateSymTangentMaterialToGlobal(r, k_m, k_g);
           for (int c = 0; c != detail::kTangentComponentCount; ++c) {
             tangent[static_cast<std::size_t>(c)].host(i, j, k) = k_g[c];
           }
@@ -1312,10 +1312,10 @@ void MgisLaw::unpack_forces_and_tangent(
   }
 }
 
-void MgisLaw::pack_finite_gradients(const std::vector<Field<double>>& F9) const {
+void MgisLaw::packFiniteGradients(const std::vector<Field<double>>& F9) const {
   const bool plane_strain =
       hypothesis_ == mgis::behaviour::Hypothesis::PLANESTRAIN;
-  const int nf = detail::mgis_finite_tensor_count(hypothesis_);
+  const int nf = detail::mgisFiniteTensorCount(hypothesis_);
   if (plane_strain) {
     for (int k = 0; k != nz_; ++k) {
       for (int j = 0; j != ny_; ++j) {
@@ -1357,7 +1357,7 @@ void MgisLaw::pack_finite_gradients(const std::vector<Field<double>>& F9) const 
           const auto& r =
               rotation_is_field_ ? field_rotations_[point] : uniform_rotation_;
           double f_m[9] = {};
-          detail::rotate_tensor_global_to_material(r, f_g, f_m);
+          detail::rotateTensorGlobalToMaterial(r, f_g, f_m);
           for (int c = 0; c < nf; ++c) {
             gradients[base + static_cast<std::size_t>(c)] =
                 static_cast<mgis::real>(f_m[c]);
@@ -1368,7 +1368,7 @@ void MgisLaw::pack_finite_gradients(const std::vector<Field<double>>& F9) const 
   }
 }
 
-void MgisLaw::unpack_finite_forces(std::vector<Field<double>>& stress9) const {
+void MgisLaw::unpackFiniteForces(std::vector<Field<double>>& stress9) const {
   const auto stride =
       static_cast<std::size_t>(manager_->s1.thermodynamic_forces_stride);
   const mgis::real* const forces = manager_->s1.thermodynamic_forces.data();
@@ -1424,7 +1424,7 @@ void MgisLaw::unpack_finite_forces(std::vector<Field<double>>& stress9) const {
           const auto& r =
               rotation_is_field_ ? field_rotations_[point] : uniform_rotation_;
           double s_g[9] = {};
-          detail::rotate_tensor_material_to_global(r, s_m, s_g);
+          detail::rotateTensorMaterialToGlobal(r, s_m, s_g);
           for (int c = 0; c < 9; ++c) {
             stress9[static_cast<std::size_t>(c)].host(i, j, k) = s_g[c];
           }
@@ -1434,17 +1434,17 @@ void MgisLaw::unpack_finite_forces(std::vector<Field<double>>& stress9) const {
   }
 }
 
-void MgisLaw::unpack_finite_forces_and_tangent(
+void MgisLaw::unpackFiniteForcesAndTangent(
     const std::vector<Field<double>>& F9, std::vector<Field<double>>& stress9,
     std::vector<Field<double>>& tangent81) const {
-  unpack_finite_forces(stress9);
+  unpackFiniteForces(stress9);
   const auto kstride = static_cast<std::size_t>(manager_->K_stride);
   const mgis::real* const K = manager_->K.data();
   const auto gstride = static_cast<std::size_t>(manager_->s1.gradients_stride);
   const mgis::real* const F_m_buf = manager_->s1.gradients.data();
   const bool plane_strain =
       hypothesis_ == mgis::behaviour::Hypothesis::PLANESTRAIN;
-  const int nf = detail::mgis_finite_tensor_count(hypothesis_);
+  const int nf = detail::mgisFiniteTensorCount(hypothesis_);
   const int ns = static_cast<int>(manager_->s1.thermodynamic_forces_stride);
   (void)F9;
 
@@ -1457,10 +1457,10 @@ void MgisLaw::unpack_finite_forces_and_tangent(
     }
   } else {
     for (std::size_t a = 0; a != tangent81.size(); ++a) {
-      detail::require_host_slab_shape(
+      detail::requireHostSlabShape(
           tangent81[a], nx_, ny_, nz_,
           "tangent81 component " + std::to_string(a),
-          "MgisLaw::stress_and_tangent_finite_strain");
+          "MgisLaw::stressAndTangentFiniteStrain");
     }
   }
 
@@ -1569,7 +1569,7 @@ void MgisLaw::unpack_finite_forces_and_tangent(
           const auto& r =
               rotation_is_field_ ? field_rotations_[point] : uniform_rotation_;
           double k_g[81] = {};
-          detail::rotate_tensor_tangent_material_to_global(r, k_m, k_g);
+          detail::rotateTensorTangentMaterialToGlobal(r, k_m, k_g);
           for (int c = 0; c < detail::kFiniteTangentComponentCount; ++c) {
             tangent81[static_cast<std::size_t>(c)].host(i, j, k) = k_g[c];
           }
@@ -1579,11 +1579,11 @@ void MgisLaw::unpack_finite_forces_and_tangent(
   }
 }
 
-void MgisLaw::pack_sym_as_finite_gradients(
+void MgisLaw::packSymAsFiniteGradients(
     const std::vector<Field<double>>& strain) const {
   const bool plane_strain =
       hypothesis_ == mgis::behaviour::Hypothesis::PLANESTRAIN;
-  const int nf = detail::mgis_finite_tensor_count(hypothesis_);
+  const int nf = detail::mgisFiniteTensorCount(hypothesis_);
   if (plane_strain) {
     for (int k = 0; k != nz_; ++k) {
       for (int j = 0; j != ny_; ++j) {
@@ -1612,7 +1612,7 @@ void MgisLaw::pack_sym_as_finite_gradients(
           const auto& r =
               rotation_is_field_ ? field_rotations_[point] : uniform_rotation_;
           double eps_m[6] = {};
-          detail::rotate_sym_global_to_material(r, eps_v, eps_m);
+          detail::rotateSymGlobalToMaterial(r, eps_v, eps_m);
           std::copy_n(eps_m, 6, eps_v);
         }
         const double f_m[9] = {1.0 + eps_v[0], 1.0 + eps_v[1], 1.0 + eps_v[2],
@@ -1628,7 +1628,7 @@ void MgisLaw::pack_sym_as_finite_gradients(
   }
 }
 
-void MgisLaw::unpack_finite_cauchy_as_sym(
+void MgisLaw::unpackFiniteCauchyAsSym(
     std::vector<Field<double>>& sigma) const {
   const auto stride =
       static_cast<std::size_t>(manager_->s1.thermodynamic_forces_stride);
@@ -1656,7 +1656,7 @@ void MgisLaw::unpack_finite_cauchy_as_sym(
           const auto& r =
               rotation_is_field_ ? field_rotations_[point] : uniform_rotation_;
           double sig_g[6] = {};
-          detail::rotate_sym_material_to_global(r, sig_m, sig_g);
+          detail::rotateSymMaterialToGlobal(r, sig_m, sig_g);
           std::copy_n(sig_g, 6, sig_m);
         }
         for (int c = 0; c < detail::kStrainComponentCount; ++c) {
@@ -1671,15 +1671,15 @@ void MgisLaw::unpack_finite_cauchy_as_sym(
   }
 }
 
-void MgisLaw::unpack_finite_cauchy_tangent_as_sym(
+void MgisLaw::unpackFiniteCauchyTangentAsSym(
     std::vector<Field<double>>& sigma,
     std::vector<Field<double>>& tangent) const {
-  unpack_finite_cauchy_as_sym(sigma);
+  unpackFiniteCauchyAsSym(sigma);
   const auto kstride = static_cast<std::size_t>(manager_->K_stride);
   const mgis::real* const K = manager_->K.data();
   const bool plane_strain =
       hypothesis_ == mgis::behaviour::Hypothesis::PLANESTRAIN;
-  const int nf = detail::mgis_finite_tensor_count(hypothesis_);
+  const int nf = detail::mgisFiniteTensorCount(hypothesis_);
 
   if (tangent.size() !=
       static_cast<std::size_t>(detail::kTangentComponentCount)) {
@@ -1690,10 +1690,10 @@ void MgisLaw::unpack_finite_cauchy_tangent_as_sym(
     }
   } else {
     for (std::size_t a = 0; a != tangent.size(); ++a) {
-      detail::require_host_slab_shape(
+      detail::requireHostSlabShape(
           tangent[a], nx_, ny_, nz_,
           "tangent component " + std::to_string(a),
-          "MgisLaw::stress_and_tangent");
+          "MgisLaw::stressAndTangent");
     }
   }
 
@@ -1729,7 +1729,7 @@ void MgisLaw::unpack_finite_cauchy_tangent_as_sym(
           const auto& r =
               rotation_is_field_ ? field_rotations_[point] : uniform_rotation_;
           double k_g[36] = {};
-          detail::rotate_sym_tangent_material_to_global(r, k_m, k_g);
+          detail::rotateSymTangentMaterialToGlobal(r, k_m, k_g);
           for (int c = 0; c < detail::kTangentComponentCount; ++c) {
             tangent[static_cast<std::size_t>(c)].host(i, j, k) = k_g[c];
           }

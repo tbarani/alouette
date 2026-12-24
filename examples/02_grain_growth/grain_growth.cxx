@@ -54,7 +54,7 @@ const std::vector<std::string> kVtiFields = {"phi0", "phi1", "phi2", "phi3",
  * \param state FieldState holding `phi0..phi3`.
  * \param grid  Global periodic spectral grid.
  */
-void init_grains(alouette::FieldState& state,
+void initGrains(alouette::FieldState& state,
                  const alouette::SpectralGrid& grid) {
   const double radius = 0.18 * std::min(grid.Lx, grid.Ly);
   const double width = std::sqrt(2.0);
@@ -65,7 +65,7 @@ void init_grains(alouette::FieldState& state,
   for (int a = 0; a < kGrains; ++a) {
     const alouette::TanhCircleCoefficient grain_ic(cx[a], cy[a], radius, width,
                                                    1.0, 0.0);
-    state.initialize_field(kGrainFields[static_cast<std::size_t>(a)], grain_ic,
+    state.initializeField(kGrainFields[static_cast<std::size_t>(a)], grain_ic,
                            0.0);
   }
 }
@@ -74,12 +74,12 @@ void init_grains(alouette::FieldState& state,
  * \brief Refresh the derived `sumsq = sum_a phi_a^2` field inside `state`.
  * \param state FieldState containing `phi0..phi3` and `sumsq`.
  */
-void refresh_sumsq(alouette::FieldState& state) {
+void refreshSumsq(alouette::FieldState& state) {
   alouette::Field<double>& dst = state.current("sumsq");
   const int nx = dst.extent(0);
   const int ny = dst.extent(1);
   const int nz = dst.extent(2);
-  const auto views = state.const_views(kGrainFields);
+  const auto views = state.constViews(kGrainFields);
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
@@ -110,29 +110,29 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    void* comm = alouette::Runtime::mpi_comm();
+    void* comm = alouette::Runtime::mpiComm();
 
     // ---- 1. grid and decomposition-matched FieldState ----------------------
     const alouette::SpectralGrid2D grid(kN, kN, kL, kL);
-    alouette::FieldState state = alouette_examples::make_periodic_state(
+    alouette::FieldState state = alouette_examples::makePeriodicState(
         grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
     for (const auto& name : kGrainFields) {
-      state.add_field(name, true);
+      state.addField(name, true);
     }
     // Derived indicator stored without history (never stepped by the solver).
-    state.add_field("sumsq", false);
+    state.addField("sumsq", false);
 
     // ---- 2. initial state --------------------------------------------------
-    init_grains(state, grid);
-    refresh_sumsq(state);
+    initGrains(state, grid);
+    refreshSumsq(state);
 
     // ---- 3. model and SpectralEvolutionProblem -----------------------------
     auto model =
         std::make_shared<alouette::generated::FreeEnergy_grain_growth>();
     alouette::SpectralEvolutionProblem problem(
         "grain_growth", grid, alouette::ExecutionKind::Host, comm);
-    problem.set_model(model, kGrainFields);
-    problem.set_time_integrator("StabilizedSemiImplicit",
+    problem.setModel(model, kGrainFields);
+    problem.setTimeIntegrator("StabilizedSemiImplicit",
                                 alouette::Parameters{{"fft", "r2c"}});
 
     // ---- 4. post-processing ------------------------------------------------
@@ -144,7 +144,7 @@ int main(int argc, char** argv) {
     problem.initialize(state);
 
     const double F0 = problem.lyapunov();  // collective: every rank
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("grain_growth: %dx%d, L=%g, dt=%g, steps=%ld, S=%g\n", kN, kN,
                   kL, kDt, steps, model->stabilization(0));
       std::printf("  F(0) = %.10g  (four grains of radius %.2f)\n", F0,
@@ -158,10 +158,10 @@ int main(int argc, char** argv) {
       state.update();
       t += kDt;
       if ((n + 1) % kSnapEvery == 0) {
-        refresh_sumsq(state);
+        refreshSumsq(state);
         vti_pp.execute(state, t, kDt, report.metrics);  // collective
-        const double F_now = report.metrics.get_double("lyapunov");
-        if (alouette_examples::is_rank0()) {
+        const double F_now = report.metrics.getDouble("lyapunov");
+        if (alouette_examples::isRank0()) {
           std::printf("  t=%7.3f  F=%.10g\n", t, F_now);
         }
       }
@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
 
     // ---- 6. final report ---------------------------------------------------
     const double F1 = problem.lyapunov();
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("  F(%ld) = %.10g  (%s)\n", steps, F1,
                   F1 < F0 ? "decreased" : "DID NOT DECREASE");
       std::printf("  wrote %s/grain_growth.pvd\n", out_dir.c_str());

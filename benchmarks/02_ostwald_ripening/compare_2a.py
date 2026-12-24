@@ -74,7 +74,7 @@ def interp(ts, F, t):
     return F[-1]
 
 
-def local_curves(curves, t):
+def localCurves(curves, t):
     r"""Curves that can honestly give a value at t.
 
     Requires a sample within a factor of LOCALITY of t, so a sparse curve does
@@ -126,7 +126,7 @@ def main():
         if t > ts[-1]:
             continue
         a = interp(ts, F, t)
-        cs = local_curves(curves, t)
+        cs = localCurves(curves, t)
         if not cs:
             continue
         vals = sorted(interp(c["t"], c["F"], t) for c in cs)

@@ -99,8 +99,8 @@ const double kDiskRadius =
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every numeric check in this test goes through gold::check / gold::check_abs
- * (computed AND reference printed) or check_bound below; this helper carries
+ * Every numeric check in this test goes through gold::check / gold::checkAbs
+ * (computed AND reference printed) or checkBound below; this helper carries
  * only the conditions that have no reference value, e.g. "the solve
  * converged".
  *
@@ -132,7 +132,7 @@ static int check(bool ok, const char* what) {
  * \param z0   OUT: global index of this rank's first z plane.
  * \param nz   OUT: number of z planes this rank owns.
  */
-static void slab_z_range(int rank, int np, int& z0, int& nz) {
+static void slabZRange(int rank, int np, int& z0, int& nz) {
   const int base = kNz / np;
   const int rem = kNz % np;
   nz = base + ((rank < rem) ? 1 : 0);
@@ -149,7 +149,7 @@ static void slab_z_range(int rank, int np, int& z0, int& nz) {
  * \param lambda The local slab of the conductivity field.
  * \param z0     Global z index of the slab's local k = 0.
  */
-static void fill_lambda_laminate(alouette::Field<double>& lambda, int z0) {
+static void fillLambdaLaminate(alouette::Field<double>& lambda, int z0) {
   for (int k = 0; k < lambda.extent(2); ++k) {
     for (int j = 0; j < lambda.extent(1); ++j) {
       for (int i = 0; i < lambda.extent(0); ++i) {
@@ -171,7 +171,7 @@ static void fill_lambda_laminate(alouette::Field<double>& lambda, int z0) {
  * \param lambda The local slab of the conductivity field.
  * \param z0     Global z index of the slab's local k = 0.
  */
-static void fill_lambda_sphere(alouette::Field<double>& lambda, int z0) {
+static void fillLambdaSphere(alouette::Field<double>& lambda, int z0) {
   const double r2 = kDiskRadius * kDiskRadius;
   for (int k = 0; k < lambda.extent(2); ++k) {
     const double dz = static_cast<double>(z0 + k) - kDiskCenter;
@@ -197,7 +197,7 @@ static void fill_lambda_sphere(alouette::Field<double>& lambda, int z0) {
  * \param lambda The local slab of the conductivity field.
  * \return The global voxel-weighted harmonic mean.
  */
-static double global_harmonic_mean(const alouette::Field<double>& lambda) {
+static double globalHarmonicMean(const alouette::Field<double>& lambda) {
   double local = 0.0;
   for (int k = 0; k < lambda.extent(2); ++k) {
     for (int j = 0; j < lambda.extent(1); ++j) {
@@ -217,14 +217,14 @@ static double global_harmonic_mean(const alouette::Field<double>& lambda) {
  * \brief Voxel-weighted arithmetic mean over the WHOLE grid.
  *
  * `sum(lambda_voxel) / Ntot`, same global-reduction discipline as
- * global_harmonic_mean. This is the exact discrete answer for a load parallel
+ * globalHarmonicMean. This is the exact discrete answer for a load parallel
  * to the laminate's layers: the current paths along the layers are
  * independent conductances.
  *
  * \param lambda The local slab of the conductivity field.
  * \return The global voxel-weighted arithmetic mean.
  */
-static double global_arithmetic_mean(const alouette::Field<double>& lambda) {
+static double globalArithmeticMean(const alouette::Field<double>& lambda) {
   double local = 0.0;
   for (int k = 0; k < lambda.extent(2); ++k) {
     for (int j = 0; j < lambda.extent(1); ++j) {
@@ -254,7 +254,7 @@ static double global_arithmetic_mean(const alouette::Field<double>& lambda) {
  * \param lam_hi The declared high-phase conductivity.
  * \return `{f_lo, f_hi}`, the global volume fractions.
  */
-static std::array<double, 2> global_phase_fractions(
+static std::array<double, 2> globalPhaseFractions(
     const alouette::Field<double>& lambda, double lam_lo, double lam_hi) {
   const double mid = 0.5 * (lam_lo + lam_hi);
   double local_lo = 0.0;
@@ -289,7 +289,7 @@ static std::array<double, 2> global_phase_fractions(
  * \param f The field (a local slab).
  * \return The mean over the full kNx*kNy*kNz grid.
  */
-static double global_mean_of(const alouette::Field<double>& f) {
+static double globalMeanOf(const alouette::Field<double>& f) {
   double local = 0.0;
   for (int k = 0; k < f.extent(2); ++k) {
     for (int j = 0; j < f.extent(1); ++j) {
@@ -314,13 +314,13 @@ static double global_mean_of(const alouette::Field<double>& f) {
  * index. The phase factors are the GLOBAL grid's, so at np > 1 the composed
  * field stays one periodic mode across slab boundaries; the product form has
  * zero mean, so it moves the iterate OFF the answer without confounding the
- * k = 0 bookkeeping measured separately. Call AFTER set_applied_gradient,
+ * k = 0 bookkeeping measured separately. Call AFTER setAppliedGradient,
  * which resets the iterate to eps = E.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  * \param z0   Global z index of the slab's local k = 0 (noise phase).
  */
-static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell, int z0) {
+static void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell, int z0) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int k = 0; k < eps.extent(2); ++k) {
@@ -343,7 +343,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
 /**
  * \brief Apply a unit load, optionally perturb the iterate, solve to tolerance.
  *
- * Order matters: set_applied_gradient resets eps to E and clears the Anderson
+ * Order matters: setAppliedGradient resets eps to E and clears the Anderson
  * history, so the noise must follow it. The noisy start is what forces the
  * iteration to FIND the solution -- a clean start on the parallel laminate
  * sits on eps = E and that half of the check would pass vacuously (design note
@@ -359,13 +359,13 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * \param noisy    True to start from the perturbed iterate.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve(alouette::homogenization::thermal::ThermalCell& cell,
+static int loadSolve(alouette::homogenization::thermal::ThermalCell& cell,
                       const std::array<double, 3>& E, const char* label,
                       int rank, int z0, int max_iter, double eta_tol,
                       bool noisy) {
-  cell.set_applied_gradient(E);
+  cell.setAppliedGradient(E);
   if (noisy) {
-    perturb_iterate(cell, z0);
+    perturbIterate(cell, z0);
   }
   const bool converged = cell.solve(max_iter, eta_tol);
   if (rank == 0) {
@@ -402,7 +402,7 @@ static int load_solve(alouette::homogenization::thermal::ThermalCell& cell,
  * \param lower  OUT: lambda_HS-.
  * \param upper  OUT: lambda_HS+.
  */
-static void hs_bounds(double lam_lo, double lam_hi, double f_hi, double d,
+static void hsBounds(double lam_lo, double lam_hi, double f_hi, double d,
                       double& lower, double& upper) {
   const double f_lo = 1.0 - f_hi;
   lower = lam_lo + f_hi / (1.0 / (lam_hi - lam_lo) + f_lo / (d * lam_lo));
@@ -412,7 +412,7 @@ static void hs_bounds(double lam_lo, double lam_hi, double f_hi, double d,
 /**
  * \brief A two-sided Hashin-Shtrikman check in the gold-print style.
  *
- * gold.h has check_le for "computed <= limit" but no "computed >= bound", and
+ * gold.h has checkLe for "computed <= limit" but no "computed >= bound", and
  * an HS check needs both sides at once; this helper prints the computed value,
  * the interval and BOTH margins (the check is registered to print them).
  *
@@ -422,7 +422,7 @@ static void hs_bounds(double lam_lo, double lam_hi, double f_hi, double d,
  * \param hi_bound Inclusive upper bound.
  * \return 0 if the value lies inside the interval, 1 otherwise.
  */
-static int check_bound(const char* name, double computed, double lo_bound,
+static int checkBound(const char* name, double computed, double lo_bound,
                        double hi_bound) {
   const bool ok = (computed >= lo_bound) && (computed <= hi_bound);
   std::printf(
@@ -453,7 +453,7 @@ static int run() {
   // answer.
   int z0 = 0;
   int nz_local = 0;
-  slab_z_range(rank, np, z0, nz_local);
+  slabZRange(rank, np, z0, nz_local);
   int nz_sum = 0;
   MPI_Allreduce(&nz_local, &nz_sum, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
   failures += check(nz_sum == kNz,
@@ -466,14 +466,14 @@ static int run() {
   // ---------------- fixture 1: z-aligned laminate --------------------------
   {
     alouette::Field<double> lambda("lambda_lam3d", kNx, kNy, nz_local);
-    fill_lambda_laminate(lambda, z0);
+    fillLambdaLaminate(lambda, z0);
 
     // References recomputed in-test over all 64^3 voxels (global reductions),
     // with the fractions COUNTED from the array.
-    const double ref_harmonic = global_harmonic_mean(lambda);
-    const double ref_arithmetic = global_arithmetic_mean(lambda);
+    const double ref_harmonic = globalHarmonicMean(lambda);
+    const double ref_arithmetic = globalArithmeticMean(lambda);
     const std::array<double, 2> frac =
-        global_phase_fractions(lambda, kLam1, kLam2);
+        globalPhaseFractions(lambda, kLam1, kLam2);
     const double ref_harmonic_counts =
         1.0 / (frac[0] / kLam1 + frac[1] / kLam2);
     const double ref_arithmetic_counts =
@@ -498,7 +498,7 @@ static int run() {
                             ref_arithmetic_counts, ref_arithmetic,
                             kReferenceCrossTol);
 
-    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                         lambda);
     failures += check(cell.d() == 3,
                       "a 64^3 grid must produce the 3D cell problem (d == 3)");
@@ -506,7 +506,7 @@ static int run() {
     // SERIES: layers normal to z, load along z -> the harmonic mean. The
     // noisy start matters most here: the iteration must settle onto a
     // NON-uniform solution.
-    failures += load_solve(cell, {0.0, 0.0, 1.0}, "lam3d series (e_z)", rank,
+    failures += loadSolve(cell, {0.0, 0.0, 1.0}, "lam3d series (e_z)", rank,
                            z0, kLamMaxIter, kLamEtaTol, true);
     failures += gold::check("lam3d.series_lamzz", cell.effective(2, 2),
                             ref_harmonic, kRelTol);
@@ -514,25 +514,25 @@ static int run() {
     // k = 0 bookkeeping (the m4.mean_gradient check in miniature), in its
     // SPMD-correct form: the GLOBAL mean of eps_i equals E_i to roundoff.
     // E = e_z here, so the three references are 0, 0 and 1.
-    const double mean_x = global_mean_of(cell.gradient(0));
-    const double mean_y = global_mean_of(cell.gradient(1));
-    const double mean_z = global_mean_of(cell.gradient(2));
+    const double mean_x = globalMeanOf(cell.gradient(0));
+    const double mean_y = globalMeanOf(cell.gradient(1));
+    const double mean_z = globalMeanOf(cell.gradient(2));
     if (rank == 0) {
       std::printf("   mean-gradient bookkeeping (global, E = e_z): "
                   "<eps_0>=%.17g <eps_1>=%.17g <eps_2>=%.17g\n",
                   mean_x, mean_y, mean_z);
     }
-    failures += gold::check_abs("lam3d.mean_eps_x", mean_x, 0.0,
+    failures += gold::checkAbs("lam3d.mean_eps_x", mean_x, 0.0,
                                 kMeanGradientTol);
-    failures += gold::check_abs("lam3d.mean_eps_y", mean_y, 0.0,
+    failures += gold::checkAbs("lam3d.mean_eps_y", mean_y, 0.0,
                                 kMeanGradientTol);
-    failures += gold::check_abs("lam3d.mean_eps_z", mean_z, 1.0,
+    failures += gold::checkAbs("lam3d.mean_eps_z", mean_z, 1.0,
                                 kMeanGradientTol);
 
     // PARALLEL: layers tangent to the load, load along x -> arithmetic mean.
     // The exact solution here is eps = E, so the noisy start is the whole
     // point of the fixture.
-    failures += load_solve(cell, {1.0, 0.0, 0.0}, "lam3d parallel (e_x)", rank,
+    failures += loadSolve(cell, {1.0, 0.0, 0.0}, "lam3d parallel (e_x)", rank,
                            z0, kLamMaxIter, kLamEtaTol, true);
     failures += gold::check("lam3d.parallel_lamxx", cell.effective(0, 0),
                             ref_arithmetic, kRelTol);
@@ -553,27 +553,27 @@ static int run() {
       const double mix_arithmetic = f_lo_self * kLam1 + f_hi_self * kLam2;
       double lo = 0.0;
       double hi = 0.0;
-      hs_bounds(kLam1, kLam2, f_hi_self, 1.0, lo, hi);
+      hsBounds(kLam1, kLam2, f_hi_self, 1.0, lo, hi);
       failures += gold::check("hs_selfcheck.d1_lower", lo, mix_harmonic, 1e-12);
       failures += gold::check("hs_selfcheck.d1_upper", hi, mix_harmonic, 1e-12);
-      hs_bounds(kLam1, kLam2, f_hi_self, 1e12, lo, hi);
+      hsBounds(kLam1, kLam2, f_hi_self, 1e12, lo, hi);
       failures +=
-          gold::check_abs("hs_selfcheck.dinf_lower", lo, mix_arithmetic, 1e-6);
+          gold::checkAbs("hs_selfcheck.dinf_lower", lo, mix_arithmetic, 1e-6);
       failures +=
-          gold::check_abs("hs_selfcheck.dinf_upper", hi, mix_arithmetic, 1e-6);
+          gold::checkAbs("hs_selfcheck.dinf_upper", hi, mix_arithmetic, 1e-6);
     }
 
     alouette::Field<double> lambda("lambda_sphere3d", kNx, kNy, nz_local);
-    fill_lambda_sphere(lambda, z0);
+    fillLambdaSphere(lambda, z0);
 
     // The MEASURED voxel fraction drives the bounds; it differs from the
     // continuum 0.25 by the staircase cut.
     const std::array<double, 2> frac =
-        global_phase_fractions(lambda, kLam1, kLam2);
+        globalPhaseFractions(lambda, kLam1, kLam2);
     const double f_hi = frac[1];
     double hs_lo = 0.0;
     double hs_hi = 0.0;
-    hs_bounds(kLam1, kLam2, f_hi, 3.0, hs_lo, hs_hi);
+    hsBounds(kLam1, kLam2, f_hi, 3.0, hs_lo, hs_hi);
 
     if (rank == 0) {
       std::printf("\n-- 3D sphere: R=%.15g centred at (%g,%g,%g), lam2=%g "
@@ -588,7 +588,7 @@ static int run() {
     gold::record("disk3d.hs_lower", hs_lo);
     gold::record("disk3d.hs_upper", hs_hi);
 
-    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                         lambda);
     failures += check(cell.d() == 3,
                       "a 64^3 grid must produce the 3D cell problem (d == 3)");
@@ -596,9 +596,9 @@ static int run() {
     // Load e_x: the diagonal entry lambda*_xx is the one the bounds bracket.
     // A clean start is right here: the sphere's solution is NOT eps = E, so
     // there is nothing vacuous to protect against.
-    failures += load_solve(cell, {1.0, 0.0, 0.0}, "disk3d load e_x", rank, z0,
+    failures += loadSolve(cell, {1.0, 0.0, 0.0}, "disk3d load e_x", rank, z0,
                            kDiskMaxIter, kDiskEtaTol, false);
-    failures += check_bound("disk3d.hs_xx", cell.effective(0, 0), hs_lo,
+    failures += checkBound("disk3d.hs_xx", cell.effective(0, 0), hs_lo,
                             hs_hi);
     // Column 0's off-diagonals are fresh from this solve; for an isotropic
     // (cubic) sphere they are zero. Recorded, not checked.
@@ -610,9 +610,9 @@ static int run() {
     // same interval, and (cubic symmetry of the voxelised sphere) equal
     // lambda*_xx to the solve tolerance; the gap is recorded as evidence.
     const double lam_xx = cell.effective(0, 0);
-    failures += load_solve(cell, {0.0, 0.0, 1.0}, "disk3d load e_z", rank, z0,
+    failures += loadSolve(cell, {0.0, 0.0, 1.0}, "disk3d load e_z", rank, z0,
                            kDiskMaxIter, kDiskEtaTol, false);
-    failures += check_bound("disk3d.hs_zz", cell.effective(2, 2), hs_lo,
+    failures += checkBound("disk3d.hs_zz", cell.effective(2, 2), hs_lo,
                             hs_hi);
     gold::record("disk3d.lam_xz", cell.effective(0, 2));
     gold::record("disk3d.lam_yz", cell.effective(1, 2));

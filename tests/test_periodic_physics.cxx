@@ -40,9 +40,9 @@ void require(bool ok, std::string_view message) {
   if (!ok) throw std::runtime_error(std::string(message));
 }
 
-std::unique_ptr<Model> make_any_model(const std::string& name) {
-  if (auto model = generated::make_model(name)) return model;
-  return test_generated::make_model(name);
+std::unique_ptr<Model> makeAnyModel(const std::string& name) {
+  if (auto model = generated::makeModel(name)) return model;
+  return test_generated::makeModel(name);
 }
 
 struct Files {
@@ -75,30 +75,30 @@ struct Files {
   }
 };
 
-void write_field(std::ofstream& out, const Field<double>& f) {
+void writeField(std::ofstream& out, const Field<double>& f) {
   out.write(static_cast<const char*>(static_cast<const void*>(f.data())), f.size() * sizeof(double));
 }
 
 template <class Init, class Run>
 void fixture(Files& files, ExecutionKind exec, FftKind fft, const SpectralGrid& g,
              std::string_view name, double dt, Init init, Run run) {
-  const auto model = make_any_model(std::string(name));
+  const auto model = makeAnyModel(std::string(name));
   require(static_cast<bool>(model), "unknown model");
   Field<double> staging("physics staging", g.Nx, g.Ny, g.Nz);
   if (files.seeding) {
-    for (int a = 0; a < model->n_fields(); ++a) {
+    for (int a = 0; a < model->nFields(); ++a) {
       for (int k = 0; k < g.Nz; ++k)
         for (int j = 0; j < g.Ny; ++j)
           for (int i = 0; i < g.Nx; ++i) staging.host(i, j, k) = init(a, i, j, k);
-      write_field(files.seed, staging);
+      writeField(files.seed, staging);
     }
     return;
   }
   StabilizedSemiImplicit solver(g, *model, dt, nullptr, fft, exec);
   require(solver.execution() == exec, "wrong execution backend");
-  for (int a = 0; a < model->n_fields(); ++a) {
+  for (int a = 0; a < model->nFields(); ++a) {
     files.ic.read(static_cast<char*>(static_cast<void*>(staging.data())), staging.size() * sizeof(double));
-    solver.field(a).copy_from(staging);
+    solver.field(a).copyFrom(staging);
   }
   run(solver, staging);
 }
@@ -126,23 +126,23 @@ struct Energy {
 };
 
 void step(StabilizedSemiImplicit& solver) {
-  const auto before = field_transfers();
+  const auto before = fieldTransfers();
   solver.step();
-  const auto after = field_transfers();
+  const auto after = fieldTransfers();
   require(before.host_to_device_bytes == after.host_to_device_bytes &&
           before.device_to_host_bytes == after.device_to_host_bytes,
           "bulk transfer inside output-free step");
 }
 
 void snapshot(Files& files, const StabilizedSemiImplicit& solver, Field<double>& staging) {
-  for (int a = 0; a < solver.n_fields(); ++a) {
-    staging.copy_from(solver.field(a));
-    write_field(files.fields, staging);
+  for (int a = 0; a < solver.nFields(); ++a) {
+    staging.copyFrom(solver.field(a));
+    writeField(files.fields, staging);
   }
 }
 
 double mean(const StabilizedSemiImplicit& s) {
-  const auto state = s.state_diagnostics(0);
+  const auto state = s.stateDiagnostics(0);
   require(state.finite && std::isfinite(state.mass), "nonfinite CH state or mass");
   return state.mass / volume(s.grid());
 }
@@ -193,7 +193,7 @@ void growth(Files& files, ExecutionKind exec, FftKind fft, bool three_d) {
         step(s);
         if (n == kShort) snapshot(files, s, staging);
       }
-      staging.copy_from(s.field(0));
+      staging.copyFrom(s.field(0));
       double proj = 0;
       for (int k = 0; k < g.Nz; ++k)
         for (int j = 0; j < g.Ny; ++j)
@@ -231,8 +231,8 @@ void flat(Files& files, ExecutionKind exec, FftKind fft, bool three_d) {
       if (n == kShort) snapshot(files, s, staging);
     }
     double profile = 0, transverse = 0;
-    for (int a = 0; a < s.n_fields(); ++a) {
-      staging.copy_from(s.field(a));
+    for (int a = 0; a < s.nFields(); ++a) {
+      staging.copyFrom(s.field(a));
       for (int k = 0; k < g.Nz; ++k)
         for (int j = 0; j < g.Ny; ++j)
           for (int i = 0; i < g.Nx; ++i) {
@@ -250,7 +250,7 @@ void flat(Files& files, ExecutionKind exec, FftKind fft, bool three_d) {
   });
 }
 
-double axis_radius(const Field<double>& inside, const Field<double>& outside,
+double axisRadius(const Field<double>& inside, const Field<double>& outside,
                    const SpectralGrid& g, int axis) {
   const std::array extents{g.Nx,g.Ny,g.Nz};
   const std::array spacing{g.dx,g.dy,g.dz};
@@ -293,11 +293,11 @@ void shrink(Files& files, ExecutionKind exec, FftKind fft, bool three_d) {
     Energy energy(s);
     Field<double> outside("exterior order parameter", g.Nx, g.Ny, g.Nz);
     const auto r2 = [&] {
-      staging.copy_from(s.field(0));
-      outside.copy_from(s.field(1));
+      staging.copyFrom(s.field(0));
+      outside.copyFrom(s.field(1));
       double sum = 0;
       for (int axis = 0; axis < dim; ++axis) {
-        const double r = axis_radius(staging, outside, g, axis);
+        const double r = axisRadius(staging, outside, g, axis);
         sum += r*r;
       }
       return sum/dim;
@@ -324,7 +324,7 @@ void shrink(Files& files, ExecutionKind exec, FftKind fft, bool three_d) {
   });
 }
 
-void time_order(Files& files, ExecutionKind exec, FftKind fft, bool three_d) {
+void timeOrder(Files& files, ExecutionKind exec, FftKind fft, bool three_d) {
   const SpectralGrid g(16, 16, three_d ? 5 : 1, kTau, kTau, three_d ? kTau : 1.0);
   // Same manufactured solution/source as the M1 dt gate, extruded in z.
   const auto exact = [&](int i, int j, double t) {
@@ -387,7 +387,7 @@ int main(int argc, char** argv) {
       growth(files, exec, fft, dim == "3");
       flat(files, exec, fft, dim == "3");
       shrink(files, exec, fft, dim == "3");
-      time_order(files, exec, fft, dim == "3");
+      timeOrder(files, exec, fft, dim == "3");
       files.finish();
     } catch (...) {
       Runtime::finalize();

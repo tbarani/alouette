@@ -93,7 +93,7 @@ struct CoefficientGrid {
    * \param global_i Global index along axis 0.
    * \return Physical coordinate along axis 0.
    */
-  double x_at(int global_i) const noexcept {
+  double xAt(int global_i) const noexcept {
     return x_origin +
            (static_cast<double>(global_i) + (cell_centered ? 0.5 : 0.0)) * dx();
   }
@@ -103,7 +103,7 @@ struct CoefficientGrid {
    * \param global_j Global index along axis 1.
    * \return Physical coordinate along axis 1.
    */
-  double y_at(int global_j) const noexcept {
+  double yAt(int global_j) const noexcept {
     return y_origin +
            (static_cast<double>(global_j) + (cell_centered ? 0.5 : 0.0)) * dy();
   }
@@ -113,7 +113,7 @@ struct CoefficientGrid {
    * \param global_k Global index along axis 2.
    * \return Physical coordinate along axis 2.
    */
-  double z_at(int global_k) const noexcept {
+  double zAt(int global_k) const noexcept {
     return z_origin +
            (static_cast<double>(global_k) + (cell_centered ? 0.5 : 0.0)) * dz();
   }
@@ -131,7 +131,7 @@ struct CoefficientGrid {
    * \throws std::invalid_argument If global extents/lengths are invalid or the
    *         local slab lies outside the global grid.
    */
-  static CoefficientGrid from_spectral(const SpectralGrid& grid, int local_nx,
+  static CoefficientGrid fromSpectral(const SpectralGrid& grid, int local_nx,
                                        int local_ny, int local_nz, int ox0,
                                        int oy0, int oz0);
 
@@ -139,12 +139,12 @@ struct CoefficientGrid {
    * \brief Build geometry metadata from a 2D cell-centred `BoundaryGrid`.
    *
    * Uses the row (physical) rank layout: all columns `[0, nx)` and rows
-   * `[local_y0(), local_y0() + local_ny())`.
+   * `[localY0(), localY0() + localNy())`.
    *
    * \param grid Distributed cell-centred boundary grid.
    * \return Cell-centred 2D `CoefficientGrid` (`cell_centered = true`).
    */
-  static CoefficientGrid from_boundary(const core::BoundaryGrid& grid);
+  static CoefficientGrid fromBoundary(const core::BoundaryGrid& grid);
 };
 
 /**
@@ -180,7 +180,7 @@ class Coefficient {
    * \return Scalar coefficient value at `(x, y, z, t)`.
    * \throws std::logic_error For grid-only coefficients without pointwise evaluation.
    */
-  virtual double eval_point(double x, double y, double z, double Lx, double Ly,
+  virtual double evalPoint(double x, double y, double z, double Lx, double Ly,
                             double Lz, double t) const;
 };
 
@@ -200,8 +200,8 @@ class ConstantCoefficient final : public Coefficient {
   void evaluate(const CoefficientGrid& grid, double t,
                 Field<double>& out) const override;
 
-  /// \copydoc Coefficient::eval_point
-  double eval_point(double x, double y, double z, double Lx, double Ly,
+  /// \copydoc Coefficient::evalPoint
+  double evalPoint(double x, double y, double z, double Lx, double Ly,
                     double Lz, double t) const override;
 
   /**
@@ -242,8 +242,8 @@ class FunctionCoefficient final : public Coefficient {
   void evaluate(const CoefficientGrid& grid, double t,
                 Field<double>& out) const override;
 
-  /// \copydoc Coefficient::eval_point
-  double eval_point(double x, double y, double z, double Lx, double Ly,
+  /// \copydoc Coefficient::evalPoint
+  double evalPoint(double x, double y, double z, double Lx, double Ly,
                     double Lz, double t) const override;
 
  private:
@@ -276,8 +276,8 @@ class ExprCoefficient final : public Coefficient {
   void evaluate(const CoefficientGrid& grid, double t,
                 Field<double>& out) const override;
 
-  /// \copydoc Coefficient::eval_point
-  double eval_point(double x, double y, double z, double Lx, double Ly,
+  /// \copydoc Coefficient::evalPoint
+  double evalPoint(double x, double y, double z, double Lx, double Ly,
                     double Lz, double t) const override;
 
  private:
@@ -312,8 +312,8 @@ class TanhCircleCoefficient final : public Coefficient {
   void evaluate(const CoefficientGrid& grid, double t,
                 Field<double>& out) const override;
 
-  /// \copydoc Coefficient::eval_point
-  double eval_point(double x, double y, double z, double Lx, double Ly,
+  /// \copydoc Coefficient::evalPoint
+  double evalPoint(double x, double y, double z, double Lx, double Ly,
                     double Lz, double t) const override;
 
  private:
@@ -354,8 +354,8 @@ class TanhSphereCoefficient final : public Coefficient {
   void evaluate(const CoefficientGrid& grid, double t,
                 Field<double>& out) const override;
 
-  /// \copydoc Coefficient::eval_point
-  double eval_point(double x, double y, double z, double Lx, double Ly,
+  /// \copydoc Coefficient::evalPoint
+  double evalPoint(double x, double y, double z, double Lx, double Ly,
                     double Lz, double t) const override;
 
  private:
@@ -397,8 +397,8 @@ class TanhPlaneCoefficient final : public Coefficient {
   void evaluate(const CoefficientGrid& grid, double t,
                 Field<double>& out) const override;
 
-  /// \copydoc Coefficient::eval_point
-  double eval_point(double x, double y, double z, double Lx, double Ly,
+  /// \copydoc Coefficient::evalPoint
+  double evalPoint(double x, double y, double z, double Lx, double Ly,
                     double Lz, double t) const override;
 
  private:
@@ -423,7 +423,7 @@ class TanhPlaneCoefficient final : public Coefficient {
  *   u = double(h & 0xFFFFFFu) / 16777216.0
  *   f = mean + amplitude * (-1.0 + 2.0 * u)
  * \endverbatim
- * Grid-only: `eval_point()` throws `std::logic_error`.
+ * Grid-only: `evalPoint()` throws `std::logic_error`.
  */
 class NoiseCoefficient final : public Coefficient {
  public:
@@ -471,8 +471,8 @@ class SineCoefficient final : public Coefficient {
   void evaluate(const CoefficientGrid& grid, double t,
                 Field<double>& out) const override;
 
-  /// \copydoc Coefficient::eval_point
-  double eval_point(double x, double y, double z, double Lx, double Ly,
+  /// \copydoc Coefficient::evalPoint
+  double evalPoint(double x, double y, double z, double Lx, double Ly,
                     double Lz, double t) const override;
 
  private:
@@ -507,8 +507,8 @@ class RampCoefficient final : public Coefficient {
   void evaluate(const CoefficientGrid& grid, double t,
                 Field<double>& out) const override;
 
-  /// \copydoc Coefficient::eval_point
-  double eval_point(double x, double y, double z, double Lx, double Ly,
+  /// \copydoc Coefficient::evalPoint
+  double evalPoint(double x, double y, double z, double Lx, double Ly,
                     double Lz, double t) const override;
 
  private:
@@ -535,8 +535,8 @@ class UnionMaxCoefficient final : public Coefficient {
   void evaluate(const CoefficientGrid& grid, double t,
                 Field<double>& out) const override;
 
-  /// \copydoc Coefficient::eval_point
-  double eval_point(double x, double y, double z, double Lx, double Ly,
+  /// \copydoc Coefficient::evalPoint
+  double evalPoint(double x, double y, double z, double Lx, double Ly,
                     double Lz, double t) const override;
 
  private:
@@ -560,8 +560,8 @@ class SumCoefficient final : public Coefficient {
   void evaluate(const CoefficientGrid& grid, double t,
                 Field<double>& out) const override;
 
-  /// \copydoc Coefficient::eval_point
-  double eval_point(double x, double y, double z, double Lx, double Ly,
+  /// \copydoc Coefficient::evalPoint
+  double evalPoint(double x, double y, double z, double Lx, double Ly,
                     double Lz, double t) const override;
 
  private:
@@ -594,8 +594,8 @@ class MaskCoefficient final : public Coefficient {
   void evaluate(const CoefficientGrid& grid, double t,
                 Field<double>& out) const override;
 
-  /// \copydoc Coefficient::eval_point
-  double eval_point(double x, double y, double z, double Lx, double Ly,
+  /// \copydoc Coefficient::evalPoint
+  double evalPoint(double x, double y, double z, double Lx, double Ly,
                     double Lz, double t) const override;
 
  private:
@@ -608,8 +608,8 @@ class MaskCoefficient final : public Coefficient {
 /**
  * \brief Grid-only coefficient backed by a pre-populated local `Field<double>`.
  *
- * Grid-only: `eval_point()` throws `std::logic_error`. Copies transparently
- * across Host and Device residencies via `Field::copy_from`.
+ * Grid-only: `evalPoint()` throws `std::logic_error`. Copies transparently
+ * across Host and Device residencies via `Field::copyFrom`.
  */
 class VoxelCoefficient final : public Coefficient {
  public:

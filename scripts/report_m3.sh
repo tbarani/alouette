@@ -18,14 +18,14 @@ skip=0
 fail=0
 declare -a ROWS=()
 
-json_escape() {
+jsonEscape() {
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
-# record_shell <test_id> <command...>
+# recordShell <test_id> <command...>
 # Runs a shell check and records its status. The check's own output is kept so a
 # failure is diagnosable from the report alone.
-record_shell() {
+recordShell() {
   local id="$1"; shift
   local out rc=0 st
   out=$("$@" 2>&1) || rc=$?
@@ -39,11 +39,11 @@ record_shell() {
     echo "$out" | tail -8 >&2
   fi
   printf '{"test_id":"%s","status":"%s","note":"shell check: %s"}\n' \
-    "$id" "$st" "$(json_escape "$*")" >>"$RAW"
+    "$id" "$st" "$(jsonEscape "$*")" >>"$RAW"
 }
 
-# record_bin <test_id> <binary>
-record_bin() {
+# recordBin <test_id> <binary>
+recordBin() {
   local id="$1" bin="$2"
   if [ ! -x "$bin" ]; then
     skip=$((skip + 1))
@@ -67,16 +67,16 @@ echo
 for t in test_m3_thermodynamics test_m3_grand_potential test_m3_transport \
          test_m3_interface test_m3_coupling test_m3_mms test_m3_energy \
          test_m3_varmob; do
-  record_bin "m3.${t#test_m3_}" "$BUILD/tests/$t"
+  recordBin "m3.${t#test_m3_}" "$BUILD/tests/$t"
 done
 
 # --- the shell checks --------------------------------------------------------
-record_shell m3.reference_split ./scripts/check_reference_split.sh "$BIN"
-record_shell m3.io_pa           ./scripts/check_m3_io_pa.sh "$BIN"
-record_shell m3.fixture         ./scripts/check_gp_fixture.sh
-record_shell m3.codegen_refusals ./scripts/check_codegen_refusals.sh
-record_shell m3.codegen_baseline ./scripts/check_codegen_baseline.sh
-record_shell m3.initial_condition ./scripts/check_initial_condition.sh "$BIN"
+recordShell m3.reference_split ./scripts/check_reference_split.sh "$BIN"
+recordShell m3.io_pa           ./scripts/check_m3_io_pa.sh "$BIN"
+recordShell m3.fixture         ./scripts/check_gp_fixture.sh
+recordShell m3.codegen_refusals ./scripts/check_codegen_refusals.sh
+recordShell m3.codegen_baseline ./scripts/check_codegen_baseline.sh
+recordShell m3.initial_condition ./scripts/check_initial_condition.sh "$BIN"
 
 echo
 echo "=== M3 verification results ==="
@@ -103,14 +103,14 @@ rev_subj="$(git log -1 --format=%s 2>/dev/null || echo unknown)"
 {
   printf '{\n  "_meta": {\n'
   printf '    "revision": "%s",\n' "$(git rev-parse HEAD 2>/dev/null || echo unknown)"
-  printf '    "revision_subject": "%s",\n' "$(json_escape "$rev_subj")"
+  printf '    "revision_subject": "%s",\n' "$(jsonEscape "$rev_subj")"
   printf '    "generated": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf '    "build_type": "%s",\n' \
     "$(grep -m1 CMAKE_BUILD_TYPE:STRING "$BUILD/CMakeCache.txt" 2>/dev/null | cut -d= -f2 || echo unknown)"
-  printf '    "compiler": "%s",\n' "$(json_escape "$(c++ --version 2>/dev/null | head -1 || echo unknown)")"
-  printf '    "cmake": "%s",\n' "$(json_escape "$(cmake --version 2>/dev/null | head -1 || echo unknown)")"
-  printf '    "mpi": "%s",\n' "$(json_escape "$(mpirun --version 2>/dev/null | head -1 || echo unknown)")"
-  printf '    "python": "%s",\n' "$(json_escape "$(python3 --version 2>/dev/null || echo unknown)")"
+  printf '    "compiler": "%s",\n' "$(jsonEscape "$(c++ --version 2>/dev/null | head -1 || echo unknown)")"
+  printf '    "cmake": "%s",\n' "$(jsonEscape "$(cmake --version 2>/dev/null | head -1 || echo unknown)")"
+  printf '    "mpi": "%s",\n' "$(jsonEscape "$(mpirun --version 2>/dev/null | head -1 || echo unknown)")"
+  printf '    "python": "%s",\n' "$(jsonEscape "$(python3 --version 2>/dev/null || echo unknown)")"
   printf '    "fft_backend": "heFFTe 2.4.1 + FFTW3 3.3.10 (r2c default; c2c opt-in)",\n'
   printf '    "integrator": "StabilizedSemiImplicit (default)",\n'
   printf '    "model_representation": "phi-c (Option A): the conserved field is the composition c and mu is recovered pointwise",\n'

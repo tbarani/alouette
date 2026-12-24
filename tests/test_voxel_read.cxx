@@ -48,7 +48,7 @@ constexpr double kDz = 0.5;
 /// \param y Middle voxel index.
 /// \param z Slowest voxel index.
 /// \return The id the payload holds at (x, y, z).
-std::uint16_t expected_id(int x, int y, int z) {
+std::uint16_t expectedId(int x, int y, int z) {
   const int residue = (x + 2 * y + 3 * z) % 7;
   return static_cast<std::uint16_t>(100 + 37 * residue);
 }
@@ -70,7 +70,7 @@ constexpr int kHistogram[7] = {27, 27, 28, 28, 27, 27, 28};
 /// Print a boolean check.
 /// \param what The check's name.
 /// \param ok The outcome.
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   std::printf("  %-66s %s\n", what, ok ? "ok" : "FAIL");
   if (!ok) {
     ++failures;
@@ -81,7 +81,7 @@ void check_true(const char* what, bool ok) {
 /// \param what The check's name.
 /// \param got The computed value.
 /// \param want The reference value.
-void check_int(const char* what, long long got, long long want) {
+void checkInt(const char* what, long long got, long long want) {
   const bool ok = got == want;
   std::printf("  %-48s computed=%-16lld reference=%-16lld %s\n", what, got,
               want, ok ? "ok" : "MISMATCH");
@@ -96,7 +96,7 @@ void check_int(const char* what, long long got, long long want) {
 /// \param what The check's name.
 /// \param got The computed value.
 /// \param want The reference value.
-void check_double_exact(const char* what, double got, double want) {
+void checkDoubleExact(const char* what, double got, double want) {
   const bool ok = got == want;
   std::printf("  %-48s computed=%-22.17g reference=%-22.17g %s\n", what, got,
               want, ok ? "ok" : "MISMATCH");
@@ -112,13 +112,13 @@ struct ReadAttempt {
   alouette::voxel::VoxelStructure structure;      ///< valid when ok.
 };
 
-/// Run read_structure and capture both outcomes.
+/// Run readStructure and capture both outcomes.
 /// \param path The fixture to read.
 /// \return The attempt.
-ReadAttempt read_attempt(const std::string& path) {
+ReadAttempt readAttempt(const std::string& path) {
   ReadAttempt a;
   try {
-    a.structure = alouette::voxel::read_structure(path);
+    a.structure = alouette::voxel::readStructure(path);
     a.ok = true;
   } catch (const std::exception& e) {
     a.message = e.what();
@@ -130,7 +130,7 @@ ReadAttempt read_attempt(const std::string& path) {
 /// \param a The attempt.
 /// \param what The check's name.
 /// \return true when the read succeeded.
-bool require_read(const ReadAttempt& a, const char* what) {
+bool requireRead(const ReadAttempt& a, const char* what) {
   std::printf("  READ    %-60s %s\n", what, a.ok ? "ok" : "FAIL");
   if (!a.ok) {
     std::printf("            threw: %s\n", a.message.c_str());
@@ -152,7 +152,7 @@ bool require_read(const ReadAttempt& a, const char* what) {
 /// \param what The check's name.
 /// \param reasons Acceptable spellings of the reason.
 /// \return true when the read was refused for a named reason.
-bool require_refusal(const ReadAttempt& a, const std::string& path,
+bool requireRefusal(const ReadAttempt& a, const std::string& path,
                      const char* what,
                      std::initializer_list<const char*> reasons) {
   std::string message = a.message;
@@ -188,7 +188,7 @@ bool require_refusal(const ReadAttempt& a, const std::string& path,
 /// \param path The file to create.
 /// \param bytes The exact contents.
 /// \return true on success.
-bool write_file(const std::string& path, const std::string& bytes) {
+bool writeFile(const std::string& path, const std::string& bytes) {
   std::ofstream out(path, std::ios::binary);
   if (!out) {
     std::fprintf(stderr, "FAIL: cannot create fixture %s\n", path.c_str());
@@ -207,14 +207,14 @@ bool write_file(const std::string& path, const std::string& bytes) {
 
 /// Delete one fixture (so a rerun never reads a stale file).
 /// \param path The fixture path.
-void remove_file(const std::string& path) { std::remove(path.c_str()); }
+void removeFile(const std::string& path) { std::remove(path.c_str()); }
 
 /// Big-endian encoding of a uint16 -- the payload's byte order (design note
 /// section 2.3: VTK legacy binary, and Mérope byte-swaps on little-endian
 /// hosts).
 /// \param v The value.
 /// \return Its two big-endian bytes.
-std::string bytes_16be(std::uint16_t v) {
+std::string bytes16be(std::uint16_t v) {
   std::string s;
   s.push_back(static_cast<char>((v >> 8) & 0xFFu));
   s.push_back(static_cast<char>(v & 0xFFu));
@@ -224,7 +224,7 @@ std::string bytes_16be(std::uint16_t v) {
 /// Big-endian encoding of a uint32 (the bit pattern of a float payload).
 /// \param v The value.
 /// \return Its four big-endian bytes.
-std::string bytes_32be(std::uint32_t v) {
+std::string bytes32be(std::uint32_t v) {
   std::string s;
   for (int shift = 24; shift >= 0; shift -= 8) {
     s.push_back(static_cast<char>((v >> shift) & 0xFFu));
@@ -235,7 +235,7 @@ std::string bytes_32be(std::uint32_t v) {
 /// Big-endian encoding of a uint64 (the bit pattern of a double payload).
 /// \param v The value.
 /// \return Its eight big-endian bytes.
-std::string bytes_64be(std::uint64_t v) {
+std::string bytes64be(std::uint64_t v) {
   std::string s;
   for (int shift = 56; shift >= 0; shift -= 8) {
     s.push_back(static_cast<char>((v >> shift) & 0xFFu));
@@ -270,7 +270,7 @@ struct Header {
 /// Render a header, token by token (never a byte match: the reader tokenizes).
 /// \param h The header fields.
 /// \return The header text, ending at the newline the payload starts after.
-std::string header_text(const Header& h) {
+std::string headerText(const Header& h) {
   std::string s = h.magic + h.eol;
   s += h.title + h.eol;
   s += h.format + h.eol;
@@ -358,7 +358,7 @@ static_assert(sizeof(kIdsBigEndian) == 2 * kVoxelCount,
 
 /// The authored literal bytes as a byte string.
 /// \return The 384 payload bytes.
-std::string authored_binary_payload() {
+std::string authoredBinaryPayload() {
   std::string s;
   s.reserve(sizeof(kIdsBigEndian));
   for (unsigned char b : kIdsBigEndian) {
@@ -373,7 +373,7 @@ std::string authored_binary_payload() {
 /// "longer than CELL_DATA") is the negative control's job, not the fixture's.
 /// \param eol The line ending to use ("\n" or "\r\n").
 /// \return The payload text.
-std::string authored_ascii_payload(const std::string& eol) {
+std::string authoredAsciiPayload(const std::string& eol) {
   std::string s;
   bool first_row = true;
   for (int z = 0; z < kNz; ++z) {
@@ -386,7 +386,7 @@ std::string authored_ascii_payload(const std::string& eol) {
         if (x != 0) {
           s += ' ';
         }
-        s += std::to_string(expected_id(x, y, z));
+        s += std::to_string(expectedId(x, y, z));
       }
     }
   }
@@ -398,10 +398,10 @@ std::string authored_ascii_payload(const std::string& eol) {
 /// \param n The number of ids.
 /// \param first The first id.
 /// \return The 2n bytes.
-std::string ascending_payload(std::size_t n, std::uint16_t first = 0) {
+std::string ascendingPayload(std::size_t n, std::uint16_t first = 0) {
   std::string s;
   for (std::size_t i = 0; i < n; ++i) {
-    s += bytes_16be(static_cast<std::uint16_t>(first + i));
+    s += bytes16be(static_cast<std::uint16_t>(first + i));
   }
   return s;
 }
@@ -415,7 +415,7 @@ std::string ascending_payload(std::size_t n, std::uint16_t first = 0) {
 /// Compare the whole read id array against the authored pattern.
 /// \param label Which read this is.
 /// \param ids The read payload.
-void check_full_id_array(const char* label,
+void checkFullIdArray(const char* label,
                          const std::vector<std::uint16_t>& ids) {
   const std::size_t n = std::min(ids.size(), kVoxelCount);
   std::size_t matched = 0;
@@ -427,7 +427,7 @@ void check_full_id_array(const char* label,
     const int x = static_cast<int>(p % kNx);
     const int y = static_cast<int>((p / kNx) % kNy);
     const int z = static_cast<int>(p / (static_cast<std::size_t>(kNx) * kNy));
-    const std::uint16_t want = expected_id(x, y, z);
+    const std::uint16_t want = expectedId(x, y, z);
     if (ids[p] == want) {
       ++matched;
     } else if (!any_bad) {
@@ -460,7 +460,7 @@ void check_full_id_array(const char* label,
 /// \param label Which read this is.
 /// \param ids The read payload.
 /// \param first The first id.
-void check_ascending_ids(const char* label,
+void checkAscendingIds(const char* label,
                          const std::vector<std::uint16_t>& ids,
                          std::uint16_t first) {
   std::size_t matched = 0;
@@ -483,7 +483,7 @@ void check_ascending_ids(const char* label,
 /// Print and check the ids' histogram against the derived reference.
 /// \param label Which read this is.
 /// \param ids The read payload.
-void check_histogram(const char* label,
+void checkHistogram(const char* label,
                      const std::vector<std::uint16_t>& ids) {
   long long counts[7] = {0, 0, 0, 0, 0, 0, 0};
   for (const std::uint16_t v : ids) {
@@ -495,13 +495,13 @@ void check_histogram(const char* label,
     char what[64];
     std::snprintf(what, sizeof what, "%s histogram id %u", label,
                   static_cast<unsigned>(100 + 37 * r));
-    check_int(what, counts[r], kHistogram[r]);
+    checkInt(what, counts[r], kHistogram[r]);
   }
   long long total = 0;
   for (const long long c : counts) {
     total += c;
   }
-  check_int("histogram covers every voxel", total,
+  checkInt("histogram covers every voxel", total,
             static_cast<long long>(kVoxelCount));
 }
 
@@ -510,7 +510,7 @@ void check_histogram(const char* label,
 /// \param x The probe's x index.
 /// \param y The probe's y index.
 /// \param z The probe's z index.
-void check_probe(const std::vector<std::uint16_t>& ids, int x, int y, int z) {
+void checkProbe(const std::vector<std::uint16_t>& ids, int x, int y, int z) {
   const std::size_t p = static_cast<std::size_t>(x) +
                         static_cast<std::size_t>(kNx) *
                             (static_cast<std::size_t>(y) +
@@ -518,7 +518,7 @@ void check_probe(const std::vector<std::uint16_t>& ids, int x, int y, int z) {
   char what[64];
   std::snprintf(what, sizeof what, "probe id(%d, %d, %d)", x, y, z);
   const long long got = p < ids.size() ? static_cast<long long>(ids[p]) : -1;
-  check_int(what, got, static_cast<long long>(expected_id(x, y, z)));
+  checkInt(what, got, static_cast<long long>(expectedId(x, y, z)));
 }
 
 /// Print and check a real payload, value by value, EXACTLY.
@@ -526,16 +526,16 @@ void check_probe(const std::vector<std::uint16_t>& ids, int x, int y, int z) {
 /// \param got The read values.
 /// \param want The reference values.
 /// \param n The reference count.
-void check_values_exact(const char* label, const std::vector<double>& got,
+void checkValuesExact(const char* label, const std::vector<double>& got,
                         const double* want, std::size_t n) {
   char what[96];
   std::snprintf(what, sizeof what, "%s: value count", label);
-  check_int(what, static_cast<long long>(got.size()),
+  checkInt(what, static_cast<long long>(got.size()),
             static_cast<long long>(n));
   const std::size_t m = std::min(got.size(), n);
   for (std::size_t i = 0; i < m; ++i) {
     std::snprintf(what, sizeof what, "%s[%zu]", label, i);
-    check_double_exact(what, got[i], want[i]);
+    checkDoubleExact(what, got[i], want[i]);
   }
 }
 
@@ -546,7 +546,7 @@ void check_values_exact(const char* label, const std::vector<double>& got,
 /// differ; the reference is the number of adjacent pairs.
 /// \param label Which read this is.
 /// \param ids The read payload.
-void check_non_degenerate(const char* label,
+void checkNonDegenerate(const char* label,
                           const std::vector<std::uint16_t>& ids) {
   if (ids.size() != kVoxelCount) {
     std::printf("  (non-degeneracy evidence skipped: %s has %zu ids, not %zu)\n",
@@ -578,11 +578,11 @@ void check_non_degenerate(const char* label,
   }
   char what[96];
   std::snprintf(what, sizeof what, "%s varies along x (adjacent pairs)", label);
-  check_int(what, xvar, static_cast<long long>(kNx - 1) * kNy * kNz);
+  checkInt(what, xvar, static_cast<long long>(kNx - 1) * kNy * kNz);
   std::snprintf(what, sizeof what, "%s varies along y (adjacent pairs)", label);
-  check_int(what, yvar, static_cast<long long>(kNx) * (kNy - 1) * kNz);
+  checkInt(what, yvar, static_cast<long long>(kNx) * (kNy - 1) * kNz);
   std::snprintf(what, sizeof what, "%s varies along z (adjacent pairs)", label);
-  check_int(what, zvar, static_cast<long long>(kNx) * kNy * (kNz - 1));
+  checkInt(what, zvar, static_cast<long long>(kNx) * kNy * (kNz - 1));
 }
 
 /// The two-parser comparison: `got` must be IDENTICAL to `ref` in every field.
@@ -593,7 +593,7 @@ void check_non_degenerate(const char* label,
 /// \param ref The BINARY-read reference.
 /// \param label The comparison's name.
 /// \return true when every field is identical.
-bool require_identical(const alouette::voxel::VoxelStructure& got,
+bool requireIdentical(const alouette::voxel::VoxelStructure& got,
                        const alouette::voxel::VoxelStructure& ref,
                        const char* label) {
   bool ok = true;
@@ -635,7 +635,7 @@ bool require_identical(const alouette::voxel::VoxelStructure& got,
 
 /// Write, read and fully check the hand-authored BINARY fixture.
 /// \return true when every check passed.
-bool run_read_binary() {
+bool runReadBinary() {
   const int before = failures;
   std::printf(
       "voxel.read_binary: hand-authored BINARY uint16 fixture, %dx%dx%d voxels\n",
@@ -644,40 +644,40 @@ bool run_read_binary() {
   const std::string path = "voxel_read_binary_materialid.vtk";
   Header h;
   h.title = "alouette voxel.read_binary fixture: MaterialId, 8x6x4 voxels";
-  const std::string contents = header_text(h) + authored_binary_payload();
-  if (write_file(path, contents)) {
+  const std::string contents = headerText(h) + authoredBinaryPayload();
+  if (writeFile(path, contents)) {
     std::printf("  fixture %s: %zu header bytes + %zu payload bytes (%zu ids)\n",
                 path.c_str(), contents.size() - sizeof(kIdsBigEndian),
                 sizeof(kIdsBigEndian), kVoxelCount);
 
-    const ReadAttempt a = read_attempt(path);
-    if (require_read(a, "read_structure(the binary fixture)")) {
+    const ReadAttempt a = readAttempt(path);
+    if (requireRead(a, "readStructure(the binary fixture)")) {
       const alouette::voxel::VoxelStructure& s = a.structure;
-      check_int("nx (VOXELS: DIMENSIONS x 9 minus 1)", s.nx, kNx);
-      check_int("ny (VOXELS: DIMENSIONS y 7 minus 1)", s.ny, kNy);
-      check_int("nz (VOXELS: DIMENSIONS z 5 minus 1)", s.nz, kNz);
-      check_int("voxel_count()",
-                static_cast<long long>(s.voxel_count()),
+      checkInt("nx (VOXELS: DIMENSIONS x 9 minus 1)", s.nx, kNx);
+      checkInt("ny (VOXELS: DIMENSIONS y 7 minus 1)", s.ny, kNy);
+      checkInt("nz (VOXELS: DIMENSIONS z 5 minus 1)", s.nz, kNz);
+      checkInt("voxelCount()",
+                static_cast<long long>(s.voxelCount()),
                 static_cast<long long>(kVoxelCount));
-      check_double_exact("dx (SPACING 0.125, exact ==)", s.dx, kDx);
-      check_double_exact("dy (SPACING 0.25, exact ==)", s.dy, kDy);
-      check_double_exact("dz (SPACING 0.5, exact ==)", s.dz, kDz);
-      check_true("scalar_name == \"MaterialId\"",
+      checkDoubleExact("dx (SPACING 0.125, exact ==)", s.dx, kDx);
+      checkDoubleExact("dy (SPACING 0.25, exact ==)", s.dy, kDy);
+      checkDoubleExact("dz (SPACING 0.5, exact ==)", s.dz, kDz);
+      checkTrue("scalar_name == \"MaterialId\"",
                  s.scalar_name == "MaterialId");
-      check_true("integral == true (unsigned_short SCALARS)", s.integral);
-      check_true("values is empty (exactly one payload is populated)",
+      checkTrue("integral == true (unsigned_short SCALARS)", s.integral);
+      checkTrue("values is empty (exactly one payload is populated)",
                  s.values.empty());
-      check_full_id_array("binary", s.ids);
-      check_histogram("binary", s.ids);
-      check_probe(s.ids, 0, 0, 0);
-      check_probe(s.ids, 7, 0, 0);
-      check_probe(s.ids, 0, 1, 0);
-      check_probe(s.ids, 0, 0, 1);
-      check_probe(s.ids, 7, 5, 3);
-      check_non_degenerate("binary", s.ids);
+      checkFullIdArray("binary", s.ids);
+      checkHistogram("binary", s.ids);
+      checkProbe(s.ids, 0, 0, 0);
+      checkProbe(s.ids, 7, 0, 0);
+      checkProbe(s.ids, 0, 1, 0);
+      checkProbe(s.ids, 0, 0, 1);
+      checkProbe(s.ids, 7, 5, 3);
+      checkNonDegenerate("binary", s.ids);
     }
   }
-  remove_file(path);
+  removeFile(path);
 
   if (failures == before) {
     std::printf(
@@ -696,7 +696,7 @@ bool run_read_binary() {
 /// Read the same structure as ASCII and compare it, field by field, against the
 /// BINARY read; a second ASCII fixture pins the tokenizer (single spaces, CRLF).
 /// \return true when every check passed.
-bool run_read_ascii() {
+bool runReadAscii() {
   const int before = failures;
   std::printf(
       "voxel.read_ascii: the same structure as ASCII, compared to the BINARY "
@@ -719,29 +719,29 @@ bool run_read_ascii() {
   ch.origin = "0 0 0";
   ch.eol = "\r\n";
 
-  write_file(bin_path, header_text(bh) + authored_binary_payload());
-  write_file(ascii_path, header_text(wh) + authored_ascii_payload("\n"));
-  write_file(crlf_path, header_text(ch) + authored_ascii_payload("\r\n"));
+  writeFile(bin_path, headerText(bh) + authoredBinaryPayload());
+  writeFile(ascii_path, headerText(wh) + authoredAsciiPayload("\n"));
+  writeFile(crlf_path, headerText(ch) + authoredAsciiPayload("\r\n"));
 
-  const ReadAttempt ref = read_attempt(bin_path);
-  const ReadAttempt asc = read_attempt(ascii_path);
-  const ReadAttempt crlf = read_attempt(crlf_path);
-  require_read(ref, "BINARY reference (the read_binary fixture's bytes)");
-  require_read(asc, "ASCII, writer-style header (\\n, two-space ORIGIN)");
-  require_read(crlf, "ASCII, tokenizer fixture (single spaces, CRLF lines)");
+  const ReadAttempt ref = readAttempt(bin_path);
+  const ReadAttempt asc = readAttempt(ascii_path);
+  const ReadAttempt crlf = readAttempt(crlf_path);
+  requireRead(ref, "BINARY reference (the read_binary fixture's bytes)");
+  requireRead(asc, "ASCII, writer-style header (\\n, two-space ORIGIN)");
+  requireRead(crlf, "ASCII, tokenizer fixture (single spaces, CRLF lines)");
 
   if (asc.ok) {
-    require_identical(asc.structure, ref.structure, "ascii vs binary");
-    check_full_id_array("ascii-vs-authored-pattern", asc.structure.ids);
-    check_probe(asc.structure.ids, 7, 5, 3);
+    requireIdentical(asc.structure, ref.structure, "ascii vs binary");
+    checkFullIdArray("ascii-vs-authored-pattern", asc.structure.ids);
+    checkProbe(asc.structure.ids, 7, 5, 3);
   }
   if (crlf.ok) {
-    require_identical(crlf.structure, ref.structure, "crlf ascii vs binary");
+    requireIdentical(crlf.structure, ref.structure, "crlf ascii vs binary");
   }
 
-  remove_file(bin_path);
-  remove_file(ascii_path);
-  remove_file(crlf_path);
+  removeFile(bin_path);
+  removeFile(ascii_path);
+  removeFile(crlf_path);
 
   if (failures == before) {
     std::printf(
@@ -763,7 +763,7 @@ bool run_read_ascii() {
 /// CELL_DATA == 0, LOOKUP_TABLE presence and naming, ORIGIN, SPACING validity,
 /// truncated and over-long payloads, an unknown dtype, and an empty title.
 /// \return true when every check passed.
-bool run_merope_semantics() {
+bool runMeropeSemantics() {
   const int before = failures;
   std::printf("voxel.merope_semantics: the format's semantics and refusals\n");
 
@@ -777,11 +777,11 @@ bool run_merope_semantics() {
     h.dimensions = "4 3 2";
     h.cell_data = "24";
     h.spacing = "1 1 1";
-    write_file(path, header_text(h) + ascending_payload(24));
-    require_refusal(read_attempt(path), path,
+    writeFile(path, headerText(h) + ascendingPayload(24));
+    requireRefusal(readAttempt(path), path,
                     "+1 trap (DIMENSIONS written as voxel counts)",
                     {"CELL_DATA", "DIMENSIONS"});
-    remove_file(path);
+    removeFile(path);
   }
 
   // (b) The 2D z-rule: a 2D Mérope file carries DIMENSIONS nx+1 ny+1 1 (the 2D
@@ -793,21 +793,21 @@ bool run_merope_semantics() {
     h.dimensions = "6 4 1";
     h.cell_data = "15";
     h.spacing = "1 1 1";
-    write_file(path, header_text(h) + ascending_payload(15, 10));
-    const ReadAttempt a = read_attempt(path);
-    if (require_read(a, "2D file DIMENSIONS 6 4 1 -> 5x3x1 voxels")) {
-      check_int("2D nx (DIMENSIONS x 6 minus 1)", a.structure.nx, 5);
-      check_int("2D ny (DIMENSIONS y 4 minus 1)", a.structure.ny, 3);
-      check_int("2D nz (max(DIMENSIONS z 1 - 1, 1))", a.structure.nz, 1);
-      check_int("2D voxel_count()",
-                static_cast<long long>(a.structure.voxel_count()), 15);
-      check_double_exact("2D dx", a.structure.dx, 1.0);
-      check_double_exact("2D dy", a.structure.dy, 1.0);
-      check_double_exact("2D dz", a.structure.dz, 1.0);
-      check_true("2D integral == true", a.structure.integral);
-      check_ascending_ids("2D ids (10 + p)", a.structure.ids, 10);
+    writeFile(path, headerText(h) + ascendingPayload(15, 10));
+    const ReadAttempt a = readAttempt(path);
+    if (requireRead(a, "2D file DIMENSIONS 6 4 1 -> 5x3x1 voxels")) {
+      checkInt("2D nx (DIMENSIONS x 6 minus 1)", a.structure.nx, 5);
+      checkInt("2D ny (DIMENSIONS y 4 minus 1)", a.structure.ny, 3);
+      checkInt("2D nz (max(DIMENSIONS z 1 - 1, 1))", a.structure.nz, 1);
+      checkInt("2D voxelCount()",
+                static_cast<long long>(a.structure.voxelCount()), 15);
+      checkDoubleExact("2D dx", a.structure.dx, 1.0);
+      checkDoubleExact("2D dy", a.structure.dy, 1.0);
+      checkDoubleExact("2D dz", a.structure.dz, 1.0);
+      checkTrue("2D integral == true", a.structure.integral);
+      checkAscendingIds("2D ids (10 + p)", a.structure.ids, 10);
     }
-    remove_file(path);
+    removeFile(path);
   }
 
   // (c1) float SCALARS, BINARY. The name says MaterialId ON PURPOSE: design
@@ -825,24 +825,24 @@ bool run_merope_semantics() {
                                    0x40200000u, 0x3E000000u, 0x41000000u};
     std::string payload;
     for (const std::uint32_t b : bits) {
-      payload += bytes_32be(b);
+      payload += bytes32be(b);
     }
-    write_file(path, header_text(h) + payload);
-    const ReadAttempt a = read_attempt(path);
-    if (require_read(a, "float SCALARS file (named MaterialId)")) {
-      check_true("integral == false for a float SCALARS file",
+    writeFile(path, headerText(h) + payload);
+    const ReadAttempt a = readAttempt(path);
+    if (requireRead(a, "float SCALARS file (named MaterialId)")) {
+      checkTrue("integral == false for a float SCALARS file",
                  !a.structure.integral);
-      check_true("ids is empty for a real-valued structure",
+      checkTrue("ids is empty for a real-valued structure",
                  a.structure.ids.empty());
-      check_int("float nx", a.structure.nx, 3);
-      check_int("float ny", a.structure.ny, 2);
-      check_int("float nz", a.structure.nz, 1);
-      check_true("scalar_name is carried verbatim (never interpreted)",
+      checkInt("float nx", a.structure.nx, 3);
+      checkInt("float ny", a.structure.ny, 2);
+      checkInt("float nz", a.structure.nz, 1);
+      checkTrue("scalar_name is carried verbatim (never interpreted)",
                  a.structure.scalar_name == "MaterialId");
       const double want[6] = {1.5, 0.25, 4.0, 2.5, 0.125, 8.0};
-      check_values_exact("float values", a.structure.values, want, 6);
+      checkValuesExact("float values", a.structure.values, want, 6);
     }
-    remove_file(path);
+    removeFile(path);
   }
 
   // (c2) double SCALARS, BINARY: the same exactness through the 8-byte path.
@@ -861,20 +861,20 @@ bool run_merope_semantics() {
                                    0x4004000000000000ull};
     std::string payload;
     for (const std::uint64_t b : bits) {
-      payload += bytes_64be(b);
+      payload += bytes64be(b);
     }
-    write_file(path, header_text(h) + payload);
-    const ReadAttempt a = read_attempt(path);
-    if (require_read(a, "double SCALARS file, BINARY")) {
-      check_true("integral == false for a double SCALARS file",
+    writeFile(path, headerText(h) + payload);
+    const ReadAttempt a = readAttempt(path);
+    if (requireRead(a, "double SCALARS file, BINARY")) {
+      checkTrue("integral == false for a double SCALARS file",
                  !a.structure.integral);
-      check_int("double nx", a.structure.nx, 2);
-      check_int("double ny", a.structure.ny, 2);
-      check_int("double nz", a.structure.nz, 1);
+      checkInt("double nx", a.structure.nx, 2);
+      checkInt("double ny", a.structure.ny, 2);
+      checkInt("double nz", a.structure.nz, 1);
       const double want[4] = {1.5, 0.25, 4.0, 2.5};
-      check_values_exact("double values", a.structure.values, want, 4);
+      checkValuesExact("double values", a.structure.values, want, 4);
     }
-    remove_file(path);
+    removeFile(path);
   }
 
   // (c3) double SCALARS, ASCII, with the design note's section 2.5 round-trip
@@ -890,16 +890,16 @@ bool run_merope_semantics() {
     h.dtype = "double";
     h.scalar_name = "lambda";
     h.format = "ASCII";
-    write_file(path,
-               header_text(h) + "0.10000000000000001 0.66666666666666663");
-    const ReadAttempt a = read_attempt(path);
-    if (require_read(a, "double SCALARS file, ASCII 17-digit round-trips")) {
-      check_true("integral == false for an ASCII double file",
+    writeFile(path,
+               headerText(h) + "0.10000000000000001 0.66666666666666663");
+    const ReadAttempt a = readAttempt(path);
+    if (requireRead(a, "double SCALARS file, ASCII 17-digit round-trips")) {
+      checkTrue("integral == false for an ASCII double file",
                  !a.structure.integral);
       const double want[2] = {0.1, 2.0 / 3.0};
-      check_values_exact("ascii double values", a.structure.values, want, 2);
+      checkValuesExact("ascii double values", a.structure.values, want, 2);
     }
-    remove_file(path);
+    removeFile(path);
   }
 
   // (d1) CELL_DATA == 0 with an otherwise valid header: a structure with no
@@ -911,10 +911,10 @@ bool run_merope_semantics() {
     h.dimensions = "4 3 2";
     h.cell_data = "0";
     h.spacing = "1 1 1";
-    write_file(path, header_text(h));
-    require_refusal(read_attempt(path), path, "CELL_DATA == 0",
+    writeFile(path, headerText(h));
+    requireRefusal(readAttempt(path), path, "CELL_DATA == 0",
                     {"CELL_DATA", "cells"});
-    remove_file(path);
+    removeFile(path);
   }
 
   // (d2) The note's own degenerate example: DIMENSIONS 1 1 1 gives a
@@ -926,11 +926,11 @@ bool run_merope_semantics() {
     h.dimensions = "1 1 1";
     h.cell_data = "0";
     h.spacing = "1 1 1";
-    write_file(path, header_text(h));
-    require_refusal(read_attempt(path), path,
+    writeFile(path, headerText(h));
+    requireRefusal(readAttempt(path), path,
                     "DIMENSIONS 1 1 1 (degenerate voxel count)",
                     {"non-positive", "voxel count", "CELL_DATA"});
-    remove_file(path);
+    removeFile(path);
   }
 
   // (e1) The LOOKUP_TABLE line is required: the payload's boundary IS its
@@ -943,10 +943,10 @@ bool run_merope_semantics() {
     h.cell_data = "6";
     h.spacing = "1 1 1";
     h.lookup_line = false;
-    write_file(path, header_text(h) + ascending_payload(6));
-    require_refusal(read_attempt(path), path,
+    writeFile(path, headerText(h) + ascendingPayload(6));
+    requireRefusal(readAttempt(path), path,
                     "missing LOOKUP_TABLE line", {"LOOKUP_TABLE", "lookup"});
-    remove_file(path);
+    removeFile(path);
   }
 
   // (e2) Any table name is accepted -- the writer's `default`, or anything
@@ -959,14 +959,14 @@ bool run_merope_semantics() {
     h.cell_data = "6";
     h.spacing = "1 1 1";
     h.table = "merope_phases";
-    write_file(path, header_text(h) + ascending_payload(6, 3));
-    const ReadAttempt a = read_attempt(path);
-    if (require_read(a, "LOOKUP_TABLE merope_phases (non-default name)")) {
-      check_int("named-table voxel_count()",
-                static_cast<long long>(a.structure.voxel_count()), 6);
-      check_ascending_ids("named-table ids (3 + p)", a.structure.ids, 3);
+    writeFile(path, headerText(h) + ascendingPayload(6, 3));
+    const ReadAttempt a = readAttempt(path);
+    if (requireRead(a, "LOOKUP_TABLE merope_phases (non-default name)")) {
+      checkInt("named-table voxelCount()",
+                static_cast<long long>(a.structure.voxelCount()), 6);
+      checkAscendingIds("named-table ids (3 + p)", a.structure.ids, 3);
     }
-    remove_file(path);
+    removeFile(path);
   }
 
   // (f1) ORIGIN 0 0 0 is accepted (Mérope writes exactly zero; integer tokens
@@ -979,17 +979,17 @@ bool run_merope_semantics() {
     h.cell_data = "6";
     h.spacing = "1 2 4";
     h.origin = "0 0 0";
-    write_file(path, header_text(h) + ascending_payload(6, 5));
-    const ReadAttempt a = read_attempt(path);
-    if (require_read(a, "ORIGIN 0 0 0")) {
-      check_int("origin-zero voxel_count()",
-                static_cast<long long>(a.structure.voxel_count()), 6);
-      check_double_exact("origin-zero dx", a.structure.dx, 1.0);
-      check_double_exact("origin-zero dy", a.structure.dy, 2.0);
-      check_double_exact("origin-zero dz", a.structure.dz, 4.0);
-      check_ascending_ids("origin-zero ids (5 + p)", a.structure.ids, 5);
+    writeFile(path, headerText(h) + ascendingPayload(6, 5));
+    const ReadAttempt a = readAttempt(path);
+    if (requireRead(a, "ORIGIN 0 0 0")) {
+      checkInt("origin-zero voxelCount()",
+                static_cast<long long>(a.structure.voxelCount()), 6);
+      checkDoubleExact("origin-zero dx", a.structure.dx, 1.0);
+      checkDoubleExact("origin-zero dy", a.structure.dy, 2.0);
+      checkDoubleExact("origin-zero dz", a.structure.dz, 4.0);
+      checkAscendingIds("origin-zero ids (5 + p)", a.structure.ids, 5);
     }
-    remove_file(path);
+    removeFile(path);
   }
 
   // (f2) A non-zero ORIGIN is refused: it is not this format's meaning of
@@ -1002,10 +1002,10 @@ bool run_merope_semantics() {
     h.cell_data = "6";
     h.spacing = "1 2 4";
     h.origin = "1 0 0";
-    write_file(path, header_text(h) + ascending_payload(6));
-    require_refusal(read_attempt(path), path, "ORIGIN 1 0 0",
+    writeFile(path, headerText(h) + ascendingPayload(6));
+    requireRefusal(readAttempt(path), path, "ORIGIN 1 0 0",
                     {"ORIGIN", "origin"});
-    remove_file(path);
+    removeFile(path);
   }
 
   // (g) SPACING must be positive AND finite. `inf` is the sharp case: it is
@@ -1025,10 +1025,10 @@ bool run_merope_semantics() {
       h.dimensions = "4 3 1";
       h.cell_data = "6";
       h.spacing = std::string(tokens[i]) + " 1 1";
-      write_file(names[i], header_text(h) + ascending_payload(6));
-      require_refusal(read_attempt(names[i]), names[i], labels[i],
+      writeFile(names[i], headerText(h) + ascendingPayload(6));
+      requireRefusal(readAttempt(names[i]), names[i], labels[i],
                       {"SPACING", "spacing"});
-      remove_file(names[i]);
+      removeFile(names[i]);
     }
   }
 
@@ -1040,10 +1040,10 @@ bool run_merope_semantics() {
     h.dimensions = "4 3 2";
     h.cell_data = "6";
     h.spacing = "1 1 1";
-    write_file(path, header_text(h) + ascending_payload(3));
-    require_refusal(read_attempt(path), path, "truncated payload",
+    writeFile(path, headerText(h) + ascendingPayload(3));
+    requireRefusal(readAttempt(path), path, "truncated payload",
                     {"truncat", "payload", "short"});
-    remove_file(path);
+    removeFile(path);
   }
 
   // (i) An over-long payload: trailing bytes contradict the header (Mérope's
@@ -1055,10 +1055,10 @@ bool run_merope_semantics() {
     h.dimensions = "4 3 2";
     h.cell_data = "6";
     h.spacing = "1 1 1";
-    write_file(path, header_text(h) + ascending_payload(10));
-    require_refusal(read_attempt(path), path, "payload longer than CELL_DATA",
+    writeFile(path, headerText(h) + ascendingPayload(10));
+    requireRefusal(readAttempt(path), path, "payload longer than CELL_DATA",
                     {"longer", "trailing", "extra", "leftover", "payload"});
-    remove_file(path);
+    removeFile(path);
   }
 
   // (j) An unknown dtype token. The pinned set is the writer's:
@@ -1071,10 +1071,10 @@ bool run_merope_semantics() {
     h.cell_data = "6";
     h.spacing = "1 1 1";
     h.dtype = "int";
-    write_file(path, header_text(h) + ascending_payload(6));
-    require_refusal(read_attempt(path), path, "unknown SCALARS dtype 'int'",
+    writeFile(path, headerText(h) + ascendingPayload(6));
+    requireRefusal(readAttempt(path), path, "unknown SCALARS dtype 'int'",
                     {"dtype", "SCALARS", "unsigned_short"});
-    remove_file(path);
+    removeFile(path);
   }
 
   // (k) A title line with unusual content -- here the empty line -- is
@@ -1086,14 +1086,14 @@ bool run_merope_semantics() {
     h.dimensions = "4 3 1";
     h.cell_data = "6";
     h.spacing = "1 1 1";
-    write_file(path, header_text(h) + ascending_payload(6, 2));
-    const ReadAttempt a = read_attempt(path);
-    if (require_read(a, "empty title line")) {
-      check_int("empty-title voxel_count()",
-                static_cast<long long>(a.structure.voxel_count()), 6);
-      check_ascending_ids("empty-title ids (2 + p)", a.structure.ids, 2);
+    writeFile(path, headerText(h) + ascendingPayload(6, 2));
+    const ReadAttempt a = readAttempt(path);
+    if (requireRead(a, "empty title line")) {
+      checkInt("empty-title voxelCount()",
+                static_cast<long long>(a.structure.voxelCount()), 6);
+      checkAscendingIds("empty-title ids (2 + p)", a.structure.ids, 2);
     }
-    remove_file(path);
+    removeFile(path);
   }
 
   if (failures == before) {
@@ -1126,15 +1126,15 @@ int main(int argc, char** argv) {
   const std::string mode = argc > 1 ? argv[1] : "all";
   int rc = 0;
   if (mode == "read_binary") {
-    rc = run_read_binary() ? 0 : 1;
+    rc = runReadBinary() ? 0 : 1;
   } else if (mode == "read_ascii") {
-    rc = run_read_ascii() ? 0 : 1;
+    rc = runReadAscii() ? 0 : 1;
   } else if (mode == "merope_semantics") {
-    rc = run_merope_semantics() ? 0 : 1;
+    rc = runMeropeSemantics() ? 0 : 1;
   } else if (mode == "all") {
-    const bool bin_ok = run_read_binary();
-    const bool ascii_ok = run_read_ascii();
-    const bool sem_ok = run_merope_semantics();
+    const bool bin_ok = runReadBinary();
+    const bool ascii_ok = runReadAscii();
+    const bool sem_ok = runMeropeSemantics();
     rc = (bin_ok && ascii_ok && sem_ok) ? 0 : 1;
     std::printf("voxel reader, all modes: %s\n",
                 rc == 0 ? "PASS" : "FAILURES (see above)");

@@ -9,7 +9,7 @@ r"""
 
 The binding adds no arithmetic (docs/DESIGN_M8_PYTHON.md Fact 3): every double
 that crosses the Python boundary is a memcpy -- the zero-copy field view,
-set_field's scatter, the raw anchor dump. The solver, model and FFT layers are
+setField's scatter, the raw anchor dump. The solver, model and FFT layers are
 the same C++ objects driven in the same sequence, so a serial Python run must
 agree with the C++ anchor (tests/test_m8_anchor.cxx) HEX-IDENTICALLY, not
 merely closely. A tolerance here would not be caution, it would be a hole:
@@ -64,7 +64,7 @@ STEPS = 200      # the anchor's kSteps
 ANCHOR = None
 
 
-def parse_anchor_stdout(text):
+def parseAnchorStdout(text):
     """Parse `M8ANCHOR <model> <qty> <hexfloat>` lines into a dict.
 
     Hexfloat (`%a` in C, float.fromhex here) is exact: no decimal round-trip
@@ -81,11 +81,11 @@ def parse_anchor_stdout(text):
     return ref
 
 
-def plain_reductions(u):
+def plainReductions(u):
     """mean, l2, m1 of a (nz, ny, nx) view, in the anchor's exact order.
 
     Plain Python float accumulation, loop order k -> j -> i (i fastest),
-    matching tests/test_m8_anchor.cxx::print_field_stats. Do not substitute
+    matching tests/test_m8_anchor.cxx::printFieldStats. Do not substitute
     np.sum: numpy's pairwise summation rounds differently from a sequential
     accumulation, and the comparison is bitwise.
 
@@ -109,7 +109,7 @@ def plain_reductions(u):
     return sum_mean / cells, sum_l2, sum_m1
 
 
-def hex_of(v):
+def hexOf(v):
     """Exact hex representation of a float, for failure messages.
 
     :param v: A float or numpy floating scalar.
@@ -123,7 +123,7 @@ class SerialEquivalenceTest(unittest.TestCase):
 
     maxDiff = None
 
-    def fail_with_values(self, what, computed, reference):
+    def failWithValues(self, what, computed, reference):
         """Fail printing BOTH values in decimal and hex (house style).
 
         :param what: Quantity name, e.g. "spinodal_ch.mean0".
@@ -132,10 +132,10 @@ class SerialEquivalenceTest(unittest.TestCase):
         """
         self.fail(
             "{0}: computed {1!r} ({2}) != reference {3!r} ({4})".format(
-                what, computed, hex_of(computed), reference,
-                hex_of(reference)))
+                what, computed, hexOf(computed), reference,
+                hexOf(reference)))
 
-    def ref_value(self, ref, model_name, qty, stdout):
+    def refValue(self, ref, model_name, qty, stdout):
         """Look up an anchor value, failing loudly when it is absent.
 
         A missing line means the anchor changed shape (or crashed silently),
@@ -154,7 +154,7 @@ class SerialEquivalenceTest(unittest.TestCase):
                 "was:\n{1}".format(key, stdout))
         return ref[key]
 
-    def assert_raw_field_identical(self, model_name, a, u, tmpdir):
+    def assertRawFieldIdentical(self, model_name, a, u, tmpdir):
         """Compare the full final field byte-for-byte with the anchor dump.
 
         This is the strongest transfer check: it pins every double, not a
@@ -193,11 +193,11 @@ class SerialEquivalenceTest(unittest.TestCase):
                 lines.append(
                     "  flat index {0}: computed {1!r} ({2}) != reference "
                     "{3!r} ({4})".format(
-                        idx, float(got[idx]), hex_of(got[idx]),
-                        float(ref[idx]), hex_of(ref[idx])))
+                        idx, float(got[idx]), hexOf(got[idx]),
+                        float(ref[idx]), hexOf(ref[idx])))
             self.fail("\n".join(lines))
 
-    def run_config(self, model_name, ic_values, ref, stdout, tmpdir):
+    def runConfig(self, model_name, ic_values, ref, stdout, tmpdir):
         """Drive one configuration and compare every reported quantity.
 
         :param model_name: The registered model name.
@@ -211,34 +211,34 @@ class SerialEquivalenceTest(unittest.TestCase):
                              lx=2 * math.pi, ly=2 * math.pi)
         solver = alouette.Solver(grid, model, dt=DT)
 
-        # set_field takes the GLOBAL array, shaped (Nz, Ny, Nx) -- the same
-        # convention as the field view and gather(), so set_field(a,
+        # setField takes the GLOBAL array, shaped (Nz, Ny, Nx) -- the same
+        # convention as the field view and gather(), so setField(a,
         # gather(a)) round-trips. The same uniform array is passed on every
         # rank (here: one rank).
         for a, value in enumerate(ic_values):
-            solver.set_field(a, np.full((NZ, NY, NX), value))
+            solver.setField(a, np.full((NZ, NY, NX), value))
 
         for _ in range(STEPS):
             solver.step()
 
         energy = solver.lyapunov()
-        self.fail_if_different(
+        self.failIfDifferent(
             model_name, "F", energy,
-            self.ref_value(ref, model_name, "F", stdout))
+            self.refValue(ref, model_name, "F", stdout))
 
         for a in range(len(ic_values)):
             u = solver.field(a)
-            mean, l2, m1 = plain_reductions(u)
-            self.fail_if_different(
+            mean, l2, m1 = plainReductions(u)
+            self.failIfDifferent(
                 model_name, "mean{0}".format(a), mean,
-                self.ref_value(ref, model_name, "mean{0}".format(a), stdout))
-            self.fail_if_different(
+                self.refValue(ref, model_name, "mean{0}".format(a), stdout))
+            self.failIfDifferent(
                 model_name, "l2_{0}".format(a), l2,
-                self.ref_value(ref, model_name, "l2_{0}".format(a), stdout))
-            self.fail_if_different(
+                self.refValue(ref, model_name, "l2_{0}".format(a), stdout))
+            self.failIfDifferent(
                 model_name, "m1_{0}".format(a), m1,
-                self.ref_value(ref, model_name, "m1_{0}".format(a), stdout))
-            self.assert_raw_field_identical(model_name, a, u, tmpdir)
+                self.refValue(ref, model_name, "m1_{0}".format(a), stdout))
+            self.assertRawFieldIdentical(model_name, a, u, tmpdir)
             del u
 
         # Drop the solver and the model so the strict alouette.finalize()
@@ -248,7 +248,7 @@ class SerialEquivalenceTest(unittest.TestCase):
         del solver
         del model
 
-    def fail_if_different(self, model_name, qty, computed, reference):
+    def failIfDifferent(self, model_name, qty, computed, reference):
         """Bitwise comparison with a decimal + hex failure message.
 
         :param model_name: The model name (message prefix).
@@ -257,17 +257,17 @@ class SerialEquivalenceTest(unittest.TestCase):
         :param reference: The anchor's value.
         """
         if not (computed == reference):
-            self.fail_with_values(
+            self.failWithValues(
                 "{0}.{1}".format(model_name, qty), computed, reference)
 
-    def test_serial_equivalence(self):
+    def testSerialEquivalence(self):
         """Run the anchor, drive the identical problem, compare bitwise."""
         tmpdir = tempfile.mkdtemp(prefix="m8_serial_equivalence_")
         try:
             proc = subprocess.run(
                 [ANCHOR, tmpdir], check=True, capture_output=True, text=True)
             stdout = proc.stdout
-            ref = parse_anchor_stdout(stdout)
+            ref = parseAnchorStdout(stdout)
             if not any(name in ("spinodal_ch", "gp_fixture") for name, _ in
                        ref):
                 self.fail(
@@ -276,7 +276,7 @@ class SerialEquivalenceTest(unittest.TestCase):
 
             alouette.init()
             for model_name, ic_values in CONFIGS:
-                self.run_config(model_name, ic_values, ref, stdout, tmpdir)
+                self.runConfig(model_name, ic_values, ref, stdout, tmpdir)
             alouette.finalize()
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)

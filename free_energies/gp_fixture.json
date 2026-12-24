@@ -7,11 +7,11 @@
     "c"
   ],
   "parameters": {
-    "ca_eq": 0.7,
-    "cb_eq": 0.2,
-    "chi_a": 0.8,
-    "chi_b": 1.2,
-    "mu_eq": 0.1,
+    "caEq": 0.7,
+    "cbEq": 0.2,
+    "chiA": 0.8,
+    "chiB": 1.2,
+    "muEq": 0.1,
     "W": 1.0,
     "kappa": 0.02,
     "L": 1.0,
@@ -19,7 +19,7 @@
     "S": 0.0
   },
   "helmholtz": "W * phi**2 * (1 - phi)**2",
-  "gradient_coeff": {
+  "gradientCoeff": {
     "phi": "kappa",
     "c": 0.0
   },
@@ -31,14 +31,14 @@
     "phi": "S",
     "c": "S"
   },
-  "grand_potential": {
-    "composition_field": "c",
+  "grandPotential": {
+    "compositionField": "c",
     "phases": {
       "alpha": {
-        "f": "(c - ca_eq)**2 / (2*chi_a) + mu_eq*c"
+        "f": "(c - caEq)**2 / (2*chiA) + muEq*c"
       },
       "beta": {
-        "f": "(c - cb_eq)**2 / (2*chi_b) + mu_eq*c"
+        "f": "(c - cbEq)**2 / (2*chiB) + muEq*c"
       }
     },
     "interpolation": {
@@ -52,7 +52,7 @@
     "",
     "UNEQUAL susceptibilities (chi_alpha = 0.8, chi_beta = 1.2), deliberately: the",
     "specification uses them 'to expose coupling mistakes', because with matched chi",
-    "the interpolation chi(phi) = h chi_a + (1-h) chi_b is invisible.",
+    "the interpolation chi(phi) = h chiA + (1-h) chiB is invisible.",
     "",
     "This used to be blocked on M3b. It is not: the framework applies a DIAGONAL",
     "symbol to a POINTWISE function, so",
@@ -61,8 +61,8 @@
     "per-phase chi, and INDEPENDENT of Dref. M3b needed no framework extension and",
     "no lagged-coefficient or real-space-correction treatment.",
     "",
-    "f_p(c) = (c - c_p_eq)^2/(2 chi_p) + mu_eq*c reproduces the specification's",
-    "omega_p(mu) = A_p - c_p_eq(mu - mu_eq) - (chi_p/2)(mu - mu_eq)^2 with A_p = 0.",
+    "f_p(c) = (c - c_p_eq)^2/(2 chi_p) + muEq*c reproduces the specification's",
+    "omega_p(mu) = A_p - c_p_eq(mu - muEq) - (chi_p/2)(mu - muEq)^2 with A_p = 0.",
     "Dref = M/min(chi) = 0.0625 is a NUMERICAL choice for stability; a test pins",
     "that the result does not depend on it."
   ]

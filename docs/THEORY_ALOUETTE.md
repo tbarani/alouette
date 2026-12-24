@@ -236,7 +236,7 @@ the others. For example:
 
 | Evidence | What it answers | What it does not answer |
 |---|---|---|
-| `fft.spectral_derivative`, `fft.roundtrip` | Signed modes, normalization, and a sampled derivative | Accuracy of a nonlinear interface trajectory |
+| `fft.spectralDerivative`, `fft.roundtrip` | Signed modes, normalization, and a sampled derivative | Accuracy of a nonlinear interface trajectory |
 | `m3.reference_split`, `m3.varmob` | Cancellation of the reference split; transport at variable mobility and conservation | Whether an arbitrary mobility law or grid is physically appropriate |
 | `m4.laminate_2d`, `m4.anisotropic_monitor` | Discrete series/parallel response and a physically consistent stopping monitor | Accuracy of any unresolved voxel geometry |
 | `gpu.bc_example18` and mixed-boundary oracles | Backend agreement, assembly, readable output, and restart on the checked fixtures | A mesh-converged migration rate or agreement with AMR reference physics |

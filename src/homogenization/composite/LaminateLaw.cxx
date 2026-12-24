@@ -75,7 +75,7 @@ using Matrix3 = SmallArray<9>;
  * \param residency The field residency.
  * \return ExecutionKind::Host or ExecutionKind::Device.
  */
-ExecutionKind exec_of(FieldResidency residency) noexcept {
+ExecutionKind execOf(FieldResidency residency) noexcept {
   return residency == FieldResidency::Host ? ExecutionKind::Host
                                            : ExecutionKind::Device;
 }
@@ -86,7 +86,7 @@ ExecutionKind exec_of(FieldResidency residency) noexcept {
  * \param f The field to describe.
  * \return `"(Nx, Ny, Nz)"` of the LOCAL slab.
  */
-std::string shape_of(const Field<double>& f) {
+std::string shapeOf(const Field<double>& f) {
   return "(" + std::to_string(f.extent(0)) + ", " +
          std::to_string(f.extent(1)) + ", " + std::to_string(f.extent(2)) + ")";
 }
@@ -105,7 +105,7 @@ std::string shape_of(const Field<double>& f) {
  * \param mu     The shear modulus.
  * \return The 6x6 stiffness, row-major `K[a*kComponents + b]`.
  */
-KOKKOS_INLINE_FUNCTION Stiffness isotropic_stiffness(double lambda, double mu) {
+KOKKOS_INLINE_FUNCTION Stiffness isotropicStiffness(double lambda, double mu) {
   Stiffness stiffness{};  // value-initialised: every entry starts at 0.0
   for (int a = 0; a < kComponents; ++a) {
     for (int b = 0; b < kComponents; ++b) {
@@ -136,7 +136,7 @@ KOKKOS_INLINE_FUNCTION Stiffness isotropic_stiffness(double lambda, double mu) {
  * \param n      The unit interface normal.
  * \return The 3x3 acoustic tensor, row-major.
  */
-KOKKOS_INLINE_FUNCTION Matrix3 acoustic_tensor(double lambda, double mu, const Vector3& n) {
+KOKKOS_INLINE_FUNCTION Matrix3 acousticTensor(double lambda, double mu, const Vector3& n) {
   Matrix3 tensor{};
   const double longitudinal = lambda + mu;
   for (int i = 0; i < 3; ++i) {
@@ -163,7 +163,7 @@ KOKKOS_INLINE_FUNCTION Matrix3 acoustic_tensor(double lambda, double mu, const V
  * \param n     The vector to multiply by.
  * \return `M n`.
  */
-KOKKOS_INLINE_FUNCTION Vector3 symmetric_matvec(const VoigtVector& voigt, const Vector3& n) {
+KOKKOS_INLINE_FUNCTION Vector3 symmetricMatvec(const VoigtVector& voigt, const Vector3& n) {
   Vector3 out{};
   out[0] = voigt[0] * n[0] + voigt[3] * n[1] + voigt[4] * n[2];
   out[1] = voigt[3] * n[0] + voigt[1] * n[1] + voigt[5] * n[2];
@@ -182,7 +182,7 @@ KOKKOS_INLINE_FUNCTION Vector3 symmetric_matvec(const VoigtVector& voigt, const 
  * \param strain    The true-shear strain vector.
  * \return The true-shear stress vector.
  */
-KOKKOS_INLINE_FUNCTION VoigtVector apply_stiffness(const Stiffness& stiffness,
+KOKKOS_INLINE_FUNCTION VoigtVector applyStiffness(const Stiffness& stiffness,
                             const VoigtVector& strain) {
   VoigtVector stress{};
   for (int a = 0; a < kComponents; ++a) {
@@ -209,7 +209,7 @@ KOKKOS_INLINE_FUNCTION VoigtVector apply_stiffness(const Stiffness& stiffness,
  * \param n The unit interface normal.
  * \return The symmetric tensor in the stored true-shear order.
  */
-KOKKOS_INLINE_FUNCTION VoigtVector symmetric_outer(const Vector3& a, const Vector3& n) {
+KOKKOS_INLINE_FUNCTION VoigtVector symmetricOuter(const Vector3& a, const Vector3& n) {
   VoigtVector out{};
   out[0] = a[0] * n[0];
   out[1] = a[1] * n[1];
@@ -290,11 +290,11 @@ struct PhasePair {
   Stiffness stiffness1, stiffness2;
 };
 
-KOKKOS_INLINE_FUNCTION bool mix_stiffness(const PhasePair& pair, double f2,
+KOKKOS_INLINE_FUNCTION bool mixStiffness(const PhasePair& pair, double f2,
                                             const Vector3& normal, Stiffness& out) {
   const double f1 = 1.0 - f2;
-  const auto acoustic1 = acoustic_tensor(pair.lambda1, pair.mu1, normal);
-  const auto acoustic2 = acoustic_tensor(pair.lambda2, pair.mu2, normal);
+  const auto acoustic1 = acousticTensor(pair.lambda1, pair.mu1, normal);
+  const auto acoustic2 = acousticTensor(pair.lambda2, pair.mu2, normal);
   Matrix3 system{};
   for (std::size_t e = 0; e < system.size(); ++e)
     system[e] = f2 * acoustic1[e] + f1 * acoustic2[e];
@@ -303,15 +303,15 @@ KOKKOS_INLINE_FUNCTION bool mix_stiffness(const PhasePair& pair, double f2,
   for (int b = 0; b < kComponents; ++b) {
     VoigtVector basis{};
     basis[b] = 1.0;
-    const auto stress1 = apply_stiffness(pair.stiffness1, basis);
-    const auto stress2 = apply_stiffness(pair.stiffness2, basis);
+    const auto stress1 = applyStiffness(pair.stiffness1, basis);
+    const auto stress2 = applyStiffness(pair.stiffness2, basis);
     VoigtVector jump{};
     for (int e = 0; e < kComponents; ++e) jump[e] = stress2[e] - stress1[e];
     Vector3 a{};
-    if (!solve3(system, symmetric_matvec(jump, normal), a)) return false;
-    const auto jump_strain = symmetric_outer(a, normal);
-    const auto from1 = apply_stiffness(pair.stiffness1, jump_strain);
-    const auto from2 = apply_stiffness(pair.stiffness2, jump_strain);
+    if (!solve3(system, symmetricMatvec(jump, normal), a)) return false;
+    const auto jump_strain = symmetricOuter(a, normal);
+    const auto from1 = applyStiffness(pair.stiffness1, jump_strain);
+    const auto from2 = applyStiffness(pair.stiffness2, jump_strain);
     for (int e = 0; e < kComponents; ++e) {
       const double base = f1 * stress1[e] + f2 * stress2[e];
       out[e * kComponents + b] = base + f1 * f2 * (from1[e] - from2[e]);
@@ -330,7 +330,7 @@ KOKKOS_INLINE_FUNCTION bool mix_stiffness(const PhasePair& pair, double f2,
  * \throws std::runtime_error On a non-finite strain value.
  */
 template <class Exec>
-void stress_impl(const std::vector<Field<double>>& cstar,
+void stressImpl(const std::vector<Field<double>>& cstar,
                  const std::vector<Field<double>>& strain,
                  std::vector<Field<double>>& sigma) {
   using Read = detail::ConstRealView<Exec>;
@@ -352,7 +352,7 @@ void stress_impl(const std::vector<Field<double>>& cstar,
   }
   const std::size_t n = cstar[0].size();
   if (n == 0) {
-    for (auto& out : sigma) detail::FieldAccess::mark_written<Exec>(out);
+    for (auto& out : sigma) detail::FieldAccess::markWritten<Exec>(out);
     return;
   }
   const Exec exec;
@@ -384,7 +384,7 @@ void stress_impl(const std::vector<Field<double>>& cstar,
           s[a](i) = value;
         }
       });
-  for (auto& out : sigma) detail::FieldAccess::mark_written<Exec>(out);
+  for (auto& out : sigma) detail::FieldAccess::markWritten<Exec>(out);
 }
 
 template <class Exec>
@@ -417,7 +417,7 @@ struct LaminateAssembly {
         bad |= 1;
         return;
       }
-      if (!mix_stiffness(pair, f, Vector3{x / m, y / m, z / m}, k)) {
+      if (!mixStiffness(pair, f, Vector3{x / m, y / m, z / m}, k)) {
         bad |= 2;
         return;
       }
@@ -446,7 +446,7 @@ struct LaminateAssembly {
  * \param phase  Which phase ("phase 1" / "phase 2"), for the message.
  * \throws std::invalid_argument If the pair is not elliptic.
  */
-void check_elliptic(double lambda, double mu, const char* phase) {
+void checkElliptic(double lambda, double mu, const char* phase) {
   if (!std::isfinite(lambda) || !std::isfinite(mu) ||
       !(mu > 0.0) ||
       !(kEllipticityFactor * lambda + kShearFactor * mu > 0.0)) {
@@ -481,8 +481,8 @@ void check_elliptic(double lambda, double mu, const char* phase) {
 LaminateLaw::LaminateLaw(const InterfaceGeometry& geometry, double lambda1,
                          double mu1, double lambda2, double mu2)
     : stiffness_ratio_(0.0), band_voxels_(0) {
-  check_elliptic(lambda1, mu1, "phase 1");
-  check_elliptic(lambda2, mu2, "phase 2");
+  checkElliptic(lambda1, mu1, "phase 1");
+  checkElliptic(lambda2, mu2, "phase 2");
 
   const std::array<const Field<double>*, 4> geometry_fields = {
       &geometry.f2, &geometry.nx, &geometry.ny, &geometry.nz};
@@ -499,7 +499,7 @@ LaminateLaw::LaminateLaw(const InterfaceGeometry& geometry, double lambda1,
         field.extent(2) != nz) {
       throw std::invalid_argument(
           "LaminateLaw: the geometry's " + std::string(geometry_names[a]) +
-          " has local shape " + shape_of(field) + " but f2 has local shape (" +
+          " has local shape " + shapeOf(field) + " but f2 has local shape (" +
           std::to_string(nx) + ", " + std::to_string(ny) + ", " +
           std::to_string(nz) +
           "); the fractions and the normals must describe one slab");
@@ -527,10 +527,10 @@ LaminateLaw::LaminateLaw(const InterfaceGeometry& geometry, double lambda1,
   }
 
   const PhasePair pair{lambda1, mu1, lambda2, mu2,
-                       isotropic_stiffness(lambda1, mu1),
-                       isotropic_stiffness(lambda2, mu2)};
+                       isotropicStiffness(lambda1, mu1),
+                       isotropicStiffness(lambda2, mu2)};
 
-  detail::dispatch_exec(exec_of(residency), [&](auto tag) {
+  detail::dispatchExec(execOf(residency), [&](auto tag) {
     using Exec = typename decltype(tag)::type;
     for (const auto* field : geometry_fields) {
       detail::FieldAccess::check<Exec>(*field);
@@ -562,12 +562,12 @@ LaminateLaw::LaminateLaw(const InterfaceGeometry& geometry, double lambda1,
     if ((bad & 2) != 0) {
       throw std::runtime_error("LaminateLaw: the laminate system is singular");
     }
-    for (auto& entry : cstar_) detail::FieldAccess::mark_written<Exec>(entry);
+    for (auto& entry : cstar_) detail::FieldAccess::markWritten<Exec>(entry);
   });
 }
 
-bool LaminateLaw::supports_execution(ExecutionKind execution) const noexcept {
-  return !cstar_.empty() && execution == exec_of(cstar_[0].residency());
+bool LaminateLaw::supportsExecution(ExecutionKind execution) const noexcept {
+  return !cstar_.empty() && execution == execOf(cstar_[0].residency());
 }
 
 /**
@@ -602,18 +602,18 @@ void LaminateLaw::stress(const std::vector<Field<double>>& strain,
         test.extent(2) != nz) {
       throw std::invalid_argument(
           "LaminateLaw::stress: strain_" + std::to_string(a) +
-          " has local shape " + shape_of(test) + " but the assembled C* has " +
-          shape_of(cstar_[0]));
+          " has local shape " + shapeOf(test) + " but the assembled C* has " +
+          shapeOf(cstar_[0]));
     }
     if (out.extent(0) != nx || out.extent(1) != ny || out.extent(2) != nz) {
       throw std::invalid_argument(
           "LaminateLaw::stress: sigma_" + std::to_string(a) +
-          " has local shape " + shape_of(out) + " but the assembled C* has " +
-          shape_of(cstar_[0]));
+          " has local shape " + shapeOf(out) + " but the assembled C* has " +
+          shapeOf(cstar_[0]));
     }
   }
-  detail::dispatch_exec(exec_of(cstar_[0].residency()), [&](auto tag) {
-    stress_impl<typename decltype(tag)::type>(cstar_, strain, sigma);
+  detail::dispatchExec(execOf(cstar_[0].residency()), [&](auto tag) {
+    stressImpl<typename decltype(tag)::type>(cstar_, strain, sigma);
   });
 }
 
@@ -633,7 +633,7 @@ void LaminateLaw::stress(const std::vector<Field<double>>& strain,
  * \throws std::runtime_error On the first non-finite strain value (from
  *         `stress()`).
  */
-void LaminateLaw::stress_and_tangent(
+void LaminateLaw::stressAndTangent(
     const std::vector<Field<double>>& strain,
     std::vector<Field<double>>& sigma,
     std::vector<Field<double>>& tangent) {
@@ -649,7 +649,7 @@ void LaminateLaw::stress_and_tangent(
       tangent.emplace_back("K_" + std::to_string(a), nx, ny, nz, residency);
     }
   }
-  detail::dispatch_exec(exec_of(residency), [&](auto tag) {
+  detail::dispatchExec(execOf(residency), [&](auto tag) {
     using Exec = typename decltype(tag)::type;
     for (int a = 0; a < kTangentComponents; ++a) {
       const Field<double>& entry = tangent[static_cast<std::size_t>(a)];
@@ -661,9 +661,9 @@ void LaminateLaw::stress_and_tangent(
       if (entry.extent(0) != nx || entry.extent(1) != ny ||
           entry.extent(2) != nz) {
         throw std::invalid_argument(
-            "LaminateLaw::stress_and_tangent: tangent_" + std::to_string(a) +
-            " has local shape " + shape_of(entry) +
-            " but the assembled C* has " + shape_of(cstar_[0]));
+            "LaminateLaw::stressAndTangent: tangent_" + std::to_string(a) +
+            " has local shape " + shapeOf(entry) +
+            " but the assembled C* has " + shapeOf(cstar_[0]));
       }
     }
   });
@@ -673,7 +673,7 @@ void LaminateLaw::stress_and_tangent(
   stress(strain, sigma);
 
   for (int a = 0; a < kTangentComponents; ++a) {
-    tangent[static_cast<std::size_t>(a)].copy_from(
+    tangent[static_cast<std::size_t>(a)].copyFrom(
         cstar_[static_cast<std::size_t>(a)]);
   }
 }

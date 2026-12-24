@@ -54,7 +54,7 @@ double kink(double x, double x0, double xi) {
 }
 
 /// The second derivative of the decreasing logistic kink, divided by xi^2.
-double kink_second(double x, double x0, double xi) {
+double kinkSecond(double x, double x0, double xi) {
   const double s = (x - x0) / xi;
   const double e = std::exp(s);
   if (!std::isfinite(e)) return 0.0;  // the far tail is zero to roundoff
@@ -63,14 +63,14 @@ double kink_second(double x, double x0, double xi) {
 
 /// The interface energy measured from the model's own functional, divided
 /// by the number of interfaces (two per periodic cell).
-double measured_energy(alouette::StabilizedSemiImplicit& solver) {
+double measuredEnergy(alouette::StabilizedSemiImplicit& solver) {
   return 0.5 * solver.lyapunov();  // Ly = Lz = 1, so the area is 1
 }
 
 /**
  * \brief The value of the switching weight at one cell.
  */
-double switching_weight(const double* eta, std::size_t count) {
+double switchingWeight(const double* eta, std::size_t count) {
   double q = 0.0;
   for (std::size_t p = 0; p < count; ++p) q += eta[p] * eta[p];
   return eta[0] * eta[0] / q;
@@ -83,7 +83,7 @@ double switching_weight(const double* eta, std::size_t count) {
  * c_s = (1-h) c_ms + h c_bs. The projection keeps the relaxed state on the
  * manifold where the chemical part of the energy vanishes identically.
  */
-void project_species(alouette::StabilizedSemiImplicit& solver,
+void projectSpecies(alouette::StabilizedSemiImplicit& solver,
                      const alouette::FissionGasParams& params,
                      int n_eta) {
   const auto& gas = params.gas;
@@ -94,7 +94,7 @@ void project_species(alouette::StabilizedSemiImplicit& solver,
     for (int j = 0; j < ny; ++j) {
       double eta[alouette::FissionGas::max_phases];
       for (int p = 0; p < n_eta; ++p) eta[p] = solver.field(p).host(i, j);
-      const double h = switching_weight(eta, static_cast<std::size_t>(n_eta));
+      const double h = switchingWeight(eta, static_cast<std::size_t>(n_eta));
       solver.field(n_eta).host(i, j) =
           (1.0 - h) * gas.equilibrium_matrix + h * gas.equilibrium_bubble;
       solver.field(n_eta + 1).host(i, j) =
@@ -105,22 +105,22 @@ void project_species(alouette::StabilizedSemiImplicit& solver,
 }
 
 /// The nodal second derivative of the kink sum, at the global x.
-double exact_curvature(const alouette::SpectralGrid& grid, int i,
+double exactCurvature(const alouette::SpectralGrid& grid, int i,
                        double x1, double x2, double xi) {
   const double x = grid.dx * (grid.ox0 + i);
-  return kink_second(x, x1, xi) - kink_second(x, x2, xi);
+  return kinkSecond(x, x1, xi) - kinkSecond(x, x2, xi);
 }
 
 /// The exact two-interface profile at the global x, returning eta_1.
-double exact_eta1(const alouette::SpectralGrid& grid, int i, double x1,
+double exactEta1(const alouette::SpectralGrid& grid, int i, double x1,
                   double x2, double xi) {
   const double x = grid.dx * (grid.ox0 + i);
   return kink(x, x1, xi) + (1.0 - kink(x, x2, xi));
 }
 
 /// Kim's parameters with the transport switched off: the checks are static.
-alouette::FissionGasParams static_si_parameters() {
-  alouette::FissionGasParams params = alouette::FissionGas::kim_parameters(2);
+alouette::FissionGasParams staticSiParameters() {
+  alouette::FissionGasParams params = alouette::FissionGas::kimParameters(2);
   params.diffusivity_gas = 0.0;
   params.diffusivity_vacancy = 0.0;
   params.reference_diffusivity_gas = 0.0;
@@ -149,10 +149,10 @@ struct Relaxed {
 /// The interface energy of a planar boundary between the bubble and one
 /// grain at the given bubble-grain interaction, measured after relaxing the
 /// model's own eta dynamics from the gamma = 3/2 profile.
-Relaxed relaxed_bubble_grain(const alouette::SpectralGrid& grid,
+Relaxed relaxedBubbleGrain(const alouette::SpectralGrid& grid,
                              double gamma_bubble, int max_steps, double dt,
                              double stop_change, int active_grain = 1) {
-  alouette::FissionGasParams params = static_si_parameters();
+  alouette::FissionGasParams params = staticSiParameters();
   for (std::size_t i = 0; i < params.phases; ++i)
     for (std::size_t j = i + 1; j < params.phases; ++j)
       params.interaction[i * params.phases + j] =
@@ -167,12 +167,12 @@ Relaxed relaxed_bubble_grain(const alouette::SpectralGrid& grid,
     // Start from the gamma = 3/2 profile: eta_b is the bubble, eta_1 the
     // grain. It is only the START; the relaxation finds the gamma's own
     // minimal path.
-    const double eta_b = exact_eta1(grid, i, x1, x2, xi);
+    const double eta_b = exactEta1(grid, i, x1, x2, xi);
     solver.field(0).host(i, 0) = eta_b;
     solver.field(1).host(i, 0) = active_grain == 1 ? 1.0 - eta_b : 0.0;
     solver.field(2).host(i, 0) = active_grain == 2 ? 1.0 - eta_b : 0.0;
   }
-  project_species(solver, params, 3);
+  projectSpecies(solver, params, 3);
   std::vector<double> before(static_cast<std::size_t>(grid.Nx));
   Relaxed result;
   // The Helmholtz must decrease at EVERY relaxation step (a relaxation that
@@ -185,7 +185,7 @@ Relaxed relaxed_bubble_grain(const alouette::SpectralGrid& grid,
     for (int i = 0; i < grid.Nx; ++i) before[static_cast<std::size_t>(i)] =
         solver.field(0).host(i, 0);
     solver.step();
-    project_species(solver, params, 3);
+    projectSpecies(solver, params, 3);
     const double now = solver.lyapunov();
     if (now > previous + 1e-12 * std::abs(previous)) {
       result.monotone = false;
@@ -200,7 +200,7 @@ Relaxed relaxed_bubble_grain(const alouette::SpectralGrid& grid,
     ++result.steps;
     if (result.step_change < stop_change) break;
   }
-  result.energy = measured_energy(solver);
+  result.energy = measuredEnergy(solver);
   return result;
 }
 
@@ -214,13 +214,13 @@ int run() {
   std::cout << std::setprecision(15);
   try {
     // ---- G1: the exact grain-grain interface ----------------------------
-    // gamma = 3/2, the two-kink periodic state, kim_parameters. The model's
+    // gamma = 3/2, the two-kink periodic state, kimParameters. The model's
     // force must equal kappa eta'' at every cell (the Euler-Lagrange
     // identity the exact solution satisfies), the functional must be
     // sigma_GB per interface, and one step must leave the state alone.
     {
       constexpr int n = 2048;
-      alouette::FissionGasParams params = static_si_parameters();
+      alouette::FissionGasParams params = staticSiParameters();
       const double l = 4.0 * std::sqrt(params.kappa / (2.0 * params.barrier_coeff));
       const alouette::SpectralGrid grid(n, 1, kDomainWidths * l, 1.0);
       alouette::FissionGas model(params);
@@ -229,7 +229,7 @@ int run() {
       const double x1 = 0.25 * grid.Lx;
       const double x2 = 0.75 * grid.Lx;
       for (int i = 0; i < n; ++i) {
-        const double eta1 = exact_eta1(grid, i, x1, x2, xi);
+        const double eta1 = exactEta1(grid, i, x1, x2, xi);
         solver.field(0).host(i, 0) = 0.0;  // the bubble field is empty
         solver.field(1).host(i, 0) = eta1;
         solver.field(2).host(i, 0) = 1.0 - eta1;
@@ -248,21 +248,21 @@ int run() {
       alouette::FieldDerivatives derivatives;
       derivatives.n_fields = 5;
       derivatives.dim = 2;
-      model.explicit_rhs(u, derivatives, n_out);
+      model.explicitRhs(u, derivatives, n_out);
       double worst_force = 0.0;
       double force_scale = 0.0;
       for (int i = 0; i < n; ++i) {
         // N = -L force, with L = 1 for the order parameters.
         const double force = -probes[1].host(i, 0) / params.mobility;
         const double expected =
-            params.kappa * exact_curvature(grid, i, x1, x2, xi);
+            params.kappa * exactCurvature(grid, i, x1, x2, xi);
         worst_force = std::max(worst_force, std::abs(force - expected));
         force_scale = std::max(force_scale, std::abs(expected));
       }
       require(worst_force <= 1e-10 * force_scale,
               "G1 the model force against kappa eta''");
       // (b) the energy, exact by Eqs. (15)-(17).
-      const double energy = measured_energy(solver);
+      const double energy = measuredEnergy(solver);
       const double expected_energy = std::sqrt(2.0) / 3.0 *
                                      std::sqrt(params.kappa * params.barrier_coeff);
       close(energy, expected_energy, 1e-9, "G1 sigma_mm");
@@ -274,7 +274,7 @@ int run() {
       solver.step();
       double worst_step = 0.0;
       for (int i = 0; i < n; ++i) {
-        const double eta1 = exact_eta1(grid, i, x1, x2, xi);
+        const double eta1 = exactEta1(grid, i, x1, x2, xi);
         worst_step = std::max(worst_step, std::abs(solver.field(1).host(i, 0) - eta1));
         worst_step = std::max(worst_step, std::abs(solver.field(2).host(i, 0) - (1.0 - eta1)));
       }
@@ -293,10 +293,10 @@ int run() {
     // 50 degrees. The model relaxes its own profile at mu = 0.
     {
       constexpr int n = 2048;
-      alouette::FissionGasParams params = static_si_parameters();
+      alouette::FissionGasParams params = staticSiParameters();
       const double l = 4.0 * std::sqrt(params.kappa / (2.0 * params.barrier_coeff));
       const alouette::SpectralGrid grid(n, 1, kDomainWidths * l, 1.0);
-      const Relaxed relaxed = relaxed_bubble_grain(grid, 0.922, 6000, 1e-8, 1e-14);
+      const Relaxed relaxed = relaxedBubbleGrain(grid, 0.922, 6000, 1e-8, 1e-14);
       const double energy = relaxed.energy;
       bubble_grain_energy = energy;
       const double expected =
@@ -327,14 +327,14 @@ int run() {
     // zero in G1's three-phase model).
     {
       constexpr int n = 2048;
-      alouette::FissionGasParams params = static_si_parameters();
+      alouette::FissionGasParams params = staticSiParameters();
       const double l = 4.0 * std::sqrt(params.kappa / (2.0 * params.barrier_coeff));
       const alouette::SpectralGrid grid(n, 1, kDomainWidths * l, 1.0);
       const double first = bubble_grain_energy;
       // The bubble against the OTHER grain: eta_b and eta_2 active,
       // eta_1 = 0. The same relaxation budget and the same early stop.
       const Relaxed other =
-          relaxed_bubble_grain(grid, 0.922, 6000, 1e-8, 1e-14, 2);
+          relaxedBubbleGrain(grid, 0.922, 6000, 1e-8, 1e-14, 2);
       const double second = other.energy;
       // The two relaxations are bit-identical by construction (the same
       // problem with the two grain fields swapped, both deterministic), so
@@ -360,7 +360,7 @@ int run() {
     {
       const double l = 4.0 * std::sqrt(alouette::FissionGasParams{}.kappa /
                                        (2.0 * alouette::FissionGasParams{}.barrier_coeff));
-      alouette::FissionGasParams params = static_si_parameters();
+      alouette::FissionGasParams params = staticSiParameters();
       const double expected = std::sqrt(2.0) / 3.0 *
                               std::sqrt(params.kappa * params.barrier_coeff);
       double previous = 1e300;
@@ -373,12 +373,12 @@ int run() {
         const double x1 = 0.25 * grid.Lx;
         const double x2 = 0.75 * grid.Lx;
         for (int i = 0; i < n; ++i) {
-          const double eta1 = exact_eta1(grid, i, x1, x2, xi);
+          const double eta1 = exactEta1(grid, i, x1, x2, xi);
           solver.field(0).host(i, 0) = 0.0;
           solver.field(1).host(i, 0) = eta1;
           solver.field(2).host(i, 0) = 1.0 - eta1;
         }
-        const double error = std::abs(measured_energy(solver) - expected) / expected;
+        const double error = std::abs(measuredEnergy(solver) - expected) / expected;
         finest = error;
         if (error > previous && error > 1e-13)
           throw std::runtime_error("G4 the error increased at n = " +
@@ -393,10 +393,10 @@ int run() {
     // ---- G5: the gamma = 11.2 case (the 70-degree case) -----------------
     {
       constexpr int n = 2048;
-      alouette::FissionGasParams params = static_si_parameters();
+      alouette::FissionGasParams params = staticSiParameters();
       const double l = 4.0 * std::sqrt(params.kappa / (2.0 * params.barrier_coeff));
       const alouette::SpectralGrid grid(n, 1, kDomainWidths * l, 1.0);
-      const Relaxed relaxed = relaxed_bubble_grain(grid, 11.2, 20000, 1e-9, 1e-14);
+      const Relaxed relaxed = relaxedBubbleGrain(grid, 11.2, 20000, 1e-9, 1e-14);
       const double energy = relaxed.energy;
       const double expected =
           kGReference1120 * std::sqrt(params.kappa * params.barrier_coeff);

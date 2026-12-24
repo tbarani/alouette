@@ -17,9 +17,9 @@
 namespace alouette {
 namespace core {
 
-std::string collective_failure(bool local_ok, const std::string& message,
+std::string collectiveFailure(bool local_ok, const std::string& message,
                                void* mpi_comm) {
-  MPI_Comm comm = to_mpi_comm(mpi_comm);
+  MPI_Comm comm = toMpiComm(mpi_comm);
 
   // Did ANY rank fail? MPI_MAX doubles as the boolean OR.
   const int failed_local = local_ok ? 0 : 1;

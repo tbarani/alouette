@@ -22,7 +22,7 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def read_reference(path, shape):
+def readReference(path, shape):
     """Parse the C++ sidecar: a text header then seven binary double arrays."""
     import numpy as np
 
@@ -84,7 +84,7 @@ def verify(work, dimension):
                 require(np.isfinite(values).all(),
                         f"{fft}: frame {index} {name} is not finite")
 
-            reference_time, reference = read_reference(
+            reference_time, reference = readReference(
                 directory / f"derived_f{index}.bin", shape)
             require(abs(reference_time - float(entry.get("timestep"))) < 1e-15,
                     f"{fft}: frame {index} reference clock")

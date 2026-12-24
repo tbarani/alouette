@@ -32,7 +32,7 @@ class BoundaryStencil {
 
   /// \brief Replace cached conductivity and refresh coefficient halos.
   /// \param conductivity Valid positive resident conductivity on this slab.
-  void set_conductivity(const Field<double>& conductivity);
+  void setConductivity(const Field<double>& conductivity);
 
   /// \brief Apply the homogeneous operator.
   /// \param input Resident iterate.
@@ -41,7 +41,7 @@ class BoundaryStencil {
   /// \brief Apply the homogeneous operator without collective input validation.
   /// \param input Pre-validated resident iterate matching the slab shape.
   /// \param output Distinct pre-validated resident destination.
-  void apply_unchecked(const Field<double>& input, Field<double>& output);
+  void applyUnchecked(const Field<double>& input, Field<double>& output);
   /// \brief Build the complete right-hand side before lift subtraction.
   /// \param source Resident volumetric source.
   /// \param output Distinct resident destination for source plus face forcing.

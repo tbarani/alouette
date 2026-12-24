@@ -101,14 +101,14 @@ three that do not apply are marked and explained in the file header:
    `--mgis` path takes a `LocalLaw` implementation. Neither is a codegen free
    energy.
 2. **grid & state**: `SpectralGrid2D(64, 64, 64, 64)` paired with
-   `alouette_examples::make_periodic_state(grid, ExecutionKind::Host, FftKind::R2C, comm)`
+   `alouette_examples::makePeriodicState(grid, ExecutionKind::Host, FftKind::R2C, comm)`
    and typed `alouette::Parameters` bookkeeping for the fixture moduli and
    solver tolerances. The `FieldState` owns `lambda_disk` and `mu_disk` on the
    exact heFFTe pencil slab (`local_nx`, `local_ny`, `ox0`, `oy0`).
 3. **solver**: `MechanicsCell(grid, comm, lambda, mu)`: `WillotHEX1`
    operator, midpoint reference, Anderson on. It owns its own FFT backend (as
    the integrator and the M4 `ThermalCell` do) and does not touch `time/`.
-4. **initial state**: `set_applied_strain(E)` resets the iterate to
+4. **initial state**: `setAppliedStrain(E)` resets the iterate to
    $\varepsilon = E$; a deterministic zero-mean perturbation (amplitude 0.3,
    the m5 fixtures' convention) then puts it **off** the answer, so the
    iteration has to *find* the solution. Same discipline as example 12, same
@@ -345,7 +345,7 @@ a check.
   $C^\*_{xz,xz} = C^\*_{yz,yz}$, while the two *isotropic-case* in-plane shear
   extractions differ: $C^\*_{xy,xy}/2 = 0.543068352$ and
   $(C^\*_{xx,xx} - C^\*_{xx,yy})/2 = 0.597211342$ differ by **9.07 %**, exactly
-  the spread `m5.hs_bounds` measures at contrast 10. The isotropic shear
+  the spread `m5.hsBounds` measures at contrast 10. The isotropic shear
   bounds are optimal among *isotropic* composites only, so neither extraction
   can be checked against them on this fixture; the check instead asserts strictly
   inside the envelope for the two universal quantities (the plane-strain bulk
@@ -356,7 +356,7 @@ a check.
 * **Some p4m-forbidden entries are not at roundoff.** The table's
   $C^\*_{xx,xy}$/$C^\*_{yy,xy}$ block ($\approx -2.6\times10^{-3}$) and
   $C^\*_{xz,yz}$ ($\approx -3.7\times10^{-3}$) are entries the fixture's mirror
-  symmetry forces to zero; `m5.hs_bounds` prints and records every one of them
+  symmetry forces to zero; `m5.hsBounds` prints and records every one of them
   and raises FINDING lines above a $10^{-6}$ threshold (measured across its
   four fixtures: the $\{xx,yy\}\times\{xy\}$ block runs
   $6.3\times10^{-4}$–$4.3\times10^{-3}$, the $zz$ row
@@ -378,8 +378,8 @@ a check.
 The example is **SPMD-safe at any np** up to the 2D ceiling
 $\min(N_y, \lfloor N_x/2 \rfloor + 1) = 33$ for default `r2c` (it was run at
 np = 1 and np = 4 while this README was written). The driver obtains this
-rank's pencil slab via `alouette_examples::make_periodic_state(...)` (wrapping
-`make_heffte_backend` with the cell's own transform kind, `FftKind::R2C`), and
+rank's pencil slab via `alouette_examples::makePeriodicState(...)` (wrapping
+`makeHeffteBackend` with the cell's own transform kind, `FftKind::R2C`), and
 the `MechanicsCell` constructor compares the fields' local extents with its
 own backend's box and throws on a mismatch, so a decomposition drift is loud,
 never a silently misindexed solve. Every value is a function of the **global**
@@ -397,14 +397,14 @@ optional on a small box (see `examples/README.md`).
 
 ## Adapt it
 
-* **A different microstructure**: replace `fill_disk` with any rule for the
+* **A different microstructure**: replace `fillDisk` with any rule for the
   voxel fields $(\lambda, \mu)$. It is **data**, not a declaration: no JSON, no
   codegen. (The Mérope/PNG voxel input of example 12 is the M4 scalar path;
   building $C(\phi)$ from a phase field is M6's bridge, deliberately out of
   scope here.)
 * **The contrast**: the constants at the top (`kMatrixLambda`, `kInclusionLambda`,
   `kMatrixMu`, `kInclusionMu`). The disk checks run the scaled ladder
-  10 / 100 / 10⁴ plus an opposite-sign fixture (`m5.hs_bounds`); leave
+  10 / 100 / 10⁴ plus an opposite-sign fixture (`m5.hsBounds`); leave
   `nu = 0.25` on both phases if you want the characterization fixture's
   degeneracies to keep matching the check references.
 * **The operator kind**: `GreenOperatorKind::Continuum` (M4's Classical
@@ -430,7 +430,7 @@ optional on a small box (see `examples/README.md`).
 
 * The checked versions of this example's solves: `tests/test_m5_laminate.cxx`
   (`m5.laminate_exact`, `m5.laminate_teeth`, `m5.antiplane_reduction`,
-  `m5.monitor_equilibrium`), `test_m5_bounds.cxx` (`m5.hs_bounds`,
+  `m5.monitor_equilibrium`), `test_m5_bounds.cxx` (`m5.hsBounds`,
   `m5.contrast_1e4`, `m5.classical_negative_control`, `m5.symmetry`,
   `m5.mean_strain`), `test_m5_eshelby.cxx` (`m5.eshelby`, `m5.checkerboard`),
   `test_m5_three_d.cxx`, `test_m5_rank.cxx` (the rank-invariance entries),
@@ -459,7 +459,7 @@ optional on a small box (see `examples/README.md`).
 
 `mechanics_cell.py` runs the same 2D 25%-area Willot disk problem through
 `with alouette.session():`, `Grid`, `FieldState.periodic(grid, fft="r2c")`,
-`IsotropicLaw`, and `MechanicsCell.effective_stiffness(...)`.
+`IsotropicLaw`, and `MechanicsCell.effectiveStiffness(...)`.
 
 ```bash
 source ./envAlouette.sh build

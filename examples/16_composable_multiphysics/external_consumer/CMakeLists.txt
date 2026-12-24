@@ -11,7 +11,7 @@ find_package(Alouette REQUIRED)
 
 add_library(custom_ch_plugin SHARED)
 target_link_libraries(custom_ch_plugin PRIVATE alouette::core)
-alouette_codegen_physics(
+alouetteCodegenPhysics(
   custom_ch_plugin
   "${CMAKE_CURRENT_SOURCE_DIR}/physics/custom_ch.json"
   PLUGIN)

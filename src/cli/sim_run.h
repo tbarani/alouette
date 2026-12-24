@@ -12,7 +12,7 @@ namespace alouette::cli {
 /**
  * \brief Print usage text for `alouette run` to stdout.
  */
-void sim_run_help();
+void simRunHelp();
 
 /**
  * \brief Execute the unified `alouette run` multiphysics CLI driver.
@@ -20,12 +20,12 @@ void sim_run_help();
  * \param argv Argument vector.
  * \return 0 on success, 2 on usage/configuration error, 1 on runtime error.
  */
-int sim_run_main(int argc, char** argv);
+int simRunMain(int argc, char** argv);
 
 /**
  * \brief Print usage text for `alouette --list-physics` to stdout.
  */
-void list_physics_help();
+void listPhysicsHelp();
 
 /**
  * \brief List available built-in and registered physics models.
@@ -33,12 +33,12 @@ void list_physics_help();
  * \param argv Argument vector.
  * \return 0 on success, 2 on usage error, 1 on runtime error.
  */
-int list_physics_main(int argc, char** argv);
+int listPhysicsMain(int argc, char** argv);
 
 /**
  * \brief Print usage text for `alouette --describe` to stdout.
  */
-void describe_physics_help();
+void describePhysicsHelp();
 
 /**
  * \brief Print canonical JSON metadata for a named physics model.
@@ -46,6 +46,6 @@ void describe_physics_help();
  * \param argv Argument vector.
  * \return 0 on success, 2 on usage/unknown-physics error, 1 on runtime error.
  */
-int describe_physics_main(int argc, char** argv);
+int describePhysicsMain(int argc, char** argv);
 
 }  // namespace alouette::cli

@@ -26,7 +26,7 @@ namespace alouette {
 
 /**
  * \brief Generic 2D mixed-boundary semi-implicit diffusion-reaction `Problem`
- *        built directly on `core::FVOperator2D` and `core::preconditioned_cg`:
+ *        built directly on `core::FVOperator2D` and `core::preconditionedCg`:
  * \verbatim
  *   (c / dt) (u^{n+1} - u^n) - div(D(u^n, ...) grad u^{n+1}) = R(u^n, ...)
  * \endverbatim
@@ -54,14 +54,14 @@ class BoundaryEvolutionProblem final : public Problem {
    * \param constant_D Finite non-negative diffusivity value.
    * \throws std::invalid_argument If `constant_D` is negative or non-finite.
    */
-  void set_diffusivity(double constant_D);
+  void setDiffusivity(double constant_D);
 
   /**
    * \brief Set diffusivity from a spatio-temporal `Coefficient`.
    * \param coeff Non-null diffusivity coefficient.
    * \throws std::invalid_argument If `coeff` is null.
    */
-  void set_diffusivity(std::shared_ptr<const Coefficient> coeff);
+  void setDiffusivity(std::shared_ptr<const Coefficient> coeff);
 
   /**
    * \brief Set state-dependent diffusivity `D(u)` evaluated pointwise on `u^n`.
@@ -69,7 +69,7 @@ class BoundaryEvolutionProblem final : public Problem {
    * \param extra_reads Optional additional field names declared in `reads()`.
    * \throws std::invalid_argument If `fn` is empty or any extra field name is empty.
    */
-  void set_diffusivity_fn(std::function<double(double u)> fn,
+  void setDiffusivityFn(std::function<double(double u)> fn,
                           std::vector<std::string> extra_reads = {});
 
   /**
@@ -77,20 +77,20 @@ class BoundaryEvolutionProblem final : public Problem {
    * \param coeff Non-null reaction coefficient.
    * \throws std::invalid_argument If `coeff` is null.
    */
-  void set_reaction(std::shared_ptr<const Coefficient> coeff);
+  void setReaction(std::shared_ptr<const Coefficient> coeff);
 
   /**
    * \brief Set the positive mass coefficient `c` multiplying `(u^{n+1} - u^n) / dt`.
    * \param c Strictly positive finite mass scale (default `1.0`).
    * \throws std::invalid_argument If `c` is non-positive or non-finite.
    */
-  void set_mass_scale(double c = 1.0);
+  void setMassScale(double c = 1.0);
 
   /**
    * \brief Add or override a boundary condition specification.
    * \param bc Boundary side, kind, and value/coefficient specification.
    */
-  void add_boundary_condition(const BoundaryCondition& bc);
+  void addBoundaryCondition(const BoundaryCondition& bc);
 
   /// \copydoc Problem::name
   std::string name() const override;
@@ -129,8 +129,8 @@ class BoundaryEvolutionProblem final : public Problem {
  private:
   enum class DiffusivityMode { Constant, Coefficient, Function };
 
-  core::BoundaryData build_boundary_data(double t) const;
-  void validate_slab(const Field<double>& field, const std::string& label) const;
+  core::BoundaryData buildBoundaryData(double t) const;
+  void validateSlab(const Field<double>& field, const std::string& label) const;
 
   std::string name_;
   core::BoundaryGrid grid_;

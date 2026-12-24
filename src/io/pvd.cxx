@@ -31,7 +31,7 @@ struct PvdEntry {
   std::string file;
 };
 
-std::string extract_attr(const std::string& tag, const std::string& key) {
+std::string extractAttr(const std::string& tag, const std::string& key) {
   const std::string needle = key + "=\"";
   const std::size_t pos = tag.find(needle);
   if (pos == std::string::npos) {
@@ -45,7 +45,7 @@ std::string extract_attr(const std::string& tag, const std::string& key) {
   return tag.substr(start, end - start);
 }
 
-int parse_frame_suffix(const std::string& filename) {
+int parseFrameSuffix(const std::string& filename) {
   const std::size_t slash = filename.find_last_of('/');
   const std::string base =
       (slash == std::string::npos) ? filename : filename.substr(slash + 1);
@@ -70,7 +70,7 @@ int parse_frame_suffix(const std::string& filename) {
   return idx;
 }
 
-std::vector<PvdEntry> parse_existing_pvd(const std::string& path,
+std::vector<PvdEntry> parseExistingPvd(const std::string& path,
                                          double restart_time) {
   std::ifstream in(path, std::ios::binary);
   if (!in) {
@@ -121,8 +121,8 @@ std::vector<PvdEntry> parse_existing_pvd(const std::string& path,
       throw std::runtime_error("PvdWriter: malformed <DataSet> tag in " + path);
     }
     const std::string tag = text.substr(start, end - start + 1);
-    const std::string ts = extract_attr(tag, "timestep");
-    const std::string file = extract_attr(tag, "file");
+    const std::string ts = extractAttr(tag, "timestep");
+    const std::string file = extractAttr(tag, "file");
     if (ts.empty() || file.empty()) {
       throw std::runtime_error(
           "PvdWriter: <DataSet> missing timestep or file in " + path);
@@ -154,7 +154,7 @@ PvdWriter::PvdWriter(const std::string& path, bool append, double restart_time) 
                                ec.message());
     }
     if (exists) {
-      retained = parse_existing_pvd(path, restart_time);
+      retained = parseExistingPvd(path, restart_time);
     }
   }
 
@@ -169,16 +169,16 @@ PvdWriter::PvdWriter(const std::string& path, bool append, double restart_time) 
     out_ << "    <DataSet timestep=\"" << e.time_text << "\" file=\"" << e.file
          << "\"/>\n";
     ++count_;
-    const int parsed = parse_frame_suffix(e.file);
+    const int parsed = parseFrameSuffix(e.file);
     next_frame_ = std::max(next_frame_ + 1, parsed + 1);
   }
   // Leave a complete (if empty) document on disk straight away.
-  write_footer();
+  writeFooter();
 }
 
 PvdWriter::~PvdWriter() { close(); }
 
-void PvdWriter::write_footer() {
+void PvdWriter::writeFooter() {
   const std::streampos here = out_.tellp();
   out_ << "  </Collection>\n";
   out_ << "</VTKFile>\n";
@@ -197,12 +197,12 @@ void PvdWriter::append(double time, const std::string& vti_file) {
   out_ << "    <DataSet timestep=\""
        << std::string_view(buf, static_cast<std::size_t>(ptr - buf))
        << "\" file=\"" << vti_file << "\"/>\n";
-  write_footer();
+  writeFooter();
   if (!out_) {
     throw std::runtime_error("PvdWriter::append: failed writing PVD file");
   }
   ++count_;
-  const int parsed = parse_frame_suffix(vti_file);
+  const int parsed = parseFrameSuffix(vti_file);
   next_frame_ = std::max(next_frame_ + 1, parsed + 1);
 }
 

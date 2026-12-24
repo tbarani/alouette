@@ -13,12 +13,12 @@ and pointwise derived-field recovery (`mu`) on `gp_fixture`.
 1. `with alouette.session():` manages `init()`, garbage collection, and strict
    `finalize()`. All live handles stay inside `_run_body(steps)` so they are
    released before `finalize()` runs.
-2. `alouette.registered_physics_names()` lists built-in and dynamically
+2. `alouette.registeredPhysicsNames()` lists built-in and dynamically
    registered physics models.
 3. `alouette.Grid` + `alouette.Parameters` configure domain and solver options
    (`fft="r2c"`, `dt`, `max_iter`, `eta_tol`).
 4. `alouette.FieldState.periodic(grid, fft="r2c", device="host")` allocates a
-   decomposition-matched two-state storage slab; `initialize_field` evaluates
+   decomposition-matched two-state storage slab; `initializeField` evaluates
    `NoiseCoefficient` and `ConstantCoefficient` deterministically from global
    indices.
 5. `SpectralEvolutionProblem` integrates `gp_fixture` (`phi`, `c`) while
@@ -27,7 +27,7 @@ and pointwise derived-field recovery (`mu`) on `gp_fixture`.
 6. `VtiPostProcessing` writes `.vti`/`.pvti` snapshots + `tour.pvd`, and
    `CsvDiagnosticsPostProcessing` logs global mass/min/max diagnostics and
    metrics to `diagnostics.csv`.
-7. `gp_model.derived_field("mu", state, ["phi", "c"])` demonstrates pointwise
+7. `gp_model.derivedField("mu", state, ["phi", "c"])` demonstrates pointwise
    chemical potential recovery directly on the evolved `FieldState`.
 
 ## The SPMD rule
@@ -41,10 +41,10 @@ branch. Branch only around printing or inspecting rank-local output.
 
 | call | direction | shape |
 |---|---|---|
-| `state.field_snapshot(name)` | this rank's slab → owned numpy copy | local `(nz, ny, nx)` |
-| `state.set_field_local(name, arr)` | numpy → this rank's slab | local `(nz, ny, nx)` |
-| `state.set_field_global(name, arr)` | global numpy → this rank's slab slice | global `(Nz, Ny, Nx)` |
-| `state.initialize_field(name, coeff)` | `Coefficient` evaluated on global coords | matches slab automatically |
+| `state.fieldSnapshot(name)` | this rank's slab → owned numpy copy | local `(nz, ny, nx)` |
+| `state.setFieldLocal(name, arr)` | numpy → this rank's slab | local `(nz, ny, nx)` |
+| `state.setFieldGlobal(name, arr)` | global numpy → this rank's slab slice | global `(Nz, Ny, Nx)` |
+| `state.initializeField(name, coeff)` | `Coefficient` evaluated on global coords | matches slab automatically |
 
 ## Run it
 

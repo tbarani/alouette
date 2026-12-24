@@ -23,7 +23,7 @@ constexpr int kEntries = 4096;
 constexpr double kExpectedSum =
     static_cast<double>(kEntries) * (kEntries + 1) / 2;
 
-void exercise_device() {
+void exerciseDevice() {
   const DeviceExec execution;
   Kokkos::View<double*, DeviceMem> values("gpu.runtime_smoke", kEntries);
   auto host = Kokkos::create_mirror_view(values);
@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
       const int selected = Kokkos::device_id();
       std::cout << "visible_devices=" << devices << " selected=" << selected
                 << " execution_space=" << DeviceExec().name() << '\n';
-      exercise_device();
+      exerciseDevice();
     }
     if (Kokkos::is_initialized() && !Kokkos::is_finalized()) {
       throw std::runtime_error("owned Kokkos runtime remains active");

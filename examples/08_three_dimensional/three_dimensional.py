@@ -39,29 +39,29 @@ def _run_body(steps):
     # Three extents, three lengths. A 2D run is this with Nz = 1, Lz = 1.
     grid = alouette.Grid(nx=KN, ny=KN, lx=KL, ly=KL, nz=KN, lz=KL)
     state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    state.add_field("phi", with_history=True)
+    state.addField("phi", with_history=True)
 
     # ---- 3. initial state via 3D global-index NoiseCoefficient -------------
     # For a smooth spherical inclusion instead of noise, swap in:
     #   ic = alouette.TanhSphereCoefficient(0.5*KL, 0.5*KL, 0.5*KL, 6.0, 1.0,
     #                                       1.0, -1.0)
     ic = alouette.NoiseCoefficient(MEAN, AMPLITUDE, SEED)
-    state.initialize_field("phi", ic, 0.0)
+    state.initializeField("phi", ic, 0.0)
 
     # In Python snapshots are always 3-shaped (Nz, Ny, Nx): there is no 2D
     # accessor to trigger the C++ host(i, j)-on-3D trap.
-    snap = state.field_snapshot("phi")
+    snap = state.fieldSnapshot("phi")
     if rank == 0:
         print(f"  field snapshot shape = {snap.shape} (always (Nz, Ny, Nx); "
               f"the host(i,j)-on-3D trap is designed out)")
 
     # ---- 4. composable evolution problem -----------------------------------
     problem = alouette.SpectralEvolutionProblem("spinodal_ch_3d", grid)
-    problem.set_model(model, ["phi"])
+    problem.setModel(model, ["phi"])
     int_params = alouette.Parameters()
-    int_params.set_str("fft", "r2c")
-    int_params.set_double("dt", KDT)
-    problem.set_time_integrator("StabilizedSemiImplicit", int_params)
+    int_params.setStr("fft", "r2c")
+    int_params.setDouble("dt", KDT)
+    problem.setTimeIntegrator("StabilizedSemiImplicit", int_params)
     problem.initialize(state)
 
     # ---- 5. post-processing ------------------------------------------------
@@ -81,7 +81,7 @@ def _run_body(steps):
         report = problem.solve(state, t, KDT)
         t += KDT
         if (n + 1) % SNAP_EVERY == 0:
-            F_now = report.metrics.get_double("lyapunov")
+            F_now = report.metrics.getDouble("lyapunov")
             vti_pp.execute(state, t, KDT, report.metrics)  # collective
             frame_count += 1
             if rank == 0:

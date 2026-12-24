@@ -3,8 +3,8 @@
 /**
  * \file test_voxel_thermal_cell.cxx
  * \brief Voxel check `voxel.thermal_cell`: the WHOLE Mérope input pipeline's
- *        values -- hand-authored file bytes -> read_structure -> PhaseMap ->
- *        fill_local -> ThermalCell -> the pinned analytic answers of the m4
+ *        values -- hand-authored file bytes -> readStructure -> PhaseMap ->
+ *        fillLocal -> ThermalCell -> the pinned analytic answers of the m4
  *        checks.
  * \author Tommaso Barani
  */
@@ -123,7 +123,7 @@ static_assert(kLx == static_cast<double>(kNx),
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every NUMERIC check in this test goes through gold::check / check_le /
+ * Every NUMERIC check in this test goes through gold::check / checkLe /
  * record (computed AND reference printed); this helper carries the exact
  * structural conditions that have no scalar reference (dims, spacing, id and
  * value histograms, "the solve converged").
@@ -160,7 +160,7 @@ static int check(bool ok, const char* what) {
  * \param dtype       "unsigned_short" or "double" (the writer's set, 2.4).
  * \return The header text, ending in the newline that starts the payload.
  */
-static std::string structure_header(const char* title, int nx, int ny,
+static std::string structureHeader(const char* title, int nx, int ny,
                                     double dx, double dy,
                                     const char* scalar_name,
                                     const char* dtype) {
@@ -182,12 +182,12 @@ static std::string structure_header(const char* title, int nx, int ny,
  * \brief Write `<header><payload>` as a binary file, truncating.
  *
  * \param path    The file to write.
- * \param header  The ASCII header (see structure_header).
- * \param payload The raw payload bytes (see the big_endian overloads).
+ * \param header  The ASCII header (see structureHeader).
+ * \param payload The raw payload bytes (see the bigEndian overloads).
  * \return true on success; the path and the byte counts are printed either
  *         way, so the authored fixture is visible in the log.
  */
-static bool write_structure_file(const std::filesystem::path& path,
+static bool writeStructureFile(const std::filesystem::path& path,
                                  const std::string& header,
                                  const std::vector<char>& payload) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -215,7 +215,7 @@ static bool write_structure_file(const std::filesystem::path& path,
  * \param ids The ids in x-fastest C order (position p -> (p mod nx, p/nx)).
  * \return The 2-bytes-per-id payload, most significant byte first.
  */
-static std::vector<char> big_endian(const std::vector<std::uint16_t>& ids) {
+static std::vector<char> bigEndian(const std::vector<std::uint16_t>& ids) {
   std::vector<char> bytes;
   bytes.reserve(ids.size() * 2);
   for (const std::uint16_t id : ids) {
@@ -234,7 +234,7 @@ static std::vector<char> big_endian(const std::vector<std::uint16_t>& ids) {
  * \param values The values in x-fastest C order.
  * \return The 8-bytes-per-value payload.
  */
-static std::vector<char> big_endian(const std::vector<double>& values) {
+static std::vector<char> bigEndian(const std::vector<double>& values) {
   static_assert(sizeof(double) == 8, "VTK legacy double is IEEE-754 binary64");
   std::vector<char> bytes;
   bytes.reserve(values.size() * 8);
@@ -259,7 +259,7 @@ static std::vector<char> big_endian(const std::vector<double>& values) {
  * \param lambdas The coefficient of phase 0, phase 1, ... in order.
  * \return true on success; the path is printed so the map is visible.
  */
-static bool write_coeffs(const std::filesystem::path& path,
+static bool writeCoeffs(const std::filesystem::path& path,
                          const std::vector<double>& lambdas) {
   std::ostringstream text;
   for (const double v : lambdas) {
@@ -294,7 +294,7 @@ static bool write_coeffs(const std::filesystem::path& path,
  * \param value The fixture value to count.
  * \return The number of voxels equal to `value`.
  */
-static int count_equal(const alouette::Field<double>& f, double value) {
+static int countEqual(const alouette::Field<double>& f, double value) {
   int n = 0;
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -313,12 +313,12 @@ static int count_equal(const alouette::Field<double>& f, double value) {
  * A = kNoiseAmplitude and Nx/Ny the field's OWN extents (the m4 checks use
  * their compile-time constants; this check has three fixture sizes, and the
  * extents keep the perturbation periodic and zero-mean in each). Call AFTER
- * set_applied_gradient, which resets the iterate to eps = E and clears the
+ * setAppliedGradient, which resets the iterate to eps = E and clears the
  * Anderson history.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+static void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     const int nx = eps.extent(0);
@@ -339,7 +339,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
 /**
  * \brief Apply a unit load, perturb the iterate, and solve to tolerance.
  *
- * Order matters: set_applied_gradient resets eps to E and clears the Anderson
+ * Order matters: setAppliedGradient resets eps to E and clears the Anderson
  * history, so the noise must follow it. The noisy start is what forces the
  * iteration to FIND the solution -- a clean start on the parallel load would
  * sit on eps = E and pass vacuously (design note section 6).
@@ -351,11 +351,11 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * \param eta_tol  The fixture's pre-registered monitor tolerance.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
+static int loadSolveNoisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E, const char* label,
                             int max_iter, double eta_tol) {
-  cell.set_applied_gradient(E);
-  perturb_iterate(cell);
+  cell.setAppliedGradient(E);
+  perturbIterate(cell);
   const bool converged = cell.solve(max_iter, eta_tol);
   std::printf("   %-24s iterations=%-5d eta=%.3e converged=%s\n", label,
               cell.iterations(), cell.residual(), converged ? "yes" : "no");
@@ -382,7 +382,7 @@ static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell
  * \param fails Failure counter, incremented on a bad z-rule.
  * \return The grid (Nx = s.nx, Ny = s.ny, Lx = s.nx*s.dx, Ly = s.ny*s.dy).
  */
-static alouette::SpectralGrid grid_from_structure(
+static alouette::SpectralGrid gridFromStructure(
     const alouette::voxel::VoxelStructure& s, int& fails) {
   fails += check(s.nz == 1 && s.dz == 1.0,
                  "the 2D grid is a single plane with Lz = 1: the file's "
@@ -428,7 +428,7 @@ struct HsBounds {
  * \param d    The dimension the fixture lives in: 2 here.
  * \return The `(minus, plus)` interval, with `minus <= plus`.
  */
-static HsBounds hs_bounds(double lam1, double lam2, double f1, double f2,
+static HsBounds hsBounds(double lam1, double lam2, double f1, double f2,
                           double d) {
   HsBounds bounds;
   bounds.minus = lam1 + f2 / (1.0 / (lam2 - lam1) + f1 / (d * lam1));
@@ -449,7 +449,7 @@ static HsBounds hs_bounds(double lam1, double lam2, double f1, double f2,
  * \param dir The output directory the fixtures are authored into.
  * \return Number of failed checks.
  */
-static int run_laminate_case(const std::filesystem::path& dir) {
+static int runLaminateCase(const std::filesystem::path& dir) {
   int fails = 0;
   std::printf("\n-- CASE 1: the two-layer laminate through the file path "
               "(design note section 5, row voxel.thermal_cell)\n");
@@ -464,17 +464,17 @@ static int run_laminate_case(const std::filesystem::path& dir) {
     }
   }
   const std::filesystem::path structure_path = dir / "laminate_2d.vtk";
-  if (!write_structure_file(
+  if (!writeStructureFile(
           structure_path,
-          structure_header("alouette voxel.thermal_cell: two-layer laminate",
+          structureHeader("alouette voxel.thermal_cell: two-layer laminate",
                            kNx, kNy, 1.0, 1.0, "MaterialId", "unsigned_short"),
-          big_endian(ids))) {
+          bigEndian(ids))) {
     return 1;
   }
 
   // Read it back through the public API and check what the solve depends on.
   const alouette::voxel::VoxelStructure s =
-      alouette::voxel::read_structure(structure_path.string());
+      alouette::voxel::readStructure(structure_path.string());
   const std::size_t id0 = static_cast<std::size_t>(
       std::count(s.ids.begin(), s.ids.end(), static_cast<std::uint16_t>(0)));
   const std::size_t id1 = static_cast<std::size_t>(
@@ -483,7 +483,7 @@ static int run_laminate_case(const std::filesystem::path& dir) {
               "(%.17g, %.17g, %.17g), SCALARS '%s', %zu ids (phase0=%zu, "
               "phase1=%zu)\n",
               s.nx, s.ny, s.nz, s.dx, s.dy, s.dz, s.scalar_name.c_str(),
-              s.voxel_count(), id0, id1);
+              s.voxelCount(), id0, id1);
   fails += check(s.nx == kNx && s.ny == kNy && s.nz == 1,
                  "CASE 1: the file's voxel dims must be 64 x 64 x 1");
   fails += check(s.dx == 1.0 && s.dy == 1.0 && s.dz == 1.0,
@@ -496,7 +496,7 @@ static int run_laminate_case(const std::filesystem::path& dir) {
   fails += check(id0 == 2048 && id1 == 2048,
                  "CASE 1: the payload is a 50/50 two-phase laminate");
 
-  const alouette::SpectralGrid grid = grid_from_structure(s, fails);
+  const alouette::SpectralGrid grid = gridFromStructure(s, fails);
   fails += check(grid.Lx == kLx && grid.Ly == kLy,
                  "CASE 1: L = n*dx must reproduce the m4 fixture's h = 1 grid "
                  "(L = 64)");
@@ -512,21 +512,21 @@ static int run_laminate_case(const std::filesystem::path& dir) {
     std::snprintf(coeffs_name, sizeof(coeffs_name), "laminate_coeffs_x%g.txt",
                   lam2);
     const std::filesystem::path coeffs_path = dir / coeffs_name;
-    if (!write_coeffs(coeffs_path, {kLam1, lam2})) {
+    if (!writeCoeffs(coeffs_path, {kLam1, lam2})) {
       return 1;
     }
     const alouette::voxel::PhaseMap map =
-        alouette::voxel::PhaseMap::from_coeffs(coeffs_path.string());
+        alouette::voxel::PhaseMap::fromCoeffs(coeffs_path.string());
     fails += check(map.size() == 2 && map.covers(0) && map.covers(1),
                    "CASE 1: Coeffs.txt must define phases 0 and 1");
 
     // Fill the full box: at np = 1 the field IS the structure's whole grid,
     // which is how the m4 checks build their lambda field.
     alouette::Field<double> lambda("lambda_laminate", s.nx, s.ny);
-    alouette::voxel::fill_local(s, map, 0, 0, 0, lambda);
+    alouette::voxel::fillLocal(s, map, 0, 0, 0, lambda);
 
-    const int n_lam1 = count_equal(lambda, kLam1);
-    const int n_lam2 = count_equal(lambda, lam2);
+    const int n_lam1 = countEqual(lambda, kLam1);
+    const int n_lam2 = countEqual(lambda, lam2);
     std::printf("   filled field: %d voxels at phase-0 lambda=%g, %d at "
                 "phase-1 lambda=%g (total %d)\n",
                 n_lam1, kLam1, n_lam2, lam2, kNx * kNy);
@@ -543,14 +543,14 @@ static int run_laminate_case(const std::filesystem::path& dir) {
     std::printf("   analytic references: harmonic=%.17g arithmetic=%.17g\n",
                 ref_harmonic, ref_arithmetic);
 
-    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                         lambda);
 
     char tag[64];
     std::snprintf(tag, sizeof(tag), "voxel.lam2x%g", lam2);
 
     // SERIES: layers normal to x, load along x -> the harmonic mean.
-    fails += load_solve_noisy(cell, {1.0, 0.0, 0.0},
+    fails += loadSolveNoisy(cell, {1.0, 0.0, 0.0},
                               (std::string(tag) + " series").c_str(), kMaxIter,
                               kEtaTol);
     fails += gold::check((std::string(tag) + ".series_lamxx").c_str(),
@@ -559,7 +559,7 @@ static int run_laminate_case(const std::filesystem::path& dir) {
     // PARALLEL: layers tangent to the load, load along y -> the arithmetic
     // mean. eps = E is the exact solution here, so the noisy start is what
     // makes this half non-vacuous (design note section 6).
-    fails += load_solve_noisy(cell, {0.0, 1.0, 0.0},
+    fails += loadSolveNoisy(cell, {0.0, 1.0, 0.0},
                               (std::string(tag) + " parallel").c_str(),
                               kMaxIter, kEtaTol);
     fails += gold::check((std::string(tag) + ".parallel_lamyy").c_str(),
@@ -581,7 +581,7 @@ static int run_laminate_case(const std::filesystem::path& dir) {
  * \param dir The output directory the fixtures are authored into.
  * \return Number of failed checks.
  */
-static int run_disk_case(const std::filesystem::path& dir) {
+static int runDiskCase(const std::filesystem::path& dir) {
   int fails = 0;
   std::printf("\n-- CASE 2: the m4 disk through the file path vs the d = 2 "
               "Hashin-Shtrikman bounds\n");
@@ -608,20 +608,20 @@ static int run_disk_case(const std::filesystem::path& dir) {
                  "measured count)");
 
   const std::filesystem::path structure_path = dir / "disk_2d.vtk";
-  if (!write_structure_file(
+  if (!writeStructureFile(
           structure_path,
-          structure_header("alouette voxel.thermal_cell: disk inclusion", kNx,
+          structureHeader("alouette voxel.thermal_cell: disk inclusion", kNx,
                            kNy, 1.0, 1.0, "MaterialId", "unsigned_short"),
-          big_endian(ids))) {
+          bigEndian(ids))) {
     return 1;
   }
   const std::filesystem::path coeffs_path = dir / "disk_coeffs_x10.txt";
-  if (!write_coeffs(coeffs_path, {kLam1, kHsLam2})) {
+  if (!writeCoeffs(coeffs_path, {kLam1, kHsLam2})) {
     return 1;
   }
 
   const alouette::voxel::VoxelStructure s =
-      alouette::voxel::read_structure(structure_path.string());
+      alouette::voxel::readStructure(structure_path.string());
   fails += check(s.nx == kNx && s.ny == kNy && s.nz == 1 && s.integral,
                  "CASE 2: the file's voxel dims and dtype must be the "
                  "fixture's");
@@ -638,12 +638,12 @@ static int run_disk_case(const std::filesystem::path& dir) {
               "(%zu of %d voxels), f1=%.17g\n",
               f2, payload_inclusions, kNx * kNy, f1);
 
-  const alouette::SpectralGrid grid = grid_from_structure(s, fails);
+  const alouette::SpectralGrid grid = gridFromStructure(s, fails);
   const alouette::voxel::PhaseMap map =
-      alouette::voxel::PhaseMap::from_coeffs(coeffs_path.string());
+      alouette::voxel::PhaseMap::fromCoeffs(coeffs_path.string());
   alouette::Field<double> lambda("lambda_disk", s.nx, s.ny);
-  alouette::voxel::fill_local(s, map, 0, 0, 0, lambda);
-  const int n_inclusions = count_equal(lambda, kHsLam2);
+  alouette::voxel::fillLocal(s, map, 0, 0, 0, lambda);
+  const int n_inclusions = countEqual(lambda, kHsLam2);
   std::printf("   filled field: %d voxels at lambda=%g (the payload has %zu "
               "inclusion ids)\n",
               n_inclusions, kHsLam2, payload_inclusions);
@@ -651,7 +651,7 @@ static int run_disk_case(const std::filesystem::path& dir) {
                  "CASE 2: the map must place the inclusion value on every "
                  "inclusion voxel");
 
-  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                       lambda);
   // The dimension trap: the fixture is 2D, so the bounds MUST be evaluated at
   // d = 2 (they widen with d); take it from the solver, not from a constant.
@@ -659,9 +659,9 @@ static int run_disk_case(const std::filesystem::path& dir) {
                  "CASE 2: the disk fixture is 2D: the bounds must be "
                  "evaluated at d = 2, not d = 3 (the bounds widen with d)");
   const double dim = static_cast<double>(cell.d());
-  const HsBounds bounds = hs_bounds(kLam1, kHsLam2, f1, f2, dim);
+  const HsBounds bounds = hsBounds(kLam1, kHsLam2, f1, f2, dim);
 
-  fails += load_solve_noisy(cell, {1.0, 0.0, 0.0}, "voxel.hs disk Ex",
+  fails += loadSolveNoisy(cell, {1.0, 0.0, 0.0}, "voxel.hs disk Ex",
                             kHsMaxIter, kHsEtaTol);
   const double lam_xx = cell.effective(0, 0);
 
@@ -676,9 +676,9 @@ static int run_disk_case(const std::filesystem::path& dir) {
   gold::record("voxel.hs.bound_minus", bounds.minus);
   gold::record("voxel.hs.bound_plus", bounds.plus);
   gold::record("voxel.hs.lamxx", lam_xx);
-  fails += gold::check_le("voxel.hs.lamxx_ge_lower",
+  fails += gold::checkLe("voxel.hs.lamxx_ge_lower",
                           bounds.minus * (1.0 - kBoundsSlack), lam_xx);
-  fails += gold::check_le("voxel.hs.lamxx_le_upper", lam_xx,
+  fails += gold::checkLe("voxel.hs.lamxx_le_upper", lam_xx,
                           bounds.plus * (1.0 + kBoundsSlack));
   return fails;
 }
@@ -688,7 +688,7 @@ static int run_disk_case(const std::filesystem::path& dir) {
  *
  * The payload IS the conductivity field, what Mérope's apply_coefficients
  * bakes per phase before printing (design note D4), so the MAP-FREE
- * fill_local overload consumes it. The fixture bakes the same 50/50 laminate
+ * fillLocal overload consumes it. The fixture bakes the same 50/50 laminate
  * in doubles with SPACING 2: the grid is then 16 voxels over L = 32, i.e.
  * L = n*dx can only have come from the file, and the analytic series limit is
  * the anchor (pitch-free, see the constants' comment). ONE direction: the
@@ -699,7 +699,7 @@ static int run_disk_case(const std::filesystem::path& dir) {
  * \param dir The output directory the fixtures are authored into.
  * \return Number of failed checks.
  */
-static int run_real_case(const std::filesystem::path& dir) {
+static int runRealCase(const std::filesystem::path& dir) {
   int fails = 0;
   std::printf("\n-- CASE 3: the real-valued path (double SCALARS, the "
               "map-free fill)\n");
@@ -714,17 +714,17 @@ static int run_real_case(const std::filesystem::path& dir) {
     }
   }
   const std::filesystem::path structure_path = dir / "real_laminate.vtk";
-  if (!write_structure_file(
+  if (!writeStructureFile(
           structure_path,
-          structure_header("alouette voxel.thermal_cell: baked coefficients",
+          structureHeader("alouette voxel.thermal_cell: baked coefficients",
                            kRealNx, kRealNy, kRealDx, kRealDy, "Lambda",
                            "double"),
-          big_endian(values))) {
+          bigEndian(values))) {
     return 1;
   }
 
   const alouette::voxel::VoxelStructure s =
-      alouette::voxel::read_structure(structure_path.string());
+      alouette::voxel::readStructure(structure_path.string());
   fails += check(s.nx == kRealNx && s.ny == kRealNy && s.nz == 1,
                  "CASE 3: the file's voxel dims must be 16 x 16 x 1");
   fails += check(!s.integral && s.ids.empty(),
@@ -738,9 +738,9 @@ static int run_real_case(const std::filesystem::path& dir) {
 
   // The map-free overload: the payload is already the conductivity field.
   alouette::Field<double> lambda("lambda_real", s.nx, s.ny);
-  alouette::voxel::fill_local(s, 0, 0, 0, lambda);
-  const int n_lo = count_equal(lambda, kLam1);
-  const int n_hi = count_equal(lambda, kRealLam2);
+  alouette::voxel::fillLocal(s, 0, 0, 0, lambda);
+  const int n_lo = countEqual(lambda, kLam1);
+  const int n_hi = countEqual(lambda, kRealLam2);
   std::printf("   filled field (1:1, no map): %d voxels at exactly %g, %d at "
               "exactly %g (of %d)\n",
               n_lo, kLam1, n_hi, kRealLam2, kRealNx * kRealNy);
@@ -749,7 +749,7 @@ static int run_real_case(const std::filesystem::path& dir) {
                  "CASE 3: every baked value must arrive exactly (1:1 fill, no "
                  "map)");
 
-  const alouette::SpectralGrid grid = grid_from_structure(s, fails);
+  const alouette::SpectralGrid grid = gridFromStructure(s, fails);
   std::printf("   grid from the file: Lx = %d * %.17g = %.17g, Ly = %.17g\n",
               s.nx, s.dx, grid.Lx, grid.Ly);
   fails += check(grid.Lx == static_cast<double>(kRealNx) * kRealDx,
@@ -757,13 +757,13 @@ static int run_real_case(const std::filesystem::path& dir) {
                  "h = 1 of the other fixtures");
 
   alouette::homogenization::thermal::ThermalCell cell(
-      grid, alouette::Runtime::mpi_comm(), lambda);
+      grid, alouette::Runtime::mpiComm(), lambda);
   const double ref_harmonic = 2.0 * kLam1 * kRealLam2 / (kLam1 + kRealLam2);
   std::printf("   analytic series reference: 2*%g*%g/(%g+%g) = %.17g "
               "(pitch-free: the bond resistances' h cancels)\n",
               kLam1, kRealLam2, kLam1, kRealLam2, ref_harmonic);
 
-  fails += load_solve_noisy(cell, {1.0, 0.0, 0.0}, "voxel.real series",
+  fails += loadSolveNoisy(cell, {1.0, 0.0, 0.0}, "voxel.real series",
                             kMaxIter, kEtaTol);
   fails += gold::check("voxel.real.series_lamxx", cell.effective(0, 0),
                        ref_harmonic, kRelTol);
@@ -804,9 +804,9 @@ static int run(int argc, char** argv) {
               dir.string().c_str());
 
   int failures = 0;
-  failures += run_laminate_case(dir);
-  failures += run_disk_case(dir);
-  failures += run_real_case(dir);
+  failures += runLaminateCase(dir);
+  failures += runDiskCase(dir);
+  failures += runRealCase(dir);
 
   if (failures != 0) {
     std::fprintf(stderr, "FAIL: voxel.thermal_cell: %d check(s) failed\n",
@@ -826,7 +826,7 @@ static int run(int argc, char** argv) {
  * \brief Test entry point.
  *
  * The exception wrapper is deliberate: every stage of this check's pipeline
- * throws on malformed input (read_structure, from_coeffs, fill_local), and a
+ * throws on malformed input (readStructure, fromCoeffs, fillLocal), and a
  * wrong hand-authored byte should read as a named test failure with the
  * reader's reason, not as an uncaught exception in the log.
  *

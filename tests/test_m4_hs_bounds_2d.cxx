@@ -91,7 +91,7 @@ constexpr double kNoiseAmplitude = 0.3;
  * \brief The Hashin--Shtrikman interval of a two-phase mixture (design note
  *        section 3(e)).
  *
- * Both bounds are unit-asserted inside evaluator_self_checks(): at `d = 1`
+ * Both bounds are unit-asserted inside evaluatorSelfChecks(): at `d = 1`
  * they collapse to the harmonic mean and as `d` grows they widen towards the
  * arithmetic mean. The type exists so the two travel together and a caller
  * cannot silently swap them.
@@ -113,7 +113,7 @@ struct HsBounds {
  * The formulae are the design note's section 3(e), verbatim. They require
  * `lam1 < lam2` (the lower bound coats the matrix with the WORSE conductor).
  * Their d-dependence is the dimension trap, and it is what the two unit-assert
- * families in evaluator_self_checks() pin.
+ * families in evaluatorSelfChecks() pin.
  *
  * \param lam1 The matrix conductivity (the smaller of the two).
  * \param lam2 The inclusion conductivity (the larger of the two).
@@ -123,7 +123,7 @@ struct HsBounds {
  *             widen with `d`, so passing 3 for a 2D grid would be the trap.
  * \return The `(minus, plus)` interval, with `minus <= plus`.
  */
-static HsBounds hs_bounds(double lam1, double lam2, double f1, double f2,
+static HsBounds hsBounds(double lam1, double lam2, double f1, double f2,
                           double d) {
   HsBounds bounds;
   bounds.minus = lam1 + f2 / (1.0 / (lam2 - lam1) + f1 / (d * lam1));
@@ -151,7 +151,7 @@ static int check(bool ok, const char* what) {
 }
 
 /**
- * \brief The test's two-sided bound check, in the `gold::check_le` style.
+ * \brief The test's two-sided bound check, in the `gold::checkLe` style.
  *
  * Prints the computed value, BOTH bounds and the margin to each at full
  * precision, and fails when the value leaves the slack-widened interval
@@ -172,7 +172,7 @@ static int check(bool ok, const char* what) {
  *              closed interval).
  * \return 0 if the check passed, 1 otherwise.
  */
-static int check_bounds(const char* name, double value, double lo, double hi,
+static int checkBounds(const char* name, double value, double lo, double hi,
                         double slack) {
   const bool ok =
       (value >= lo * (1.0 - slack)) && (value <= hi * (1.0 + slack));
@@ -194,7 +194,7 @@ static int check_bounds(const char* name, double value, double lo, double hi,
  * \param lam2 The inclusion conductivity (the matrix is always kLam1).
  * \return The number of inclusion voxels (over this rank's slab; serial).
  */
-static int fill_disk(alouette::Field<double>& f, double lam2) {
+static int fillDisk(alouette::Field<double>& f, double lam2) {
   int count = 0;
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -214,7 +214,7 @@ static int fill_disk(alouette::Field<double>& f, double lam2) {
  * \param count The inclusion voxel count over the whole cell.
  * \return `count / (kNx * kNy)`.
  */
-static double measured_fraction(int count) {
+static double measuredFraction(int count) {
   return static_cast<double>(count) /
          (static_cast<double>(kNx) * static_cast<double>(kNy));
 }
@@ -225,11 +225,11 @@ static double measured_fraction(int count) {
  * `gradient(a).host(i,j) += A sin(2 pi i / Nx) cos(2 pi j / Ny)` with
  * A = kNoiseAmplitude; periodic and zero-mean, so it moves the iterate OFF
  * the answer without confounding the k = 0 bookkeeping. Call AFTER
- * set_applied_gradient, which resets the iterate to eps = E.
+ * setAppliedGradient, which resets the iterate to eps = E.
  *
  * \param cell The solver; its non-const `gradient(axis)` views are perturbed.
  */
-static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+static void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -248,7 +248,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
 /**
  * \brief Apply a unit load, perturb the iterate, and solve to tolerance.
  *
- * Order matters: `set_applied_gradient` resets eps to E and clears the
+ * Order matters: `setAppliedGradient` resets eps to E and clears the
  * Anderson history, so the noise must follow it (the laminate check's rule).
  *
  * \param cell  The solver (constructed; the load's column is written here).
@@ -256,10 +256,10 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * \param label Case label for the printed line and failure messages.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
+static int loadSolveNoisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E, const char* label) {
-  cell.set_applied_gradient(E);
-  perturb_iterate(cell);
+  cell.setAppliedGradient(E);
+  perturbIterate(cell);
   const bool converged = cell.solve(kMaxIter, kEtaTol);
   std::printf("   %-22s iterations=%-5d eta=%.3e converged=%s\n", label,
               cell.iterations(), cell.residual(), converged ? "yes" : "no");
@@ -290,7 +290,7 @@ static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell
  * \param f2 The measured inclusion fraction.
  * \return Number of failed checks (0 when the evaluator is correct).
  */
-static int evaluator_self_checks(double f1, double f2) {
+static int evaluatorSelfChecks(double f1, double f2) {
   int fails = 0;
   const double lam2 = kLam2[0];
   const double harmonic = 1.0 / (f1 / kLam1 + f2 / lam2);
@@ -301,30 +301,30 @@ static int evaluator_self_checks(double f1, double f2) {
 
   // (1) At d = 1 both bounds collapse to the harmonic mean. lo == hi, so the
   // 1e-12 slack makes this the required relative equality.
-  const HsBounds at_one = hs_bounds(kLam1, lam2, f1, f2, kHarmonicDim);
-  fails += check_bounds("hs.unit_d1_minus_harmonic", at_one.minus, harmonic,
+  const HsBounds at_one = hsBounds(kLam1, lam2, f1, f2, kHarmonicDim);
+  fails += checkBounds("hs.unit_d1_minus_harmonic", at_one.minus, harmonic,
                         harmonic, kUnitTol);
-  fails += check_bounds("hs.unit_d1_plus_harmonic", at_one.plus, harmonic,
+  fails += checkBounds("hs.unit_d1_plus_harmonic", at_one.plus, harmonic,
                         harmonic, kUnitTol);
 
   // (2) At d = 1000 both bounds have widened off the harmonic mean and sit
   // strictly inside the harmonic-to-arithmetic interval (the exact interval,
   // slack 0). This is the TRAP being pinned: a d-insensitive evaluator passes
   // (1) and fails here.
-  const HsBounds at_thousand = hs_bounds(kLam1, lam2, f1, f2, kTrendDim);
-  fails += check_bounds("hs.unit_d1000_minus_widened", at_thousand.minus,
+  const HsBounds at_thousand = hsBounds(kLam1, lam2, f1, f2, kTrendDim);
+  fails += checkBounds("hs.unit_d1000_minus_widened", at_thousand.minus,
                         harmonic, arithmetic, 0.0);
-  fails += check_bounds("hs.unit_d1000_plus_widened", at_thousand.plus,
+  fails += checkBounds("hs.unit_d1000_plus_widened", at_thousand.plus,
                         harmonic, arithmetic, 0.0);
 
   // (3) As d -> infinity both bounds reach the arithmetic mean; evaluated at
   // kAsymptoticDim, where the finite-d residual is below the 1e-12 tolerance
   // (see the constant's comment for why d = 1000 cannot serve here).
   const HsBounds at_asymptotic =
-      hs_bounds(kLam1, lam2, f1, f2, kAsymptoticDim);
-  fails += check_bounds("hs.unit_dinf_minus_arithmetic", at_asymptotic.minus,
+      hsBounds(kLam1, lam2, f1, f2, kAsymptoticDim);
+  fails += checkBounds("hs.unit_dinf_minus_arithmetic", at_asymptotic.minus,
                         arithmetic, arithmetic, kUnitTol);
-  fails += check_bounds("hs.unit_dinf_plus_arithmetic", at_asymptotic.plus,
+  fails += checkBounds("hs.unit_dinf_plus_arithmetic", at_asymptotic.plus,
                         arithmetic, arithmetic, kUnitTol);
   return fails;
 }
@@ -346,8 +346,8 @@ static int run() {
   // loop recounts and asserts the count is the same (same geometry, and the
   // bounds must not move between contrasts).
   alouette::Field<double> lambda("lambda_disk", kNx, kNy);
-  const int inclusion_count = fill_disk(lambda, kLam2[0]);
-  const double f2_measured = measured_fraction(inclusion_count);
+  const int inclusion_count = fillDisk(lambda, kLam2[0]);
+  const double f2_measured = measuredFraction(inclusion_count);
   const double f1_measured = 1.0 - f2_measured;
   std::printf("   MEASURED inclusion fraction f2=%.17g (%d of %d voxels), "
               "f1=%.17g\n",
@@ -357,19 +357,19 @@ static int run() {
 
   std::printf("\n-- bound-evaluator self-checks (unit asserts, design note "
               "section 3(e))\n");
-  failures += evaluator_self_checks(f1_measured, f2_measured);
+  failures += evaluatorSelfChecks(f1_measured, f2_measured);
 
   // ---------------- the three contrasts, both loads ----------------------
   for (int c = 0; c < kContrastCount; ++c) {
     const double lam2 = kLam2[c];
     alouette::Field<double> disk("lambda_disk", kNx, kNy);
-    const int count = fill_disk(disk, lam2);
+    const int count = fillDisk(disk, lam2);
     failures += check(count == inclusion_count,
                       "the three contrasts must see the same rasterised disk");
-    const double f2 = measured_fraction(count);
+    const double f2 = measuredFraction(count);
     const double f1 = 1.0 - f2;
 
-    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                         disk);
     // The dimension trap: the fixture is 2D, so the bounds MUST be evaluated
     // at d = 2. Take it from the solver rather than assuming it.
@@ -377,7 +377,7 @@ static int run() {
                       "the disk fixture is 2D: the bounds must be evaluated "
                       "at d = 2, not d = 3 (the bounds widen with d)");
     const double dim = static_cast<double>(cell.d());
-    const HsBounds bounds = hs_bounds(kLam1, lam2, f1, f2, dim);
+    const HsBounds bounds = hsBounds(kLam1, lam2, f1, f2, dim);
     const double contrast = lam2 / kLam1;
 
     char tag[32];
@@ -390,18 +390,18 @@ static int run() {
                 bounds.minus, bounds.plus);
 
     // Load E = e_x: the bounds must hold lambda*_xx.
-    failures += load_solve_noisy(cell, {1.0, 0.0, 0.0},
+    failures += loadSolveNoisy(cell, {1.0, 0.0, 0.0},
                                  (std::string(tag) + " Ex").c_str());
     const double lam_xx = cell.effective(0, 0);
-    failures += check_bounds((std::string(tag) + ".lamxx").c_str(), lam_xx,
+    failures += checkBounds((std::string(tag) + ".lamxx").c_str(), lam_xx,
                              bounds.minus, bounds.plus, kBoundsSlack);
 
     // Load E = e_y: the bounds must hold lambda*_yy (same interval: the
     // bounds depend on the fractions, not on the load).
-    failures += load_solve_noisy(cell, {0.0, 1.0, 0.0},
+    failures += loadSolveNoisy(cell, {0.0, 1.0, 0.0},
                                  (std::string(tag) + " Ey").c_str());
     const double lam_yy = cell.effective(1, 1);
-    failures += check_bounds((std::string(tag) + ".lamyy").c_str(), lam_yy,
+    failures += checkBounds((std::string(tag) + ".lamyy").c_str(), lam_yy,
                              bounds.minus, bounds.plus, kBoundsSlack);
 
     // The rasterised disk is symmetric under i <-> j, so the discrete

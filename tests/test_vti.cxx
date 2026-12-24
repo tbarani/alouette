@@ -33,7 +33,7 @@ static int run() {
 
   const std::string path = "out_vti_test.vti";
   const std::string array_name = "phi";
-  alouette::write_vti_2d(path, array_name, phi, 0.0, 0.0, 1.0, 1.0);
+  alouette::writeVti2d(path, array_name, phi, 0.0, 0.0, 1.0, 1.0);
 
   std::ifstream in(path, std::ios::binary);
   if (!in) {
@@ -120,7 +120,7 @@ static int run() {
     const std::string gpath = "out_vti_geom.vti";
     const double dx = 2.0 * M_PI / 64.0;  // 0.098174770424681035...
     const double dy = 1.0 / 3.0;
-    alouette::write_vti_2d(gpath, array_name, phi, 0.0, 0.0, dx, dy);
+    alouette::writeVti2d(gpath, array_name, phi, 0.0, 0.0, dx, dy);
     std::ifstream gin(gpath, std::ios::binary);
     if (!gin) {
       std::fprintf(stderr, "FAIL: cannot open %s\n", gpath.c_str());

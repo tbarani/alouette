@@ -18,7 +18,7 @@ namespace alouette::core {
 using PcgAction = std::function<void(std::span<const double>, std::span<double>)>;
 
 /**
- * \brief Stopping and policy controls for `preconditioned_cg`.
+ * \brief Stopping and policy controls for `preconditionedCg`.
  */
 struct PcgParams {
   /// Maximum number of PCG iterations (> 0).
@@ -44,7 +44,7 @@ struct PcgParams {
 };
 
 /**
- * \brief Summary statistics returned by `preconditioned_cg`.
+ * \brief Summary statistics returned by `preconditionedCg`.
  */
 struct PcgStats {
   /// Number of PCG iterations executed.
@@ -60,7 +60,7 @@ struct PcgStats {
 };
 
 /**
- * \brief Reusable rank-local vector storage for `preconditioned_cg`.
+ * \brief Reusable rank-local vector storage for `preconditionedCg`.
  */
 struct PcgWorkspace {
   std::vector<double> r;   ///< Residual vector.
@@ -92,7 +92,7 @@ struct PcgWorkspace {
  * \param workspace    Optional reusable workspace; allocates a local one if null.
  * \return Convergence flag, iteration count, and final/rhs weighted norms.
  */
-PcgStats preconditioned_cg(const PcgAction& apply,
+PcgStats preconditionedCg(const PcgAction& apply,
                            const PcgAction& precondition,
                            std::span<const double> rhs,
                            std::span<double> x,

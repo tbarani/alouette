@@ -12,7 +12,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
-// Retained for callers relying on CheckpointInfo/CheckpointRestartOptions/write_checkpoint transitively.
+// Retained for callers relying on CheckpointInfo/CheckpointRestartOptions/writeCheckpoint transitively.
 #include "alouette/io/Checkpoint.h"
 #include "alouette/models/Model.h"
 #include "alouette/time/IntegrationMetadata.h"
@@ -77,9 +77,9 @@ struct CheckpointHistoryPayload {
  * The class is also the BASE of the other spectral schemes (see
  * time/AdamsBashforthMoulton.h): the step driver is
  *
- *     forward_state() -> compute_nhat() -> apply_update() -> inverse_state()
+ *     forwardState() -> computeNhat() -> applyUpdate() -> inverseState()
  *
- * and a subclass overrides apply_update and nothing else, so the FFT
+ * and a subclass overrides applyUpdate and nothing else, so the FFT
  * plumbing, the dealiasing, the source term and the Lyapunov gather are shared
  * rather than duplicated.
  *
@@ -89,8 +89,8 @@ struct CheckpointHistoryPayload {
  * the same stage driver; CUDA has no Kokkos-facing public API.
  *
  * FLUX-DIVERGENCE TERMS (audit F02, docs/DESIGN_THERMAL_FLUX_TRANSPORT.md). A
- * model may declare, per field, `has_flux(a)`: the integrator then evaluates
- * `Model::flux_density` once per stage -- from the same band-limited fields
+ * model may declare, per field, `hasFlux(a)`: the integrator then evaluates
+ * `Model::fluxDensity` once per stage -- from the same band-limited fields
  * the density sees -- and adds `sum_c i k_c FT(J_{a,c})` to that field's
  * explicit term, AFTER the `P_a` multiply of the density path and NOT subject
  * to `P_a`. Unlike the expanded pointwise form `a lap v + grad a . grad v`,
@@ -118,7 +118,7 @@ class StabilizedSemiImplicit {
    * \param mpi_comm Communicator for every collective this solver performs
    *              (the FFT backend, lyapunov(), both checkpoint paths), as the
    *              house's opaque `void*`. `nullptr`, the default, resolves to
-   *              Runtime::mpi_comm() -- today's world behaviour -- so an
+   *              Runtime::mpiComm() -- today's world behaviour -- so an
    *              existing caller is unchanged. A serial micro handle passes
    *              MPI_COMM_SELF (docs/DESIGN_SLOTH_COUPLING.md section 3.9).
    *              Resolved ONCE here; a later change of the world communicator
@@ -131,8 +131,8 @@ class StabilizedSemiImplicit {
    *              unchanged.
    * \throws std::invalid_argument If dt is not positive and finite (NaN and
    *         +inf are refused -- a bare `dt <= 0` test lets both through), if
-   *         the model declares no fields, if a field declares has_flux()
-   *         without the model declaring needs_gradients() (the flux needs the
+   *         the model declares no fields, if a field declares hasFlux()
+   *         without the model declaring needsGradients() (the flux needs the
    *         derivative view; docs/DESIGN_THERMAL_FLUX_TRANSPORT.md D2), or if
    *         the backend factory refuses the decomposition (the r2c rank
    *         ceiling is min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)).
@@ -159,29 +159,29 @@ class StabilizedSemiImplicit {
 
   /// \return The execution choice resolved at construction.
   ExecutionKind execution() const noexcept {
-    return cuda_execution() ? ExecutionKind::Cuda : ExecutionKind::Host;
+    return cudaExecution() ? ExecutionKind::Cuda : ExecutionKind::Host;
   }
 
   /// \return The model being integrated.
   const Model& model() const noexcept { return *model_; }
 
   /// \return The FFT representation (R2C or C2C).
-  FftKind fft_kind() const noexcept;
+  FftKind fftKind() const noexcept;
 
   /// \return The CUDA MPI transport policy resolved at construction.
-  CudaTransport cuda_transport() const noexcept { return cuda_transport_; }
+  CudaTransport cudaTransport() const noexcept { return cuda_transport_; }
 
   /**
    * \brief Local real-space slab shape `(nx, ny, nz)` on this rank.
    * \return Three local real extents along axes 0, 1, 2.
    */
-  std::array<int, 3> local_shape() const { return {lnx(), lny(), lnz()}; }
+  std::array<int, 3> localShape() const { return {lnx(), lny(), lnz()}; }
 
   /**
    * \brief Local spectral outbox shape `(snx, sny, snz)` on this rank.
    * \return Three local spectral extents along axes 0, 1, 2.
    */
-  std::array<int, 3> spectral_shape() const { return {snx(), sny(), snz()}; }
+  std::array<int, 3> spectralShape() const { return {snx(), sny(), snz()}; }
 
   /// Deleted: the solver owns its FFT backend, so it is not copyable.
   StabilizedSemiImplicit(const StabilizedSemiImplicit&) = delete;
@@ -196,7 +196,7 @@ class StabilizedSemiImplicit {
    * \brief Number of order-parameter fields carried by the model.
    * \return Field count (non-conserved first, then conserved).
    */
-  int n_fields() const { return static_cast<int>(u_.size()); }
+  int nFields() const { return static_cast<int>(u_.size()); }
   /**
    * \brief Current time step.
    * \return dt_, re-read by every update, so it may change mid-run.
@@ -211,7 +211,7 @@ class StabilizedSemiImplicit {
    * \brief Overwrite the clock without advancing the state.
    * \param t New physical time.
    */
-  void set_time(double t) { time_ = t; }
+  void setTime(double t) { time_ = t; }
 
   /**
    * \brief Change the time step between steps.
@@ -223,10 +223,10 @@ class StabilizedSemiImplicit {
    * \param dt New time step.
    * \throws std::invalid_argument If dt is not positive and finite.
    */
-  void set_dt(double dt) {
+  void setDt(double dt) {
     if (!(dt > 0.0) || !std::isfinite(dt)) {
       throw std::invalid_argument(
-          "StabilizedSemiImplicit::set_dt: dt must be positive and finite");
+          "StabilizedSemiImplicit::setDt: dt must be positive and finite");
     }
     dt_ = dt;
   }
@@ -249,10 +249,10 @@ class StabilizedSemiImplicit {
    * \param n Number of internal updates per step().
    * \throws std::invalid_argument If n < 1.
    */
-  void set_substeps(int n) {
+  void setSubsteps(int n) {
     if (n < 1) {
       throw std::invalid_argument(
-          "StabilizedSemiImplicit::set_substeps: n >= 1");
+          "StabilizedSemiImplicit::setSubsteps: n >= 1");
     }
     substeps_ = n;
   }
@@ -275,7 +275,7 @@ class StabilizedSemiImplicit {
    *
    * \return The report; per-rank fields describe this rank.
    */
-  SolverWorkload workload_report() const;
+  SolverWorkload workloadReport() const;
 
   /**
    * \brief Mutable access to field `a`, in this rank's local slab.
@@ -283,14 +283,14 @@ class StabilizedSemiImplicit {
    * These are the solver's own fields: write them to set the initial state,
    * and read them after a step to inspect it.
    *
-   * \param a Field index in 0..n_fields()-1.
+   * \param a Field index in 0..nFields()-1.
    * \return The field, in the model's layout.
    * \throws std::out_of_range If a is not a valid field index.
    */
   Field<double>& field(int a) { return u_.at(static_cast<std::size_t>(a)); }
   /**
    * \brief Read-only access to field `a`, in this rank's local slab.
-   * \param a Field index in 0..n_fields()-1.
+   * \param a Field index in 0..nFields()-1.
    * \return The field, in the model's layout.
    * \throws std::out_of_range If a is not a valid field index.
    */
@@ -313,32 +313,32 @@ class StabilizedSemiImplicit {
   /**
    * \brief The communicator this solver uses for every collective.
    *
-   * Resolved once at construction; `nullptr` there means `Runtime::mpi_comm()`.
+   * Resolved once at construction; `nullptr` there means `Runtime::mpiComm()`.
    * Exposed so frontends (the Python transfer layer) address the SAME
    * communicator as the solver instead of re-reading the world.
    *
    * \return The opaque `MPI_Comm` (never null).
    */
-  void* mpi_comm() const noexcept { return mpi_comm_; }
+  void* mpiComm() const noexcept { return mpi_comm_; }
 
   /**
    * \brief Global index of this rank's local i = 0 cell. Convenience over
    *        grid().
    * \return grid().ox0.
    */
-  int local_x0() const { return grid_.ox0; }
+  int localX0() const { return grid_.ox0; }
   /**
    * \brief Global index of this rank's local j = 0 cell. Convenience over
    *        grid().
    * \return grid().oy0.
    */
-  int local_y0() const { return grid_.oy0; }
+  int localY0() const { return grid_.oy0; }
   /**
    * \brief Global index of this rank's local k = 0 cell. Convenience over
    *        grid().
    * \return grid().oz0.
    */
-  int local_z0() const { return grid_.oz0; }
+  int localZ0() const { return grid_.oz0; }
 
   /**
    * \brief Advance one step.
@@ -358,12 +358,12 @@ class StabilizedSemiImplicit {
    * h = dt/substeps and then advances the clock by dt(). A direct caller
    * owns the clock bookkeeping.
    *
-   * Not virtual: the scheme-specific part is `apply_update`.
+   * Not virtual: the scheme-specific part is `applyUpdate`.
    *
    * \param h Length of this update; must be positive and finite.
    * \param t Physical time at which the manufactured source is evaluated.
    *          This is the stage START; the stage END is t + h, and t is handed
-   *          on to apply_update for schemes that need the endpoint (the ABM
+   *          on to applyUpdate for schemes that need the endpoint (the ABM
    *          corrector does; see AdamsBashforthMoulton). Must be finite.
    * \throws std::invalid_argument If `h` is not positive and finite, or `t`
    *         is not finite. Both are validated before anything is transformed,
@@ -395,7 +395,7 @@ class StabilizedSemiImplicit {
    * \param a Field index, the same on all ranks.
    * \return Collective diagnostics over the solver communicator.
    */
-  StateDiagnostics state_diagnostics(int a) const;
+  StateDiagnostics stateDiagnostics(int a) const;
 
   /**
    * \brief Collective checkpoint/restart of the full solver state: every field
@@ -410,7 +410,7 @@ class StabilizedSemiImplicit {
    *         extents are invalid.
    * \throws std::runtime_error If the HDF5 write fails.
    */
-  void save_checkpoint(const std::string& path) const;
+  void saveCheckpoint(const std::string& path) const;
   /**
    * \brief Collective restore of the fields and the clock from `path`.
    *
@@ -419,7 +419,7 @@ class StabilizedSemiImplicit {
    * refused. Use the options overload to explicitly permit supported changes.
    * Collective over the solver's communicator -- every rank must call it.
    *
-   * \param path HDF5 file written by save_checkpoint().
+   * \param path HDF5 file written by saveCheckpoint().
    * \throws std::runtime_error If the file cannot be opened, has an
    *         unsupported format version, or its global extents, domain
    *         lengths, field count or slab shape do not match this solver. A
@@ -428,7 +428,7 @@ class StabilizedSemiImplicit {
    *         wrong); an empty stored name means the file predates the check
    *         and is accepted.
    */
-  virtual void load_checkpoint(const std::string& path);
+  virtual void loadCheckpoint(const std::string& path);
 
   /**
    * \brief Restore with explicit permissions and report accepted numerical changes.
@@ -438,22 +438,22 @@ class StabilizedSemiImplicit {
    * Scheme, filter, orders and physics mismatches cannot be overridden. All checks
    * precede mutation; the history hook runs only after a successful read.
    */
-  CheckpointInfo load_checkpoint(const std::string& path,
+  CheckpointInfo loadCheckpoint(const std::string& path,
                                  const CheckpointRestartOptions& options);
 
   /**
    * \brief Numerical configuration saved with checkpoints (no history arrays).
    * \return Version-one scheme/filter/dt/substep/history metadata.
-   * Subclasses with a different update must override this alongside apply_update.
+   * Subclasses with a different update must override this alongside applyUpdate.
    */
-  virtual IntegrationMetadata integration_metadata() const;
+  virtual IntegrationMetadata integrationMetadata() const;
 
   /// \return Path of the latest successful checkpoint restart, or empty.
-  const std::string& restart_path() const noexcept { return restart_path_; }
+  const std::string& restartPath() const noexcept { return restart_path_; }
   /// \return Metadata of the latest successful checkpoint restart.
-  const CheckpointInfo& restart_info() const noexcept { return restart_info_; }
+  const CheckpointInfo& restartInfo() const noexcept { return restart_info_; }
   /// \return Permissions passed to the latest successful checkpoint restart.
-  const CheckpointRestartOptions& restart_options() const noexcept {
+  const CheckpointRestartOptions& restartOptions() const noexcept {
     return restart_options_;
   }
 
@@ -462,17 +462,17 @@ class StabilizedSemiImplicit {
    * \return One Host-resident field per model component (`u0`, `u1`, ...).
    * \throws std::runtime_error If CUDA fields have active host leases or D2H fails.
    */
-  std::vector<Field<double>> stage_host_state() const;
+  std::vector<Field<double>> stageHostState() const;
 
   /**
    * \brief Verify live state fields are eligible for transactional restart.
    * \throws std::runtime_error If a CUDA state field holds an active host lease.
    */
-  void check_restart_target() const;
+  void checkRestartTarget() const;
 
   /**
    * \brief Transactionally commit Host-staged restart fields, clock and provenance.
-   * \param host_fields Host-resident fields matching `n_fields()` and `local_shape()`.
+   * \param host_fields Host-resident fields matching `nFields()` and `localShape()`.
    * \param time        Simulation time to publish on success.
    * \param path        Source checkpoint path recorded in restart provenance.
    * \param info        Validated checkpoint metadata to record.
@@ -480,7 +480,7 @@ class StabilizedSemiImplicit {
    * \throws std::invalid_argument If field counts, shapes or residencies mismatch.
    * \throws std::runtime_error If a CUDA payload contains non-finite values or upload fails.
    */
-  void restore_host_state(const std::vector<Field<double>>& host_fields,
+  void restoreHostState(const std::vector<Field<double>>& host_fields,
                           double time, const std::string& path,
                           const CheckpointInfo& info,
                           const CheckpointRestartOptions& options);
@@ -495,7 +495,7 @@ class StabilizedSemiImplicit {
    *
    * \return Host-staged history payload (empty when no history is active).
    */
-  virtual CheckpointHistoryPayload stage_checkpoint_history() const;
+  virtual CheckpointHistoryPayload stageCheckpointHistory() const;
 
   /**
    * \brief Restore multistep history slots from a Host-staged checkpoint payload.
@@ -504,7 +504,7 @@ class StabilizedSemiImplicit {
    *
    * \param payload Host-staged history slots read from a checkpoint.
    */
-  virtual void restore_checkpoint_history(const CheckpointHistoryPayload& payload);
+  virtual void restoreCheckpointHistory(const CheckpointHistoryPayload& payload);
 
   /**
    * \brief Validate and stage multistep history slots without mutating live state.
@@ -513,7 +513,7 @@ class StabilizedSemiImplicit {
    *
    * \param payload Host-staged history slots read from a checkpoint.
    */
-  virtual void stage_checkpoint_history_restore(
+  virtual void stageCheckpointHistoryRestore(
       const CheckpointHistoryPayload& payload) {
     (void)payload;
   }
@@ -523,14 +523,14 @@ class StabilizedSemiImplicit {
    *
    * Default implementation is a no-op for single-step integrators.
    */
-  virtual void commit_staged_checkpoint_history() noexcept {}
+  virtual void commitStagedCheckpointHistory() noexcept {}
 
   /**
    * \brief Discard previously staged multistep history without mutating live state.
    *
    * Default implementation is a no-op for single-step integrators.
    */
-  virtual void discard_staged_checkpoint_history() noexcept {}
+  virtual void discardStagedCheckpointHistory() noexcept {}
 
   /** \brief Collectively describe the current resolved solver configuration.
    * \param driver_json Caller-owned context as a JSON object, isolated from facts.
@@ -538,21 +538,21 @@ class StabilizedSemiImplicit {
    *         layout/concurrency, build provenance and latest successful restart.
    * This is a configuration snapshot, not a state archive or execution history.
    */
-  std::string run_manifest(const std::string& driver_json = "{}") const;
+  std::string runManifest(const std::string& driver_json = "{}") const;
 
   /** \brief Collectively write a manifest through a rank-zero atomic rename.
    * \param path Destination JSON file; parent directories are created if needed.
    * \param driver_json Caller-owned context as a JSON object.
    * \throws std::runtime_error On coordinated validation or file-write failure.
    */
-  void write_run_manifest(const std::string& path,
+  void writeRunManifest(const std::string& path,
                           const std::string& driver_json = "{}") const;
 
   /**
    * \brief Turn the 2/3-rule dealiasing on or off.
    * \param on True (the default) to zero the top third of each axis.
    */
-  void set_dealiasing(bool on) { dealias_ = on; }
+  void setDealiasing(bool on) { dealias_ = on; }
   /**
    * \brief Whether the 2/3-rule dealiasing is active.
    * \return The current setting (true by default).
@@ -561,7 +561,7 @@ class StabilizedSemiImplicit {
 
  protected:
   /** \brief Reset omitted multistep history after a successful permitted restart. */
-  virtual void reset_checkpoint_history() noexcept;
+  virtual void resetCheckpointHistory() noexcept;
 
   /**
    * \brief Bytes the scheme itself allocated beyond the base solver buffers.
@@ -573,7 +573,7 @@ class StabilizedSemiImplicit {
    *
    * \return The scheme-owned bytes.
    */
-  virtual std::size_t scheme_history_bytes() const { return 0; }
+  virtual std::size_t schemeHistoryBytes() const { return 0; }
 
   // ---- scheme hook -------------------------------------------------------
   /**
@@ -600,7 +600,7 @@ class StabilizedSemiImplicit {
    *          the outer step's start, and a direct advance(h, t) need not start
    *          at time_ at all (audit F06).
    */
-  virtual void apply_update(double h, double t);
+  virtual void applyUpdate(double h, double t);
 
   // ---- shared spectral plumbing ------------------------------------------
   /**
@@ -613,7 +613,7 @@ class StabilizedSemiImplicit {
    * given whenever no reshape stage intervenes (the np == 1, Ny == Nz == 1
    * line). Pinned by `fft.r2c_input_preserved`.
    */
-  void forward_state();
+  void forwardState();
   /**
    * \brief uhat_ -> nhat_ (the explicit spectral term).
    *
@@ -623,7 +623,7 @@ class StabilizedSemiImplicit {
    *
    * \param t Physical time at which the manufactured source is evaluated.
    */
-  void compute_nhat(double t);
+  void computeNhat(double t);
   /**
    * \brief Fill grad_/lap_ from the dealiased spectrum in `src_hat`.
    *
@@ -634,11 +634,11 @@ class StabilizedSemiImplicit {
    * \param a       Field index.
    * \param src_hat The dealiased spectrum of field `a`.
    */
-  void compute_derivs(int a, const Field<std::complex<double>>& src_hat);
+  void computeDerivs(int a, const Field<std::complex<double>>& src_hat);
   /**
    * \brief uhat_ -> u_ (inverse transform back to the real state).
    */
-  void inverse_state();
+  void inverseState();
 
   /**
    * \brief Apply the 2/3-rule dealiasing to a spectral field, in place.
@@ -655,42 +655,42 @@ class StabilizedSemiImplicit {
    *
    * \param f Spectral field to filter; modified in place.
    */
-  void apply_dealias(Field<std::complex<double>>& f) const;
+  void applyDealias(Field<std::complex<double>>& f) const;
   /**
    * \brief Non-owning const views over the band-limited real state.
    * \return Reference wrappers over ubl_, in field order; this is what
    *         Model::explicit_rhs consumes.
    */
-  ConstFields ubl_view() const;
+  ConstFields ublView() const;
   /**
    * \brief Non-owning writable views over the local nonlinear densities.
    * \return Reference wrappers over nloc_, in field order; this is what
    *         Model::explicit_rhs fills.
    */
-  Fields nloc_view();
+  Fields nlocView();
   /**
    * \brief Non-owning writable views over the flux densities.
    *
-   * The layout is the FULL `n_fields() * dim` set, indexed `a * dim + c` (the
-   * buffer contract of Model::flux_density), with 0-size `(0, 0, 0)`
+   * The layout is the FULL `nFields() * dim` set, indexed `a * dim + c` (the
+   * buffer contract of Model::fluxDensity), with 0-size `(0, 0, 0)`
    * placeholders for non-opting fields so only opting fields allocate
    * `dim * real_bytes`.
    * \return Reference wrappers over flux_, in `a * dim + c` order; empty when
-   *         no field declared has_flux(). This is what Model::flux_density
+   *         no field declared hasFlux(). This is what Model::fluxDensity
    *         fills.
    */
-  Fields flux_view();
+  Fields fluxView();
 
   /**
    * \brief Mutable access to the internal execution-space step helper.
    * \return Owning solver's StepOpsBase pointer (non-null after construction).
    */
-  detail::StepOpsBase* step_ops() noexcept;
+  detail::StepOpsBase* stepOps() noexcept;
   /**
    * \brief Read-only access to the internal execution-space step helper.
    * \return Owning solver's StepOpsBase pointer (non-null after construction).
    */
-  const detail::StepOpsBase* step_ops() const noexcept;
+  const detail::StepOpsBase* stepOps() const noexcept;
 
   /**
    * \brief The CUDA step helper, or null on the Host path.
@@ -700,10 +700,10 @@ class StabilizedSemiImplicit {
    *
    * \return The solver's CUDA helper, or nullptr when executing on Host.
    */
-  detail::DeviceStep* cuda_step() noexcept;
+  detail::DeviceStep* cudaStep() noexcept;
   /// Whether the solver is executing on the opt-in CUDA path.
   /// \return True when the solver is configured for Device execution.
-  bool cuda_execution() const noexcept;
+  bool cudaExecution() const noexcept;
 
   /**
    * \brief Run a rank-local operation under the distributed CUDA collective guard.
@@ -712,9 +712,9 @@ class StabilizedSemiImplicit {
    * \param local Rank-local callable.
    */
   template <class Fn>
-  void cuda_guard(const char* action, Fn&& local) const {
+  void cudaGuard(const char* action, Fn&& local) const {
     if (distributed_cuda_) {
-      core::collective_guard(mpi_comm_, action, std::forward<Fn>(local));
+      core::collectiveGuard(mpi_comm_, action, std::forward<Fn>(local));
     } else {
       local();
     }
@@ -784,7 +784,7 @@ class StabilizedSemiImplicit {
 
   /// Communicator used by EVERY collective this solver performs -- the FFT
   /// backend, lyapunov() and both checkpoint paths. Resolved ONCE in the
-  /// constructor: `nullptr` there means Runtime::mpi_comm(), so the default
+  /// constructor: `nullptr` there means Runtime::mpiComm(), so the default
   /// path is the pinned world behaviour. A micro handle passes MPI_COMM_SELF
   /// (docs/DESIGN_SLOTH_COUPLING.md section 3.9); the opaque `void*` keeps
   /// mpi.h out of this header.
@@ -796,9 +796,9 @@ class StabilizedSemiImplicit {
   std::vector<Field<double>> ubl_;
   /// Local densities, what the model's nonlinearity writes.
   std::vector<Field<double>> nloc_;
-  /// Flux densities J_{a * dim + c} for the fields that declare has_flux();
+  /// Flux densities J_{a * dim + c} for the fields that declare hasFlux();
   /// EMPTY when none does, so the non-opting path allocates nothing. See
-  /// Model::has_flux and Model::flux_density.
+  /// Model::has_flux and Model::fluxDensity.
   std::vector<Field<double>> flux_;
   /// Whether the model asked for gradients (Model::needs_gradients).
   bool need_derivs_{false};
@@ -812,7 +812,7 @@ class StabilizedSemiImplicit {
   std::vector<Field<double>> src_;
   /// Forward transform of u. Spectral: sized from the backend's outbox.
   std::vector<Field<std::complex<double>>> uhat_;
-  /// Explicit term (spectral), built by compute_nhat(). Outbox-sized.
+  /// Explicit term (spectral), built by computeNhat(). Outbox-sized.
   std::vector<Field<std::complex<double>>> nhat_;
   /// Linear symbol Lhat_a(k), evaluated at this rank's GLOBAL modes.
   /// Outbox-sized (the model writes it over the buffer's own extents).
@@ -826,12 +826,12 @@ class StabilizedSemiImplicit {
   /// transformed manufactured source.
   std::unique_ptr<Field<std::complex<double>>> work_hat_;
   /// Second scratch spectral buffer: the inverse-transform input of
-  /// compute_derivs (laplacian and gradient symbols applied to src_hat before
+  /// computeDerivs (laplacian and gradient symbols applied to src_hat before
   /// the backward transform). Outbox-sized, because it is a spectral buffer.
   std::unique_ptr<Field<std::complex<double>>> in_cplx_;
   /// Per-field stabilization constant S_a (see Model::stabilization).
   std::vector<double> S_;
-  /// Per-field capabilities queried once at construction (Model::field_capabilities).
+  /// Per-field capabilities queried once at construction (Model::fieldCapabilities).
   std::vector<FieldCapabilities> caps_;
 
   /// Spectral complex field alias for subclass transforms.
@@ -861,7 +861,7 @@ class StabilizedSemiImplicit {
    *
    * Kept mutable because lyapunov() is logically const.
    */
-  void ensure_lyapunov_scratch() const;
+  void ensureLyapunovScratch() const;
 
   /// Bulk density scratch for lyapunov() (mutable: logically const).
   /// Real-space, so sized from the inbox.

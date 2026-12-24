@@ -40,7 +40,7 @@ using heffte_backend_t = heffte::backend::default_backend<heffte::tag::cpu>::typ
  * \brief Concrete heFFTe-backed c2c FFT distributed over an MPI communicator.
  *
  * The class is in the public namespace so it can be tested directly, but
- * production code goes through the make_heffte_backend_c2c factory.
+ * production code goes through the makeHeffteBackendC2c factory.
  *
  * The global box is distributed with a pencil decomposition: y is split for a
  * 2D problem, z for a 3D one, and the transform is constructed with the SAME
@@ -64,7 +64,7 @@ class HeffteBackendC2C final : public FftBackend {
    * \param Ny       Global extent along axis 1.
    * \param Nz       Global extent along axis 2; pass 1 for a 2D problem.
    * \param mpi_comm Communicator to decompose over, as an opaque `void*`
-   *                 (`Runtime::mpi_comm()`).
+   *                 (`Runtime::mpiComm()`).
    * \throws std::invalid_argument If the communicator has more ranks than the
    *         decomposition can span, or if an extent is not positive (see the
    *         ctor notes in the .cxx).
@@ -78,7 +78,7 @@ class HeffteBackendC2C final : public FftBackend {
    * \brief This backend always carries the full spectrum.
    * \return -1 (no Hermitian half axis).
    */
-  int half_axis() const override;
+  int halfAxis() const override;
 
   /**
    * \brief Low corner of this rank's real-space inbox, in GLOBAL index space.
@@ -88,29 +88,29 @@ class HeffteBackendC2C final : public FftBackend {
    * \return The (x, y, z) indices of this rank's first owned cell; 0 in the
    *         third component for a 2D problem.
    */
-  std::array<int, 3> inbox_low() const override;
+  std::array<int, 3> inboxLow() const override;
   /**
    * \brief High corner of this rank's real-space inbox, in GLOBAL index space.
    * \return The (x, y, z) indices of this rank's last owned cell (the box is
    *         inclusive on both ends).
    */
-  std::array<int, 3> inbox_high() const override;
+  std::array<int, 3> inboxHigh() const override;
   /**
    * \brief Number of real-space cells this rank owns.
    * \return The cell count of the inbox, i.e. the number of doubles the inverse
    *         transform produces.
    */
-  int size_inbox() const override;
+  int sizeInbox() const override;
 
   /**
    * \brief Low corner of this rank's spectral outbox, in GLOBAL index space.
    *
    * For a c2c transform the spectral box has the same shape as the real box,
-   * so this equals `inbox_low()`.
+   * so this equals `inboxLow()`.
    *
    * \return The (x, y, z) indices of this rank's first owned spectral cell.
    */
-  std::array<int, 3> outbox_low() const override;
+  std::array<int, 3> outboxLow() const override;
   /**
    * \brief High corner of this rank's spectral outbox, in GLOBAL index space.
    *
@@ -118,13 +118,13 @@ class HeffteBackendC2C final : public FftBackend {
    *
    * \return The (x, y, z) indices of this rank's last owned spectral cell.
    */
-  std::array<int, 3> outbox_high() const override;
+  std::array<int, 3> outboxHigh() const override;
   /**
    * \brief Number of spectral cells this rank owns.
-   * \return The cell count of the outbox, identical to `size_inbox()` for this
+   * \return The cell count of the outbox, identical to `sizeInbox()` for this
    *         backend.
    */
-  int size_outbox() const override;
+  int sizeOutbox() const override;
 
   /**
    * \brief Forward (real -> spectral) transform: real in / complex out.
@@ -133,8 +133,8 @@ class HeffteBackendC2C final : public FftBackend {
    * part, then transformed; the caller's buffer is not modified. Collective
    * over the communicator: every rank must call it.
    *
-   * \param in  Contiguous real-space input of `size_inbox()` doubles.
-   * \param out Contiguous spectral output of `size_outbox()` complex elements.
+   * \param in  Contiguous real-space input of `sizeInbox()` doubles.
+   * \param out Contiguous spectral output of `sizeOutbox()` complex elements.
    */
   void forward(const double* in, std::complex<double>* out) override;
 
@@ -145,8 +145,8 @@ class HeffteBackendC2C final : public FftBackend {
    * internally; we copy the real parts into the output buffer. Only the real
    * part is kept, so the real-space buffer is `double`.
    *
-   * \param in  Contiguous spectral input of `size_outbox()` complex elements.
-   * \param out Contiguous real-space output of `size_inbox()` doubles.
+   * \param in  Contiguous spectral input of `sizeOutbox()` complex elements.
+   * \param out Contiguous real-space output of `sizeInbox()` doubles.
    */
   void inverse(const std::complex<double>* in, double* out) override;
 
@@ -179,7 +179,7 @@ using HeffteBackend2DC2C = HeffteBackendC2C;
  * y/z range with the full x range `[0, Nx/2]`, built by splitting
  * `world.r2c(0)` with the same process grid. That is valid precisely because
  * the process grid never splits x (the constructor refuses otherwise), which
- * also makes `outbox_low() == inbox_low()` on every rank.
+ * also makes `outboxLow() == inboxLow()` on every rank.
  *
  * `forward()` takes real data and writes the stored half spectrum, and it does
  * NOT modify the caller's real input: the reals are first copied into an
@@ -201,7 +201,7 @@ class HeffteBackendR2C final : public FftBackend {
    * \param Ny       Global extent along axis 1.
    * \param Nz       Global extent along axis 2; pass 1 for a 2D problem.
    * \param mpi_comm Communicator to decompose over, as an opaque `void*`
-   *                 (`Runtime::mpi_comm()`).
+   *                 (`Runtime::mpiComm()`).
    * \throws std::invalid_argument If an extent is not positive, if the rank
    *         count exceeds `min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)`, if a real or
    *         spectral box would be empty, or if the process grid would split x
@@ -216,34 +216,34 @@ class HeffteBackendR2C final : public FftBackend {
    * \brief The Hermitian half spectrum lives along x.
    * \return 0.
    */
-  int half_axis() const override;
+  int halfAxis() const override;
 
   /**
    * \brief Low corner of this rank's real-space inbox, in GLOBAL index space.
    * \return The (x, y, z) indices of this rank's first owned cell.
    */
-  std::array<int, 3> inbox_low() const override;
+  std::array<int, 3> inboxLow() const override;
   /**
    * \brief High corner of this rank's real-space inbox, in GLOBAL index space.
    * \return The (x, y, z) indices of this rank's last owned cell.
    */
-  std::array<int, 3> inbox_high() const override;
+  std::array<int, 3> inboxHigh() const override;
   /**
    * \brief Number of real-space cells this rank owns.
    * \return The cell count of the real inbox.
    */
-  int size_inbox() const override;
+  int sizeInbox() const override;
 
   /**
    * \brief Low corner of this rank's half-spectrum outbox, in GLOBAL index
    *        space.
    *
    * x is never split, so the x component is 0 and this coincides with
-   * `inbox_low()` on every rank.
+   * `inboxLow()` on every rank.
    *
    * \return The (x, y, z) indices of this rank's first stored spectral cell.
    */
-  std::array<int, 3> outbox_low() const override;
+  std::array<int, 3> outboxLow() const override;
   /**
    * \brief High corner of this rank's half-spectrum outbox, in GLOBAL index
    *        space.
@@ -252,12 +252,12 @@ class HeffteBackendR2C final : public FftBackend {
    *
    * \return The (x, y, z) indices of this rank's last stored spectral cell.
    */
-  std::array<int, 3> outbox_high() const override;
+  std::array<int, 3> outboxHigh() const override;
   /**
    * \brief Number of stored half-spectrum cells this rank owns.
    * \return The cell count of the r2c outbox.
    */
-  int size_outbox() const override;
+  int sizeOutbox() const override;
 
   /**
    * \brief Forward (real -> half spectrum) transform, unnormalised.
@@ -285,9 +285,9 @@ class HeffteBackendR2C final : public FftBackend {
    *
    * Collective over the communicator: every rank must call it.
    *
-   * \param in  Contiguous real-space input of `size_inbox()` doubles. Not
+   * \param in  Contiguous real-space input of `sizeInbox()` doubles. Not
    *            modified.
-   * \param out Contiguous spectral output of `size_outbox()` complex elements.
+   * \param out Contiguous spectral output of `sizeOutbox()` complex elements.
    */
   void forward(const double* in, std::complex<double>* out) override;
 
@@ -297,8 +297,8 @@ class HeffteBackendR2C final : public FftBackend {
    * heFFTe's `scale::full` applies the GLOBAL 1/(Nx*Ny*Nz) normalisation of the
    * REAL box and writes the doubles directly; no real scratch is needed.
    *
-   * \param in  Contiguous spectral input of `size_outbox()` complex elements.
-   * \param out Contiguous real-space output of `size_inbox()` doubles.
+   * \param in  Contiguous spectral input of `sizeOutbox()` complex elements.
+   * \param out Contiguous real-space output of `sizeInbox()` doubles.
    */
   void inverse(const std::complex<double>* in, double* out) override;
 

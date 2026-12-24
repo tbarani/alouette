@@ -29,7 +29,7 @@ namespace {
 constexpr int kN = 200;
 constexpr double kL = 200.0;  // dx = dy = 1
 
-double ic_c(double x, double y) {
+double icC(double x, double y) {
   return 0.5 + 0.01 * (std::cos(0.105 * x) * std::cos(0.11 * y) +
                        (std::cos(0.13 * x) * std::cos(0.087 * y)) *
                            (std::cos(0.13 * x) * std::cos(0.087 * y)) +
@@ -37,7 +37,7 @@ double ic_c(double x, double y) {
                            std::cos(0.07 * x - 0.02 * y));
 }
 
-double ic_n(double x, double y, int idx) {
+double icN(double x, double y, int idx) {
   const double eps = 0.1;
   const double psi = 1.5;
   const double d = static_cast<double>(idx);
@@ -98,9 +98,9 @@ static int run(int argc, char** argv) {
   std::unique_ptr<alouette::StabilizedSemiImplicit> solver;
   if (scheme == "abm") {
     auto abm = std::make_unique<alouette::AdamsBashforthMoulton>(grid, model, dt);
-    abm->set_predictor_order(2);
-    abm->set_corrector_order(2);
-    abm->set_corrector_steps(0);
+    abm->setPredictorOrder(2);
+    abm->setCorrectorOrder(2);
+    abm->setCorrectorSteps(0);
     solver = std::move(abm);
   } else {
     solver = std::make_unique<alouette::StabilizedSemiImplicit>(grid, model, dt);
@@ -110,8 +110,8 @@ static int run(int argc, char** argv) {
   }
 
   // Field layout: 0..3 are n1..n4 (non-conserved), 4 is c (conserved).
-  const int x0 = solver->local_x0();
-  const int y0 = solver->local_y0();
+  const int x0 = solver->localX0();
+  const int y0 = solver->localY0();
   const int nx = solver->field(0).extent(0);
   const int ny = solver->field(0).extent(1);
   for (int j = 0; j < ny; ++j) {
@@ -119,9 +119,9 @@ static int run(int argc, char** argv) {
       const double x = (x0 + i) * grid.dx;
       const double y = (y0 + j) * grid.dy;
       for (int a = 0; a < 4; ++a) {
-        solver->field(a).host(i, j) = ic_n(x, y, a + 1);
+        solver->field(a).host(i, j) = icN(x, y, a + 1);
       }
-      solver->field(4).host(i, j) = ic_c(x, y);
+      solver->field(4).host(i, j) = icC(x, y);
     }
   }
 

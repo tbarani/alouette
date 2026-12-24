@@ -73,11 +73,11 @@ constexpr double kTf = 12.0;
 constexpr double kDt = 1e-3;
 
 /// v = 3 eps L_phi (S_L/T_m) dT, the sharp-interface mobility relation.
-double mobility_velocity(double undercooling) {
+double mobilityVelocity(double undercooling) {
   return 3.0 * kEps * kLphi * (kSL / kTm) * undercooling;
 }
 
-double h_of(double phi) { return phi * phi * (3.0 - 2.0 * phi); }
+double hOf(double phi) { return phi * phi * (3.0 - 2.0 * phi); }
 
 /// Signed periodic distance from c, in (-L/2, L/2].
 double pdist(double x, double c) {
@@ -90,7 +90,7 @@ double pdist(double x, double c) {
 /// The PERIODIC order parameter: SOLID (phi = 1) on the arc (kA0, kLx) U [0,
 /// kS0), LIQUID (phi = 0) between kS0 and kA0. Both interfaces are interior
 /// and the product of periodic-distance ramps is EXACTLY periodic.
-double phi_profile(double x) {
+double phiProfile(double x) {
   const double dn = 0.5 * (1.0 - std::tanh(pdist(x, kS0) / kEps));  // 1 if x < s0
   const double up = 0.5 * (1.0 + std::tanh(pdist(x, kA0) / kEps));  // 1 if x > a0
   return dn * up;
@@ -98,9 +98,9 @@ double phi_profile(double x) {
 
 /// The order-parameter profile at ANALYTIC time tau: interface 1 advanced to
 /// s(tau) = 2 lambda sqrt(alpha_l tau) and interface 2 mirrored about the slab
-/// centre, exactly as t_target() mirrors its second erfc. phi_profile() above is
+/// centre, exactly as tTarget() mirrors its second erfc. phiProfile() above is
 /// this at tau = kT0Time, where s = kS0 by construction.
-double phi_profile_t(double x, double tau) {
+double phiProfileT(double x, double tau) {
   const double s = 2.0 * kLambda * std::sqrt(kAlphaL * tau);
   const double s2 = kA0 + kS0 - s;
   const double dn = 0.5 * (1.0 - std::tanh(pdist(x, s) / kEps));  // 1 if x < s
@@ -111,7 +111,7 @@ double phi_profile_t(double x, double tau) {
 /// The similarity temperature at virtual time tau: each interface's erfc from
 /// its own virtual origin, capped at T_m, combined by max. Both are T_0 to
 /// machine precision in the middle of the liquid, so the max has no kink.
-double t_target(double x, double tau) {
+double tTarget(double x, double tau) {
   const double s = 2.0 * std::sqrt(kAlphaL * tau);
   const double T1 = std::min(kT0 + (kTm - kT0) * std::erfc(x / s) / 0.5405356530,
                             kTm);
@@ -135,12 +135,12 @@ void check(const char* what, double got, double want, double tol) {
               what, got, want, rel, ok ? "ok" : "FAIL");
 }
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   if (!ok) ++failures;
   std::printf("  GOLD %-48s %s\n", what, ok ? "ok" : "FAIL");
 }
 
-void check_le(const char* what, double got, double limit) {
+void checkLe(const char* what, double got, double limit) {
   const bool ok = got <= limit;
   if (!ok) ++failures;
   std::printf("  GOLD %-48s computed=%-18.11g limit=%-18.11g %s\n", what, got,
@@ -158,7 +158,7 @@ double integral(const alouette::Field<double>& f, int i0, int i1) {
 
 /// The tracked interface: the DOWNWARD phi = 1/2 crossing in [1.0, L/2]. The
 /// second interface lives near kA0, outside that window.
-double interface_position(const alouette::Field<double>& phi) {
+double interfacePosition(const alouette::Field<double>& phi) {
   const double lo = 1.0, hi = 0.5 * kLx;
   for (int i = 0; i + 1 < kNx; ++i) {
     const double x = static_cast<double>(i) * kDx;
@@ -191,7 +191,7 @@ struct RunResult {
 /// \param dt Time step.
 /// \param t_end Final virtual time.
 /// \return The sampled diagnostics.
-RunResult stefan_run(double dt, double t_end) {
+RunResult stefanRun(double dt, double t_end) {
   // The audit volume: contains the tracked interface for the whole run, solid
   // at its left end, liquid at its right end (s in [1.76, 3.48], band +-0.22).
   const int iL = static_cast<int>(std::lround(1.25 / kDx));  // x = 1.24, solid
@@ -212,12 +212,12 @@ RunResult stefan_run(double dt, double t_end) {
 
   const alouette::SpectralGrid grid(kNx, 1, kLx, 1.0);
   alouette::StabilizedSemiImplicit solver(grid, model, dt);
-  solver.set_time(kT0Time);
+  solver.setTime(kT0Time);
   for (int i = 0; i < kNx; ++i) {
     const double x = static_cast<double>(i) * kDx;
-    const double ph = phi_profile(x);
+    const double ph = phiProfile(x);
     solver.field(0).host(i, 0) = ph;
-    solver.field(1).host(i, 0) = model.enthalpy(ph, t_target(x, kT0Time));
+    solver.field(1).host(i, 0) = model.enthalpy(ph, tTarget(x, kT0Time));
   }
 
   RunResult r;
@@ -228,9 +228,9 @@ RunResult stefan_run(double dt, double t_end) {
     const alouette::Field<double>& phi = solver.field(0);
     alouette::ConstFields us{std::cref(solver.field(0)), std::cref(solver.field(1))};
     alouette::Field<double> T("T", phi.extent(0), phi.extent(1), phi.extent(2));
-    model.derived_field("T", us, T);
+    model.derivedField("T", us, T);
 
-    const double s = interface_position(phi);
+    const double s = interfacePosition(phi);
     {
       double mp = -1e30, mh = 0.0, lo = 1e30;
       for (int i = 0; i < kNx; ++i) {
@@ -259,7 +259,7 @@ RunResult stefan_run(double dt, double t_end) {
     const int i1w = std::min(kNx, static_cast<int>((s + 5.0) / kDx) + 1);
     for (int i = i0w; i < i1w; ++i) {
       const double x = static_cast<double>(i) * kDx;
-      const double e = T.host(i, 0) - t_target(x, t);
+      const double e = T.host(i, 0) - tTarget(x, t);
       if (phi.host(i, 0) >= kPhiLo && phi.host(i, 0) <= kPhiHi) {
         sq_in += e * e;
         ++n_in;
@@ -294,8 +294,8 @@ RunResult stefan_run(double dt, double t_end) {
       const double xa = static_cast<double>(i) * kDx;
       const double xb = xa + kDx;
       ah_ref +=
-          0.5 * (kCp * t_target(xa, t) - kSL * h_of(phi_profile_t(xa, t)) +
-                 kCp * t_target(xb, t) - kSL * h_of(phi_profile_t(xb, t))) *
+          0.5 * (kCp * tTarget(xa, t) - kSL * hOf(phiProfileT(xa, t)) +
+                 kCp * tTarget(xb, t) - kSL * hOf(phiProfileT(xb, t))) *
           kDx;
     }
     r.ah_ref.push_back(ah_ref);
@@ -398,22 +398,22 @@ static int run() {
     const double T_uniform = kTm - dT;
     for (int i = 0; i < kNx; ++i) {
       const double x = static_cast<double>(i) * kDx;
-      const double ph = phi_profile(x);
+      const double ph = phiProfile(x);
       solver.field(0).host(i, 0) = ph;
       solver.field(1).host(i, 0) = model.enthalpy(ph, T_uniform);
     }
 
-    const double s_start = interface_position(solver.field(0));
+    const double s_start = interfacePosition(solver.field(0));
     const int steps = 1000;
     for (int n = 0; n < steps; ++n) {
       solver.step();
     }
-    const double s_end = interface_position(solver.field(0));
+    const double s_end = interfacePosition(solver.field(0));
     const double v_meas = (s_end - s_start) / (steps * dt);
     const int ic = static_cast<int>(std::lround(0.5 * (s_start + s_end) / kDx));
     const double T_int = model.temperature(solver.field(1).host(ic, 0),
                                            solver.field(0).host(ic, 0));
-    const double v_pred = mobility_velocity(kTm - T_int);
+    const double v_pred = mobilityVelocity(kTm - T_int);
     std::printf("  interface T = %.8f (undercooling %.6f)\n", T_int, kTm - T_int);
     check("interface velocity vs the mobility relation", v_meas, v_pred, 0.10);
     check("velocity is positive (the solid grows)", v_meas > 0.0 ? 1.0 : 0.0,
@@ -423,7 +423,7 @@ static int run() {
 
   // ===== CASE 2: the run, and the five pre-registered diagnostics ==========
   std::printf("CASE 2  the one-phase Stefan run, diagnostics D1-D5\n");
-  const RunResult r = stefan_run(kDt, kTf);
+  const RunResult r = stefanRun(kDt, kTf);
   {
     const int n = static_cast<int>(r.t.size());
     std::printf("  field bounds (blow-up localisation)\\n");
@@ -442,7 +442,7 @@ static int run() {
     std::printf("  D2  liquid arc at t_f = %.2f, margin = %.3f x the combined "
                 "penetration\n",
                 liquid, margin);
-    check_true("D2  margin >= the pre-registered minimum of 5", margin >= 5.0);
+    checkTrue("D2  margin >= the pre-registered minimum of 5", margin >= 5.0);
     std::printf("  D2  thermal length / interface width = %.2f (resolution "
                 "companion)\n",
                 pen / kEps);
@@ -498,7 +498,7 @@ static int run() {
                 "front stalls at\n");
     std::printf("       t ~ 5.5; see docs/DESIGN_THERMAL_LATENT_SIGN.md "
                 "section 6.3.\n");
-    check_true("D4  the solid grows (s increases, the physics is right)",
+    checkTrue("D4  the solid grows (s increases, the physics is right)",
                r.s[n - 1] > r.s[0]);
 
     // ---- D5: the integral Stefan energy audit -----------------------------
@@ -524,7 +524,7 @@ static int run() {
     std::printf("  D5  quasi-steady (t >= t_0+4) worst |dH/dt - flux| / peak "
                 "= %.4e at t = %.3f\n",
                 worst_q, r.t[worst_qm]);
-    check_le("D5  machinery closes (quasi-steady, peak-normalised)", worst_q,
+    checkLe("D5  machinery closes (quasi-steady, peak-normalised)", worst_q,
              5e-2);
     // The physical comparison: RECORDED, not checked (like D1/D3/D4). The window
     // integral inherits the interface-position lag of this kinetics-dominated
@@ -544,8 +544,8 @@ static int run() {
   // ===== CASE 3: dt convergence ============================================
   std::printf("CASE 3  dt convergence of the audit and the interface\n");
   {
-    const RunResult r2 = stefan_run(kDt / 2.0, 8.0);
-    const RunResult r1 = stefan_run(kDt, 8.0);
+    const RunResult r2 = stefanRun(kDt / 2.0, 8.0);
+    const RunResult r1 = stefanRun(kDt, 8.0);
     double w1 = 0.0, w2 = 0.0;
     const int n = static_cast<int>(r1.t.size());
     for (int m = 1; m + 1 < n; ++m) {
@@ -559,7 +559,7 @@ static int run() {
                              std::max(1e-12, std::fabs(r2.flux[m])));
     }
     std::printf("  audit residual  dt=1e-3: %.4e    dt=5e-4: %.4e\n", w1, w2);
-    check_le("C3  the audit residual does not grow when dt is halved", w2,
+    checkLe("C3  the audit residual does not grow when dt is halved", w2,
              w1 * 1.5);
     check("C3  interface position at t=8 is dt-converged", r2.s.back(),
           r1.s.back(), 2e-2);

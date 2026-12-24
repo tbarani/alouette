@@ -31,7 +31,7 @@ class CouplingBase {
    *
    * \param problem Problem instance to append.
    */
-  void add_problem(Problem& problem);
+  void addProblem(Problem& problem);
 
   /**
    * \brief Access the registered problems in execution order.
@@ -46,12 +46,12 @@ class CouplingBase {
   void initialize(FieldState& state);
 
   /**
-   * \brief Invoke `execute_post_processings(state, t, dt)` on every problem.
+   * \brief Invoke `executePostProcessings(state, t, dt)` on every problem.
    * \param state Shared field state.
    * \param t     Current simulation time.
    * \param dt    Current time-step size.
    */
-  void execute_post_processings(const FieldState& state, double t, double dt);
+  void executePostProcessings(const FieldState& state, double t, double dt);
 
  protected:
   std::vector<Problem*> problems_;  ///< Borrowed problems in execution order.
@@ -60,7 +60,7 @@ class CouplingBase {
 /**
  * \brief Single-sweep transactional staggered coupling across MPI ranks.
  *
- * Executes each registered problem once inside `core::collective_guard`. Only
+ * Executes each registered problem once inside `core::collectiveGuard`. Only
  * when every problem succeeds and converges on every rank does it commit via
  * `state.update()` followed by `problem.update(state)`. Any exception on any
  * rank rolls back `state.revert()` and `problem.revert(state)` on every rank
@@ -120,7 +120,7 @@ class PicardCoupling final : public CouplingBase {
    * \brief Return the configured maximum sweep count.
    * \return Maximum Picard iterations.
    */
-  int max_iters() const noexcept { return max_iters_; }
+  int maxIters() const noexcept { return max_iters_; }
 
   /**
    * \brief Return the configured relative L2 tolerance.

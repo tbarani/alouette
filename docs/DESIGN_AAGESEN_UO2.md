@@ -87,7 +87,7 @@ What the 2019 original confirms, and what it changes:
 
 * The switching function is CONFIRMED, with the reading the oracle
   recommended. Eq. (2) is the general multi-phase form
-  `h_alpha = (sum of the squares of the order parameters of phase alpha) /
+  `hAlpha = (sum of the squares of the order parameters of phase alpha) /
   (sum of the squares of ALL order parameters)`, and Eqs. (3)-(4) reduce it for
   the two thermodynamic phases to `h_m = (sum_i m_i^2)/(b0^2 + sum_i m_i^2)`
   and `h_b = b0^2/(b0^2 + sum_i m_i^2)`. The denominator includes the bubble,
@@ -117,9 +117,9 @@ What the 2019 original confirms, and what it changes:
   and the Table-1 angle correspondence). `kappa` is a single scalar too.
 * The order-parameter equation of Eq. (23) REDUCES EXACTLY to the plan's
   form, and the reduction is worth recording because it is not obvious. The
-  2019's h-term is the general `sum_alpha h_alpha d omega_alpha / d phi_i`
+  2019's h-term is the general `sum_alpha hAlpha d omega_alpha / d phi_i`
   over the phases, and with
-  `d h_alpha / d phi_i = (2 phi_i / Q)(delta_{i in alpha} - h_alpha)` it
+  `d hAlpha / d phi_i = (2 phi_i / Q)(delta_{i in alpha} - hAlpha)` it
   collapses, for the two thermodynamic phases, to
   `h_eta_k (omega_b - omega_m)` with `h_eta_k = 2 eta_k (delta_{k,b} - h)/Q`.
   The plan's equation is the 2019's equation.
@@ -289,7 +289,7 @@ dimensionless. mu is conjugate to NUMBER DENSITY, not site fraction.
 Define explicit reference scales before production time integration; this
 slice does not change the existing Alouette nondimensional convention.
 
-The generator symbolically derives inverses, Legendre transforms, chi, mu_c
+The generator symbolically derives inverses, Legendre transforms, chi, muC
 and mu_h. Evaluate the same species kernel separately for gas and vacancy.
 There is no off-diagonal susceptibility in this approximation. Generated
 headers belong in the build directory, not the source tree. Inputs and outputs
@@ -325,14 +325,14 @@ Kim Eqs. (6b,c), rewritten in the conservative inventory representation:
 Use D_s*chi_s, NOT D_s alone. Convert a number-density source exactly once.
 Existing Model hooks suffice for the proposed constant-kappa/mobility eta case:
 
-* eta linear_symbol=-L*kappa*k^2; nonlinear_symbol=1; generated local force.
-* c_s linear_symbol=-Dref_s*k^2; nonlinear_symbol=1.
+* eta linearSymbol=-L*kappa*k^2; nonlinearSymbol=1; generated local force.
+* c_s linearSymbol=-Dref_s*k^2; nonlinearSymbol=1.
 * needs_gradients=true; has_flux enabled for both conserved fields.
-* flux_density(c_s)=Va*D_s*chi_s*grad mu_s-Dref_s*grad c_s.
+* fluxDensity(c_s)=Va*D_s*chi_s*grad mu_s-Dref_s*grad c_s.
 * The flux divergence is added AFTER the density multiplier by the integrator.
-* bulk_density=F_bulk+B; gradient_coeff(eta)=kappa (one scalar, per the
-  2019); gradient_coeff(c_s)=0.
-* derived_field: mu_g, mu_v, chi_g, chi_v, h, rho_g, rho_v.
+* bulkDensity=F_bulk+B; gradientCoeff(eta)=kappa (one scalar, per the
+  2019); gradientCoeff(c_s)=0.
+* derivedField: mu_g, mu_v, chi_g, chi_v, h, rho_g, rho_v.
 
 The reference diffusion cancels at the PDE level; finite-step dependence must
 converge away as dt decreases. Use flux divergence, not its pointwise expanded
@@ -448,7 +448,7 @@ parabolas, which are defined beyond physical site fractions, and
 admissibility stays an application-level policy.
 
 `Q == 0` is a RANK-LOCAL validation that precedes a collective. When the
-kernel enters the PDE (stage 3), it must go through `core::collective_failure`
+kernel enters the PDE (stage 3), it must go through `core::collectiveFailure`
 so that every rank throws the same exception BEFORE the next collective, or
 the failing rank unwinds while its peers block. That was a measured hang once
 already (house rule 9, the F07 fix). Recorded now so stage 3 does not
@@ -589,7 +589,7 @@ changed. Main-suite registration is deferred to integration.
 `fission_gas.thermodynamics` is the stage-1 check and
 `fission_gas.interpolation` the stage-2 one. The stage-2 check uses the generators
 `tools/codegen_fission_gas_thermodynamics.py` (stage 1, unchanged in its
-OUTPUT: the refactor that exposed `species_expressions()` for reuse
+OUTPUT: the refactor that exposed `speciesExpressions()` for reuse
 reproduces the stage-1 header byte for byte) and the new
 `tools/codegen_fission_gas_interpolation.py`.
 

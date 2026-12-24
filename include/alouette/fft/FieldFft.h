@@ -24,7 +24,7 @@ class FieldFft {
    * \brief Construct a periodic FFT plan with persistent workspace.
    * \param kind      Transform representation (R2C or C2C).
    * \param shape     Global real-space extents (x, y, z), all positive.
-   * \param mpi_comm  Opaque MPI communicator; distributed device plans require Runtime::configure_device.
+   * \param mpi_comm  Opaque MPI communicator; distributed device plans require Runtime::configureDevice.
    * \param execution Target execution space (Host or Device).
    * \param transport MPI buffer location for distributed device plans (default Staged).
    */
@@ -50,44 +50,44 @@ class FieldFft {
   /// \return Transform representation.
   FftKind kind() const noexcept { return kind_; }
   /// \return Half-spectrum axis (0 for R2C, -1 for C2C).
-  int half_axis() const noexcept { return kind_ == FftKind::R2C ? 0 : -1; }
+  int halfAxis() const noexcept { return kind_ == FftKind::R2C ? 0 : -1; }
   /// \return Local real-space extents (x, y, z).
-  std::array<int, 3> real_shape() const noexcept { return real_shape_; }
+  std::array<int, 3> realShape() const noexcept { return real_shape_; }
   /// \return Local spectral extents (x, y, z); x is shortened for r2c.
-  std::array<int, 3> spectral_shape() const noexcept { return spectral_shape_; }
+  std::array<int, 3> spectralShape() const noexcept { return spectral_shape_; }
   /// \return Shared real and spectral lower corner in global coordinates.
   std::array<int, 3> origin() const noexcept { return origin_; }
 
   /// \return Bytes of explicit scratch/workspace, excluding opaque plan allocations.
-  std::size_t workspace_bytes() const noexcept;
+  std::size_t workspaceBytes() const noexcept;
 
   /**
    * \brief Compute an unnormalized forward transform without modifying the input.
-   * \param in  Real field of shape real_shape() and matching residency.
-   * \param out Complex field of shape spectral_shape() and matching residency.
+   * \param in  Real field of shape realShape() and matching residency.
+   * \param out Complex field of shape spectralShape() and matching residency.
    */
   void forward(const Field<double>& in, Field<std::complex<double>>& out);
 
   /**
    * \brief Compute the 1/N-normalized inverse without modifying the spectrum.
-   * \param in  Complex field of shape spectral_shape() and matching residency.
-   * \param out Real field of shape real_shape() and matching residency.
+   * \param in  Complex field of shape spectralShape() and matching residency.
+   * \param out Real field of shape realShape() and matching residency.
    */
   void inverse(const Field<std::complex<double>>& in, Field<double>& out);
 
   /**
    * \brief Compute an unnormalized forward transform on pre-validated buffers.
-   * \param in  Real field of shape real_shape() and matching residency.
-   * \param out Complex field of shape spectral_shape() and matching residency.
+   * \param in  Real field of shape realShape() and matching residency.
+   * \param out Complex field of shape spectralShape() and matching residency.
    */
-  void forward_unchecked(const Field<double>& in, Field<std::complex<double>>& out);
+  void forwardUnchecked(const Field<double>& in, Field<std::complex<double>>& out);
 
   /**
    * \brief Compute the 1/N-normalized inverse on pre-validated buffers.
-   * \param in  Complex field of shape spectral_shape() and matching residency.
-   * \param out Real field of shape real_shape() and matching residency.
+   * \param in  Complex field of shape spectralShape() and matching residency.
+   * \param out Real field of shape realShape() and matching residency.
    */
-  void inverse_unchecked(const Field<std::complex<double>>& in, Field<double>& out);
+  void inverseUnchecked(const Field<std::complex<double>>& in, Field<double>& out);
 
   /// \cond INTERNAL
   struct ImplBase;

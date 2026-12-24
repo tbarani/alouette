@@ -70,7 +70,7 @@ struct FluxPointers {
  * \throws std::invalid_argument On residency mismatch, shape mismatch, or input/output aliasing.
  */
 template <class Exec>
-void validate_model_inputs(const ConstFields& fields,
+void validateModelInputs(const ConstFields& fields,
                            std::span<const std::reference_wrapper<Field<double>>> out,
                            const std::array<int, 3>& shape, const char* prefix) {
   for (const auto& input : fields) {
@@ -97,14 +97,14 @@ void validate_model_inputs(const ConstFields& fields,
  * \throws std::invalid_argument On count, residency, shape, or aliasing violations.
  */
 template <class Exec>
-void validate_model_state_and_outputs(
+void validateModelStateAndOutputs(
     const ConstFields& u, std::size_t expected_u,
     std::span<const std::reference_wrapper<Field<double>>> out,
     const std::array<int, 3>& shape, const char* prefix) {
   if (u.size() != expected_u) {
     throw std::invalid_argument(std::string(prefix) + ": input count");
   }
-  validate_model_inputs<Exec>(u, out, shape, prefix);
+  validateModelInputs<Exec>(u, out, shape, prefix);
   for (std::size_t a = 0; a < out.size(); ++a) {
     auto& field = out[a].get();
     FieldAccess::check<Exec>(field);
@@ -133,7 +133,7 @@ void validate_model_state_and_outputs(
  * \throws std::invalid_argument On invalid counts, shapes, residency, or aliasing.
  */
 template <class Exec>
-int validate_model_flux_slabs(const ConstFields& u, std::size_t expected_u,
+int validateModelFluxSlabs(const ConstFields& u, std::size_t expected_u,
                               const ConstFields& grad, Fields& J,
                               const std::array<int, 3>& shape,
                               std::size_t active_start, const char* prefix) {
@@ -147,8 +147,8 @@ int validate_model_flux_slabs(const ConstFields& u, std::size_t expected_u,
   if (dim < 1 || dim > 3) {
     throw std::invalid_argument(std::string(prefix) + ": derivative dim");
   }
-  validate_model_inputs<Exec>(u, J, shape, prefix);
-  validate_model_inputs<Exec>(grad, J, shape, prefix);
+  validateModelInputs<Exec>(u, J, shape, prefix);
+  validateModelInputs<Exec>(grad, J, shape, prefix);
   constexpr std::array<int, 3> empty_shape{0, 0, 0};
   const std::size_t active_slab_start = active_start * static_cast<std::size_t>(dim);
   for (std::size_t a = 0; a < J.size(); ++a) {
@@ -176,9 +176,9 @@ int validate_model_flux_slabs(const ConstFields& u, std::size_t expected_u,
  * \param out   Output field span.
  */
 template <class Exec>
-void mark_model_outputs_written(std::span<const std::reference_wrapper<Field<double>>> out) noexcept {
+void markModelOutputsWritten(std::span<const std::reference_wrapper<Field<double>>> out) noexcept {
   for (const auto& field : out) {
-    FieldAccess::mark_written<Exec>(field.get());
+    FieldAccess::markWritten<Exec>(field.get());
   }
 }
 
@@ -188,10 +188,10 @@ void mark_model_outputs_written(std::span<const std::reference_wrapper<Field<dou
  * \param J     Flux field vector.
  */
 template <class Exec>
-void mark_active_flux_written(Fields& J) noexcept {
+void markActiveFluxWritten(Fields& J) noexcept {
   for (const auto& field : J) {
     if (field.get().size() > 0) {
-      FieldAccess::mark_written<Exec>(field.get());
+      FieldAccess::markWritten<Exec>(field.get());
     }
   }
 }

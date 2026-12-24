@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_physics_plugin.cxx
- * \brief Wave 1 checks for make_physics, load_physics, and opt-in JIT cache.
+ * \brief Wave 1 checks for makePhysics, loadPhysics, and opt-in JIT cache.
  * \author Tommaso Barani
  */
 
@@ -33,7 +33,7 @@ void require(bool condition, const std::string& msg) {
   }
 }
 
-void require_close(double a, double b, double tol, const std::string& msg) {
+void requireClose(double a, double b, double tol, const std::string& msg) {
   if (!(std::fabs(a - b) <= tol)) {
     throw std::runtime_error("test_physics_plugin mismatch in " + msg +
                              ": got " + std::to_string(a) + ", expected " +
@@ -41,38 +41,38 @@ void require_close(double a, double b, double tol, const std::string& msg) {
   }
 }
 
-void test_make_physics() {
-  auto m = alouette::make_physics("spinodal_ch");
-  require(m != nullptr && m->name() == "spinodal_ch", "built-in make_physics");
+void testMakePhysics() {
+  auto m = alouette::makePhysics("spinodal_ch");
+  require(m != nullptr && m->name() == "spinodal_ch", "built-in makePhysics");
 
   bool threw = false;
   try {
-    (void)alouette::make_physics("spinodal_ch", alouette::Parameters{{"M", 2.0}});
+    (void)alouette::makePhysics("spinodal_ch", alouette::Parameters{{"M", 2.0}});
   } catch (const std::invalid_argument&) {
     threw = true;
   }
   require(threw, "legacy v1 rejects runtime parameter override");
 }
 
-void test_load_plugin() {
+void testLoadPlugin() {
   const std::string plugin_path = ALOUETTE_TEST_PLUGIN_PATH;
   require(!plugin_path.empty(), "ALOUETTE_TEST_PLUGIN_PATH must be set");
-  auto m1 = alouette::load_physics(plugin_path, "thermal_phase_field");
-  require(m1 != nullptr && m1->name() == "thermal_phase_field", "load_physics name");
+  auto m1 = alouette::loadPhysics(plugin_path, "thermal_phase_field");
+  require(m1 != nullptr && m1->name() == "thermal_phase_field", "loadPhysics name");
 
-  auto m2 = alouette::load_physics(
+  auto m2 = alouette::loadPhysics(
       plugin_path, "thermal_phase_field",
       alouette::Parameters{{"kappa", 0.09}, {"S", 0.4}});
-  require_close(m2->gradient_coeff(0), 0.09, 1e-15, "plugin override kappa");
-  require_close(m2->stabilization(0), 0.4, 1e-15, "plugin override S");
-  require(alouette::physics_fingerprint(m1->physics_definition()) !=
-              alouette::physics_fingerprint(m2->physics_definition()),
+  requireClose(m2->gradientCoeff(0), 0.09, 1e-15, "plugin override kappa");
+  requireClose(m2->stabilization(0), 0.4, 1e-15, "plugin override S");
+  require(alouette::physicsFingerprint(m1->physicsDefinition()) !=
+              alouette::physicsFingerprint(m2->physicsDefinition()),
           "plugin fingerprint changes with runtime parameter");
 }
 
-void test_jit_cache_key_and_compile(int rank, int size) {
+void testJitCacheKeyAndCompile(int rank, int size) {
   const std::string spec_a = R"json({
-    "schema_version": 2,
+    "schemaVersion": 2,
     "name": "jit_probe",
     "parameters": { "W": 1.0, "kappa": 0.02, "L": 1.0 },
     "variables": [
@@ -81,7 +81,7 @@ void test_jit_cache_key_and_compile(int rank, int size) {
     "helmholtz": "W * g(phi)"
   })json";
   const std::string spec_b = R"json({
-    "schema_version": 2,
+    "schemaVersion": 2,
     "name": "jit_probe",
     "parameters": { "W": 5.0, "kappa": 0.08, "L": 2.0 },
     "variables": [
@@ -89,8 +89,8 @@ void test_jit_cache_key_and_compile(int rank, int size) {
     ],
     "helmholtz": "W * g(phi)"
   })json";
-  const std::string ka = alouette::compute_physics_cache_key(spec_a, "test-abi");
-  const std::string kb = alouette::compute_physics_cache_key(spec_b, "test-abi");
+  const std::string ka = alouette::computePhysicsCacheKey(spec_a, "test-abi");
+  const std::string kb = alouette::computePhysicsCacheKey(spec_b, "test-abi");
   require(ka.size() == 32 && ka == kb,
           "cache key ignores runtime parameter values");
 
@@ -104,24 +104,24 @@ void test_jit_cache_key_and_compile(int rank, int size) {
 
   alouette::JitCompileOptions opts;
   opts.cache_dir = tmp_cache.string();
-  auto m1 = alouette::compile_physics(
+  auto m1 = alouette::compilePhysics(
       spec_a, alouette::Parameters{{"kappa", 0.05}},
-      alouette::Runtime::mpi_comm(), opts);
+      alouette::Runtime::mpiComm(), opts);
   require(m1 != nullptr && m1->name() == "jit_probe", "jit compile first");
-  require_close(m1->gradient_coeff(0), 0.05, 1e-15, "jit override kappa");
+  requireClose(m1->gradientCoeff(0), 0.05, 1e-15, "jit override kappa");
 
   // Second call with different parameter values hits the cache!
-  auto m2 = alouette::compile_physics(
+  auto m2 = alouette::compilePhysics(
       spec_b, alouette::Parameters{{"kappa", 0.12}},
-      alouette::Runtime::mpi_comm(), opts);
+      alouette::Runtime::mpiComm(), opts);
   require(m2 != nullptr, "jit compile cache hit");
-  require_close(m2->gradient_coeff(0), 0.12, 1e-15, "jit cached override kappa");
+  requireClose(m2->gradientCoeff(0), 0.12, 1e-15, "jit cached override kappa");
 
   // Collective refusal on invalid spec on rank 1 (or single rank).
   bool threw = false;
   try {
     const std::string bad = (size == 1 || rank == 1) ? "{bad json" : spec_a;
-    (void)alouette::compile_physics(bad, {}, alouette::Runtime::mpi_comm(), opts);
+    (void)alouette::compilePhysics(bad, {}, alouette::Runtime::mpiComm(), opts);
   } catch (const std::exception&) {
     threw = true;
   }
@@ -153,9 +153,9 @@ int main(int argc, char** argv) {
   MPI_Comm_size(MPI_COMM_WORLD, &size);
   int rc = 0;
   try {
-    test_make_physics();
-    test_load_plugin();
-    test_jit_cache_key_and_compile(rank, size);
+    testMakePhysics();
+    testLoadPlugin();
+    testJitCacheKeyAndCompile(rank, size);
     if (rank == 0) {
       std::printf("PASS: test_physics_plugin (ranks=%d)\n", size);
     }

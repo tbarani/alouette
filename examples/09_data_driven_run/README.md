@@ -2,7 +2,7 @@
 
 **Teaches:** how to drive any registered phase-field model directly from its
 JSON specification using the MFEM/MGIS-style composable API:
-`alouette::make_physics`, `Parameters`, `FieldState`, `NoiseCoefficient` /
+`alouette::makePhysics`, `Parameters`, `FieldState`, `NoiseCoefficient` /
 `ConstantCoefficient`, `SpectralEvolutionProblem`, and `VtiPostProcessing`
 (and the matching Python surface under `with alouette.session():`).
 
@@ -15,7 +15,7 @@ see **`alouette run <config.json>`** in
 Whatever the JSON declares. The example ships with two demonstrations:
 
 * `free_energies/kks_two_phase.json`, the grand-potential (KKS/Plapp) model of
-  example 03, with a **declared** `initial_condition` block
+  example 03, with a **declared** `initialCondition` block
   ($\phi = 0.5 + \text{noise}$, $c = 0.75$ uniform, the common-tangent
   composition for *that* model's parameters);
 * `free_energies/spinodal_ch.json`, the Cahn–Hilliard model of example 01,
@@ -24,16 +24,16 @@ Whatever the JSON declares. The example ships with two demonstrations:
 ## The three things that are data-driven
 
 1. **The model, by name, through the physics registry.**
-   `alouette::make_physics(name)` checks dynamically registered plugins first
+   `alouette::makePhysics(name)` checks dynamically registered plugins first
    and falls back to the generated registry built from `free_energies/*.json`.
-   An unknown name prints the list from `alouette::registered_physics_names()`.
+   An unknown name prints the list from `alouette::registeredPhysicsNames()`.
 2. **The grid**, from the spec's `grid` object (`Nx`, `Ny`, `Lx`, `Ly`; defaults
    `64×64` on `2π × 2π`).
 3. **The initial condition**, from the spec's per-field block, evaluated with
    `ConstantCoefficient` or `NoiseCoefficient`:
 
    ```json
-   "initial_condition": {
+   "initialCondition": {
      "phi": {"kind": "noise",   "mean": 0.5, "amplitude": 0.05},
      "c":   {"kind": "uniform", "value": 0.75}
    }
@@ -57,12 +57,12 @@ The output directory is `out_<name>`, derived from the declaration.
 
 In C++, `data_driven_run.cxx` uses:
 
-* `alouette_examples::make_periodic_state(grid, ExecutionKind::Host, FftKind::R2C, comm)`
+* `alouette_examples::makePeriodicState(grid, ExecutionKind::Host, FftKind::R2C, comm)`
   to allocate a decomposition-matched `FieldState`;
-* `ConstantCoefficient` / `NoiseCoefficient` with `state.initialize_field(...)`;
+* `ConstantCoefficient` / `NoiseCoefficient` with `state.initializeField(...)`;
 * `SpectralEvolutionProblem` configured with `Parameters{{"fft", "r2c"}, {"dt", dt}}`;
 * `VtiPostProcessing` invoked on snapshot steps inside the explicit time loop;
-* a quick diagnostic probe of `model->derived_field(...)` reporting available
+* a quick diagnostic probe of `model->derivedField(...)` reporting available
   derived fields (such as `mu` on `kks_two_phase`).
 
 ## Run it (Python)

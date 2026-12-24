@@ -45,7 +45,7 @@ The verification fixture uses T_ref = 600 K, a declared admissible interval [500
 
 The old thermal window is NOT the new fixture (council must-fix 5): its boundaries are 700 K and 800 K, and its smooth initial condition `700 + 100x + 20 sin(pi x)` reaches 800 K, outside [500,700] K. The genuinely new freeze, the T0 fixture-freeze pattern, committed BEFORE any acceptance check exists, must contain in-interval boundary values, a smooth compatible initial condition, trajectory range checks, map-specific RVE/size eligibility, anisotropy measurements over the declared temperature range and the evolving trajectory, expected fallback counts, and the temperature-dependent cost measurement. Keep the anisotropy bound at 0.10: T0's worst `4.232950e-2` is prior evidence, not a certificate under another map and changing contrast, and the existing diagonal screen is not a full-tensor anisotropy certificate. Voigt results are never compared as continuations of T0's threshold-map conductivity record (`33.44696227577705` to `36.58917667310354`).
 
-The production conductivity field is constructed INSIDE alouette, through the existing M6 `PhaseFieldMap::compute` and `scalar_property` with pair (-1,+1), evaluating the phase laws from the single accepted `T_q^n` (council must-fix 2). The council rejected a SLOTH-side Voigt re-expression and a second core-linked implementation: M6 already owns the spectral gradient, the `1e-10` floor, the nearest-well fallback and the midpoint tie, and a second implementation adds avoidable failure modes. The field is served to SLOTH through a NEW ABI v2 property-field query, specified before S3a opens: array shape, ownership, lifetime, collective behavior, and the transfer of M6's band/fallback counts. Keep the thermal handle's existing `set_microstructure` semantics for S1; do not broadly enable phase-field `solve`/`effective`/`flux` operations merely to obtain the mapped field.
+The production conductivity field is constructed INSIDE alouette, through the existing M6 `PhaseFieldMap::compute` and `scalarProperty` with pair (-1,+1), evaluating the phase laws from the single accepted `T_q^n` (council must-fix 2). The council rejected a SLOTH-side Voigt re-expression and a second core-linked implementation: M6 already owns the spectral gradient, the `1e-10` floor, the nearest-well fallback and the midpoint tie, and a second implementation adds avoidable failure modes. The field is served to SLOTH through a NEW ABI v2 property-field query, specified before S3a opens: array shape, ownership, lifetime, collective behavior, and the transfer of M6's band/fallback counts. Keep the thermal handle's existing `set_microstructure` semantics for S1; do not broadly enable phase-field `solve`/`effective`/`flux` operations merely to obtain the mapped field.
 
 Use `VoigtMixture` for the first new fixture and state why in the fixture: it is not universally best (measured against this repo's own checks: HInterpolation 13.99 vs Voigt 4.69 at 64^2; Voigt 8.50 vs HInterpolation 7.78 at 128^2; Reuss 0.705 at 64^2), so the selection is per-fixture and recorded, never silent. Do not interpolate from raw phi as though its wells were (0,1). Reuse M6's existing pure-phase branches outside the coexistence interval and its counted low-gradient fallback; report the fallback count. This property mapping does not modify or clip the evolved conserved field. Record the map in results and checkpoints. Other existing maps are opt-in comparisons, not silent substitutions. Keep T0's SLOTH-side threshold path and the `map=threshold` fingerprint unchanged.
 
@@ -81,8 +81,8 @@ For a macro interval dt and a frozen old temperature T_q^n:
 
 ```text
 Delta_tau = clock_scale * r(T_q^n) * dt
-solver.set_dt(Delta_tau)
-solver.set_substeps(n_sub_effective)
+solver.setDt(Delta_tau)
+solver.setSubsteps(n_sub_effective)
 solver.step()
 ```
 

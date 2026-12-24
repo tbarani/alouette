@@ -38,7 +38,7 @@ functionals; check the leading sign of every derivative you write down.
 
 - No silent defaults where a wrong value poisons silently (an unmapped voxel id
   throws; a mismatched restart file changes zero bytes).
-- A validation that can fail on one rank goes through `core::collective_failure`:
+- A validation that can fail on one rank goes through `core::collectiveFailure`:
   the first failing rank's message is broadcast and every rank throws the same
   exception BEFORE the next collective. A local throw deadlocks (measured).
 - MPI code uses global reductions for every inner product and norm; anything

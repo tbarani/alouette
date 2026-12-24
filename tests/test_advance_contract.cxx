@@ -8,7 +8,7 @@
  * \author Tommaso Barani
  *
  * WHY THIS CHECK EXISTS. `advance(h, t)` is public (and bound in Python) but
- * used to validate neither argument, although the constructor and set_dt
+ * used to validate neither argument, although the constructor and setDt
  * refuse `!(dt > 0) || !isfinite(dt)` for exactly this reason (NaN
  * comparisons are false). `h` scales every update and `t` feeds the
  * manufactured source, so `advance(NaN, 0)` returned normally and left every
@@ -71,7 +71,7 @@ int check(bool ok, const std::string& what) {
  * \param before The field's bytes before the first call.
  * \return The number of failed checks.
  */
-int check_bad_calls(alouette::StabilizedSemiImplicit& solver,
+int checkBadCalls(alouette::StabilizedSemiImplicit& solver,
                     const std::vector<double>& before) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
@@ -104,7 +104,7 @@ int check_bad_calls(alouette::StabilizedSemiImplicit& solver,
                       std::string(bad.label) +
                           " must throw std::invalid_argument");
     const bool same_bytes =
-        std::memcmp(before.data(), phi.host_data(),
+        std::memcmp(before.data(), phi.hostData(),
                     before.size() * sizeof(double)) == 0;
     failures += check(
         same_bytes,
@@ -145,8 +145,8 @@ int main(int argc, char** argv) {
     }
 
     const std::vector<double> before(
-        phi.host_data(), phi.host_data() + phi.size());
-    failures += check_bad_calls(solver, before);
+        phi.hostData(), phi.hostData() + phi.size());
+    failures += checkBadCalls(solver, before);
 
     // The positive control: a VALID advance integrates and does NOT move the
     // clock (the documented stage-primitive semantics).
@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
     failures += check(solver.time() == time_before,
                       "a valid advance must not move the clock");
     const bool changed =
-        std::memcmp(before.data(), phi.host_data(),
+        std::memcmp(before.data(), phi.hostData(),
                     before.size() * sizeof(double)) != 0;
     failures += check(changed, "a valid advance must change the state");
     std::printf("  positive control: advance(%.17g, %.17g) clock=%.17g "

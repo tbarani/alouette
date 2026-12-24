@@ -23,7 +23,7 @@ class StabilizedSemiImplicit;
  *         time/dt are invalid.
  * \throws std::runtime_error On coordinated rank-agreement failure.
  */
-std::string build_run_manifest(const StabilizedSemiImplicit& solver,
+std::string buildRunManifest(const StabilizedSemiImplicit& solver,
                                const std::string& driver_json = "{}");
 
 /**
@@ -33,7 +33,7 @@ std::string build_run_manifest(const StabilizedSemiImplicit& solver,
  * \param driver_json Caller-owned context as a JSON object.
  * \throws std::runtime_error On coordinated validation or file-write failure.
  */
-void write_run_manifest(const StabilizedSemiImplicit& solver,
+void writeRunManifest(const StabilizedSemiImplicit& solver,
                         const std::string& path,
                         const std::string& driver_json = "{}");
 

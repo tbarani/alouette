@@ -316,7 +316,7 @@ if(ALOUETTE_WITH_GPU)
       "env and source envAlouette.sh so the view comes first, or configure without --gpu.")
   endif()
   include(cmake/AlouetteGpu.cmake)
-  alouette_check_gpu_compiler()
+  alouetteCheckGpuCompiler()
   # No extra nvcc flags needed here: the Kokkos::kokkos target already exports
   # --extended-lambda and -arch=sm_<N> from its own cuda_arch (measured in
   # build-gpu's flags.make; adding a second -gencode makes nvcc error with

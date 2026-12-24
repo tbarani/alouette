@@ -75,11 +75,11 @@ class ThermalCell {
    *         positive and finite. The
    *         voxel refusal (A05 of the 2026-11-09 audit) is decided from
    *         THIS rank's data and coordinated through
-   *         core::collective_failure: every rank throws the first failing
+   *         core::collectiveFailure: every rank throws the first failing
    *         rank's message. It applies with an explicit lambda_ref too.
    * \throws std::runtime_error On a lambda_voxels slab mismatch: the check
    *         reads THIS rank's extents, so the refusal is coordinated through
-   *         core::collective_failure before the first reduction: every rank
+   *         core::collectiveFailure before the first reduction: every rank
    *         throws the first failing rank's message (house rule 9, the
    *         2026-11-09 audit A03).
    */
@@ -159,7 +159,7 @@ class ThermalCell {
    *         checks apply unit loads; a general E needs the apparent
    *         conductivity, which is not what the checks pin).
    */
-  void set_applied_gradient(const std::array<double, 3>& E);
+  void setAppliedGradient(const std::array<double, 3>& E);
 
   /**
    * \brief Run the fixed-point iteration to tolerance.
@@ -205,7 +205,7 @@ class ThermalCell {
    *
    * solve() writes ONE column: for the applied unit load along axis j,
    * every row i of column j is filled with `<J_i>`. The caller fills the
-   * full matrix by sweeping j = 0..d-1 (set_applied_gradient, solve,
+   * full matrix by sweeping j = 0..d-1 (setAppliedGradient, solve,
    * read). Entries in other columns hold whatever an earlier solve left
    * there -- stale by design; the sweep overwrites each column.
    *
@@ -225,7 +225,7 @@ class ThermalCell {
    * \param axis The flux axis (0 .. d() - 1).
    * \return The globally-reduced mean current along that axis.
    */
-  double mean_current(int axis) const { return mean_current_[axis]; }
+  double meanCurrent(int axis) const { return mean_current_[axis]; }
 
   /// The iterate (the gradient field) along one axis, read-only.
   const Field<double>& gradient(int axis) const;
@@ -251,7 +251,7 @@ class ThermalCell {
   FaceRule face_rule_;
   double lambda0_;
   std::array<double, 3> E_;
-  /// The axis of the applied unit load (-1 before set_applied_gradient).
+  /// The axis of the applied unit load (-1 before setAppliedGradient).
   int applied_j_ = -1;
   int nx_, ny_, nz_;
   /// The SPECTRAL buffer extents (the backend's outbox: equal to the real
@@ -315,13 +315,13 @@ class ThermalCell {
   double mean_current_[3] = {0};
 
   // Helpers.
-  void compute_faces(const Field<double>& voxels);         // construction-time
-  void assemble_polarisation();                           // per-iteration
-  void apply_operator_with_E_mode();                      // per-iteration
-  void run_fft_pair();                                    // per-iteration
-  void compute_lambda_star_and_mean_current();            // post-solve
-  void local_current_sums(double* out) const;
-  std::array<double, 3> mean_currents() const;
+  void computeFaces(const Field<double>& voxels);         // construction-time
+  void assemblePolarisation();                           // per-iteration
+  void applyOperatorWithEMode();                      // per-iteration
+  void runFftPair();                                    // per-iteration
+  void computeLambdaStarAndMeanCurrent();            // post-solve
+  void localCurrentSums(double* out) const;
+  std::array<double, 3> meanCurrents() const;
 };
 
 }  // namespace thermal

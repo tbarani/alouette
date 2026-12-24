@@ -84,8 +84,8 @@ const DeviceThermodynamics& DeviceThermodynamics::bind() {
             nonlinear(i) = Kokkos::complex<double>(conserved ? -m * k : 1.0, 0.0);
           });
         }
-        FieldAccess::mark_written<DeviceExec>(l);
-        FieldAccess::mark_written<DeviceExec>(p);
+        FieldAccess::markWritten<DeviceExec>(l);
+        FieldAccess::markWritten<DeviceExec>(p);
       },
       [](const void*, const ConstFields& u, const Fields& out) {
         if (out.size() != n) throw std::invalid_argument("Device thermodynamics: density count");
@@ -105,7 +105,7 @@ const DeviceThermodynamics& DeviceThermodynamics::bind() {
           Pointwise::rhs(values, result);
           for (int a = 0; a < n; ++a) rhs[a](i) = result[a];
         });
-        for (const auto& field : out) FieldAccess::mark_written<DeviceExec>(field.get());
+        for (const auto& field : out) FieldAccess::markWritten<DeviceExec>(field.get());
       },
       [](const void*, const ConstFields& u, Field<double>& out) {
         const std::array outputs{std::ref(out)};
@@ -120,7 +120,7 @@ const DeviceThermodynamics& DeviceThermodynamics::bind() {
           for (int a = 0; a < n; ++a) values[a] = in[a](i);
           bulk(i) = Pointwise::bulk(values);
         });
-        FieldAccess::mark_written<DeviceExec>(out);
+        FieldAccess::markWritten<DeviceExec>(out);
       },
       nullptr,
       nullptr,
@@ -171,7 +171,7 @@ const DeviceThermodynamics& DeviceThermodynamics::bind() {
           Pointwise::rhs3(values, grad_values, lap_values, result, dim);
           for (int a = 0; a < n; ++a) rhs[a](i) = result[a];
         });
-        for (const auto& field : out) FieldAccess::mark_written<DeviceExec>(field.get());
+        for (const auto& field : out) FieldAccess::markWritten<DeviceExec>(field.get());
       };
     }
     if constexpr (requires { &Pointwise::flux; }) {
@@ -238,7 +238,7 @@ const DeviceThermodynamics& DeviceThermodynamics::bind() {
           }
         });
         for (std::size_t b = 0; b < J.size(); ++b) {
-          if (active_out[b]) FieldAccess::mark_written<DeviceExec>(J[b].get());
+          if (active_out[b]) FieldAccess::markWritten<DeviceExec>(J[b].get());
         }
       };
     }
@@ -258,7 +258,7 @@ const DeviceThermodynamics& DeviceThermodynamics::bind() {
           for (int a = 0; a < n; ++a) values[a] = in[a](i);
           output(i) = Pointwise::mu(values);
         });
-        FieldAccess::mark_written<DeviceExec>(out);
+        FieldAccess::markWritten<DeviceExec>(out);
         return true;
       };
     }
@@ -283,7 +283,7 @@ const DeviceThermodynamics& DeviceThermodynamics::bind() {
           const auto z = (oz + static_cast<int>(i / nx / ny)) * dz;
           output(i) = Pointwise::source(a, x, y, z, t);
         });
-        FieldAccess::mark_written<DeviceExec>(out);
+        FieldAccess::markWritten<DeviceExec>(out);
       };
     }
     bound.can_fail_locally = false;

@@ -26,7 +26,7 @@ namespace alouette {
  *        `StabilizedSemiImplicit` or `AdamsBashforthMoulton`.
  *
  * Advances a `Model` on a shared `FieldState` by copying the model's named
- * fields into the solver via `Field::copy_from` (supporting Host and Device
+ * fields into the solver via `Field::copyFrom` (supporting Host and Device
  * residencies), calling `step()`, copying updated fields back, and recording
  * the spectral `lyapunov()` functional in `SolveReport::metrics`.
  */
@@ -38,7 +38,7 @@ class SpectralEvolutionProblem final : public Problem {
    * \param grid      Global periodic spectral grid.
    * \param execution Execution space (`Host` or `Device`).
    * \param mpi_comm  Optional opaque `MPI_Comm` pointer (`nullptr` uses
-   *                  `Runtime::mpi_comm()`).
+   *                  `Runtime::mpiComm()`).
    * \throws std::invalid_argument If `name` is empty.
    */
   SpectralEvolutionProblem(std::string name, const SpectralGrid& grid,
@@ -48,17 +48,17 @@ class SpectralEvolutionProblem final : public Problem {
   /**
    * \brief Bind the phase-field `Model` and its `FieldState` field mapping.
    *
-   * When `field_names` is empty, names are queried from `model->field_name(a)`
-   * for `0 <= a < model->n_fields()`. Rebuilds the underlying solver lazily on
+   * When `field_names` is empty, names are queried from `model->fieldName(a)`
+   * for `0 <= a < model->nFields()`. Rebuilds the underlying solver lazily on
    * the next `initialize()` or `solve()`.
    *
    * \param model       Non-null shared ownership of the model to integrate.
    * \param field_names Optional ordered list of `FieldState` names matching
-   *                    `model->n_fields()`.
+   *                    `model->nFields()`.
    * \throws std::invalid_argument If `model` is null, field count mismatches,
    *         or any field name is empty or duplicated.
    */
-  void set_model(std::shared_ptr<Model> model,
+  void setModel(std::shared_ptr<Model> model,
                  const std::vector<std::string>& field_names = {});
 
   /**
@@ -75,7 +75,7 @@ class SpectralEvolutionProblem final : public Problem {
    * \throws std::invalid_argument If `scheme` is unrecognized or a parameter
    *         value is invalid.
    */
-  void set_time_integrator(const std::string& scheme,
+  void setTimeIntegrator(const std::string& scheme,
                            const Parameters& params = {});
 
   /// \copydoc Problem::name
@@ -123,9 +123,9 @@ class SpectralEvolutionProblem final : public Problem {
   const StabilizedSemiImplicit& solver() const;
 
  private:
-  void ensure_solver(double initial_dt);
-  void validate_state_fields(const FieldState& state) const;
-  Parameters effective_integrator_params() const;
+  void ensureSolver(double initial_dt);
+  void validateStateFields(const FieldState& state) const;
+  Parameters effectiveIntegratorParams() const;
 
   std::string name_;
   SpectralGrid grid_;

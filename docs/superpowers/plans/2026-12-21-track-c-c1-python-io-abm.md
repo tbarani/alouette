@@ -46,15 +46,15 @@
 - Modify: `tests/CMakeLists.txt`
 
 **Interfaces:**
-- Consumes: `OutputSeries(directory, label, OutputGrid, void*, OutputFormat, bool, double)`, `output_grid()`, and `Runtime::mpi_comm()`.
+- Consumes: `OutputSeries(directory, label, OutputGrid, void*, OutputFormat, bool, double)`, `outputGrid()`, and `Runtime::mpiComm()`.
 - Produces: `test_io_resume <pvd> <directory>` plus CTest entries `io.resume_pvd_1` and `io.resume_pvd_2`. Task 2 extends the same binary with `<xdmf>` mode and shared collector helpers.
 
 - [ ] **Step 1: Write the PVD characterization and refusal tests**
 
   In `tests/test_io_resume.cxx`, define `CollectorEntry { double time; std::string file; }` and a rank-0 collector reader returning entries from `<DataSet timestep=... file=...>` tags. Use a small grid and one solver field. Rank 0 removes the stale test root before solver construction, followed by `MPI_Barrier`. Cover both `VtiAscii` and `VtiBinary` (they share PVD). Use independent subdirectories for independent scenarios; the first three cases below reopen the same collector in sequence:
-  - Initial times `{0.0, 0.5, 1.0}`; reopen with `append=true, restart_time=NaN`: `frame_count()==3` before writing, then write `1.5` and require collector times `{0.0, 0.5, 1.0, 1.5}` and `frame_path(3)` to exist.
-  - Reopen with `append=true, restart_time=0.5`: only time `0.0` remains, `frame_count()==1` before writing, and writing `0.75` uses `frame_path(1)`. The collector contains times `{0.0, 0.75}` and no entry at `0.5`, `1.0`, or `1.5`.
-  - Reopen with `append=false, restart_time=0.0`: `frame_count()==0`; writing `2.0` leaves only time `2.0` at frame zero, proving truncation and that the cutoff is ignored.
+  - Initial times `{0.0, 0.5, 1.0}`; reopen with `append=true, restart_time=NaN`: `frameCount()==3` before writing, then write `1.5` and require collector times `{0.0, 0.5, 1.0, 1.5}` and `framePath(3)` to exist.
+  - Reopen with `append=true, restart_time=0.5`: only time `0.0` remains, `frameCount()==1` before writing, and writing `0.75` uses `framePath(1)`. The collector contains times `{0.0, 0.75}` and no entry at `0.5`, `1.0`, or `1.5`.
+  - Reopen with `append=false, restart_time=0.0`: `frameCount()==0`; writing `2.0` leaves only time `2.0` at frame zero, proving truncation and that the cutoff is ignored.
   - A missing collector with `append=true` starts at frame zero.
   - A valid empty collector created without writes remains appendable at frame zero.
   - Arbitrary text `this is not a PVD collector\n` with `append=true` must throw `std::runtime_error` and leave the input bytes unchanged. This assertion is expected to fail before the fix.
@@ -72,7 +72,7 @@
 
 - [ ] **Step 4: Implement the minimal PVD validation fix**
 
-  In `parse_existing_pvd`, before returning entries and before the constructor can open with `std::ios::trunc`, require the VTK root and collection open/close structure in the correct order. Missing or truncated structure throws `std::runtime_error` containing `PvdWriter`, `malformed collector`, and the path. Keep valid empty collections, existing entry parsing, cutoff, and frame-index rules unchanged. Do not add an XML dependency.
+  In `parseExistingPvd`, before returning entries and before the constructor can open with `std::ios::trunc`, require the VTK root and collection open/close structure in the correct order. Missing or truncated structure throws `std::runtime_error` containing `PvdWriter`, `malformed collector`, and the path. Keep valid empty collections, existing entry parsing, cutoff, and frame-index rules unchanged. Do not add an XML dependency.
 
 - [ ] **Step 5: Run the tests to verify the fix is GREEN**
 
@@ -121,7 +121,7 @@ EOF
 
 - [ ] **Step 4: Implement the minimal XDMF validation fix**
 
-  In `parse_existing_xdmf`, before any truncation, require the Xdmf root and a temporal collection with balanced Grid open/close depth through the collection's closing tag and the root closing tag. A simple marker-presence check is insufficient because nested Uniform grids also close with `</Grid>`. Missing/unbalanced structure throws `std::runtime_error` containing `XdmfWriter`, `malformed collector`, and the path. Preserve valid empty collections and all existing entry/cutoff/frame-index behavior; add no dependency.
+  In `parseExistingXdmf`, before any truncation, require the Xdmf root and a temporal collection with balanced Grid open/close depth through the collection's closing tag and the root closing tag. A simple marker-presence check is insufficient because nested Uniform grids also close with `</Grid>`. Missing/unbalanced structure throws `std::runtime_error` containing `XdmfWriter`, `malformed collector`, and the path. Preserve valid empty collections and all existing entry/cutoff/frame-index behavior; add no dependency.
 
 - [ ] **Step 5: Run the tests to verify the fix is GREEN**
 
@@ -231,9 +231,9 @@ EOF
   In `src/python/solver.cxx`, add mutable and const helpers with these signatures:
   ```cpp
   alouette::AdamsBashforthMoulton&
-  abm_ref(alouette::StabilizedSemiImplicit& solver);
+  abmRef(alouette::StabilizedSemiImplicit& solver);
   const alouette::AdamsBashforthMoulton&
-  abm_ref(const alouette::StabilizedSemiImplicit& solver);
+  abmRef(const alouette::StabilizedSemiImplicit& solver);
   ```
   Each uses `dynamic_cast` and throws `std::runtime_error("Solver: ABM controls require scheme=\"abm\"")` on failure. Add the six `.def` methods near the other time-integration controls, forwarding directly to the C++ setters/getters with `py::arg("order")` or `py::arg("steps")`. Do not duplicate validation or history state.
 

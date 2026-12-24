@@ -9,7 +9,7 @@ import numpy as np
 import alouette
 
 
-def expected_global(nx, ny, nz):
+def expectedGlobal(nx, ny, nz):
     values = np.empty((nz, ny, nx), dtype=np.float64)
     for k in range(nz):
         for j in range(ny):
@@ -28,7 +28,7 @@ def main():
 
     view = solver.field(0)
     lnz, lny, lnx = view.shape
-    x0, y0, z0 = solver.local_x0(), solver.local_y0(), solver.local_z0()
+    x0, y0, z0 = solver.localX0(), solver.localY0(), solver.localZ0()
     local = np.empty((lnz, lny, lnx), dtype=np.float64)
     for k in range(lnz):
         for j in range(lny):
@@ -37,21 +37,21 @@ def main():
                     (x0 + i) + 16 * ((y0 + j) + 12 * (z0 + k)))
 
     # The local path: no global array on any rank.
-    solver.set_field_local(0, local)
-    assert np.array_equal(np.asarray(view), local), "set_field_local did not copy"
+    solver.setFieldLocal(0, local)
+    assert np.array_equal(np.asarray(view), local), "setFieldLocal did not copy"
 
     gathered = solver.gather(0)
     if rank == 0:
         assert gathered is not None
         assert gathered.shape == (1, 12, 16), gathered.shape
-        assert np.array_equal(gathered, expected_global(16, 12, 1)), (
+        assert np.array_equal(gathered, expectedGlobal(16, 12, 1)), (
             "gather did not reconstruct the global field")
     else:
         assert gathered is None
 
     # The global path still round-trips.
-    global_values = expected_global(16, 12, 1)
-    solver.set_field(0, global_values)
+    global_values = expectedGlobal(16, 12, 1)
+    solver.setField(0, global_values)
     gathered = solver.gather(0)
     if rank == 0:
         assert np.array_equal(gathered, global_values)
@@ -61,21 +61,21 @@ def main():
     bad_shape = np.zeros((lnz, lny, max(lnx - 1, 0)), dtype=np.float64)
     if size > 1 and rank == 1:
         try:
-            solver.set_field_local(0, bad_shape)
+            solver.setFieldLocal(0, bad_shape)
         except RuntimeError as error:
-            assert "set_field_local" in str(error), str(error)
+            assert "setFieldLocal" in str(error), str(error)
         else:
             raise AssertionError("a rank-local bad shape was accepted")
     elif size > 1:
         try:
-            solver.set_field_local(0, local)
+            solver.setFieldLocal(0, local)
         except RuntimeError as error:
-            assert "set_field_local" in str(error), str(error)
+            assert "setFieldLocal" in str(error), str(error)
         else:
             raise AssertionError("the coordinated shape refusal did not reach rank 0")
 
     assert np.array_equal(np.asarray(view), before_refusal), (
-        "a refused set_field_local changed the field")
+        "a refused setFieldLocal changed the field")
 
     # A rank-local bad index must refuse on EVERY rank before any send/recv.
     if size > 1 and rank == 1:

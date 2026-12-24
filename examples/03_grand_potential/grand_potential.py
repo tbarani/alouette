@@ -37,7 +37,7 @@ def _global_mean(state, name, grid):
     \\param grid  Global Grid defining total cell count.
     \\return Global mean identical on every rank.
     """
-    local_sum = float(np.sum(state.field_snapshot(name)))
+    local_sum = float(np.sum(state.fieldSnapshot(name)))
     if alouette.size() == 1:
         total_sum = local_sum
     else:
@@ -50,10 +50,10 @@ def _global_mean(state, name, grid):
 def _refresh_mu(model, state):
     """Compute and store the derived chemical potential `mu` in `state`.
 
-    \\param model Grand-potential Model providing `derived_field("mu", ...)`.
+    \\param model Grand-potential Model providing `derivedField("mu", ...)`.
     \\param state FieldState containing `phi`, `c`, and `mu`.
     """
-    state.set_field_local("mu", model.derived_field("mu", state, EVOLVED_FIELDS))
+    state.setFieldLocal("mu", model.derivedField("mu", state, EVOLVED_FIELDS))
 
 
 def _run_body(steps):
@@ -67,28 +67,28 @@ def _run_body(steps):
     # ---- 1. grid and decomposition-matched FieldState ----------------------
     grid = alouette.Grid(nx=KN, ny=KN, lx=KL, ly=KL)
     state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    state.add_field("phi", with_history=True)
-    state.add_field("c", with_history=True)
-    state.add_field("mu", with_history=False)
+    state.addField("phi", with_history=True)
+    state.addField("c", with_history=True)
+    state.addField("mu", with_history=False)
 
     # ---- 2. initial state --------------------------------------------------
-    state.initialize_field(
+    state.initializeField(
         "phi", alouette.NoiseCoefficient(KPHI_MEAN, KPHI_NOISE, KSEED_PHI)
     )
-    state.initialize_field("c", alouette.ConstantCoefficient(KC0))
+    state.initializeField("c", alouette.ConstantCoefficient(KC0))
 
     # ---- 3. model and SpectralEvolutionProblem -----------------------------
-    # Only {"phi", "c"} are passed to set_model(); writes() excludes "mu".
+    # Only {"phi", "c"} are passed to setModel(); writes() excludes "mu".
     model = alouette.Model("gp_fixture")
     problem = alouette.SpectralEvolutionProblem("gp_fixture", grid)
-    problem.set_model(model, EVOLVED_FIELDS)
+    problem.setModel(model, EVOLVED_FIELDS)
     if problem.writes() != EVOLVED_FIELDS:
         raise RuntimeError(
             "grand_potential: SpectralEvolutionProblem.writes() mismatch"
         )
     integrator_params = alouette.Parameters()
-    integrator_params.set_str("fft", "r2c")
-    problem.set_time_integrator("StabilizedSemiImplicit", integrator_params)
+    integrator_params.setStr("fft", "r2c")
+    problem.setTimeIntegrator("StabilizedSemiImplicit", integrator_params)
 
     # ---- 4. post-processing ------------------------------------------------
     vti_pp = alouette.VtiPostProcessing(
@@ -115,7 +115,7 @@ def _run_body(steps):
             _refresh_mu(model, state)
             mean_mu = _global_mean(state, "mu", grid)
             mean_c = _global_mean(state, "c", grid)
-            F_now = report.metrics.get_double("lyapunov")
+            F_now = report.metrics.getDouble("lyapunov")
             vti_pp.execute(state, t, KDT, report.metrics)  # collective
             if alouette.rank() == 0:
                 print(f"  t={t:7.3f}  F={F_now:.10g}  mean c={mean_c:.12g}"

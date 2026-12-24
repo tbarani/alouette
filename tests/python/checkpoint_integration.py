@@ -18,7 +18,7 @@ def refused(solver, path, message, **options):
     before = solver.field(0).tobytes()
     time = solver.time()
     try:
-        solver.load_checkpoint(path, **options)
+        solver.loadCheckpoint(path, **options)
     except RuntimeError as error:
         assert message in str(error), str(error)
     else:
@@ -30,7 +30,7 @@ def refused(solver, path, message, **options):
 def main():
     # CLI subprocesses run before parent MPI initialization.
     model = alouette.Model("spinodal_ch")
-    spec = json.loads(model.physics_definition())
+    spec = json.loads(model.physicsDefinition())
     spec["grid"] = {"Nx": 16, "Ny": 12, "Lx": 8.0, "Ly": 6.0}
     spec_path = Path("integration_cli.json")
     spec_path.write_text(json.dumps(spec))
@@ -53,22 +53,22 @@ def main():
     alouette.init()
     grid = alouette.Grid(nx=16, ny=12, lx=8.0, ly=6.0)
     source = alouette.Solver(grid, model, dt=0.01)
-    source.set_field(0, np.full((1, 12, 16), 0.2))
+    source.setField(0, np.full((1, 12, 16), 0.2))
     source.step()
-    source.save_checkpoint("integration_python.h5")
+    source.saveCheckpoint("integration_python.h5")
     target = alouette.Solver(grid, model, dt=0.02)
     refused(target, "integration_python.h5", "dt/substeps mismatch")
-    report = target.load_checkpoint("integration_python.h5", allow_timestep_change=True)
+    report = target.loadCheckpoint("integration_python.h5", allow_timestep_change=True)
     assert report["timestep_changed"] and not report["history_reset"]
     assert not report["integration_unverified"]
     assert report["stored_dt"] == 0.01 and target.dt() == 0.02
     assert report["stored_filter"] == "legacy_two_thirds_v1"
     abm = alouette.Solver(grid, model, dt=0.01, scheme="abm")
-    abm.set_field(0, np.full((1, 12, 16), 0.25))
+    abm.setField(0, np.full((1, 12, 16), 0.25))
     for _ in range(3):
         abm.step()
-    abm.save_checkpoint("integration_abm.h5")
-    abm_report = abm.load_checkpoint("integration_abm.h5")
+    abm.saveCheckpoint("integration_abm.h5")
+    abm_report = abm.loadCheckpoint("integration_abm.h5")
     assert not abm_report["history_reset"]
     assert abm_report["stored_scheme"] == "adams_bashforth_moulton"
     assert abm_report["stored_history"] == "saved"
@@ -76,7 +76,7 @@ def main():
     abm_dt = alouette.Solver(grid, model, dt=0.02, scheme="abm")
     refused(abm_dt, "integration_abm.h5", "allow_history_reset",
             allow_timestep_change=True)
-    abm_reset_report = abm_dt.load_checkpoint("integration_abm.h5",
+    abm_reset_report = abm_dt.loadCheckpoint("integration_abm.h5",
                                               allow_timestep_change=True,
                                               allow_history_reset=True)
     assert abm_reset_report["history_reset"] and abm_reset_report["timestep_changed"]
@@ -88,12 +88,12 @@ def main():
             (alouette.FissionGas, {"production_gas": 0.1})]:
         handwritten = factory()
         other = factory(**changes)
-        assert json.loads(handwritten.physics_definition())["formulation"]
-        assert handwritten.physics_fingerprint() != other.physics_fingerprint()
+        assert json.loads(handwritten.physicsDefinition())["formulation"]
+        assert handwritten.physicsFingerprint() != other.physicsFingerprint()
         saved_solver = alouette.Solver(grid, handwritten, dt=0.01)
-        saved_solver.save_checkpoint("handwritten_python.h5")
+        saved_solver.saveCheckpoint("handwritten_python.h5")
         same_solver = alouette.Solver(grid, handwritten, dt=0.01)
-        same_solver.load_checkpoint("handwritten_python.h5")
+        same_solver.loadCheckpoint("handwritten_python.h5")
         other_solver = alouette.Solver(grid, other, dt=0.01)
         refused(other_solver, "handwritten_python.h5", "physics",
                 allow_timestep_change=True, allow_history_reset=True,

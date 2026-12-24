@@ -60,7 +60,7 @@ void require(bool condition, const std::string& message) {
  * \param tol      Non-negative absolute tolerance.
  * \param label    Diagnostic label for error reporting.
  */
-void require_close(double actual, double expected, double tol,
+void requireClose(double actual, double expected, double tol,
                    const std::string& label) {
   if (!(std::fabs(actual - expected) <= tol)) {
     throw std::runtime_error("test_problems_coupling mismatch in " + label +
@@ -76,13 +76,13 @@ void require_close(double actual, double expected, double tol,
  * \param opaque_comm Opaque MPI communicator pointer.
  * \return FieldState sized and offset to match this rank's r2c pencil slab.
  */
-alouette::FieldState make_local_state(const alouette::SpectralGrid& global_grid,
+alouette::FieldState makeLocalState(const alouette::SpectralGrid& global_grid,
                                       void* opaque_comm) {
-  auto fft = alouette::make_heffte_backend(alouette::FftKind::R2C,
+  auto fft = alouette::makeHeffteBackend(alouette::FftKind::R2C,
                                            global_grid.Nx, global_grid.Ny,
                                            global_grid.Nz, opaque_comm);
-  const auto lo = fft->inbox_low();
-  const auto hi = fft->inbox_high();
+  const auto lo = fft->inboxLow();
+  const auto hi = fft->inboxHigh();
   const int lnx = hi[0] - lo[0] + 1;
   const int lny = hi[1] - lo[1] + 1;
   const int lnz = hi[2] - lo[2] + 1;
@@ -97,9 +97,9 @@ alouette::FieldState make_local_state(const alouette::SpectralGrid& global_grid,
  * \param comm  MPI communicator for the global sum.
  * \return Global volume integral of `field`.
  */
-double global_mass(const alouette::Field<double>& field,
+double globalMass(const alouette::Field<double>& field,
                    const alouette::CoefficientGrid& geom, MPI_Comm comm) {
-  const double* data = field.host_data();
+  const double* data = field.hostData();
   const std::size_t n = field.size();
   double local_sum = 0.0;
   for (std::size_t idx = 0; idx < n; ++idx) {
@@ -116,7 +116,7 @@ double global_mass(const alouette::Field<double>& field,
  * \param b Second field.
  * \return True if shapes match and raw byte contents are identical.
  */
-bool fields_bit_equal(const alouette::Field<double>& a,
+bool fieldsBitEqual(const alouette::Field<double>& a,
                       const alouette::Field<double>& b) {
   if (a.shape3() != b.shape3()) {
     return false;
@@ -125,7 +125,7 @@ bool fields_bit_equal(const alouette::Field<double>& a,
   if (n == 0) {
     return true;
   }
-  return std::memcmp(a.host_data(), b.host_data(), n * sizeof(double)) == 0;
+  return std::memcmp(a.hostData(), b.hostData(), n * sizeof(double)) == 0;
 }
 
 /**
@@ -136,7 +136,7 @@ bool fields_bit_equal(const alouette::Field<double>& a,
  * \param k_max  Upper phase conductivity bound.
  * \param label  Diagnostic label for error messages.
  */
-void check_thermal_tensor_spd(const std::vector<double>& tensor, int dim,
+void checkThermalTensorSpd(const std::vector<double>& tensor, int dim,
                               double k_min, double k_max,
                               const std::string& label) {
   constexpr std::size_t kTensorSize = 9;
@@ -156,7 +156,7 @@ void check_thermal_tensor_spd(const std::vector<double>& tensor, int dim,
     for (int j = i + 1; j < dim; ++j) {
       const double hij = tensor[static_cast<std::size_t>(i * 3 + j)];
       const double hji = tensor[static_cast<std::size_t>(j * 3 + i)];
-      require_close(hij, hji, kSymTol * k_max, label + " symmetry");
+      requireClose(hij, hji, kSymTol * k_max, label + " symmetry");
     }
   }
 
@@ -205,8 +205,8 @@ class LinearFixedPointProblem final : public alouette::Problem {
   /// \copydoc alouette::Problem::solve
   alouette::SolveReport solve(alouette::FieldState& state, double /*t*/,
                               double /*dt*/) override {
-    const double* src = state.current(source_).host_data();
-    double* dst = state.current(target_).host_data();
+    const double* src = state.current(source_).hostData();
+    double* dst = state.current(target_).hostData();
     const std::size_t n = state.current(target_).size();
     for (std::size_t idx = 0; idx < n; ++idx) {
       dst[idx] = alpha_ * src[idx] + bias_;
@@ -261,7 +261,7 @@ class FaultInjectProblem final : public alouette::Problem {
   alouette::SolveReport solve(alouette::FieldState& state, double /*t*/,
                               double /*dt*/) override {
     ++call_count_;
-    double* data = state.current(field_).host_data();
+    double* data = state.current(field_).hostData();
     const std::size_t n = state.current(field_).size();
     const double shift = 10.0 * static_cast<double>(rank_ + 1);
     for (std::size_t idx = 0; idx < n; ++idx) {
@@ -286,7 +286,7 @@ class FaultInjectProblem final : public alouette::Problem {
    * \brief Number of times `revert()` was invoked on this rank.
    * \return Rollback invocation count.
    */
-  int revert_count() const noexcept { return revert_count_; }
+  int revertCount() const noexcept { return revert_count_; }
 
  private:
   std::string name_;
@@ -304,7 +304,7 @@ class FaultInjectProblem final : public alouette::Problem {
  * \param comm        MPI communicator for global reductions.
  * \param opaque_comm Opaque MPI communicator pointer.
  */
-void test_explicit_spectral_loop(bool three_d, MPI_Comm comm,
+void testExplicitSpectralLoop(bool three_d, MPI_Comm comm,
                                  void* opaque_comm) {
   constexpr int kNx2d = 32;
   constexpr int kNy2d = 32;
@@ -323,26 +323,26 @@ void test_explicit_spectral_loop(bool three_d, MPI_Comm comm,
   const alouette::SpectralGrid grid =
       three_d ? alouette::SpectralGrid(kNx3d, kNy3d, kNz3d, kLx, kLy, kLz)
               : alouette::SpectralGrid(kNx2d, kNy2d, kLx, kLy);
-  alouette::FieldState state = make_local_state(grid, opaque_comm);
-  state.add_field("phi", /*with_history=*/true);
+  alouette::FieldState state = makeLocalState(grid, opaque_comm);
+  state.addField("phi", /*with_history=*/true);
 
   const double kx = 2.0 * kPi / kLx;
   const double ky = 2.0 * kPi / kLy;
   const double kz = three_d ? (2.0 * kPi / kLz) : 0.0;
   alouette::SineCoefficient ic(0.0, 0.1, kx, ky, kz);
-  state.initialize_field("phi", ic, 0.0);
+  state.initializeField("phi", ic, 0.0);
 
   std::shared_ptr<alouette::Model> model(
-      alouette::generated::make_model("spinodal_ch"));
+      alouette::generated::makeModel("spinodal_ch"));
   require(model != nullptr, "spinodal_ch model must exist");
 
   alouette::SpectralEvolutionProblem evo(
       three_d ? "spinodal_3d" : "spinodal_2d", grid,
       alouette::ExecutionKind::Host, opaque_comm);
-  evo.set_model(model, {"phi"});
+  evo.setModel(model, {"phi"});
   evo.initialize(state);
 
-  const double mass0 = global_mass(state.current("phi"), state.geometry(), comm);
+  const double mass0 = globalMass(state.current("phi"), state.geometry(), comm);
   double prev_lyap = evo.lyapunov();
   require(std::isfinite(prev_lyap), "initial Lyapunov must be finite");
   const double lyap0 = prev_lyap;
@@ -352,21 +352,21 @@ void test_explicit_spectral_loop(bool three_d, MPI_Comm comm,
   for (int step = 0; step < n_steps; ++step) {
     const alouette::SolveReport report = evo.solve(state, t, kDt);
     require(report.converged, "SpectralEvolutionProblem step must converge");
-    require(!fields_bit_equal(state.current("phi"), state.previous("phi")),
+    require(!fieldsBitEqual(state.current("phi"), state.previous("phi")),
             "solve() must update current relative to previous");
 
-    const double lyap = report.metrics.get_double("lyapunov");
+    const double lyap = report.metrics.getDouble("lyapunov");
     require(std::isfinite(lyap), "step Lyapunov must be finite");
     require(lyap <= prev_lyap + kLyapTol,
             "Lyapunov must not increase for spinodal_ch");
     prev_lyap = lyap;
 
     state.update();
-    require(fields_bit_equal(state.current("phi"), state.previous("phi")),
+    require(fieldsBitEqual(state.current("phi"), state.previous("phi")),
             "FieldState::update() must copy current -> previous bit-identically");
 
-    const double mass = global_mass(state.current("phi"), state.geometry(), comm);
-    require_close(mass, mass0, kMassTol,
+    const double mass = globalMass(state.current("phi"), state.geometry(), comm);
+    requireClose(mass, mass0, kMassTol,
                   three_d ? "3D CH mass conservation" : "2D CH mass conservation");
     t += kDt;
   }
@@ -381,7 +381,7 @@ void test_explicit_spectral_loop(bool three_d, MPI_Comm comm,
  * \param three_d     True for 3D (`Nz = 8`), false for 2D (`Nz = 1`).
  * \param opaque_comm Opaque MPI communicator pointer.
  */
-void test_staggered_spectral_thermal(bool three_d, void* opaque_comm) {
+void testStaggeredSpectralThermal(bool three_d, void* opaque_comm) {
   constexpr int kNx = 16;
   constexpr int kNy = 16;
   constexpr int kNz3d = 8;
@@ -397,37 +397,37 @@ void test_staggered_spectral_thermal(bool three_d, void* opaque_comm) {
   const alouette::SpectralGrid grid =
       three_d ? alouette::SpectralGrid(kNx, kNy, kNz3d, kLx, kLy, kLz)
               : alouette::SpectralGrid(kNx, kNy, kLx, kLy);
-  alouette::FieldState state = make_local_state(grid, opaque_comm);
-  state.add_field("phi", /*with_history=*/true);
+  alouette::FieldState state = makeLocalState(grid, opaque_comm);
+  state.addField("phi", /*with_history=*/true);
 
   if (three_d) {
     alouette::TanhSphereCoefficient ic(0.5 * kLx, 0.5 * kLy, 0.5 * kLz, 3.0,
                                        1.0, 1.0, -1.0);
-    state.initialize_field("phi", ic, 0.0);
+    state.initializeField("phi", ic, 0.0);
   } else {
     alouette::TanhCircleCoefficient ic(0.5 * kLx, 0.5 * kLy, 4.0, 1.0, 1.0,
                                        -1.0);
-    state.initialize_field("phi", ic, 0.0);
+    state.initializeField("phi", ic, 0.0);
   }
 
   std::shared_ptr<alouette::Model> model(
-      alouette::generated::make_model("spinodal_ch"));
+      alouette::generated::makeModel("spinodal_ch"));
   alouette::SpectralEvolutionProblem evo(
       three_d ? "staggered_ch_3d" : "staggered_ch_2d", grid,
       alouette::ExecutionKind::Host, opaque_comm);
-  evo.set_model(model, {"phi"});
+  evo.setModel(model, {"phi"});
 
   alouette::HomogenizationProblem hom(
       three_d ? "staggered_therm_3d" : "staggered_therm_2d", grid,
       alouette::HomogenizationKind::Thermal, alouette::ExecutionKind::Host,
       opaque_comm);
-  hom.set_phase_field("phi", -1.0, 1.0);
-  hom.set_scalar_map(alouette::homogenization::composite::ScalarMap::HInterpolation,
+  hom.setPhaseField("phi", -1.0, 1.0);
+  hom.setScalarMap(alouette::homogenization::composite::ScalarMap::HInterpolation,
                      k0, k1);
 
   alouette::StaggeredCoupling coupling(opaque_comm);
-  coupling.add_problem(evo);
-  coupling.add_problem(hom);
+  coupling.addProblem(evo);
+  coupling.addProblem(hom);
   coupling.initialize(state);
 
   const int n_steps = three_d ? kSteps3d : kSteps2d;
@@ -436,7 +436,7 @@ void test_staggered_spectral_thermal(bool three_d, void* opaque_comm) {
     const alouette::SolveReport report =
         coupling.execute(state, static_cast<double>(step) * kDt, kDt);
     require(report.converged, "StaggeredCoupling spectral+thermal must converge");
-    check_thermal_tensor_spd(hom.last_effective_tensor(), dim,
+    checkThermalTensorSpd(hom.lastEffectiveTensor(), dim,
                              std::min(k0, k1), std::max(k0, k1),
                              three_d ? "3D thermal k_eff" : "2D thermal k_eff");
   }
@@ -446,7 +446,7 @@ void test_staggered_spectral_thermal(bool three_d, void* opaque_comm) {
  * \brief Test 2D elastic homogenization via `HomogenizationProblem`.
  * \param opaque_comm Opaque MPI communicator pointer.
  */
-void test_elastic_homogenization_2d(void* opaque_comm) {
+void testElasticHomogenization2d(void* opaque_comm) {
   constexpr int kNx = 16;
   constexpr int kNy = 16;
   constexpr double kLx = 1.0;
@@ -458,34 +458,34 @@ void test_elastic_homogenization_2d(void* opaque_comm) {
   constexpr std::size_t kElasticSize = 36;
 
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
-  alouette::FieldState state = make_local_state(grid, opaque_comm);
-  state.add_field("phi", /*with_history=*/true);
+  alouette::FieldState state = makeLocalState(grid, opaque_comm);
+  state.addField("phi", /*with_history=*/true);
 
   alouette::TanhCircleCoefficient ic(0.5 * kLx, 0.5 * kLy, 0.25, 0.08, 1.0,
                                      0.0);
-  state.initialize_field("phi", ic, 0.0);
+  state.initializeField("phi", ic, 0.0);
 
   alouette::HomogenizationProblem hom(
       "elastic_2d", grid, alouette::HomogenizationKind::Elastic,
       alouette::ExecutionKind::Host, opaque_comm);
-  hom.set_phase_field("phi", 0.0, 1.0);
-  hom.set_elastic_isotropic_phases(kE0, kNu0, kE1, kNu1);
+  hom.setPhaseField("phi", 0.0, 1.0);
+  hom.setElasticIsotropicPhases(kE0, kNu0, kE1, kNu1);
   hom.initialize(state);
 
   const alouette::SolveReport report = hom.solve(state, 0.0, 1.0);
   require(report.converged, "2D elastic homogenization must converge");
 
-  const auto& c_eff = hom.last_effective_tensor();
+  const auto& c_eff = hom.lastEffectiveTensor();
   require(c_eff.size() == kElasticSize, "elastic C_eff must have 36 entries");
   require(c_eff[0] > 0.0 && std::isfinite(c_eff[0]), "C_eff_00 must be positive");
   require(c_eff[7] > 0.0 && std::isfinite(c_eff[7]), "C_eff_11 must be positive");
   require(c_eff[35] > 0.0 && std::isfinite(c_eff[35]), "C_eff_55 must be positive");
 
-  require_close(report.metrics.get_double("C_eff_00"), c_eff[0], 1e-12,
+  requireClose(report.metrics.getDouble("C_eff_00"), c_eff[0], 1e-12,
                 "metric C_eff_00");
-  require_close(report.metrics.get_double("C_eff_11"), c_eff[7], 1e-12,
+  requireClose(report.metrics.getDouble("C_eff_11"), c_eff[7], 1e-12,
                 "metric C_eff_11");
-  require_close(report.metrics.get_double("C_eff_55"), c_eff[35], 1e-12,
+  requireClose(report.metrics.getDouble("C_eff_55"), c_eff[35], 1e-12,
                 "metric C_eff_55");
 }
 
@@ -494,7 +494,7 @@ void test_elastic_homogenization_2d(void* opaque_comm) {
  *        `x = 0.5*y + 1`, `y = 0.5*x + 2` (exact solution `(8/3, 10/3)`).
  * \param opaque_comm Opaque MPI communicator pointer.
  */
-void test_picard_linear_fixed_point(void* opaque_comm) {
+void testPicardLinearFixedPoint(void* opaque_comm) {
   constexpr int kNx = 8;
   constexpr int kNy = 8;
   constexpr int kMaxIters = 64;
@@ -504,20 +504,20 @@ void test_picard_linear_fixed_point(void* opaque_comm) {
   constexpr double kTol = 1e-9;
 
   const alouette::SpectralGrid grid(kNx, kNy, 1.0, 1.0);
-  alouette::FieldState state = make_local_state(grid, opaque_comm);
-  state.add_field("x", /*with_history=*/true);
-  state.add_field("y", /*with_history=*/true);
+  alouette::FieldState state = makeLocalState(grid, opaque_comm);
+  state.addField("x", /*with_history=*/true);
+  state.addField("y", /*with_history=*/true);
 
   alouette::ConstantCoefficient zero(0.0);
-  state.initialize_field("x", zero, 0.0);
-  state.initialize_field("y", zero, 0.0);
+  state.initializeField("x", zero, 0.0);
+  state.initializeField("y", zero, 0.0);
 
   LinearFixedPointProblem prob_x("eq_x", "x", "y", 0.5, 1.0);
   LinearFixedPointProblem prob_y("eq_y", "y", "x", 0.5, 2.0);
 
   alouette::PicardCoupling picard(opaque_comm, kMaxIters, kRtol);
-  picard.add_problem(prob_x);
-  picard.add_problem(prob_y);
+  picard.addProblem(prob_x);
+  picard.addProblem(prob_y);
   picard.initialize(state);
 
   const alouette::SolveReport report = picard.execute(state, 0.0, 1.0);
@@ -525,16 +525,16 @@ void test_picard_linear_fixed_point(void* opaque_comm) {
   require(report.iterations > 1, "PicardCoupling must iterate more than once");
   require(report.residual < kRtol, "PicardCoupling residual must meet rtol");
 
-  const double* x_data = state.current("x").host_data();
-  const double* y_data = state.current("y").host_data();
+  const double* x_data = state.current("x").hostData();
+  const double* y_data = state.current("y").hostData();
   const std::size_t n = state.current("x").size();
   for (std::size_t idx = 0; idx < n; ++idx) {
-    require_close(x_data[idx], kExactX, kTol, "Picard fixed-point x");
-    require_close(y_data[idx], kExactY, kTol, "Picard fixed-point y");
+    requireClose(x_data[idx], kExactX, kTol, "Picard fixed-point x");
+    requireClose(y_data[idx], kExactY, kTol, "Picard fixed-point y");
   }
-  require(fields_bit_equal(state.current("x"), state.previous("x")),
+  require(fieldsBitEqual(state.current("x"), state.previous("x")),
           "PicardCoupling must commit x history on convergence");
-  require(fields_bit_equal(state.current("y"), state.previous("y")),
+  require(fieldsBitEqual(state.current("y"), state.previous("y")),
           "PicardCoupling must commit y history on convergence");
 }
 
@@ -545,7 +545,7 @@ void test_picard_linear_fixed_point(void* opaque_comm) {
  * \param comm        MPI communicator.
  * \param opaque_comm Opaque MPI communicator pointer.
  */
-void test_post_processing_and_checkpoint(int rank, int size, MPI_Comm comm,
+void testPostProcessingAndCheckpoint(int rank, int size, MPI_Comm comm,
                                          void* opaque_comm) {
   constexpr int kNx = 16;
   constexpr int kNy = 16;
@@ -567,9 +567,9 @@ void test_post_processing_and_checkpoint(int rank, int size, MPI_Comm comm,
   MPI_Barrier(comm);
 
   const alouette::SpectralGrid grid(kNx, kNy, 2.0, 2.0);
-  alouette::FieldState state = make_local_state(grid, opaque_comm);
-  state.add_field("phi", /*with_history=*/true);
-  state.add_field("c", /*with_history=*/true);
+  alouette::FieldState state = makeLocalState(grid, opaque_comm);
+  state.addField("phi", /*with_history=*/true);
+  state.addField("c", /*with_history=*/true);
 
   alouette::SineCoefficient phi_prev(0.1, 0.2, kPi, kPi);
   alouette::SineCoefficient phi_curr(0.2, 0.3, kPi, kPi);
@@ -624,26 +624,26 @@ void test_post_processing_and_checkpoint(int rank, int size, MPI_Comm comm,
     require(!row.empty(), "CSV must contain a diagnostic data row");
   }
 
-  alouette::FieldState restored = make_local_state(grid, opaque_comm);
-  restored.add_field("phi", /*with_history=*/true);
-  restored.add_field("c", /*with_history=*/true);
+  alouette::FieldState restored = makeLocalState(grid, opaque_comm);
+  restored.addField("phi", /*with_history=*/true);
+  restored.addField("c", /*with_history=*/true);
 
   const alouette::FieldStateCheckpointInfo info =
-      alouette::load_field_state_h5(ckpt_path, restored, opaque_comm);
+      alouette::loadFieldStateH5(ckpt_path, restored, opaque_comm);
 
-  require_close(info.time, kTime, 1e-15, "checkpoint time");
-  require_close(info.dt, kDt, 1e-15, "checkpoint dt");
-  require_close(info.metrics.get_double("lyapunov"), kMetricEnergy, 1e-15,
+  requireClose(info.time, kTime, 1e-15, "checkpoint time");
+  requireClose(info.dt, kDt, 1e-15, "checkpoint dt");
+  requireClose(info.metrics.getDouble("lyapunov"), kMetricEnergy, 1e-15,
                 "checkpoint metric lyapunov");
   require(info.metrics.get<int>("iter") == kMetricIter,
           "checkpoint metric iter");
-  require(fields_bit_equal(restored.current("phi"), state.current("phi")),
+  require(fieldsBitEqual(restored.current("phi"), state.current("phi")),
           "checkpoint current phi must round-trip bit-identically");
-  require(fields_bit_equal(restored.previous("phi"), state.previous("phi")),
+  require(fieldsBitEqual(restored.previous("phi"), state.previous("phi")),
           "checkpoint previous phi must round-trip bit-identically");
-  require(fields_bit_equal(restored.current("c"), state.current("c")),
+  require(fieldsBitEqual(restored.current("c"), state.current("c")),
           "checkpoint current c must round-trip bit-identically");
-  require(fields_bit_equal(restored.previous("c"), state.previous("c")),
+  require(fieldsBitEqual(restored.previous("c"), state.previous("c")),
           "checkpoint previous c must round-trip bit-identically");
 
   MPI_Barrier(comm);
@@ -657,24 +657,24 @@ void test_post_processing_and_checkpoint(int rank, int size, MPI_Comm comm,
  * \brief Verify the Host-only MGIS guard rejects non-Host execution.
  * \param opaque_comm Opaque MPI communicator pointer.
  */
-void test_mgis_host_only_guard(void* opaque_comm) {
+void testMgisHostOnlyGuard(void* opaque_comm) {
   const alouette::SpectralGrid grid(8, 8, 1.0, 1.0);
 
   alouette::HomogenizationProblem host_hom(
       "mgis_guard_host", grid, alouette::HomogenizationKind::Elastic,
       alouette::ExecutionKind::Host, opaque_comm);
-  host_hom.set_mgis_host_only_guard(true);
+  host_hom.setMgisHostOnlyGuard(true);
 
   alouette::HomogenizationProblem dev_hom(
       "mgis_guard_device", grid, alouette::HomogenizationKind::Elastic,
       alouette::ExecutionKind::Device, opaque_comm);
   bool threw = false;
   try {
-    dev_hom.set_mgis_host_only_guard(true);
+    dev_hom.setMgisHostOnlyGuard(true);
   } catch (const std::invalid_argument&) {
     threw = true;
   }
-  require(threw, "set_mgis_host_only_guard(true) must throw for Device");
+  require(threw, "setMgisHostOnlyGuard(true) must throw for Device");
 }
 
 /**
@@ -684,7 +684,7 @@ void test_mgis_host_only_guard(void* opaque_comm) {
  * \param comm        MPI communicator.
  * \param opaque_comm Opaque MPI communicator pointer.
  */
-void test_mpi_transactional_rollback(int rank, int size, MPI_Comm comm,
+void testMpiTransactionalRollback(int rank, int size, MPI_Comm comm,
                                      void* opaque_comm) {
   if (size < 2) {
     return;
@@ -693,21 +693,21 @@ void test_mpi_transactional_rollback(int rank, int size, MPI_Comm comm,
 
   // Case 1: StaggeredCoupling rollback on step 2 (rank 1 throws).
   {
-    alouette::FieldState state = make_local_state(grid, opaque_comm);
-    state.add_field("phi", /*with_history=*/true);
+    alouette::FieldState state = makeLocalState(grid, opaque_comm);
+    state.addField("phi", /*with_history=*/true);
     alouette::ConstantCoefficient init_val(1.0);
-    state.initialize_field("phi", init_val, 0.0);
+    state.initializeField("phi", init_val, 0.0);
 
     FaultInjectProblem prob("staggered_fault", "phi", rank, /*fail_rank=*/1,
                             /*fail_on_call=*/2);
     alouette::StaggeredCoupling coupling(opaque_comm);
-    coupling.add_problem(prob);
+    coupling.addProblem(prob);
     coupling.initialize(state);
 
     const alouette::SolveReport step1 = coupling.execute(state, 0.0, 0.1);
     require(step1.converged, "staggered rollback step 1 must succeed");
-    require(prob.revert_count() == 0,
-            "staggered revert_count must be 0 after step 1");
+    require(prob.revertCount() == 0,
+            "staggered revertCount must be 0 after step 1");
 
     bool caught = false;
     try {
@@ -720,24 +720,24 @@ void test_mpi_transactional_rollback(int rank, int size, MPI_Comm comm,
     MPI_Allreduce(&local_caught, &all_caught, 1, MPI_INT, MPI_LAND, comm);
     require(all_caught == 1,
             "all ranks must catch std::runtime_error on staggered failure");
-    require(prob.revert_count() == 1,
+    require(prob.revertCount() == 1,
             "problem.revert() must run on every rank after staggered failure");
-    require(fields_bit_equal(state.current("phi"), state.previous("phi")),
+    require(fieldsBitEqual(state.current("phi"), state.previous("phi")),
             "staggered rollback must restore current == previous bit-identically");
   }
 
   // Case 2: PicardCoupling rollback on step 2 (rank 1 throws).
   {
-    alouette::FieldState state = make_local_state(grid, opaque_comm);
-    state.add_field("phi", /*with_history=*/true);
+    alouette::FieldState state = makeLocalState(grid, opaque_comm);
+    state.addField("phi", /*with_history=*/true);
     alouette::ConstantCoefficient init_val(2.0);
-    state.initialize_field("phi", init_val, 0.0);
+    state.initializeField("phi", init_val, 0.0);
 
     FaultInjectProblem prob("picard_fault", "phi", rank, /*fail_rank=*/1,
                             /*fail_on_call=*/2);
     alouette::PicardCoupling picard(opaque_comm, /*max_iters=*/5,
                                     /*rtol=*/1e-12);
-    picard.add_problem(prob);
+    picard.addProblem(prob);
     picard.initialize(state);
 
     // Step 1 converges after 1 sweep? No, first sweep changes phi by shift != 0,
@@ -746,11 +746,11 @@ void test_mpi_transactional_rollback(int rank, int size, MPI_Comm comm,
     // clean step 1 via a dedicated loose tolerance.
     alouette::PicardCoupling picard_step1(opaque_comm, /*max_iters=*/1,
                                           /*rtol=*/1e6);
-    picard_step1.add_problem(prob);
+    picard_step1.addProblem(prob);
     const alouette::SolveReport step1 = picard_step1.execute(state, 0.0, 0.1);
     require(step1.converged, "picard rollback step 1 must succeed");
-    require(prob.revert_count() == 0,
-            "picard revert_count must be 0 after step 1");
+    require(prob.revertCount() == 0,
+            "picard revertCount must be 0 after step 1");
 
     bool caught = false;
     try {
@@ -763,9 +763,9 @@ void test_mpi_transactional_rollback(int rank, int size, MPI_Comm comm,
     MPI_Allreduce(&local_caught, &all_caught, 1, MPI_INT, MPI_LAND, comm);
     require(all_caught == 1,
             "all ranks must catch std::runtime_error on picard failure");
-    require(prob.revert_count() == 1,
+    require(prob.revertCount() == 1,
             "problem.revert() must run on every rank after picard failure");
-    require(fields_bit_equal(state.current("phi"), state.previous("phi")),
+    require(fieldsBitEqual(state.current("phi"), state.previous("phi")),
             "picard rollback must restore current == previous bit-identically");
   }
 }
@@ -782,7 +782,7 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int exit_code = 0;
   try {
-    void* opaque_comm = alouette::Runtime::mpi_comm();
+    void* opaque_comm = alouette::Runtime::mpiComm();
     // Sanctioned opaque void* -> MPI_Comm boundary conversion.
     MPI_Comm comm = reinterpret_cast<MPI_Comm>(opaque_comm);
     int rank = 0;
@@ -790,15 +790,15 @@ int main(int argc, char** argv) {
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
 
-    test_explicit_spectral_loop(/*three_d=*/false, comm, opaque_comm);
-    test_explicit_spectral_loop(/*three_d=*/true, comm, opaque_comm);
-    test_staggered_spectral_thermal(/*three_d=*/false, opaque_comm);
-    test_staggered_spectral_thermal(/*three_d=*/true, opaque_comm);
-    test_elastic_homogenization_2d(opaque_comm);
-    test_picard_linear_fixed_point(opaque_comm);
-    test_post_processing_and_checkpoint(rank, size, comm, opaque_comm);
-    test_mgis_host_only_guard(opaque_comm);
-    test_mpi_transactional_rollback(rank, size, comm, opaque_comm);
+    testExplicitSpectralLoop(/*three_d=*/false, comm, opaque_comm);
+    testExplicitSpectralLoop(/*three_d=*/true, comm, opaque_comm);
+    testStaggeredSpectralThermal(/*three_d=*/false, opaque_comm);
+    testStaggeredSpectralThermal(/*three_d=*/true, opaque_comm);
+    testElasticHomogenization2d(opaque_comm);
+    testPicardLinearFixedPoint(opaque_comm);
+    testPostProcessingAndCheckpoint(rank, size, comm, opaque_comm);
+    testMgisHostOnlyGuard(opaque_comm);
+    testMpiTransactionalRollback(rank, size, comm, opaque_comm);
 
     if (rank == 0) {
       std::printf("test_problems_coupling PASSED (np=%d)\n", size);

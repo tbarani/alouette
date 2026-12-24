@@ -31,7 +31,7 @@
     "S": 0.0
   },
   "helmholtz": "0.4 * (phi*log(phi) + (1 - phi)*log(1 - phi)) + 1.2 * phi * (1 - phi)",
-  "gradient_coeff": { "phi": "kappa" },
+  "gradientCoeff": { "phi": "kappa" },
   "mobility": { "phi": "M" },
   "stabilization": { "phi": "S" }
 }

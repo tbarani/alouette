@@ -34,9 +34,9 @@ def require(ok, what):
 
 
 def main():
-    # mpi4py owns MPI; configure_cuda must precede alouette.init(), which
+    # mpi4py owns MPI; configureCuda must precede alouette.init(), which
     # then leaves the foreign MPI alone (the G10 embedding rule).
-    placement = alouette.configure_cuda(allow_shared=True)
+    placement = alouette.configureCuda(allow_shared=True)
     require(placement["ordinal"] >= 0, "no CUDA placement")
     alouette.init()
     rank = alouette.rank()
@@ -62,7 +62,7 @@ def main():
         device.gradient(0)
         raise AssertionError("a live view was exposed on a CUDA cell")
     except RuntimeError as exc:
-        require("gradient_snapshot" in str(exc), "CUDA gradient refusal message")
+        require("gradientSnapshot" in str(exc), "CUDA gradient refusal message")
 
     y0 = rank * (NY // size)
     i = np.arange(NX)
@@ -74,20 +74,20 @@ def main():
     worst = 0.0
     for axis in (0, 1):
         for cell in (host, device):
-            cell.set_applied_gradient(axis)
+            cell.setAppliedGradient(axis)
             for component in (0, 1):
                 base = np.full((NZ, NY // size, NX),
                                1.0 if component == axis else 0.0)
                 expected = base + noise
-                current = cell.gradient_snapshot(component)
+                current = cell.gradientSnapshot(component)
                 require(np.array_equal(current, base),
                         "load reset did not restore eps = E")
-                cell.set_gradient(component, expected)
-                require(np.array_equal(cell.gradient_snapshot(component),
+                cell.setGradient(component, expected)
+                require(np.array_equal(cell.gradientSnapshot(component),
                                        expected),
-                        "set_gradient did not publish the noisy iterate")
+                        "setGradient did not publish the noisy iterate")
             try:
-                cell.set_gradient(0, np.zeros((NZ, NY // size, NX // 2)))
+                cell.setGradient(0, np.zeros((NZ, NY // size, NX // 2)))
                 raise AssertionError("a wrong local shape was accepted")
             except ValueError as exc:
                 require("expected local shape" in str(exc),

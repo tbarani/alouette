@@ -40,7 +40,7 @@ namespace materials {
  *         bounds in the message), or any non-zero output status (the
  *         status code named).
  */
-Field<double> evaluate_property(
+Field<double> evaluateProperty(
     const std::string& library_path, const std::string& property_name,
     const std::map<std::string, Field<double>>& args_per_voxel);
 

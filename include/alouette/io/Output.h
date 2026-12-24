@@ -73,7 +73,7 @@ struct OutputGrid {
    * \brief Whether the grid is genuinely 3D.
    * \return True if `global_nz > 1` (a 2D problem is `global_nz == 1`).
    */
-  bool is_3d() const { return global_nz > 1; }
+  bool is3d() const { return global_nz > 1; }
 };
 
 /**
@@ -88,7 +88,7 @@ struct OutputGrid {
  * \return An OutputGrid describing the global grid, the domain lengths and
  *         this rank's slab origin.
  */
-OutputGrid output_grid(const SpectralGrid2D& grid);
+OutputGrid outputGrid(const SpectralGrid2D& grid);
 
 /**
  * \brief Build an OutputGrid from a cell-centred mixed-boundary grid.
@@ -98,12 +98,12 @@ OutputGrid output_grid(const SpectralGrid2D& grid);
  * `(hx, hy)`: the .vti then shows cell-centred samples rather than pretending
  * the faces are points. The rank layout is the BoundaryGrid row layout: every
  * rank owns all `nx` columns and a contiguous block of rows, so `local_x0` is
- * always 0 and `local_y0` is `grid.local_y0()`.
+ * always 0 and `local_y0` is `grid.localY0()`.
  *
  * \param grid The cell-centred boundary grid.
  * \return The OutputGrid for the new path (2D, `global_nz == 1`).
  */
-OutputGrid output_grid(const core::BoundaryGrid& grid);
+OutputGrid outputGrid(const core::BoundaryGrid& grid);
 
 /**
  * \brief Snapshot file format written by OutputSeries.
@@ -121,7 +121,7 @@ enum class OutputFormat {
  * \return The corresponding OutputFormat.
  * \throws std::invalid_argument If `text` is not an exact supported token.
  */
-OutputFormat parse_output_format(const std::string& text,
+OutputFormat parseOutputFormat(const std::string& text,
                                  const char* option = "output format");
 
 /**
@@ -130,7 +130,7 @@ OutputFormat parse_output_format(const std::string& text,
  * \return `ascii`, `binary`, or `hdf5`.
  * \throws std::invalid_argument If `format` is not a known OutputFormat.
  */
-std::string output_format_name(OutputFormat format);
+std::string outputFormatName(OutputFormat format);
 
 /**
  * \brief A time series of snapshots: a directory, a label, and a set of named
@@ -153,7 +153,7 @@ class OutputSeries {
    *
    * \param directory Output directory, created if it does not exist.
    * \param label     Stem of the frame names and of the collector.
-   * \param grid      The grid the frames live on (see output_grid()).
+   * \param grid      The grid the frames live on (see outputGrid()).
    * \param mpi_comm  Opaque communicator, or nullptr for a single-rank run.
    * \throws std::invalid_argument If a global extent or a domain length is
    *         not positive, or `label` or `directory` is empty.
@@ -172,7 +172,7 @@ class OutputSeries {
    *
    * \param directory    Output directory, created if it does not exist.
    * \param label        Stem of the frame names and of the collector.
-   * \param grid         The grid the frames live on (see output_grid()).
+   * \param grid         The grid the frames live on (see outputGrid()).
    * \param mpi_comm     Opaque communicator, or nullptr for a single-rank run.
    * \param format       Snapshot format (VtiAscii, VtiBinary, or Hdf5Xdmf).
    * \param append       When true and collector exists, resume without truncating.
@@ -250,7 +250,7 @@ class OutputSeries {
    * \throws std::invalid_argument If `name` is empty or already registered, no
    *         ordinary field has been registered yet, or `provider` is empty.
    */
-  OutputSeries& add_derived(const std::string& name, FieldProvider provider);
+  OutputSeries& addDerived(const std::string& name, FieldProvider provider);
 
   /// Computes an array from current, Host-accessible frame inputs.
   using StagedFieldProvider = std::function<bool(const ConstFields&, Field<double>&)>;
@@ -262,23 +262,23 @@ class OutputSeries {
    * \param provider Called after ordinary fields are staged, before the frame is written.
    * \return This series.
    */
-  OutputSeries& add_derived(const std::string& name, const ConstFields& inputs,
+  OutputSeries& addDerived(const std::string& name, const ConstFields& inputs,
                             StagedFieldProvider provider);
 
   /// \return Bytes of reusable Host buffers for ordinary CUDA frame arrays.
-  std::size_t staging_bytes() const noexcept;
+  std::size_t stagingBytes() const noexcept;
 
   /**
    * \brief Register a field the MODEL derives, by name.
    *
    * The convenient form of the above: `mu` for a grand-potential model, `c` for
    * a plain Cahn-Hilliard one, or any other name the model answers to. See
-   * `Model::derived_field`.
+   * `Model::derivedField`.
    *
    * The model and the fields in `u` must outlive the series. CUDA fields
    * must already be registered as ordinary arrays via add().
    *
-   * \param name  Key passed to `Model::derived_field`.
+   * \param name  Key passed to `Model::derivedField`.
    * \param model The model, which must provide `name`.
    * \param u     The solver's fields, in the model's own layout.
    * \return `*this`, so registrations can be chained.
@@ -286,12 +286,12 @@ class OutputSeries {
    *         ordinary field has been registered yet, the model does not
    *         provide `name` -- refusing here rather than silently writing an
    *         empty array for the whole run: the supplied field count differs
-   *         from `model.n_fields()`, or a supplied field's extents differ from
+   *         from `model.nFields()`, or a supplied field's extents differ from
    *         the frame's. The count check is load-bearing: a model indexes `u`
    *         by its own field count, so a short vector is out-of-bounds (the
    *         2026-11-09 audit, A04).
    */
-  OutputSeries& add_derived(const std::string& name, const Model& model,
+  OutputSeries& addDerived(const std::string& name, const Model& model,
                             const ConstFields& u);
 
   /**
@@ -328,7 +328,7 @@ class OutputSeries {
    * \brief Number of frames written so far.
    * \return The frame index that will be used by the next `write()`.
    */
-  int frame_count() const { return frame_; }
+  int frameCount() const { return frame_; }
 
   /**
    * \brief Path of the file for a given frame.
@@ -339,13 +339,13 @@ class OutputSeries {
    * \param frame Zero-based frame index.
    * \return Path of that frame's file.
    */
-  std::string frame_path(int frame) const;
+  std::string framePath(int frame) const;
 
   /**
    * \brief Path of the collector.
    * \return The path of the .pvd file.
    */
-  std::string collector_path() const;
+  std::string collectorPath() const;
 
   /**
    * \brief The output directory.
@@ -362,7 +362,7 @@ class OutputSeries {
    * \brief Number of fields registered.
    * \return The count of registered fields.
    */
-  int field_count() const { return static_cast<int>(fields_.size()); }
+  int fieldCount() const { return static_cast<int>(fields_.size()); }
 
   /**
    * \brief Snapshot output format configured for this series.
@@ -380,7 +380,7 @@ class OutputSeries {
    * \brief Cutoff restart time configured for append mode.
    * \return Restart cutoff time, or NaN if unset.
    */
-  double restart_time() const noexcept { return restart_time_; }
+  double restartTime() const noexcept { return restart_time_; }
 
  private:
   /// Output directory the frames are written to.
@@ -412,7 +412,7 @@ class OutputSeries {
     std::unique_ptr<Field<double>> host;
   };
   std::vector<StagedEntry> staged_;
-  ConstFields host_inputs(const ConstFields& inputs, bool refresh) const;
+  ConstFields hostInputs(const ConstFields& inputs, bool refresh) const;
 
   /// A computed field: its buffer, and how to fill it.
   struct DerivedEntry {

@@ -84,7 +84,7 @@ a local slab *is* a C-order `double` array of shape `(nz, ny, nx)`, and `py::arr
 it with no copy. But `data()` is a **device pointer** on a device build (that is why `host()`
 refuses non-host-accessible storage), so the binding must go through a *guarded* accessor
 that refuses loudly, and the M7 `Field` host-mirror rewrite will change this story. The
-binding is therefore written against a `host_data()`-style accessor and its refusal, never
+binding is therefore written against a `hostData()`-style accessor and its refusal, never
 against `data()` pointer arithmetic. At M7 the binding's failure mode is a clear error, not a
 wrong number.
 
@@ -99,7 +99,7 @@ rule exists: *a callable that mirrors a kernel is not a test of the kernel until
 compares them.* The comparison, not the mirror, is the check (§5 B/D).
 
 **Fact 4: the collective contract is inherited, not designed away.** `step()`,
-`lyapunov()`, `OutputSeries::write()`, `save_checkpoint()` are collective over the solver's
+`lyapunov()`, `OutputSeries::write()`, `saveCheckpoint()` are collective over the solver's
 communicator. That is the physics and I/O architecture, and Python cannot change it. So the
 binding's job is to make the contract visible and easy to keep, not to hide it: `rank()`
 and `size()` are exposed, the collective methods are documented as collective, and the two
@@ -117,7 +117,7 @@ smell, not a to-do.
    unchanged. Pinned by extending `tests/test_runtime_contract.cxx`.
 2. **`Field::data()` is unguarded.** The host-accessible guard lives in `host()`; `data()`
    hands out a raw pointer that is a device pointer on a device build (Fact 2).
-   Fix: a guarded accessor (e.g. `host_data()`) applying the same refusal `host()` does.
+   Fix: a guarded accessor (e.g. `hostData()`) applying the same refusal `host()` does.
    Pinned by extending `tests/test_field_contract.cxx`.
 3. **No global↔slab transfer exists in the library.** The closest thing is the checkpoint's
    per-rank hyperslab selection into the global-shape HDF5 dataset (`io/Checkpoint.cxx`).
@@ -127,13 +127,13 @@ smell, not a to-do.
    constructor, which carries no decomposition information because the integrator works on a
    copy.
 4. **Everything else needed is already public and already documented.** The generated model
-   registry (`make_model` / `model_names`), the full `StabilizedSemiImplicit` lifecycle,
-   `OutputSeries`, `derived_field`, checkpoints. The ownership rules ("must outlive the
+   registry (`makeModel` / `modelNames`), the full `StabilizedSemiImplicit` lifecycle,
+   `OutputSeries`, `derivedField`, checkpoints. The ownership rules ("must outlive the
    solver" / "the model and fields are borrowed") are written in the headers, and the binding
    *enforces* them with `keep_alive` instead of hoping.
 
-Deliberately **not** moved: the CLI's `init_from_spec` (ICs from the declaration) stays in
-the CLI for v1. Python's IC path is `set_field` with a numpy array, which is the point of
+Deliberately **not** moved: the CLI's `initFromSpec` (ICs from the declaration) stays in
+the CLI for v1. Python's IC path is `setField` with a numpy array, which is the point of
 the milestone. Unifying the two is M8b, so the CLI does not grow a second master.
 
 ## 4. Proposed design
@@ -175,23 +175,23 @@ stylistic.
   available names**, mirroring the CLI's refusal so the two front-ends fail the same way.
 - `Solver(grid, model, dt, scheme="stabilized")` is **one** Python class over the two C++
   schemes: `AdamsBashforthMoulton` derives from `StabilizedSemiImplicit` and overrides only
-  `apply_update`, so a base pointer is fully functional, and a validated factory hides the
+  `applyUpdate`, so a base pointer is fully functional, and a validated factory hides the
   C++ hierarchy. An unknown `scheme` is refused up front (same pattern as unknown models).
-  Methods: `field(a)` (live view), `set_field(a, u)`, `set_field_local(a, u)`,
+  Methods: `field(a)` (live view), `setField(a, u)`, `setFieldLocal(a, u)`,
   `gather(a)`, `step()`, `advance(h, t)`,
-  `time` / `dt` / `set_dt` / `set_substeps`, `lyapunov()`, `save_checkpoint(path)` /
-  `load_checkpoint(path)`, the six ABM controls `set_predictor_order(order)` /
-  `predictor_order()`, `set_corrector_order(order)` / `corrector_order()`,
-  `set_corrector_steps(steps)` / `corrector_steps()` (C1 amendment, §8),
-  `n_fields()`, `workload_report()`, and the local-slab
+  `time` / `dt` / `setDt` / `setSubsteps`, `lyapunov()`, `saveCheckpoint(path)` /
+  `loadCheckpoint(path)`, the six ABM controls `setPredictorOrder(order)` /
+  `predictorOrder()`, `setCorrectorOrder(order)` / `correctorOrder()`,
+  `setCorrectorSteps(steps)` / `correctorSteps()` (C1 amendment, §8),
+  `nFields()`, `workloadReport()`, and the local-slab
   origin/extent for advanced use.
-- `model.derived_field(name, solver)` → a fresh owned array of the local slab (`"mu"`, `"c"`
+- `model.derivedField(name, solver)` → a fresh owned array of the local slab (`"mu"`, `"c"`
   on grand-potential models), `None` when the model does not answer to the name. The C++
   `return false` contract, mapped to Python's "not provided" rather than an exception,
   because *asking* is not an error (the CLI probes `"mu"` and `"c"` the same way).
 - `OutputSeries(directory, label, solver, format="ascii", append=False,
   restart_time=float("nan"))`: the binding derives
-  `output_grid(solver.grid())` and the solver's communicator, so the user cannot pass the
+  `outputGrid(solver.grid())` and the solver's communicator, so the user cannot pass the
   wrong grid. `format` accepts exactly `"ascii"`, `"binary"`, or `"hdf5"`;
   omitting the trailing keywords preserves the legacy three-argument construction and
   ASCII bytes. Invalid `format` values raise `ValueError` before creating the requested
@@ -207,9 +207,9 @@ stylistic.
 - ASCII and binary selection write `.vti` serial / `.pvti` MPI frames with a `.pvd`
   collector; binary uses inline base64 with a UInt64 byte count. HDF5 selection writes
   collective `.h5` frames with an `.xmf` XDMF 3.0 collector and `(nz, ny, nx)` C-order
-  datasets. `frame_path(f)` / `collector_path()` report the selected suffixes.
-- `add(name, index)`, `add_derived(name, model)`, and `write(t)` retain their existing
-  contracts. The C++ API's third registration form, `add_derived(name, FieldProvider)`,
+  datasets. `framePath(f)` / `collectorPath()` report the selected suffixes.
+- `add(name, index)`, `addDerived(name, model)`, and `write(t)` retain their existing
+  contracts. The C++ API's third registration form, `addDerived(name, FieldProvider)`,
   maps one-to-one onto a Python callable taking the numpy view and returning `bool`, and
   is included in v1 for the same reason it exists in C++: it is the escape hatch for a
   per-frame diagnostic that is neither a field nor model-derived, and it costs one
@@ -217,23 +217,23 @@ stylistic.
 
 ### 4.3 The transfer layer
 
-- **`set_field(a, u)`: the same global array on every rank.** Each rank copies *its own box*
+- **`setField(a, u)`: the same global array on every rank.** Each rank copies *its own box*
   out of `u` using `solver.grid()`'s origin and extents. No communication, no collective,
   no rank branch in the common path: the data is replicated, so the operation is embarrassingly
   correct. Shape/dtype are checked on every rank and a mismatch is **refused with a message
   naming both shapes**, never truncated, never resampled. The replication costs
   `np × grid` doubles, acceptable at research grids, and stated in the docstring.
-- **`set_field_local(a, u)`: this rank's own slab only.** `u` has the shape `field(a)`
+- **`setFieldLocal(a, u)`: this rank's own slab only.** `u` has the shape `field(a)`
   returns, `(lnz, lny, lnx)`, so the global array is not replicated. The copy itself has no
-  communication, but the index and shape are validated through `core::collective_guard`:
+  communication, but the index and shape are validated through `core::collectiveGuard`:
   a rank-local mismatch becomes a `RuntimeError` naming the first failing rank on every rank,
   before the next FFT/collective, and the field is untouched. This is the scalable IC path;
-  `set_field` remains the replicated-global convenience.
+  `setField` remains the replicated-global convenience.
 - **`gather(a)`: the global array on rank 0, `None` elsewhere.** Every rank publishes its
   box header with one `MPI_Allgather`; every rank validates the partition (bounds and total
   cell count) before the root allocates or any payload moves. The index is validated through
-  `core::collective_guard`, and the root's allocation is reduced with
-  `core::collective_failure`, so a rank-local bad index or a root allocation failure refuses
+  `core::collectiveGuard`, and the root's allocation is reduced with
+  `core::collectiveFailure`, so a rank-local bad index or a root allocation failure refuses
   uniformly instead of stranding senders. The payload is then sent to rank 0, which places
   each box. The box-copy pattern mirrors the checkpoint's hyperslab selection. It is a
   collective: every rank calls it. Returning on all ranks (a `Bcast`) was considered and
@@ -323,7 +323,7 @@ physics), plus two this note makes explicit:
 - **`pybind11` trampolines over `Model` (Python-defined models) are M8b, not v1**, with the
   kernel-vs-callable rule attached: anything callable defined in Python must be compared
   against the compiled kernel in the same commit, the lesson of the two grand-potential
-  bugs. Same for packaging, stubs, and unifying `init_from_spec` (all named in the
+  bugs. Same for packaging, stubs, and unifying `initFromSpec` (all named in the
   contract's M8b so they cannot be silently absorbed).
 
 ## 5. Validation strategy
@@ -334,11 +334,11 @@ strongest available equivalence is also the correct one.
 
 | # | ctest | Reference (defensible, not "last Tuesday's output") | Failure caught |
 |---|---|---|---|
-| A | `m8.binding_contract` | The documented C++ contracts: `Field` layout (`include/alouette/core/Field.h` header block), the headers' ownership rules, `model_names()` vs `free_energies/` | dtype/stride/shape bugs; a "zero-copy" that is secretly a copy (write-through must change solver state); keep-alive violations (drop the model, keep using the solver); wrong-shape `set_field` accepted |
+| A | `m8.binding_contract` | The documented C++ contracts: `Field` layout (`include/alouette/core/Field.h` header block), the headers' ownership rules, `modelNames()` vs `free_energies/` | dtype/stride/shape bugs; a "zero-copy" that is secretly a copy (write-through must change solver state); keep-alive violations (drop the model, keep using the solver); wrong-shape `setField` accepted |
 | B | `m8.serial_equivalence` | A purpose-built C++ anchor driver: same model, grid, dt, steps, same uniform IC, same call sequence | Any transfer bug: final mean, L2 and Lyapunov **hex-identical**; a position-sensitive moment catches offset bugs (the `m2.np_match_serial` anchor pattern, deliberately reused) |
-| C | `m8.cli_reproduction` | The CLI itself, plus `gold::check` values; same declaration with a deterministic uniform `initial_condition` | Front-end divergence (dt/grid/steps plumbed differently); the energy curve CSV vs gold at sampled points |
+| C | `m8.cli_reproduction` | The CLI itself, plus `gold::check` values; same declaration with a deterministic uniform `initialCondition` | Front-end divergence (dt/grid/steps plumbed differently); the energy curve CSV vs gold at sampled points |
 | D | `m8.rank_invariance_{2,4}` | The np=1 Python result (itself anchored by B/C) | Scatter/gather origin bugs, the `oy0` class: a gather that ignores origins cannot match the np=1 global field, so the comparison is its own negative control; the collective path from Python |
-| E | `m8.io_from_python` | `scripts/verify_vti.sh`, the real VTK reader, and a verifier that is itself tested (`io.verify_vti_script`) | Writer regressions; a stale derived `mu` in a frame (frame 1's `mu` checked against frame 1's state, per `io.derived_field`) |
+| E | `m8.io_from_python` | `scripts/verify_vti.sh`, the real VTK reader, and a verifier that is itself tested (`io.verify_vti_script`) | Writer regressions; a stale derived `mu` in a frame (frame 1's `mu` checked against frame 1's state, per `io.derivedField`) |
 | F | `m8.checkpoint_from_python` | `tests/test_checkpoint.cxx`'s cross-np pattern (the test shells out to mpirun) | np=4 Python save → np=1 Python load; continuation identity at np=1 |
 | G | `m8.embedding_contract` | the code audit §2.3 + `runtime.init_contract`; the four exit paths of §4.4 | Double-init; tearing down foreign MPI; shutdown ordering (live objects at exit); init/finalize cycling |
 | H | `m8.transfer_local_{1,2}` | The global-index formula applied to each rank's own slab; the np=1 anchor and the coordinated-refusal contract | A local scatter that ignores the slab origin; a rank-local bad index/shape that strands peers; a gather that allocates before validating or sends before the root is ready |
@@ -367,7 +367,7 @@ such.
 | 1 | **SPMD in-process embedding; no master/slave launcher** | Scripts look exactly like the C++ tests; the collective contract is inherited and documented, not hidden (Fact 4); `mpirun` is the launcher; the GIL is a non-issue for scaling (pyAMReX precedent) |
 | 2 | **pybind11 3.x + numpy 2.x, spack-env Python only** | One interpreter in the story (the codegen one); the system 3.12 is unsupported; M8.0's hello-world is the version measurement |
 | 3 | **One `Solver` class (validated scheme factory); live zero-copy views, always `(nz, ny, nx)`; `keep_alive` everywhere something is borrowed** | No C++ inheritance or `Field` type leaks to Python; the 2D-accessor hazard class cannot be expressed; ownership rules are enforced, not hoped for |
-| 4 | **`set_field` replicated-global; `gather` rank-0-or-None** | No rank branch in the common path; the scalable default; the wrong-idiom failure is a loud `AttributeError`, not a silent wrong array |
+| 4 | **`setField` replicated-global; `gather` rank-0-or-None** | No rank branch in the common path; the scalable default; the wrong-idiom failure is a loud `AttributeError`, not a silent wrong array |
 | 5 | **The shutdown contract: strict explicit `finalize()`, best-effort `atexit`, ownership-based** | The four exit paths are all checked; no Kokkos-view-after-finalize UB; foreign MPI is never torn down |
 | 6 | **Python-defined models, packaging, stubs, IC unification stay in M8b** | M8 closes green without them; the kernel-vs-callable rule is attached to trampoline models before anyone writes one |
 
@@ -406,10 +406,10 @@ Measured facts:
   1. `keep_alive<1, 2>` on the Solver constructor kept the GRID alive, not the model
      (the model is argument 3). Caught in check 3's review; pinned by check 1's
      drop-the-model case.
-  2. `set_field` was written against an `(Nx, Ny, Nz)` axis order while `field()`,
-     `gather()` and checkpoint datasets use `(Nz, Ny, Nx)`, `set_field(a, gather(a))`
+  2. `setField` was written against an `(Nx, Ny, Nz)` axis order while `field()`,
+     `gather()` and checkpoint datasets use `(Nz, Ny, Nx)`, `setField(a, gather(a))`
      could not round-trip. The convention is now one everywhere.
-  3. `add_derived(name, callable)` built the numpy view WITHOUT a base object, so
+  3. `addDerived(name, callable)` built the numpy view WITHOUT a base object, so
      pybind11 made the array own its data, a silent COPY: every callable write was
      discarded and the frames carried zeros. Check 5's tau identity caught it by
      parsing the FILES.
@@ -421,7 +421,7 @@ Measured facts:
   refuses with a clear exception, because Kokkos 4.7 cannot re-initialise.
 - **One hardening the anchor forced**: at `-O3 -march=skylake` GCC contracts `sum += v*w`
   into an FMA (one rounding) while Python rounds twice, a measured 1-ulp `m1` mismatch.
-  Check 2's anchor routes every product through a volatile `rounded_product()` fence
+  Check 2's anchor routes every product through a volatile `roundedProduct()` fence
   (0 `vfmadd` in the object, measured); the full-field byte comparison remains the
   primary artifact and the scalar reductions are the second line.
 - **Mirrors**: all C++ examples have Python mirrors beside them (twelve since the
@@ -431,12 +431,12 @@ Measured facts:
   JSON registry, so it needed its own constructor binding.
 
 **Amendment (2026-10-16): the voxel input and `alouette.ThermalCell`.** By user
-direction the module grew the Mérope pipeline: `read_structure`,
-`VoxelStructure` (owned `ids`/`values` arrays), `PhaseMap`, `to_lambda`, and
+direction the module grew the Mérope pipeline: `readStructure`,
+`VoxelStructure` (owned `ids`/`values` arrays), `PhaseMap`, `toLambda`, and
 `ThermalCell` itself (global-array constructor with internal single-axis
 slicing, live `gradient` views, counted by the live-object counter so the
 strict `finalize()` covers it), and, later the same day, the grayscale-PNG
-reader `read_png_gray` (same `VoxelStructure` contract; gray value = phase
+reader `readPngGray` (same `VoxelStructure` contract; gray value = phase
 id). The design authority for that surface is
 `docs/DESIGN_VOXEL_INPUT.md` §10 (decisions D9–D12) and §12 (the PNG
 amendment); its checks (`voxel.python_binding`, extended with the PNG case,
@@ -445,7 +445,7 @@ recorded there (§11), not here. The finalize/atexit messages
 and this module's docstring were updated to name `ThermalCell` among the
 counted classes.
 
-Still open, as scoped: M8b (Python-defined models, packaging, stubs, `init_from_spec`
+Still open, as scoped: M8b (Python-defined models, packaging, stubs, `initFromSpec`
 unification) and the M7 coupling. **G10 amendment (2026-11-19):** the periodic
 CUDA `Solver`/`OutputSeries` surface is bound with explicit `device=` selection,
 capability/placement queries, owned CUDA snapshots and staged setters/gather;
@@ -458,13 +458,13 @@ directly to the existing collective C++ constructor: `append=False`
 truncates/resets and ignores the cutoff; with `append=True` a missing or
 structurally valid empty collector resumes at frame zero, a finite
 `restart_time` drops entries with `time >= restart_time`, non-finite values
-impose no cutoff, and the resumed frame index is broadcast (`frame_count()`
+impose no cutoff, and the resumed frame index is broadcast (`frameCount()`
 is the next frame index). The C++ PVD/XDMF collectors gained root-and-
 collection validation, so arbitrary or truncated existing collectors are
 refused before truncation with unchanged bytes and a coordinated MPI
 failure; no collector or frame-index logic is duplicated in Python. `Solver`
-gained the six ABM controls `set_predictor_order` / `predictor_order` /
-`set_corrector_order` / `corrector_order` / `set_corrector_steps` /
+gained the six ABM controls `setPredictorOrder` / `predictor_order` /
+`setCorrectorOrder` / `corrector_order` / `setCorrectorSteps` /
 `corrector_steps`: defaults `2/2/0`, orders `1..5`, steps `>= 0`; invalid
 values propagate as `ValueError` without changing state, and every control on
 a non-ABM scheme raises `RuntimeError` containing `scheme="abm"`.

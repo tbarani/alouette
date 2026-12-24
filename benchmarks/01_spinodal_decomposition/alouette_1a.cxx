@@ -79,11 +79,11 @@ static int run(int argc, char** argv) {
   alouette::generated::FreeEnergy_pfhub_bm1 model;
   alouette::SpectralGrid grid(kN, kN, kL, kL);
   alouette::StabilizedSemiImplicit solver(grid, model, dt);
-  solver.set_substeps(substeps);
+  solver.setSubsteps(substeps);
 
   // IC in global coordinates (the slab offset keeps every rank consistent).
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
   for (int j = 0; j < ny; ++j) {
@@ -108,7 +108,7 @@ static int run(int argc, char** argv) {
   while (solver.time() < tmax) {
     // With substeps == 1 this is a fixed dt; with substeps > 1 it is Marlin's
     // adaptive outer dt with the substeps taken inside step().
-    solver.set_dt(substeps > 1 ? outer : dt);
+    solver.setDt(substeps > 1 ? outer : dt);
     solver.step();
     ++step;
     if (substeps > 1) {

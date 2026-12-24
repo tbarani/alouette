@@ -32,7 +32,7 @@ struct CheckpointRestartOptions {
 /**
  * \brief The metadata a checkpoint carries, as read back from its header.
  *
- * Returned by `read_checkpoint`, so a caller can see what the file holds and
+ * Returned by `readCheckpoint`, so a caller can see what the file holds and
  * compare it against the running solver before trusting the restart.
  */
 struct CheckpointInfo {
@@ -58,7 +58,7 @@ struct CheckpointInfo {
 /**
  * \brief Write a checkpoint of `fields` (this rank's local slabs) to `path`.
  *
- * COLLECTIVE over `mpi_comm` (pass Runtime::mpi_comm(); nullptr means
+ * COLLECTIVE over `mpi_comm` (pass Runtime::mpiComm(); nullptr means
  * MPI_COMM_WORLD): every rank must call it, including ranks that own no cells.
  *
  * The write is ATOMIC at `path` (A09 of the 2026-11-09 audit): the file is
@@ -67,7 +67,7 @@ struct CheckpointInfo {
  * interrupted save therefore leaves the previous checkpoint intact, and a
  * close or rename failure is refused on every rank.
  *
- * `grid` describes the decomposition -- use output_grid(solver.grid()), never
+ * `grid` describes the decomposition -- use outputGrid(solver.grid()), never
  * a grid you built yourself (the integrator works on a copy).
  *
  * \param path     Destination file, replaced atomically on success.
@@ -86,7 +86,7 @@ struct CheckpointInfo {
  *         refusals are coordinated: every rank throws the first failing
  *         rank's message.
  */
-void write_checkpoint(const std::string& path, const OutputGrid& grid,
+void writeCheckpoint(const std::string& path, const OutputGrid& grid,
                       const std::vector<NamedField>& fields, double time,
                       const std::string& model, void* mpi_comm,
                       const std::string& physics_definition = {},
@@ -117,7 +117,7 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
  * wrong restart.
  *
  * \param path           File to read.
- * \param grid           The solver's decomposition, from output_grid(solver.grid()).
+ * \param grid           The solver's decomposition, from outputGrid(solver.grid()).
  * \param fields         This rank's local fields to fill, all one shape.
  * \param expected_model Model name this solver runs; a non-empty stored name
  *                       that differs is refused BEFORE any dataset is read.
@@ -143,7 +143,7 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
  *         match the solver, a field pointer is null, the slabs are
  *         inconsistent, a dataset is missing, or HDF5 fails while reading.
  */
-CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
+CheckpointInfo readCheckpoint(const std::string& path, const OutputGrid& grid,
                                const std::vector<Field<double>*>& fields,
                                const std::string& expected_model,
                                void* mpi_comm,
@@ -158,19 +158,19 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
  * \param path   Destination HDF5 file, replaced atomically on success.
  * \throws std::runtime_error If ranks disagree on physics identity or HDF5 fails.
  */
-void save_solver_checkpoint(const StabilizedSemiImplicit& solver,
+void saveSolverCheckpoint(const StabilizedSemiImplicit& solver,
                             const std::string& path);
 
 /**
  * \brief Collectively restore a solver's state and provenance from `path`.
  * \param solver  Solver to validate, read into and update transactionally.
- * \param path    HDF5 checkpoint file written by save_checkpoint / save_solver_checkpoint.
+ * \param path    HDF5 checkpoint file written by saveCheckpoint / saveSolverCheckpoint.
  * \param options Explicit permissions for changed dt/substeps, omitted history,
  *                or legacy unverified integration metadata.
  * \return Stored metadata and flags for accepted numerical changes.
  * \throws std::runtime_error On validation, HDF5 read or CUDA payload failure.
  */
-CheckpointInfo load_solver_checkpoint(
+CheckpointInfo loadSolverCheckpoint(
     StabilizedSemiImplicit& solver, const std::string& path,
     const CheckpointRestartOptions& options = {});
 

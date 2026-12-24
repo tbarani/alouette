@@ -64,7 +64,7 @@ class Anderson {
    *
    * \return The number of slots the next mix() may use.
    */
-  int history_size() const { return live_; }
+  int historySize() const { return live_; }
 
   /// Clear the history; the next step starts a fresh run.
   void reset();

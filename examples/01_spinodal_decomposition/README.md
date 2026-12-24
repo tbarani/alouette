@@ -48,21 +48,21 @@ so that $L\hat\phi + P\hat n$ is exactly $M\nabla^2 f'(\phi)$ in Fourier space.
 ## The workflow in `spinodal_decomposition.cxx`
 
 1. **grid & state**: `SpectralGrid2D(128, 128, 64, 64)` paired with
-   `alouette_examples::make_periodic_state(...)` so `FieldState` owns the exact
+   `alouette_examples::makePeriodicState(...)` so `FieldState` owns the exact
    heFFTe r2c pencil slab; register `"phi"` with history.
 2. **initial state**: `alouette::NoiseCoefficient(0.0, 0.05, 20261013u)` via
-   `state.initialize_field("phi", ic, 0.0)`. The hash depends on the global
+   `state.initializeField("phi", ic, 0.0)`. The hash depends on the global
    index `(ox0 + i, oy0 + j, oz0 + k)`, so the IC is MPI-invariant.
 3. **model & problem**: `alouette::generated::FreeEnergy_spinodal_ch` bound to
    `SpectralEvolutionProblem("spinodal_ch", grid, ...)` via
-   `set_model(model, {"phi"})` and `StabilizedSemiImplicit` (`fft = "r2c"`).
+   `setModel(model, {"phi"})` and `StabilizedSemiImplicit` (`fft = "r2c"`).
 4. **post-processing**: `VtiPostProcessing` writes `.vti`/`.pvti` snapshots and
    `spinodal.pvd`; `CsvDiagnosticsPostProcessing` writes `diagnostics.csv` with
    globally reduced `phi_mass`, `phi_min`, `phi_max`, and `lyapunov`. Both use
    cadence `kSnapEvery = 50` (writing on calls `0, 50, 100, ...`).
 5. **explicit time loop**: 1000 steps of $\Delta t = 0.05$, calling
    `problem.solve(state, t, kDt)`, `state.update()`, and
-   `problem.execute_post_processings(state, t, kDt)`.
+   `problem.executePostProcessings(state, t, kDt)`.
 6. **final report**: $F$, the mean-$\phi$ drift, and the `.pvd` / `.csv` paths.
 
 ## Run it
@@ -109,7 +109,7 @@ paraview out_spinodal/spinodal.pvd
   `TanhCircleCoefficient`, `SineCoefficient`, or `ExprCoefficient`.
 * **Add another observer**: attach `CheckpointPostProcessing` for periodic
   parallel-HDF5 `FieldState` checkpoints alongside VTI and CSV output.
-* **Parallel**: run it under `mpirun` as-is: `make_periodic_state` /
+* **Parallel**: run it under `mpirun` as-is: `makePeriodicState` /
   `FieldState.periodic`, `NoiseCoefficient`, `VtiPostProcessing`, and
   `CsvDiagnosticsPostProcessing` are all decomposition-safe.
 

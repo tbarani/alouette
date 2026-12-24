@@ -51,10 +51,10 @@ constexpr unsigned kSeedPhi = 31u;  ///< Seed for the phi noise.
  * \param state FieldState holding `phi`, `c`, and `mu`.
  * \return True if the model populated `mu`.
  */
-bool refresh_mu(const alouette::Model& model, alouette::FieldState& state) {
+bool refreshMu(const alouette::Model& model, alouette::FieldState& state) {
   const alouette::ConstFields us{std::cref(state.current("phi")),
                                  std::cref(state.current("c"))};
-  return model.derived_field("mu", us, state.current("mu"));
+  return model.derivedField("mu", us, state.current("mu"));
 }
 
 }  // namespace
@@ -73,37 +73,37 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    void* comm = alouette::Runtime::mpi_comm();
+    void* comm = alouette::Runtime::mpiComm();
 
     // ---- 1. grid and decomposition-matched FieldState ----------------------
     const alouette::SpectralGrid2D grid(kN, kN, kL, kL);
-    alouette::FieldState state = alouette_examples::make_periodic_state(
+    alouette::FieldState state = alouette_examples::makePeriodicState(
         grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
-    state.add_field("phi", true);
-    state.add_field("c", true);
+    state.addField("phi", true);
+    state.addField("c", true);
     // `mu` is derived from (phi, c), so it needs no previous-step history.
-    state.add_field("mu", false);
+    state.addField("mu", false);
 
     // ---- 2. initial state --------------------------------------------------
     // phi: 0.5 (the barrier top) plus global-index noise to select the pattern.
     // c: uniform 0.45, inside the two-phase window [0.20, 0.70].
-    state.initialize_field(
+    state.initializeField(
         "phi", alouette::NoiseCoefficient(kPhiMean, kPhiNoise, kSeedPhi), 0.0);
-    state.initialize_field("c", alouette::ConstantCoefficient(kC0), 0.0);
+    state.initializeField("c", alouette::ConstantCoefficient(kC0), 0.0);
 
     // ---- 3. model and SpectralEvolutionProblem -----------------------------
-    // Only the evolved fields {"phi", "c"} are passed to set_model(); `writes()`
+    // Only the evolved fields {"phi", "c"} are passed to setModel(); `writes()`
     // therefore excludes the derived field "mu".
     auto model = std::make_shared<alouette::generated::FreeEnergy_gp_fixture>();
     alouette::SpectralEvolutionProblem problem(
         "gp_fixture", grid, alouette::ExecutionKind::Host, comm);
     const std::vector<std::string> evolved_fields = {"phi", "c"};
-    problem.set_model(model, evolved_fields);
+    problem.setModel(model, evolved_fields);
     if (problem.writes() != evolved_fields) {
       throw std::logic_error(
           "grand_potential: SpectralEvolutionProblem::writes() mismatch");
     }
-    problem.set_time_integrator("StabilizedSemiImplicit",
+    problem.setTimeIntegrator("StabilizedSemiImplicit",
                                 alouette::Parameters{{"fft", "r2c"}});
 
     // ---- 4. post-processing ------------------------------------------------
@@ -113,12 +113,12 @@ int main(int argc, char** argv) {
         out_dir, "grand_potential", {"phi", "c", "mu"}, 1, comm);
 
     problem.initialize(state);
-    (void)refresh_mu(*model, state);
+    (void)refreshMu(*model, state);
 
     const double F0 = problem.lyapunov();  // collective
-    const double c0 = alouette_examples::global_mean(
+    const double c0 = alouette_examples::globalMean(
         state.current("c"), problem.solver().grid());
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("grand_potential: %dx%d, L=%g, dt=%g, steps=%ld\n", kN, kN,
                   kL, kDt, steps);
       std::printf("  F(0) = %.10g   mean c = %.12g\n", F0, c0);
@@ -131,16 +131,16 @@ int main(int argc, char** argv) {
       state.update();
       t += kDt;
       if ((n + 1) % kSnapEvery == 0) {
-        const bool have_mu = refresh_mu(*model, state);
+        const bool have_mu = refreshMu(*model, state);
         const double mu_mean =
-            have_mu ? alouette_examples::global_mean(state.current("mu"),
+            have_mu ? alouette_examples::globalMean(state.current("mu"),
                                                      problem.solver().grid())
                     : 0.0;
-        const double F_now = report.metrics.get_double("lyapunov");
-        const double c_now = alouette_examples::global_mean(
+        const double F_now = report.metrics.getDouble("lyapunov");
+        const double c_now = alouette_examples::globalMean(
             state.current("c"), problem.solver().grid());
         vti_pp.execute(state, t, kDt, report.metrics);  // collective
-        if (alouette_examples::is_rank0()) {
+        if (alouette_examples::isRank0()) {
           std::printf("  t=%7.3f  F=%.10g  mean c=%.12g  mean mu=%.6g\n", t,
                       F_now, c_now, mu_mean);
         }
@@ -149,20 +149,20 @@ int main(int argc, char** argv) {
 
     // ---- 6. final report ---------------------------------------------------
     const double F1 = problem.lyapunov();
-    const double c1 = alouette_examples::global_mean(
+    const double c1 = alouette_examples::globalMean(
         state.current("c"), problem.solver().grid());
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("  F(%ld) = %.10g\n", steps, F1);
       std::printf("  mean c drift = %.3g  (conserved by construction)\n",
                   c1 - c0);
       std::printf(
           "  wrote %s/grand_potential.pvd  (each frame carries phi, c AND mu)\n",
           out_dir.c_str());
-      std::printf("  open in ParaView:  paraview %s/grand_potential.pvd\n",
+      std::printf("  open in ParaView:  paraview %s/grandPotential.pvd\n",
                   out_dir.c_str());
     }
   } catch (const std::exception& e) {
-    std::fprintf(stderr, "grand_potential: %s\n", e.what());
+    std::fprintf(stderr, "grandPotential: %s\n", e.what());
     rc = 1;
   }
 

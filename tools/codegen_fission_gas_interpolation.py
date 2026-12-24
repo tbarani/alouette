@@ -30,7 +30,7 @@ def _require(condition, message):
         raise CodegenError('fission-gas codegen: ' + message)
 
 
-def derive_switching():
+def deriveSwitching():
     """Derive the switching weight and its partials by two independent routes.
 
     The switching weight is Kim's Eq. (8) as reduced by the 2019 original to
@@ -138,7 +138,7 @@ def derive_switching():
     return h_expr, bubble_factored, other_factored
 
 
-def derive_barrier():
+def deriveBarrier():
     """Derive the barrier terms and their partials.
 
     The barrier is the 2019 original's Eq. (1), which Kim's Eq. (7)
@@ -191,7 +191,7 @@ def derive_barrier():
             sp.expand_power_base(pair_dy, force=True))
 
 
-def derive_composite():
+def deriveComposite():
     """Derive the pointwise force and the two energy densities.
 
     The force is the 2019 original's Eq. (23) reduced to the two
@@ -220,7 +220,7 @@ def derive_composite():
             sp.expand_power_base(helmholtz_density, force=True))
 
 
-def check_fixed_mu_identity():
+def checkFixedMuIdentity():
     """Check that the fixed-c Helmholtz route reproduces the fixed-mu force.
 
     This is the identity the plan's cross-check rests on, and the one whose
@@ -231,7 +231,7 @@ def check_fixed_mu_identity():
 
     :raises CodegenError If the identity does not hold.
     """
-    expressions, symbols = thermodynamics.species_expressions()
+    expressions, symbols = thermodynamics.speciesExpressions()
     phases = sp.symbols('cg_e0 cg_e1 cg_e2', real=True)
     barrier_coeff = sp.Symbol('cg_m', positive=True)
     interaction = sp.symbols('cg_g01 cg_g02 cg_g12', real=True)
@@ -287,7 +287,7 @@ def cxx(expression, mapping):
     :param mapping: The placeholder name to C++ text mapping.
     :return: The C++ text.
     """
-    code = thermodynamics.print_cxx(expression)
+    code = thermodynamics.printCxx(expression)
     # A leading 1.0 factor is noise from the float coefficients, and a
     # "1.0/" is a rational that reads better as the decimal it is.
     code = code.replace('1.0*', '').replace('(1.0/4.0)', '0.25')
@@ -309,10 +309,10 @@ def generate(device=False):
     :return: The header text.
     """
     _ = device
-    h_expr, h_bubble, h_other = derive_switching()
-    (single, single_d, pair, pair_dx, pair_dy) = derive_barrier()
-    force, omega_density, helmholtz_density = derive_composite()
-    check_fixed_mu_identity()
+    h_expr, h_bubble, h_other = deriveSwitching()
+    (single, single_d, pair, pair_dx, pair_dy) = deriveBarrier()
+    force, omega_density, helmholtz_density = deriveComposite()
+    checkFixedMuIdentity()
 
     mapping = {
         'cg_eta_b': 'eta[kBubbleIndex]',
@@ -357,7 +357,7 @@ INTERPOLATION_CORE = r'''  if (count < 2) {
       return false;
     }
   }
-  if (!ALOUETTE_FG_MATH(isfinite)(barrier_coeff)) {
+  if (!ALOUETTE_FG_MATH(isfinite)(barrierCoeff)) {
     if (status_out != nullptr)
       *status_out = InterpolationStatus::NonFiniteBarrierCoeff;
     return false;
@@ -395,9 +395,9 @@ INTERPOLATION_CORE = r'''  if (count < 2) {
       dbarrier_scratch[j] += @PAIR_DY@;
     }
   }
-  state.barrier = barrier_coeff * barrier_inner;
+  state.barrier = barrierCoeff * barrier_inner;
   for (std::size_t k = 0; k < count; ++k)
-    dbarrier_scratch[k] *= barrier_coeff;
+    dbarrier_scratch[k] *= barrierCoeff;
   if (!ALOUETTE_FG_MATH(isfinite)(state.h) ||
       !ALOUETTE_FG_MATH(isfinite)(state.barrier)) {
     if (status_out != nullptr)
@@ -432,8 +432,8 @@ INTERPOLATION_CORE = r'''  if (count < 2) {
 
 COMPOSITE_CORE = r'''  InterpolationState state{};
   InterpolationStatus interp_status = InterpolationStatus::Ok;
-  if (!evaluate_interpolation_core(
-          eta, count, gamma, barrier_coeff, state, h_scratch,
+  if (!evaluateInterpolationCore(
+          eta, count, gamma, barrierCoeff, state, h_scratch,
           dbarrier_scratch, h_scratch, dbarrier_scratch,
           failure_out != nullptr ? &interp_status : nullptr)) {
     if (failure_out != nullptr) {
@@ -445,7 +445,7 @@ COMPOSITE_CORE = r'''  InterpolationState state{};
   SpeciesState gas_state{};
   SpeciesState vacancy_state{};
   SpeciesStatus species_status = SpeciesStatus::Ok;
-  if (!evaluate_species_core(
+  if (!evaluateSpeciesCore(
           state.h, c_gas, va, gas.k_matrix, gas.k_bubble, gas.c_matrix_eq,
           gas.c_bubble_eq, gas_state,
           failure_out != nullptr ? &species_status : nullptr)) {
@@ -455,7 +455,7 @@ COMPOSITE_CORE = r'''  InterpolationState state{};
     }
     return false;
   }
-  if (!evaluate_species_core(
+  if (!evaluateSpeciesCore(
           state.h, c_vacancy, va, vacancy.k_matrix, vacancy.k_bubble,
           vacancy.c_matrix_eq, vacancy.c_bubble_eq, vacancy_state,
           failure_out != nullptr ? &species_status : nullptr)) {
@@ -640,7 +640,7 @@ enum class TableStatus {
  * \param count Number of order parameters.
  * \return Validation outcome code.
  */
-ALOUETTE_FG_INLINE TableStatus validate_interaction_table_status(
+ALOUETTE_FG_INLINE TableStatus validateInteractionTableStatus(
     const double* gamma, std::size_t count) {
   if (count < 2)
     return TableStatus::TooFewPhases;
@@ -661,9 +661,9 @@ ALOUETTE_FG_INLINE TableStatus validate_interaction_table_status(
 
 /**
  * \brief Throw the Host exception matching a TableStatus failure.
- * \param status Non-Ok status produced by validate_interaction_table_status.
+ * \param status Non-Ok status produced by validateInteractionTableStatus.
  */
-[[noreturn]] inline void throw_table_error(TableStatus status) {
+[[noreturn]] inline void throwTableError(TableStatus status) {
   switch (status) {
     case TableStatus::TooFewPhases:
       throw std::invalid_argument(
@@ -700,9 +700,9 @@ enum class InterpolationStatus {
 
 /**
  * \brief Throw the Host exception matching an InterpolationStatus failure.
- * \param status Non-Ok status produced by evaluate_interpolation_core.
+ * \param status Non-Ok status produced by evaluateInterpolationCore.
  */
-[[noreturn]] inline void throw_interpolation_error(InterpolationStatus status) {
+[[noreturn]] inline void throwInterpolationError(InterpolationStatus status) {
   switch (status) {
     case InterpolationStatus::TooFewPhases:
       throw std::invalid_argument(
@@ -738,7 +738,7 @@ enum class InterpolationStatus {
  * \param eta The order parameters, the bubble at index 0.
  * \param count The number of order parameters, at least two.
  * \param gamma The pre-validated interaction table, count x count, row major.
- * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param barrierCoeff The scalar barrier coefficient m [J/m^3].
  * \param out_state Output state; untouched when returning false.
  * \param out_h_eta Output dh/deta_k, count entries; untouched on refusal.
  * \param out_dbarrier_deta Output dB/deta_k, count entries; untouched on refusal.
@@ -747,9 +747,9 @@ enum class InterpolationStatus {
  * \param status_out Optional failure classification on refusal.
  * \return True on success; false on refusal without mutating outputs.
  */
-ALOUETTE_FG_INLINE bool evaluate_interpolation_core(
+ALOUETTE_FG_INLINE bool evaluateInterpolationCore(
     const double* eta, std::size_t count, const double* gamma,
-    double barrier_coeff, InterpolationState& out_state, double* out_h_eta,
+    double barrierCoeff, InterpolationState& out_state, double* out_h_eta,
     double* out_dbarrier_deta, double* h_scratch, double* dbarrier_scratch,
     InterpolationStatus* status_out = nullptr) {
 @INTERPOLATION_CORE@
@@ -767,8 +767,8 @@ struct CompositeFailure {
   /** \brief Stage at which composite evaluation failed. */
   enum class Source {
     None, ///< Succeeded.
-    Interpolation, ///< Failed inside evaluate_interpolation_core.
-    Species, ///< Failed inside evaluate_species_core.
+    Interpolation, ///< Failed inside evaluateInterpolationCore.
+    Species, ///< Failed inside evaluateSpeciesCore.
     Composite ///< Failed composite energy or force finiteness check.
   };
   Source source = Source::None; ///< Failing stage.
@@ -779,14 +779,14 @@ struct CompositeFailure {
 
 /**
  * \brief Throw the Host exception matching a CompositeFailure record.
- * \param failure Failure details populated by evaluate_composite_core.
+ * \param failure Failure details populated by evaluateCompositeCore.
  */
-[[noreturn]] inline void throw_composite_error(const CompositeFailure& failure) {
+[[noreturn]] inline void throwCompositeError(const CompositeFailure& failure) {
   switch (failure.source) {
     case CompositeFailure::Source::Interpolation:
-      throw_interpolation_error(failure.interp);
+      throwInterpolationError(failure.interp);
     case CompositeFailure::Source::Species:
-      throw_species_error(failure.species);
+      throwSpeciesError(failure.species);
     case CompositeFailure::Source::Composite:
     case CompositeFailure::Source::None:
       if (failure.composite == CompositeStatus::NonFiniteEnergyDensity) {
@@ -803,7 +803,7 @@ struct CompositeFailure {
  * \param eta The order parameters, the bubble at index 0.
  * \param count The number of order parameters, at least two.
  * \param gamma The pre-validated interaction table, count x count, row major.
- * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param barrierCoeff The scalar barrier coefficient m [J/m^3].
  * \param gas The parameters of the gas species.
  * \param vacancy The parameters of the vacancy species.
  * \param c_gas The gas site fraction.
@@ -819,9 +819,9 @@ struct CompositeFailure {
  * \param failure_out Optional failure classification on refusal.
  * \return True on success; false on refusal without mutating outputs.
  */
-ALOUETTE_FG_INLINE bool evaluate_composite_core(
+ALOUETTE_FG_INLINE bool evaluateCompositeCore(
     const double* eta, std::size_t count, const double* gamma,
-    double barrier_coeff, const SpeciesParameters& gas,
+    double barrierCoeff, const SpeciesParameters& gas,
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
     double va, CompositeState& out_result, double* out_h_eta,
     double* out_dbarrier_deta, double* out_eta_force, double* h_scratch,
@@ -839,11 +839,11 @@ ALOUETTE_FG_INLINE bool evaluate_composite_core(
  * \throws std::invalid_argument If count < 2 or the interaction table is
  *         non-finite, asymmetric, or has a non-zero diagonal.
  */
-inline void validate_interaction_table(const double* gamma, std::size_t count) {
+inline void validateInteractionTable(const double* gamma, std::size_t count) {
   const detail::TableStatus status =
-      detail::validate_interaction_table_status(gamma, count);
+      detail::validateInteractionTableStatus(gamma, count);
   if (status != detail::TableStatus::Ok)
-    detail::throw_table_error(status);
+    detail::throwTableError(status);
 }
 
 /**
@@ -857,7 +857,7 @@ inline void validate_interaction_table(const double* gamma, std::size_t count) {
  * \param count The number of order parameters, at least two.
  * \param gamma The pre-validated interaction table, count x count, row major,
  *        symmetric with a zero diagonal.
- * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param barrierCoeff The scalar barrier coefficient m [J/m^3].
  * \param h_eta Output: the partial derivative dh/deta_k, count entries.
  * \param dbarrier_deta Output: the partial derivative dB/deta_k, count
  *        entries.
@@ -866,25 +866,25 @@ inline void validate_interaction_table(const double* gamma, std::size_t count) {
  *         order parameters, or Q = 0.
  * \throws std::overflow_error For a non-finite result.
  */
-inline InterpolationState evaluate_interpolation_unchecked(
+inline InterpolationState evaluateInterpolationUnchecked(
     const double* eta, std::size_t count, const double* gamma,
-    double barrier_coeff, double* h_eta, double* dbarrier_deta) {
+    double barrierCoeff, double* h_eta, double* dbarrier_deta) {
   InterpolationState state{};
   detail::InterpolationStatus status = detail::InterpolationStatus::Ok;
   if (count <= detail::kStackPhaseCap) {
     double h_scratch[detail::kStackPhaseCap];
     double dbarrier_scratch[detail::kStackPhaseCap];
-    if (!detail::evaluate_interpolation_core(
-            eta, count, gamma, barrier_coeff, state, h_eta, dbarrier_deta,
+    if (!detail::evaluateInterpolationCore(
+            eta, count, gamma, barrierCoeff, state, h_eta, dbarrier_deta,
             h_scratch, dbarrier_scratch, &status)) {
-      detail::throw_interpolation_error(status);
+      detail::throwInterpolationError(status);
     }
   } else {
     std::vector<double> scratch(2 * count);
-    if (!detail::evaluate_interpolation_core(
-            eta, count, gamma, barrier_coeff, state, h_eta, dbarrier_deta,
+    if (!detail::evaluateInterpolationCore(
+            eta, count, gamma, barrierCoeff, state, h_eta, dbarrier_deta,
             scratch.data(), scratch.data() + count, &status)) {
-      detail::throw_interpolation_error(status);
+      detail::throwInterpolationError(status);
     }
   }
   return state;
@@ -912,7 +912,7 @@ inline InterpolationState evaluate_interpolation_unchecked(
  * \param count The number of order parameters, at least two.
  * \param gamma The interaction table, count x count, row major, symmetric
  *        with a zero diagonal.
- * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param barrierCoeff The scalar barrier coefficient m [J/m^3].
  * \param h_eta Output: the partial derivative dh/deta_k, count entries.
  * \param dbarrier_deta Output: the partial derivative dB/deta_k, count
  *        entries.
@@ -921,11 +921,11 @@ inline InterpolationState evaluate_interpolation_unchecked(
  *         order parameters, a malformed interaction table, or Q = 0.
  * \throws std::overflow_error For a non-finite result.
  */
-inline InterpolationState evaluate_interpolation(
+inline InterpolationState evaluateInterpolation(
     const double* eta, std::size_t count, const double* gamma,
-    double barrier_coeff, double* h_eta, double* dbarrier_deta) {
-  validate_interaction_table(gamma, count);
-  return evaluate_interpolation_unchecked(eta, count, gamma, barrier_coeff,
+    double barrierCoeff, double* h_eta, double* dbarrier_deta) {
+  validateInteractionTable(gamma, count);
+  return evaluateInterpolationUnchecked(eta, count, gamma, barrierCoeff,
                                           h_eta, dbarrier_deta);
 }
 
@@ -937,7 +937,7 @@ inline InterpolationState evaluate_interpolation(
  * \param count The number of order parameters, at least two.
  * \param gamma The pre-validated interaction table, count x count, row major,
  *        symmetric with a zero diagonal.
- * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param barrierCoeff The scalar barrier coefficient m [J/m^3].
  * \param gas The parameters of the gas species.
  * \param vacancy The parameters of the vacancy species.
  * \param c_gas The gas site fraction.
@@ -949,12 +949,12 @@ inline InterpolationState evaluate_interpolation(
  * \param eta_force Output: the pointwise force, count entries.
  * \return The composite pointwise state.
  * \throws std::invalid_argument For the reasons of
- *         evaluate_interpolation_unchecked() and of the stage-1 species kernel.
+ *         evaluateInterpolationUnchecked() and of the stage-1 species kernel.
  * \throws std::overflow_error For a non-finite result.
  */
-inline CompositeState evaluate_composite_unchecked(
+inline CompositeState evaluateCompositeUnchecked(
     const double* eta, std::size_t count, const double* gamma,
-    double barrier_coeff, const SpeciesParameters& gas,
+    double barrierCoeff, const SpeciesParameters& gas,
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
     double va, double* h_eta, double* dbarrier_deta, double* eta_force) {
   CompositeState result{};
@@ -963,19 +963,19 @@ inline CompositeState evaluate_composite_unchecked(
     double h_scratch[detail::kStackPhaseCap];
     double dbarrier_scratch[detail::kStackPhaseCap];
     double force_scratch[detail::kStackPhaseCap];
-    if (!detail::evaluate_composite_core(
-            eta, count, gamma, barrier_coeff, gas, vacancy, c_gas, c_vacancy,
+    if (!detail::evaluateCompositeCore(
+            eta, count, gamma, barrierCoeff, gas, vacancy, c_gas, c_vacancy,
             va, result, h_eta, dbarrier_deta, eta_force, h_scratch,
             dbarrier_scratch, force_scratch, &failure)) {
-      detail::throw_composite_error(failure);
+      detail::throwCompositeError(failure);
     }
   } else {
     std::vector<double> scratch(3 * count);
-    if (!detail::evaluate_composite_core(
-            eta, count, gamma, barrier_coeff, gas, vacancy, c_gas, c_vacancy,
+    if (!detail::evaluateCompositeCore(
+            eta, count, gamma, barrierCoeff, gas, vacancy, c_gas, c_vacancy,
             va, result, h_eta, dbarrier_deta, eta_force, scratch.data(),
             scratch.data() + count, scratch.data() + 2 * count, &failure)) {
-      detail::throw_composite_error(failure);
+      detail::throwCompositeError(failure);
     }
   }
   return result;
@@ -993,7 +993,7 @@ inline CompositeState evaluate_composite_unchecked(
  * \param count The number of order parameters, at least two.
  * \param gamma The interaction table, count x count, row major, symmetric
  *        with a zero diagonal.
- * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param barrierCoeff The scalar barrier coefficient m [J/m^3].
  * \param gas The parameters of the gas species.
  * \param vacancy The parameters of the vacancy species.
  * \param c_gas The gas site fraction.
@@ -1004,17 +1004,17 @@ inline CompositeState evaluate_composite_unchecked(
  *        entries.
  * \param eta_force Output: the pointwise force, count entries.
  * \return The composite pointwise state.
- * \throws std::invalid_argument For the reasons of evaluate_interpolation()
+ * \throws std::invalid_argument For the reasons of evaluateInterpolation()
  *         and of the stage-1 species kernel.
  * \throws std::overflow_error For a non-finite result.
  */
-inline CompositeState evaluate_composite(
+inline CompositeState evaluateComposite(
     const double* eta, std::size_t count, const double* gamma,
-    double barrier_coeff, const SpeciesParameters& gas,
+    double barrierCoeff, const SpeciesParameters& gas,
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
     double va, double* h_eta, double* dbarrier_deta, double* eta_force) {
-  validate_interaction_table(gamma, count);
-  return evaluate_composite_unchecked(eta, count, gamma, barrier_coeff, gas,
+  validateInteractionTable(gamma, count);
+  return evaluateCompositeUnchecked(eta, count, gamma, barrierCoeff, gas,
                                       vacancy, c_gas, c_vacancy, va, h_eta,
                                       dbarrier_deta, eta_force);
 }
@@ -1037,11 +1037,11 @@ inline constexpr std::size_t kDeviceMaxPhases = detail::kStackPhaseCap;
  * \return True when count is in range and gamma is finite, symmetric, with a
  *         zero diagonal.
  */
-ALOUETTE_FG_INLINE bool validate_interaction_table(const double* gamma,
+ALOUETTE_FG_INLINE bool validateInteractionTable(const double* gamma,
                                                    std::size_t count) {
   if (count > kDeviceMaxPhases)
     return false;
-  return detail::validate_interaction_table_status(gamma, count) ==
+  return detail::validateInteractionTableStatus(gamma, count) ==
          detail::TableStatus::Ok;
 }
 
@@ -1053,7 +1053,7 @@ ALOUETTE_FG_INLINE bool validate_interaction_table(const double* gamma,
  * \param count The number of order parameters, in [2, kDeviceMaxPhases].
  * \param gamma The pre-validated interaction table, count x count, row major,
  *        symmetric with a zero diagonal.
- * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param barrierCoeff The scalar barrier coefficient m [J/m^3].
  * \param out_state Output: the switching and barrier state.
  * \param out_h_eta Output: the partial derivative dh/deta_k, count entries.
  * \param out_dbarrier_deta Output: the partial derivative dB/deta_k, count
@@ -1061,30 +1061,30 @@ ALOUETTE_FG_INLINE bool validate_interaction_table(const double* gamma,
  * \return True on success; false for a non-finite input, an out-of-range
  *         count, Q = 0 or a non-finite result, with every output left untouched.
  */
-ALOUETTE_FG_INLINE bool evaluate_interpolation_unchecked(
+ALOUETTE_FG_INLINE bool evaluateInterpolationUnchecked(
     const double* eta, std::size_t count, const double* gamma,
-    double barrier_coeff, InterpolationState& out_state, double* out_h_eta,
+    double barrierCoeff, InterpolationState& out_state, double* out_h_eta,
     double* out_dbarrier_deta) {
   if (count < 2 || count > kDeviceMaxPhases)
     return false;
   double h_scratch[kDeviceMaxPhases];
   double dbarrier_scratch[kDeviceMaxPhases];
-  return detail::evaluate_interpolation_core(
-      eta, count, gamma, barrier_coeff, out_state, out_h_eta,
+  return detail::evaluateInterpolationCore(
+      eta, count, gamma, barrierCoeff, out_state, out_h_eta,
       out_dbarrier_deta, h_scratch, dbarrier_scratch);
 }
 
 /**
  * \brief Device switching weight, barrier and their partials.
  *
- * The same pointwise algebra as the Host `evaluate_interpolation`, with a
+ * The same pointwise algebra as the Host `evaluateInterpolation`, with a
  * status instead of exceptions and no output mutation on refusal.
  *
  * \param eta The order parameters, the bubble at index 0.
  * \param count The number of order parameters, in [2, kDeviceMaxPhases].
  * \param gamma The interaction table, count x count, row major, symmetric
  *        with a zero diagonal.
- * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param barrierCoeff The scalar barrier coefficient m [J/m^3].
  * \param out_state Output: the switching and barrier state.
  * \param out_h_eta Output: the partial derivative dh/deta_k, count entries.
  * \param out_dbarrier_deta Output: the partial derivative dB/deta_k, count
@@ -1093,13 +1093,13 @@ ALOUETTE_FG_INLINE bool evaluate_interpolation_unchecked(
  *         count, a malformed interaction table, Q = 0 or a non-finite
  *         result, with every output left untouched.
  */
-ALOUETTE_FG_INLINE bool evaluate_interpolation(
+ALOUETTE_FG_INLINE bool evaluateInterpolation(
     const double* eta, std::size_t count, const double* gamma,
-    double barrier_coeff, InterpolationState& out_state, double* out_h_eta,
+    double barrierCoeff, InterpolationState& out_state, double* out_h_eta,
     double* out_dbarrier_deta) {
-  if (!validate_interaction_table(gamma, count))
+  if (!validateInteractionTable(gamma, count))
     return false;
-  return evaluate_interpolation_unchecked(eta, count, gamma, barrier_coeff,
+  return evaluateInterpolationUnchecked(eta, count, gamma, barrierCoeff,
                                           out_state, out_h_eta,
                                           out_dbarrier_deta);
 }
@@ -1112,7 +1112,7 @@ ALOUETTE_FG_INLINE bool evaluate_interpolation(
  * \param count The number of order parameters, in [2, kDeviceMaxPhases].
  * \param gamma The pre-validated interaction table, count x count, row major,
  *        symmetric with a zero diagonal.
- * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param barrierCoeff The scalar barrier coefficient m [J/m^3].
  * \param gas The parameters of the gas species.
  * \param vacancy The parameters of the vacancy species.
  * \param c_gas The gas site fraction.
@@ -1127,9 +1127,9 @@ ALOUETTE_FG_INLINE bool evaluate_interpolation(
  *         species kernels or a non-finite result, with every output left
  *         untouched.
  */
-ALOUETTE_FG_INLINE bool evaluate_composite_unchecked(
+ALOUETTE_FG_INLINE bool evaluateCompositeUnchecked(
     const double* eta, std::size_t count, const double* gamma,
-    double barrier_coeff, const SpeciesParameters& gas,
+    double barrierCoeff, const SpeciesParameters& gas,
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
     double va, CompositeState& out_result, double* out_h_eta,
     double* out_dbarrier_deta, double* out_eta_force) {
@@ -1138,8 +1138,8 @@ ALOUETTE_FG_INLINE bool evaluate_composite_unchecked(
   double h_scratch[kDeviceMaxPhases];
   double dbarrier_scratch[kDeviceMaxPhases];
   double force_scratch[kDeviceMaxPhases];
-  return detail::evaluate_composite_core(
-      eta, count, gamma, barrier_coeff, gas, vacancy, c_gas, c_vacancy, va,
+  return detail::evaluateCompositeCore(
+      eta, count, gamma, barrierCoeff, gas, vacancy, c_gas, c_vacancy, va,
       out_result, out_h_eta, out_dbarrier_deta, out_eta_force, h_scratch,
       dbarrier_scratch, force_scratch);
 }
@@ -1147,16 +1147,16 @@ ALOUETTE_FG_INLINE bool evaluate_composite_unchecked(
 /**
  * \brief Device pointwise force and the two energy densities.
  *
- * The same pointwise algebra as the Host `evaluate_composite`: the barrier
+ * The same pointwise algebra as the Host `evaluateComposite`: the barrier
  * partial plus the switching derivative times the grand-potential gap, with
  * the phase grand potentials at fixed chemical potential. The species
- * states come from the device `evaluate_species`.
+ * states come from the device `evaluateSpecies`.
  *
  * \param eta The order parameters, the bubble at index 0.
  * \param count The number of order parameters, in [2, kDeviceMaxPhases].
  * \param gamma The interaction table, count x count, row major, symmetric
  *        with a zero diagonal.
- * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param barrierCoeff The scalar barrier coefficient m [J/m^3].
  * \param gas The parameters of the gas species.
  * \param vacancy The parameters of the vacancy species.
  * \param c_gas The gas site fraction.
@@ -1171,15 +1171,15 @@ ALOUETTE_FG_INLINE bool evaluate_composite_unchecked(
  *         species kernels or a non-finite result, with every output left
  *         untouched.
  */
-ALOUETTE_FG_INLINE bool evaluate_composite(
+ALOUETTE_FG_INLINE bool evaluateComposite(
     const double* eta, std::size_t count, const double* gamma,
-    double barrier_coeff, const SpeciesParameters& gas,
+    double barrierCoeff, const SpeciesParameters& gas,
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
     double va, CompositeState& out_result, double* out_h_eta,
     double* out_dbarrier_deta, double* out_eta_force) {
-  if (!validate_interaction_table(gamma, count))
+  if (!validateInteractionTable(gamma, count))
     return false;
-  return evaluate_composite_unchecked(eta, count, gamma, barrier_coeff, gas,
+  return evaluateCompositeUnchecked(eta, count, gamma, barrierCoeff, gas,
                                       vacancy, c_gas, c_vacancy, va,
                                       out_result, out_h_eta, out_dbarrier_deta,
                                       out_eta_force);

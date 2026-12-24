@@ -3,7 +3,7 @@
 
 # Test the effective compiler/launcher and imported flags rather than the
 # compiler filename: Kokkos may launch nvcc or hipcc behind a host compiler driver.
-function(alouette_check_gpu_compiler)
+function(alouetteCheckGpuCompiler)
   include(CheckCXXSourceCompiles)
   set(CMAKE_REQUIRED_LIBRARIES Kokkos::kokkos)
   if(ALOUETTE_GPU_BACKEND STREQUAL "CUDA")

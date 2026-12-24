@@ -35,7 +35,7 @@ namespace composite {
 
 namespace {
 
-ExecutionKind exec_of(FieldResidency residency) noexcept {
+ExecutionKind execOf(FieldResidency residency) noexcept {
   return residency == FieldResidency::Host ? ExecutionKind::Host : ExecutionKind::Device;
 }
 
@@ -90,14 +90,14 @@ struct GeometryPass {
 
 // Apply i * k_axis on the local spectral slab, zeroing any Nyquist mode.
 template <class Exec>
-void spectral_derivative(const Field<std::complex<double>>& phi_hat,
+void spectralDerivative(const Field<std::complex<double>>& phi_hat,
                          Field<std::complex<double>>& deriv_hat,
                          int sx, int sy, int axis, int offset, int n, double dk) {
   detail::FieldAccess::check<Exec>(phi_hat);
   detail::FieldAccess::check<Exec>(deriv_hat);
   const std::size_t count = phi_hat.size();
   if (count == 0) {
-    detail::FieldAccess::mark_written<Exec>(deriv_hat);
+    detail::FieldAccess::markWritten<Exec>(deriv_hat);
     return;
   }
   const Exec exec;
@@ -105,11 +105,11 @@ void spectral_derivative(const Field<std::complex<double>>& phi_hat,
   const std::size_t sy_u = static_cast<std::size_t>(sy);
   const std::size_t plane_u = sx_u * sy_u;
   const detail::ConstComplexSpan<Exec> in =
-      detail::FieldAccess::const_complex_span<Exec>(phi_hat, true);
+      detail::FieldAccess::constComplexSpan<Exec>(phi_hat, true);
   const detail::ComplexSpan<Exec> out =
-      detail::FieldAccess::complex_span<Exec>(deriv_hat, false);
+      detail::FieldAccess::complexSpan<Exec>(deriv_hat, false);
   Kokkos::parallel_for(
-      "alouette::composite::spectral_derivative", detail::RangePolicy<Exec>(exec, 0, count),
+      "alouette::composite::spectralDerivative", detail::RangePolicy<Exec>(exec, 0, count),
       KOKKOS_LAMBDA(std::size_t idx) {
         const int coord = static_cast<int>(
             axis == 0 ? idx % sx_u : axis == 1 ? (idx / sx_u) % sy_u : idx / plane_u);
@@ -120,7 +120,7 @@ void spectral_derivative(const Field<std::complex<double>>& phi_hat,
         const Kokkos::complex<double> v = in.load(idx);
         out.store(idx, Kokkos::complex<double>(-wave * v.imag(), wave * v.real()));
       });
-  detail::FieldAccess::mark_written<Exec>(deriv_hat);
+  detail::FieldAccess::markWritten<Exec>(deriv_hat);
 }
 
 /**
@@ -182,19 +182,19 @@ constexpr double kQuinticConstant = 10.0;
 /// \param x The fraction (0 to 1).
 /// \return The weight of phase 2.
 KOKKOS_INLINE_FUNCTION
-double quintic_weight(double x) {
+double quinticWeight(double x) {
   return x * x * x *
          (kQuinticQuadratic * x * x + kQuinticLinear * x + kQuinticConstant);
 }
 
 KOKKOS_INLINE_FUNCTION
-double mapped_property(double f, ScalarMap map, double lambda1, double lambda2) {
+double mappedProperty(double f, ScalarMap map, double lambda1, double lambda2) {
   if (f == 0.0) return lambda1;
   if (f == 1.0) return lambda2;
   switch (map) {
     case ScalarMap::Threshold: return f > kMidFraction ? lambda2 : lambda1;
     case ScalarMap::HInterpolation: {
-      const double weight = quintic_weight(f);
+      const double weight = quinticWeight(f);
       return weight * lambda2 + (1.0 - weight) * lambda1;
     }
     case ScalarMap::ReussMixture: return 1.0 / (f / lambda2 + (1.0 - f) / lambda1);
@@ -209,13 +209,13 @@ double mapped_property(double f, ScalarMap map, double lambda1, double lambda2) 
  * \param f The field to describe.
  * \return `"(Nx, Ny, Nz)"` of the LOCAL slab.
  */
-std::string shape_of(const Field<double>& f) {
+std::string shapeOf(const Field<double>& f) {
   return "(" + std::to_string(f.extent(0)) + ", " +
          std::to_string(f.extent(1)) + ", " + std::to_string(f.extent(2)) + ")";
 }
 
 template <class Exec>
-std::size_t count_invalid_fraction_impl(const Field<double>& f2) {
+std::size_t countInvalidFractionImpl(const Field<double>& f2) {
   detail::FieldAccess::check<Exec>(f2);
   if (f2.size() == 0) return 0;
   const detail::ConstRealView<Exec> in = detail::FieldAccess::view<Exec>(f2, true);
@@ -232,24 +232,24 @@ std::size_t count_invalid_fraction_impl(const Field<double>& f2) {
 }
 
 template <class Exec>
-void scalar_property_impl(const Field<double>& f2, Field<double>& property,
+void scalarPropertyImpl(const Field<double>& f2, Field<double>& property,
                           ScalarMap map, double lambda1, double lambda2) {
   detail::FieldAccess::check<Exec>(f2);
   detail::FieldAccess::check<Exec>(property);
   if (f2.size() == 0) {
-    detail::FieldAccess::mark_written<Exec>(property);
+    detail::FieldAccess::markWritten<Exec>(property);
     return;
   }
   const detail::ConstRealView<Exec> in = detail::FieldAccess::view<Exec>(f2, true);
   const detail::RealView<Exec> out = detail::FieldAccess::view<Exec>(property, false);
   const Exec exec;
   Kokkos::parallel_for(
-      "alouette::composite::scalar_property",
+      "alouette::composite::scalarProperty",
       detail::RangePolicy<Exec>(exec, 0, in.size()),
       KOKKOS_LAMBDA(std::size_t i) {
-        out(i) = mapped_property(in(i), map, lambda1, lambda2);
+        out(i) = mappedProperty(in(i), map, lambda1, lambda2);
       });
-  detail::FieldAccess::mark_written<Exec>(property);
+  detail::FieldAccess::markWritten<Exec>(property);
 }
 
 }  // namespace
@@ -297,7 +297,7 @@ PhaseFieldMap::PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1
   }
   // F07 (the 2026-10-18 audit): the argument validations below are
   // collected into ONE coordinated check BEFORE the backend is constructed
-  // (`make_heffte_backend_c2c` is a collective). Each is local: a rank can
+  // (`makeHeffteBackendC2c` is a collective). Each is local: a rank can
   // pass extents or a pair its peers did not. The check reduces the local
   // verdict first; every rank then throws the first failing rank's message.
   bool local_ok = true;
@@ -320,7 +320,7 @@ PhaseFieldMap::PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1
         "); an inverted or degenerate pair is refused, never clamped";
   }
   const std::string failure =
-      core::collective_failure(local_ok, local_message, mpi_comm);
+      core::collectiveFailure(local_ok, local_message, mpi_comm);
   if (!failure.empty()) {
     throw std::invalid_argument(failure);
   }
@@ -330,9 +330,9 @@ PhaseFieldMap::PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1
   // for c2c, halved along x for r2c -- docs/DESIGN_R2C.md A1/A2).
   auto backend = std::make_unique<detail::CellFft>(kind, std::array{grid.Nx, grid.Ny, grid.Nz},
                                                   mpi_comm, execution, transport);
-  const auto shape = backend->real_shape();
-  const auto spectral = backend->spectral_shape();
-  const auto s_low = backend->spectral_origin();
+  const auto shape = backend->realShape();
+  const auto spectral = backend->spectralShape();
+  const auto s_low = backend->spectralOrigin();
   nx_ = shape[0]; ny_ = shape[1]; nz_ = shape[2];
   sx_ = spectral[0]; sy_ = spectral[1]; sz_ = spectral[2];
 
@@ -408,7 +408,7 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
     local_ok = false;
     local_message =
         "PhaseFieldMap::compute: the phase field has local shape " +
-        shape_of(phi) + " but this rank's backend slab is (" +
+        shapeOf(phi) + " but this rank's backend slab is (" +
         std::to_string(nx_) + ", " + std::to_string(ny_) + ", " +
         std::to_string(nz_) +
         ") -- the checked-convention rule: a field on another decomposition "
@@ -455,7 +455,7 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
   }
 
   const std::string failure =
-      core::collective_failure(local_ok, local_message, mpi_comm_);
+      core::collectiveFailure(local_ok, local_message, mpi_comm_);
   if (!failure.empty()) {
     throw std::invalid_argument(failure);
   }
@@ -474,14 +474,14 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
   Field<double> grad_z("composite_grad_z", nx_, ny_, nz_, residency);
   Field<double>* const grads[3] = {&grad_x, &grad_y, &grad_z};
   const auto global = std::array{grid_.Nx, grid_.Ny, grid_.Nz};
-  const auto lo = fft_->spectral_origin();
+  const auto lo = fft_->spectralOrigin();
   const std::array lengths{grid_.Lx, grid_.Ly, grid_.Lz};
-  const ExecutionKind exec_kind = exec_of(residency);
+  const ExecutionKind exec_kind = execOf(residency);
   for (int axis = 0; axis < 3; ++axis) {
     const int n = global[axis], offset = lo[axis];
     const double dk = 2.0 * std::numbers::pi / lengths[axis];
-    detail::dispatch_exec(exec_kind, [&](auto tag) {
-      spectral_derivative<typename decltype(tag)::type>(
+    detail::dispatchExec(exec_kind, [&](auto tag) {
+      spectralDerivative<typename decltype(tag)::type>(
           phi_hat, deriv_hat, sx_, sy_, axis, offset, n, dk);
     });
     fft_->inverse(deriv_hat, *grads[axis]);
@@ -500,7 +500,7 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
   std::string bad_geometry;
   try {
     std::array<long, 3> counts{};
-    detail::dispatch_exec(exec_kind, [&](auto tag) {
+    detail::dispatchExec(exec_kind, [&](auto tag) {
       using Exec = typename decltype(tag)::type;
       detail::FieldAccess::check<Exec>(phi);
       detail::FieldAccess::check<Exec>(grad_x);
@@ -511,10 +511,10 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
       detail::FieldAccess::check<Exec>(normal_y);
       detail::FieldAccess::check<Exec>(normal_z);
       if (phi.size() == 0) {
-        detail::FieldAccess::mark_written<Exec>(f2);
-        detail::FieldAccess::mark_written<Exec>(normal_x);
-        detail::FieldAccess::mark_written<Exec>(normal_y);
-        detail::FieldAccess::mark_written<Exec>(normal_z);
+        detail::FieldAccess::markWritten<Exec>(f2);
+        detail::FieldAccess::markWritten<Exec>(normal_x);
+        detail::FieldAccess::markWritten<Exec>(normal_y);
+        detail::FieldAccess::markWritten<Exec>(normal_z);
         return;
       }
       Kokkos::View<long*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(
@@ -533,10 +533,10 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
                              detail::FieldAccess::view<Exec>(normal_z, false),
                              c1_, c2_, midpoint, width, kGradFloor, kUnitNormalTolerance},
           output);
-      detail::FieldAccess::mark_written<Exec>(f2);
-      detail::FieldAccess::mark_written<Exec>(normal_x);
-      detail::FieldAccess::mark_written<Exec>(normal_y);
-      detail::FieldAccess::mark_written<Exec>(normal_z);
+      detail::FieldAccess::markWritten<Exec>(f2);
+      detail::FieldAccess::markWritten<Exec>(normal_x);
+      detail::FieldAccess::markWritten<Exec>(normal_y);
+      detail::FieldAccess::markWritten<Exec>(normal_z);
     });
     band_voxels = counts[0];
     fallback_voxels = counts[1];
@@ -546,12 +546,12 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
   } catch (const std::exception& error) {
     bad_geometry = error.what();
   }
-  const auto geometry_failure = core::collective_failure(bad_geometry.empty(), bad_geometry, mpi_comm_);
+  const auto geometry_failure = core::collectiveFailure(bad_geometry.empty(), bad_geometry, mpi_comm_);
   if (!geometry_failure.empty()) throw std::runtime_error(geometry_failure);
 
   // The monitors are GLOBAL (house rule 8): the results JSON records one count
   // per snapshot, and a per-rank count would differ from rank to rank.
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+  MPI_Comm comm = core::toMpiComm(mpi_comm_);
   long local_counts[2] = {band_voxels, fallback_voxels};
   long global_counts[2] = {0, 0};
   MPI_Allreduce(local_counts, global_counts, 2, MPI_LONG, MPI_SUM, comm);
@@ -584,10 +584,10 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
  *         a geometry field whose slab disagrees with this grid's, a fraction
  *         outside `[0, 1]`, or an unknown `ScalarMap` value.
  */
-Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
+Field<double> PhaseFieldMap::scalarProperty(const InterfaceGeometry& geometry,
                                              ScalarMap map, double lambda1,
                                              double lambda2) const {
-  if (!fft_) throw std::logic_error("PhaseFieldMap::scalar_property: map was moved from");
+  if (!fft_) throw std::logic_error("PhaseFieldMap::scalarProperty: map was moved from");
 
   bool local_ok = true;
   std::string local_message;
@@ -595,7 +595,7 @@ Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
       !std::isfinite(lambda2)) {
     local_ok = false;
     local_message =
-        "PhaseFieldMap::scalar_property: the property pair must be positive "
+        "PhaseFieldMap::scalarProperty: the property pair must be positive "
         "and finite (got lambda1 = " + std::to_string(lambda1) +
         ", lambda2 = " + std::to_string(lambda2) + ")";
   }
@@ -609,16 +609,16 @@ Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
       const Field<double>& field = *geometry_fields[a];
       if (field.residency() != residency) {
         local_ok = false;
-        local_message = "PhaseFieldMap::scalar_property: wrong geometry residency";
+        local_message = "PhaseFieldMap::scalarProperty: wrong geometry residency";
         break;
       }
       if (field.extent(0) != nx_ || field.extent(1) != ny_ ||
           field.extent(2) != nz_) {
         local_ok = false;
         local_message =
-            "PhaseFieldMap::scalar_property: the geometry's " +
+            "PhaseFieldMap::scalarProperty: the geometry's " +
             std::string(geometry_names[a]) + " has local shape " +
-            shape_of(field) + " but this precompute's slab is (" +
+            shapeOf(field) + " but this precompute's slab is (" +
             std::to_string(nx_) + ", " + std::to_string(ny_) + ", " +
             std::to_string(nz_) + ")";
         break;
@@ -638,7 +638,7 @@ Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
       default:
         local_ok = false;
         local_message =
-            "PhaseFieldMap::scalar_property: unknown ScalarMap value " +
+            "PhaseFieldMap::scalarProperty: unknown ScalarMap value " +
             std::to_string(static_cast<int>(map));
         break;
     }
@@ -646,11 +646,11 @@ Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
 
   // The fraction is the geometry's contract; a value outside [0, 1] (or a NaN)
   // means the geometry did not come from compute()'s band definition.
-  const ExecutionKind exec_kind = exec_of(residency);
+  const ExecutionKind exec_kind = execOf(residency);
   if (local_ok) {
     try {
-      const std::size_t bad = detail::dispatch_exec(exec_kind, [&](auto tag) {
-        return count_invalid_fraction_impl<typename decltype(tag)::type>(geometry.f2);
+      const std::size_t bad = detail::dispatchExec(exec_kind, [&](auto tag) {
+        return countInvalidFractionImpl<typename decltype(tag)::type>(geometry.f2);
       });
       if (bad != 0) {
         local_ok = false;
@@ -661,7 +661,7 @@ Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
                 const double f = geometry.f2.host(i, j, k);
                 if (!(f >= 0.0 && f <= 1.0)) {
                   local_message =
-                      "PhaseFieldMap::scalar_property: the geometry's f2(" +
+                      "PhaseFieldMap::scalarProperty: the geometry's f2(" +
                       std::to_string(i) + ", " + std::to_string(j) + ", " +
                       std::to_string(k) + ") = " + std::to_string(f) +
                       " is outside [0, 1] (the geometry is inconsistent with the band "
@@ -674,7 +674,7 @@ Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
         }
         if (local_message.empty()) {
           local_message =
-              "PhaseFieldMap::scalar_property: the geometry's f2 is outside [0, 1] "
+              "PhaseFieldMap::scalarProperty: the geometry's f2 is outside [0, 1] "
               "(the geometry is inconsistent with the band definition -- a loud refusal)";
         }
       }
@@ -685,14 +685,14 @@ Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
   }
 
   const std::string failure =
-      core::collective_failure(local_ok, local_message, mpi_comm_);
+      core::collectiveFailure(local_ok, local_message, mpi_comm_);
   if (!failure.empty()) {
     throw std::invalid_argument(failure);
   }
 
   Field<double> property("composite_property", nx_, ny_, nz_, residency);
-  detail::dispatch_exec(exec_kind, [&](auto tag) {
-    scalar_property_impl<typename decltype(tag)::type>(
+  detail::dispatchExec(exec_kind, [&](auto tag) {
+    scalarPropertyImpl<typename decltype(tag)::type>(
         geometry.f2, property, map, lambda1, lambda2);
   });
   return property;

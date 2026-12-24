@@ -19,8 +19,8 @@
 namespace alouette {
 namespace {
 
-FftKind parse_fft_kind(const Parameters& params) {
-  const std::string fft_name = params.get_or<std::string>("fft", "r2c");
+FftKind parseFftKind(const Parameters& params) {
+  const std::string fft_name = params.getOr<std::string>("fft", "r2c");
   if (fft_name == "r2c" || fft_name == "R2C") {
     return FftKind::R2C;
   }
@@ -32,9 +32,9 @@ FftKind parse_fft_kind(const Parameters& params) {
       "' (expected 'r2c' or 'c2c')");
 }
 
-DeviceTransport parse_transport(const Parameters& params) {
+DeviceTransport parseTransport(const Parameters& params) {
   const std::string transport_name =
-      params.get_or<std::string>("transport", "staged");
+      params.getOr<std::string>("transport", "staged");
   if (transport_name == "staged" || transport_name == "Staged") {
     return DeviceTransport::Staged;
   }
@@ -46,7 +46,7 @@ DeviceTransport parse_transport(const Parameters& params) {
       "' (expected 'staged' or 'aware')");
 }
 
-void validate_scheme_name(const std::string& scheme) {
+void validateSchemeName(const std::string& scheme) {
   if (scheme != "StabilizedSemiImplicit" &&
       scheme != "AdamsBashforthMoulton") {
     throw std::invalid_argument(
@@ -55,11 +55,11 @@ void validate_scheme_name(const std::string& scheme) {
   }
 }
 
-void validate_unique_field_names(const std::vector<std::string>& names,
+void validateUniqueFieldNames(const std::vector<std::string>& names,
                                  int expected_count) {
   if (static_cast<int>(names.size()) != expected_count) {
     throw std::invalid_argument(
-        "SpectralEvolutionProblem::set_model: expected " +
+        "SpectralEvolutionProblem::setModel: expected " +
         std::to_string(expected_count) + " field name(s), got " +
         std::to_string(names.size()));
   }
@@ -67,11 +67,11 @@ void validate_unique_field_names(const std::vector<std::string>& names,
   for (const auto& name : names) {
     if (name.empty()) {
       throw std::invalid_argument(
-          "SpectralEvolutionProblem::set_model: field name must not be empty");
+          "SpectralEvolutionProblem::setModel: field name must not be empty");
     }
     if (!seen.insert(name).second) {
       throw std::invalid_argument(
-          "SpectralEvolutionProblem::set_model: duplicate field name '" + name +
+          "SpectralEvolutionProblem::setModel: duplicate field name '" + name +
           "'");
     }
   }
@@ -93,40 +93,40 @@ SpectralEvolutionProblem::SpectralEvolutionProblem(std::string name,
   }
 }
 
-void SpectralEvolutionProblem::set_model(
+void SpectralEvolutionProblem::setModel(
     std::shared_ptr<Model> model,
     const std::vector<std::string>& field_names) {
   if (!model) {
     throw std::invalid_argument(
-        "SpectralEvolutionProblem::set_model: model must not be null");
+        "SpectralEvolutionProblem::setModel: model must not be null");
   }
-  const int n_fields = model->n_fields();
+  const int n_fields = model->nFields();
   if (n_fields <= 0) {
     throw std::invalid_argument(
-        "SpectralEvolutionProblem::set_model: model must declare at least one field");
+        "SpectralEvolutionProblem::setModel: model must declare at least one field");
   }
 
   std::vector<std::string> resolved_names;
   if (field_names.empty()) {
     resolved_names.reserve(static_cast<std::size_t>(n_fields));
     for (int a = 0; a < n_fields; ++a) {
-      resolved_names.push_back(model->field_name(a));
+      resolved_names.push_back(model->fieldName(a));
     }
   } else {
     resolved_names = field_names;
   }
-  validate_unique_field_names(resolved_names, n_fields);
+  validateUniqueFieldNames(resolved_names, n_fields);
 
   model_ = std::move(model);
   field_names_ = std::move(resolved_names);
   solver_.reset();
 }
 
-void SpectralEvolutionProblem::set_time_integrator(const std::string& scheme,
+void SpectralEvolutionProblem::setTimeIntegrator(const std::string& scheme,
                                                    const Parameters& params) {
-  validate_scheme_name(scheme);
-  (void)parse_fft_kind(params);
-  (void)parse_transport(params);
+  validateSchemeName(scheme);
+  (void)parseFftKind(params);
+  (void)parseTransport(params);
   scheme_ = scheme;
   integrator_params_ = params;
   solver_.reset();
@@ -142,13 +142,13 @@ std::vector<std::string> SpectralEvolutionProblem::writes() const {
   return field_names_;
 }
 
-Parameters SpectralEvolutionProblem::effective_integrator_params() const {
+Parameters SpectralEvolutionProblem::effectiveIntegratorParams() const {
   Parameters merged = integrator_params_;
   merged.merge(solver_params_);
   return merged;
 }
 
-void SpectralEvolutionProblem::ensure_solver(double initial_dt) {
+void SpectralEvolutionProblem::ensureSolver(double initial_dt) {
   if (!model_) {
     throw std::logic_error(
         "SpectralEvolutionProblem: model must be set before initialize()/solve()");
@@ -161,11 +161,11 @@ void SpectralEvolutionProblem::ensure_solver(double initial_dt) {
         "SpectralEvolutionProblem: dt must be positive and finite");
   }
 
-  const Parameters params = effective_integrator_params();
-  const FftKind fft_kind = parse_fft_kind(params);
-  const DeviceTransport transport = parse_transport(params);
-  void* comm = (mpi_comm_ != nullptr) ? mpi_comm_ : Runtime::mpi_comm();
-  model_->set_mpi_comm(comm);
+  const Parameters params = effectiveIntegratorParams();
+  const FftKind fft_kind = parseFftKind(params);
+  const DeviceTransport transport = parseTransport(params);
+  void* comm = (mpi_comm_ != nullptr) ? mpi_comm_ : Runtime::mpiComm();
+  model_->setMpiComm(comm);
 
   if (scheme_ == "StabilizedSemiImplicit") {
     solver_ = std::make_unique<StabilizedSemiImplicit>(
@@ -175,34 +175,34 @@ void SpectralEvolutionProblem::ensure_solver(double initial_dt) {
         grid_, *model_, initial_dt, comm, fft_kind, execution_, transport);
     if (params.contains("order")) {
       const int order = params.get<int>("order");
-      abm->set_predictor_order(order);
-      abm->set_corrector_order(order);
+      abm->setPredictorOrder(order);
+      abm->setCorrectorOrder(order);
     }
-    if (params.contains("predictor_order")) {
-      abm->set_predictor_order(params.get<int>("predictor_order"));
+    if (params.contains("predictorOrder")) {
+      abm->setPredictorOrder(params.get<int>("predictorOrder"));
     }
-    if (params.contains("corrector_order")) {
-      abm->set_corrector_order(params.get<int>("corrector_order"));
+    if (params.contains("correctorOrder")) {
+      abm->setCorrectorOrder(params.get<int>("correctorOrder"));
     }
     if (params.contains("correctors")) {
-      abm->set_corrector_steps(params.get<int>("correctors"));
-    } else if (params.contains("corrector_steps")) {
-      abm->set_corrector_steps(params.get<int>("corrector_steps"));
+      abm->setCorrectorSteps(params.get<int>("correctors"));
+    } else if (params.contains("correctorSteps")) {
+      abm->setCorrectorSteps(params.get<int>("correctorSteps"));
     }
     solver_ = std::move(abm);
   }
 
   if (params.contains("substeps")) {
-    solver_->set_substeps(params.get<int>("substeps"));
+    solver_->setSubsteps(params.get<int>("substeps"));
   }
   if (params.contains("dealiasing")) {
-    solver_->set_dealiasing(params.get<bool>("dealiasing"));
+    solver_->setDealiasing(params.get<bool>("dealiasing"));
   }
 }
 
-void SpectralEvolutionProblem::validate_state_fields(
+void SpectralEvolutionProblem::validateStateFields(
     const FieldState& state) const {
-  const auto solver_shape = solver_->local_shape();
+  const auto solver_shape = solver_->localShape();
   for (const auto& field_name : field_names_) {
     const Field<double>& field = state.current(field_name);
     if (field.shape3() != solver_shape) {
@@ -219,19 +219,19 @@ void SpectralEvolutionProblem::initialize(FieldState& state) {
         "SpectralEvolutionProblem::initialize: model has not been set");
   }
   for (const auto& field_name : field_names_) {
-    if (!state.has_field(field_name)) {
+    if (!state.hasField(field_name)) {
       throw std::out_of_range(
           "SpectralEvolutionProblem::initialize: missing field '" + field_name +
           "' in FieldState");
     }
   }
-  const Parameters params = effective_integrator_params();
-  const double initial_dt = params.get_double_or("dt", 1.0);
-  ensure_solver(initial_dt);
-  validate_state_fields(state);
+  const Parameters params = effectiveIntegratorParams();
+  const double initial_dt = params.getDoubleOr("dt", 1.0);
+  ensureSolver(initial_dt);
+  validateStateFields(state);
 
   for (int a = 0; a < static_cast<int>(field_names_.size()); ++a) {
-    solver_->field(a).copy_from(state.current(field_names_[static_cast<std::size_t>(a)]));
+    solver_->field(a).copyFrom(state.current(field_names_[static_cast<std::size_t>(a)]));
   }
 }
 
@@ -245,24 +245,24 @@ SolveReport SpectralEvolutionProblem::solve(FieldState& state, double t,
     throw std::invalid_argument(
         "SpectralEvolutionProblem::solve: dt must be positive and finite");
   }
-  ensure_solver(dt);
-  validate_state_fields(state);
+  ensureSolver(dt);
+  validateStateFields(state);
 
   const int n_fields = static_cast<int>(field_names_.size());
   for (int a = 0; a < n_fields; ++a) {
-    solver_->field(a).copy_from(
+    solver_->field(a).copyFrom(
         state.current(field_names_[static_cast<std::size_t>(a)]));
   }
 
-  solver_->set_time(t);
+  solver_->setTime(t);
   if (solver_->dt() != dt) {
-    solver_->set_dt(dt);
+    solver_->setDt(dt);
   }
   solver_->step();
 
   for (int a = 0; a < n_fields; ++a) {
     state.current(field_names_[static_cast<std::size_t>(a)])
-        .copy_from(solver_->field(a));
+        .copyFrom(solver_->field(a));
   }
 
   const double energy = solver_->lyapunov();

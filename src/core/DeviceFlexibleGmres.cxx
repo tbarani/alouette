@@ -29,7 +29,7 @@ struct BasisPointer { const double* data; };
 using HostDots = Kokkos::View<double*, Kokkos::HostSpace>;
 
 template <class Exec>
-void scale_copy_impl(const ConstRealView<Exec>& src, const RealView<Exec>& dst, double alpha) {
+void scaleCopyImpl(const ConstRealView<Exec>& src, const RealView<Exec>& dst, double alpha) {
   const auto n = dst.extent(0);
   if (n == 0) return;
   const Exec exec;
@@ -38,7 +38,7 @@ void scale_copy_impl(const ConstRealView<Exec>& src, const RealView<Exec>& dst, 
 }
 
 template <class Exec>
-void local_projections_device_impl(
+void localProjectionsDeviceImpl(
     const ConstRealView<Exec>& w,
     const Kokkos::View<const BasisPointer*, typename Exec::memory_space>& basis,
     int count, const RealView<Exec>& partials, const RealView<Exec>& dots,
@@ -76,7 +76,7 @@ void local_projections_device_impl(
   exec.fence();
 }
 
-void local_projections_host_impl(
+void localProjectionsHostImpl(
     const ConstRealView<HostExec>& w,
     const Kokkos::View<const BasisPointer*, HostExec::memory_space>& basis,
     int count, const HostDots& host) {
@@ -97,7 +97,7 @@ void local_projections_host_impl(
 }
 
 template <class Exec>
-void subtract_projections_device_impl(
+void subtractProjectionsDeviceImpl(
     const RealView<Exec>& w,
     const Kokkos::View<const BasisPointer*, typename Exec::memory_space>& basis,
     int count, const ConstRealView<Exec>& dots) {
@@ -115,7 +115,7 @@ void subtract_projections_device_impl(
       });
 }
 
-void subtract_projections_host_impl(
+void subtractProjectionsHostImpl(
     const RealView<HostExec>& w,
     const Kokkos::View<const BasisPointer*, HostExec::memory_space>& basis,
     int count, const HostDots& host) {
@@ -140,8 +140,8 @@ struct FieldFlexibleGmres<Exec>::Impl {
 
   Impl(const std::array<int, 3>& s, int cap, void* communicator)
       : shape(s), capacity(cap), opaque(communicator),
-        comm(core::to_mpi_comm(communicator)) {  // Opaque handle value.
-    core::collective_guard(opaque, "FGMRES workspace", [&] {
+        comm(core::toMpiComm(communicator)) {  // Opaque handle value.
+    core::collectiveGuard(opaque, "FGMRES workspace", [&] {
       if (cap < 1 || cap > std::numeric_limits<int>::max() / kProjectionTiles)
         throw std::invalid_argument("invalid basis capacity");
       constexpr FieldResidency residency =
@@ -185,13 +185,13 @@ struct FieldFlexibleGmres<Exec>::Impl {
   }
 
   void normalize(const Field<double>& a, Field<double>& b, double norm) const {
-    scale_copy_impl<Exec>(FieldAccess::view<Exec>(a, true),
+    scaleCopyImpl<Exec>(FieldAccess::view<Exec>(a, true),
                           FieldAccess::view<Exec>(b, false), 1.0 / norm);
-    FieldAccess::mark_written<Exec>(b);
+    FieldAccess::markWritten<Exec>(b);
   }
 
   double dot(const Field<double>& a, const Field<double>& b) const {
-    const double local = &a == &b ? FieldOps::sum_squares(a) : FieldOps::dot(a, b);
+    const double local = &a == &b ? FieldOps::sumSquares(a) : FieldOps::dot(a, b);
     double global = 0.0;
     MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM, comm);
     if (!std::isfinite(global)) throw std::runtime_error("FGMRES: nonfinite dot product");
@@ -201,10 +201,10 @@ struct FieldFlexibleGmres<Exec>::Impl {
   void project(int count) {
     if (count <= 0) return;
     if constexpr (is_device_exec_v<Exec>) {
-      local_projections_device_impl<Exec>(FieldAccess::view<Exec>(*w, true), basis, count,
+      localProjectionsDeviceImpl<Exec>(FieldAccess::view<Exec>(*w, true), basis, count,
                                           partials, projections, host_dots);
     } else {
-      local_projections_host_impl(FieldAccess::view<Exec>(*w, true), basis, count,
+      localProjectionsHostImpl(FieldAccess::view<Exec>(*w, true), basis, count,
                                   host_dots);
     }
     MPI_Allreduce(MPI_IN_PLACE, host_dots.data(), count, MPI_DOUBLE, MPI_SUM, comm);
@@ -217,13 +217,13 @@ struct FieldFlexibleGmres<Exec>::Impl {
         Kokkos::deep_copy(Exec{}, Kokkos::subview(projections, used),
                           Kokkos::subview(host_dots, used));
       }
-      subtract_projections_device_impl<Exec>(FieldAccess::view<Exec>(*w, true), basis, count,
+      subtractProjectionsDeviceImpl<Exec>(FieldAccess::view<Exec>(*w, true), basis, count,
                                              projections);
     } else {
-      subtract_projections_host_impl(FieldAccess::view<Exec>(*w, true), basis, count,
+      subtractProjectionsHostImpl(FieldAccess::view<Exec>(*w, true), basis, count,
                                      host_dots);
     }
-    FieldAccess::mark_written<Exec>(*w);
+    FieldAccess::markWritten<Exec>(*w);
   }
 
   std::array<int, 3> shape;
@@ -253,7 +253,7 @@ int FieldFlexibleGmres<Exec>::solve(
     Field<double>& x, core::FlexibleGmresParams p, core::FlexibleGmresStats* stats) {
   auto& s = *impl_;
   const int m = std::min(p.restart, p.max_iter);
-  core::collective_guard(s.opaque, "FGMRES", [&] {
+  core::collectiveGuard(s.opaque, "FGMRES", [&] {
     s.check(rhs);
     s.check(x);
     if (&rhs == &x || m < 1 || m > s.capacity || !(p.rtol > 0.0 && p.rtol < 1.0))
@@ -273,7 +273,7 @@ int FieldFlexibleGmres<Exec>::solve(
   }
   core::FlexibleGmresStats tally;
   auto publish = [&](int total) {
-    x.copy_from(*s.candidate);
+    x.copyFrom(*s.candidate);
     tally.iterations = total;
     if (stats) *stats = tally;
     return total;

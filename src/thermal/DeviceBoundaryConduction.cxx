@@ -25,11 +25,11 @@ template <class Exec>
 Field<double> slab(const core::BoundaryGrid& g, const char* name) {
   const FieldResidency residency =
       is_device_exec_v<Exec> ? FieldResidency::Device : FieldResidency::Host;
-  return Field<double>(name, g.nx(), g.local_ny(), 1, residency);
+  return Field<double>(name, g.nx(), g.localNy(), 1, residency);
 }
 
 template <class Exec>
-void apply_diagonal_inverse(const ConstRealView<Exec>& r, const ConstRealView<Exec>& d,
+void applyDiagonalInverse(const ConstRealView<Exec>& r, const ConstRealView<Exec>& d,
                             const RealView<Exec>& z) {
   if (z.extent(0) == 0) return;
   const Exec exec;
@@ -39,7 +39,7 @@ void apply_diagonal_inverse(const ConstRealView<Exec>& r, const ConstRealView<Ex
 
 MPI_Comm comm(const core::BoundaryGrid& g) {
   // BoundaryGrid carries the MPI handle as an opaque value.
-  return core::to_mpi_comm(g.communicator());
+  return core::toMpiComm(g.communicator());
 }
 }  // namespace
 
@@ -62,29 +62,29 @@ BoundaryConductionDriver<Exec>::BoundaryConductionDriver(const core::BoundaryGri
 }
 
 template <class Exec>
-void BoundaryConductionDriver<Exec>::set_conductivity(const Field<double>& conductivity) {
-  stencil_.set_conductivity(conductivity);
+void BoundaryConductionDriver<Exec>::setConductivity(const Field<double>& conductivity) {
+  stencil_.setConductivity(conductivity);
 }
 
 template <class Exec>
 void BoundaryConductionDriver<Exec>::jacobi(const Field<double>& r, Field<double>& z) const {
-  apply_diagonal_inverse<Exec>(FieldAccess::view<Exec>(r, true),
+  applyDiagonalInverse<Exec>(FieldAccess::view<Exec>(r, true),
                                FieldAccess::view<Exec>(diagonal_, true),
                                FieldAccess::view<Exec>(z, false));
-  FieldAccess::mark_written<Exec>(z);
+  FieldAccess::markWritten<Exec>(z);
 }
 
 template <class Exec>
 double BoundaryConductionDriver<Exec>::inner(const Field<double>& a, const Field<double>& b) const {
-  const double sum = (&a == &b) ? FieldOps::sum_squares(a) : FieldOps::dot(a, b);
-  const double local = sum * grid_.cell_measure();
+  const double sum = (&a == &b) ? FieldOps::sumSquares(a) : FieldOps::dot(a, b);
+  const double local = sum * grid_.cellMeasure();
   double global = 0.0;
   MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM, comm(grid_));
   return global;
 }
 
 template <class Exec>
-BoundaryConductionReport BoundaryConductionDriver<Exec>::solve_jacobi(
+BoundaryConductionReport BoundaryConductionDriver<Exec>::solveJacobi(
     const Field<double>& source, Field<double>& temperature, int cap, double rtol, double atol) {
   return solve(source, temperature, cap, rtol, atol, {});
 }
@@ -93,7 +93,7 @@ template <class Exec>
 BoundaryConductionReport BoundaryConductionDriver<Exec>::solve(
     const Field<double>& source, Field<double>& temperature, int cap, double rtol, double atol,
     const Inverse& inverse) {
-  core::collective_guard(grid_.communicator(), "boundary conduction", [&] {
+  core::collectiveGuard(grid_.communicator(), "boundary conduction", [&] {
     FieldAccess::check<Exec>(source);
     FieldAccess::check<Exec>(temperature);
     if (source.shape3() != rhs_.shape3() || temperature.shape3() != rhs_.shape3() ||
@@ -112,7 +112,7 @@ BoundaryConductionReport BoundaryConductionDriver<Exec>::solve(
       throw std::invalid_argument("BoundaryConductionDriver: solver controls differ across ranks");
   }
   stencil_.rhs(source, rhs_);
-  stencil_.apply_unchecked(lift_, ap_);
+  stencil_.applyUnchecked(lift_, ap_);
   FieldOps::axpy(rhs_, -1.0, ap_);
   const double rhs_norm = std::sqrt(inner(rhs_, rhs_));
   const double target = atol + rtol * rhs_norm;
@@ -121,10 +121,10 @@ BoundaryConductionReport BoundaryConductionDriver<Exec>::solve(
   FieldOps::fill(x_, 0.0);
   auto accept = [&](int it, double residual) {
     FieldOps::axpy(x_, 1.0, lift_);
-    const auto refusal = core::collective_failure(FieldOps::finite(x_), "nonfinite temperature",
+    const auto refusal = core::collectiveFailure(FieldOps::finite(x_), "nonfinite temperature",
                                                    grid_.communicator());
     if (!refusal.empty()) throw std::runtime_error(refusal);
-    temperature.copy_from(x_);
+    temperature.copyFrom(x_);
     return Report{it, residual, rhs_norm};
   };
   if (rhs_norm <= target) return accept(0, rhs_norm);
@@ -146,7 +146,7 @@ BoundaryConductionReport BoundaryConductionDriver<Exec>::solve(
   double rz = start_direction();
   double residual = rhs_norm;
   for (int it = 0; it < cap; ++it) {
-    stencil_.apply_unchecked(p_, ap_);
+    stencil_.applyUnchecked(p_, ap_);
     const double pap = inner(p_, ap_);
     if (!std::isfinite(pap) || pap <= 0.0)
       throw std::runtime_error("boundary conduction: PCG p.Ap breakdown at iteration " +
@@ -155,8 +155,8 @@ BoundaryConductionReport BoundaryConductionDriver<Exec>::solve(
     FieldOps::axpy(r_, -rz / pap, ap_);
 
     precondition();
-    auto local = FieldOps::dot_pair(r_, r_, z_);
-    for (auto& v : local) v *= grid_.cell_measure();
+    auto local = FieldOps::dotPair(r_, r_, z_);
+    for (auto& v : local) v *= grid_.cellMeasure();
     std::array<double, 2> global{};
     MPI_Allreduce(local.data(), global.data(), static_cast<int>(global.size()), MPI_DOUBLE,
                   MPI_SUM, comm(grid_));
@@ -164,7 +164,7 @@ BoundaryConductionReport BoundaryConductionDriver<Exec>::solve(
     if (!std::isfinite(residual) || !std::isfinite(global[1]))
       throw std::runtime_error("boundary conduction: nonfinite preconditioned residual");
     if (residual <= target) {
-      stencil_.apply_unchecked(x_, ap_);
+      stencil_.applyUnchecked(x_, ap_);
       FieldOps::combine(r_, rhs_, 0.0);
       FieldOps::axpy(r_, -1.0, ap_);
       residual = std::sqrt(inner(r_, r_));

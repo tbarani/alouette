@@ -42,7 +42,7 @@ The contract (docs/DESIGN_M8_PYTHON.md sec 4.4), pinned case by case:
       ... Your MPI job will now abort.", exit 1). The contract: the
       library's own guard refuses with RuntimeError naming the caller, exit
       0, no MPI abort; Solver construction rides the same guard
-      (require_init("Solver")), checked here as the second caller.
+      (requireInit("Solver")), checked here as the second caller.
 
   (g) Liveness with FOREIGN MPI. mpi4py owns MPI and stays up; alouette's
       init() no-ops on the foreign communicator and owns only the backend,
@@ -197,7 +197,7 @@ print("OK")
 # 2026-10-18 audit). Before the fix this snippet died with
 # "MPI_Comm_rank() ... was called after MPI_FINALIZE was invoked" -> MPI
 # abort, exit 1: the guard only probed MPI_Initialized. Both callers are
-# checked: rank() and the Solver constructor (require_init("Solver")).
+# checked: rank() and the Solver constructor (requireInit("Solver")).
 _SNIPPET_F = """\
 import alouette
 alouette.init()
@@ -337,7 +337,7 @@ def _as_text(data):
     return data
 
 
-def run_case(case):
+def runCase(case):
     """Run one case in a fresh interpreter and check its contract markers.
 
     :param case: The Case to run.
@@ -389,7 +389,7 @@ def _dump(label, text):
         print("      | " + line)
 
 
-def print_failure(result):
+def printFailure(result):
     """Print every violated check and the full captured streams.
 
     The streams are printed in full (not truncated): for this check the
@@ -406,7 +406,7 @@ def print_failure(result):
               "PYTHONPATH=<build>/python (the ctest entry sets it).")
 
 
-def print_summary(results):
+def printSummary(results):
     """Print the per-case summary table.
 
     :param results: Every Result, in case order.
@@ -496,16 +496,16 @@ def main():
     results = []
     failed = 0
     for case in CASES:
-        result = run_case(case)
+        result = runCase(case)
         results.append(result)
         if result.ok:
             print("PASS {0} {1}".format(case.cid, case.title))
         else:
             failed += 1
             print("FAIL {0} {1}".format(case.cid, case.title))
-            print_failure(result)
+            printFailure(result)
 
-    print_summary(results)
+    printSummary(results)
     if failed:
         print("FAIL: m8.embedding_contract -- {0} of {1} cases failed; "
               "the shutdown contract is not met."

@@ -130,16 +130,16 @@ constexpr double kRoundoffFloor = 1e-13;
 // ---------------------------------------------------------------------------
 
 /// The shear modulus of the Norton fixture.
-double norton_mu() { return kNortonYoung / (2.0 * (1.0 + kNortonNu)); }
+double nortonMu() { return kNortonYoung / (2.0 * (1.0 + kNortonNu)); }
 
 /// The first Lame coefficient of the Norton fixture.
-double norton_lambda() {
+double nortonLambda() {
   return kNortonYoung * kNortonNu /
          ((1.0 + kNortonNu) * (1.0 - 2.0 * kNortonNu));
 }
 
 /// The bulk modulus of the Norton fixture.
-double norton_kappa() {
+double nortonKappa() {
   return kNortonYoung / (3.0 * (1.0 - 2.0 * kNortonNu));
 }
 
@@ -147,7 +147,7 @@ double norton_kappa() {
 /// `sigma = kappa I + diag(2/3, -1/3, -1/3) d` with `d = 2 mu`, the von Mises
 /// stress IS `d` (stated, so the initial condition of the ODE is not a magic
 /// number).
-double norton_d0() { return 2.0 * norton_mu(); }
+double nortonD0() { return 2.0 * nortonMu(); }
 
 /**
  * \brief The design's series-rate functional, kept in its f-weighted form
@@ -165,7 +165,7 @@ double norton_d0() { return 2.0 * norton_mu(); }
  *        vanishing rate).
  * \return The f-weighted equivalent creep rate.
  */
-double series_rate(double f1, double a1, double f2, double a2, double sigma) {
+double seriesRate(double f1, double a1, double f2, double a2, double sigma) {
   const double x = std::max(sigma, 0.0) / kNortonK;
   const double flow = std::pow(x, kNortonN);
   return f1 * a1 * flow + f2 * a2 * flow;
@@ -181,22 +181,22 @@ double series_rate(double f1, double a1, double f2, double a2, double sigma) {
  * solution is below with `tau_0 = 1/(3 mu A d_0^{n-1})`.
  *
  * \param t The pseudo-time.
- * \param f1 Measured phase-1 fraction (see series_rate).
+ * \param f1 Measured phase-1 fraction (see seriesRate).
  * \param a1 Phase-1 flow constant.
  * \param f2 Measured phase-2 fraction.
  * \param a2 Phase-2 flow constant.
  * \return The equivalent stress d(t).
  */
-double closed_form_d(double t, double f1, double a1, double f2, double a2) {
+double closedFormD(double t, double f1, double a1, double f2, double a2) {
   // (f1 a1 + f2 a2) * d0^{n-1} = 1/(3 mu tau0) by the construction of A.
   const double bracket =
-      1.0 + (kNortonN - 1.0) * 3.0 * norton_mu() *
-                (f1 * a1 + f2 * a2) * std::pow(norton_d0(), kNortonN - 1.0) * t;
-  return norton_d0() * std::pow(bracket, -1.0 / (kNortonN - 1.0));
+      1.0 + (kNortonN - 1.0) * 3.0 * nortonMu() *
+                (f1 * a1 + f2 * a2) * std::pow(nortonD0(), kNortonN - 1.0) * t;
+  return nortonD0() * std::pow(bracket, -1.0 / (kNortonN - 1.0));
 }
 
 /**
- * \brief RK4 integration of the SAME ODE (`d' = -3 mu * series_rate(d)`).
+ * \brief RK4 integration of the SAME ODE (`d' = -3 mu * seriesRate(d)`).
  *
  * STATED numerical, not analytic: it exists so the closed form's evaluation
  * is cross-checked by an independent integration scheme. Each pseudo-step of
@@ -215,14 +215,14 @@ double closed_form_d(double t, double f1, double a1, double f2, double a2) {
  * \param a2 Phase-2 flow constant.
  * \return steps + 1 samples, index n at t = n dt.
  */
-std::vector<double> rk4_d(int steps, double dt, double f1, double a1, double f2,
+std::vector<double> rk4D(int steps, double dt, double f1, double a1, double f2,
                           double a2) {
   const auto rhs = [&](double d) {
-    return -3.0 * norton_mu() * series_rate(f1, a1, f2, a2, d);
+    return -3.0 * nortonMu() * seriesRate(f1, a1, f2, a2, d);
   };
   std::vector<double> out;
   out.reserve(static_cast<std::size_t>(steps) + 1);
-  double d = norton_d0();
+  double d = nortonD0();
   out.push_back(d);
   const double h = dt / static_cast<double>(kRk4Substeps);
   for (int n = 0; n < steps; ++n) {
@@ -249,7 +249,7 @@ std::vector<double> rk4_d(int steps, double dt, double f1, double a1, double f2,
  * \param point The integration point (voxel, storage order).
  * \return The ISV value.
  */
-double scalar_isv(const mats::MgisLaw& law, const std::string& name,
+double scalarIsv(const mats::MgisLaw& law, const std::string& name,
                   std::size_t point) {
   const auto& s1 = law.manager().s1;
   const auto offset = mgis::behaviour::getVariableOffset(
@@ -261,7 +261,7 @@ double scalar_isv(const mats::MgisLaw& law, const std::string& name,
 
 /// The shape of a field, as a 3-array (the `m5_fixtures.h` helper's twin).
 template <typename T>
-std::array<int, 3> shape_of(const Field<T>& f) {
+std::array<int, 3> shapeOf(const Field<T>& f) {
   return {f.extent(0), f.extent(1), f.extent(2)};
 }
 
@@ -274,7 +274,7 @@ std::array<int, 3> shape_of(const Field<T>& f) {
  * \return 0 on a caught refusal, 1 when nothing was thrown.
  */
 template <typename F>
-int expect_refusal(const char* what, F&& body) {
+int expectRefusal(const char* what, F&& body) {
   try {
     body();
   } catch (const std::exception& e) {
@@ -327,7 +327,7 @@ class TraceLaw final : public LocalLaw {
    */
   void stress(const std::vector<Field<double>>& strain,
               std::vector<Field<double>>& sigma) override {
-    const auto s = shape_of(strain[0]);
+    const auto s = shapeOf(strain[0]);
     for (int k = 0; k < s[2]; ++k) {
       for (int j = 0; j < s[1]; ++j) {
         for (int i = 0; i < s[0]; ++i) {
@@ -350,7 +350,7 @@ class TraceLaw final : public LocalLaw {
 
   /// The law carries the analytic tangent (the D13 seam's second half).
   /// \return Always true.
-  bool supports_tangent() const override { return true; }
+  bool supportsTangent() const override { return true; }
 
   /**
    * \brief The stress AND the consistent tangent (36 row-major fields).
@@ -358,11 +358,11 @@ class TraceLaw final : public LocalLaw {
    * \param sigma OUT: the six per-voxel stress components (overwritten).
    * \param tangent OUT: the 36 per-voxel tangent fields, `K[a*6+b]`.
    */
-  void stress_and_tangent(const std::vector<Field<double>>& strain,
+  void stressAndTangent(const std::vector<Field<double>>& strain,
                           std::vector<Field<double>>& sigma,
                           std::vector<Field<double>>& tangent) override {
     stress(strain, sigma);
-    const auto s = shape_of(strain[0]);
+    const auto s = shapeOf(strain[0]);
     if (tangent.size() != 36) {
       tangent.clear();
       tangent.reserve(36);
@@ -412,7 +412,7 @@ class TraceLaw final : public LocalLaw {
 
 /**
  * \brief A law with `stress()` only: the DEFAULT `LocalLaw` tangent policy
- *        (`supports_tangent()` false, `stress_and_tangent()` the base-class
+ *        (`supportsTangent()` false, `stressAndTangent()` the base-class
  *        throw) -- the D13 driver must refuse it loudly.
  */
 class NoTangentLaw final : public LocalLaw {
@@ -425,7 +425,7 @@ class NoTangentLaw final : public LocalLaw {
    */
   void stress(const std::vector<Field<double>>& strain,
               std::vector<Field<double>>& sigma) override {
-    const auto s = shape_of(strain[0]);
+    const auto s = shapeOf(strain[0]);
     for (int k = 0; k < s[2]; ++k) {
       for (int j = 0; j < s[1]; ++j) {
         for (int i = 0; i < s[0]; ++i) {
@@ -458,14 +458,14 @@ class NoTangentLaw final : public LocalLaw {
  * \param norton_lib The built Norton behaviour library path.
  * \return The number of failed checks.
  */
-int run_laminate(const std::string& norton_lib) {
+int runLaminate(const std::string& norton_lib) {
   const int nx = 64, ny = 64, nz = 1;
   const SpectralGrid grid(nx, ny, nz, static_cast<double>(nx),
                           static_cast<double>(ny), 1.0);
-  const double mu = norton_mu();
-  const double lambda = norton_lambda();
-  const double kappa = norton_kappa();
-  const double d0 = norton_d0();
+  const double mu = nortonMu();
+  const double lambda = nortonLambda();
+  const double kappa = nortonKappa();
+  const double d0 = nortonD0();
   const double a_flow = 1.0 / (3.0 * mu * kTau0 * std::pow(d0, kNortonN - 1.0));
 
   // The two-layer geometry: 32+32 voxels along x1, every y. The rasterizer
@@ -474,7 +474,7 @@ int run_laminate(const std::string& norton_lib) {
   // purpose -- the fraction is what the series-rate formula consumes.
   Field<double> lam_layers("lambda_layers", nx, ny, nz);
   Field<double> mu_layers("mu_layers", nx, ny, nz);
-  const m5ref::VoxelFractions frac = m5ref::fill_layers_x1(
+  const m5ref::VoxelFractions frac = m5ref::fillLayersX1(
       lam_layers, mu_layers, lambda, mu, lambda, mu, nx / 2);
   std::printf("[laminate] grid %dx%dx%d, two-layer x1 laminate, measured "
               "f1=%.12f f2=%.12f (counts %lld/%lld)\n",
@@ -494,21 +494,21 @@ int run_laminate(const std::string& norton_lib) {
                       kTemperature);
     mgis::behaviour::setParameter(law.behaviour(), "A", a_flow);
 
-    MechanicsCell cell(grid, Runtime::mpi_comm(), law,
+    MechanicsCell cell(grid, Runtime::mpiComm(), law,
                        GreenOperatorKind::WillotHEX1, lambda, mu, false);
     const std::array<double, kSymComponents> E = {1.0, 0.0, 0.0,
                                                   0.0, 0.0, 0.0};
-    cell.set_applied_strain(E);
+    cell.setAppliedStrain(E);
 
     // THE ELASTIC PRE-LOAD (the theta = 0.5 start-up, file header): one
     // solve at dt -> 0 commits the exact elastic state as the law's s0.
-    law.set_time_step(kPreloadDt);
+    law.setTimeStep(kPreloadDt);
     const bool pre_conv = cell.solve(kMaxIter, kEtaTol);
-    const double s11_pre = cell.mean_stress(0);
-    const double s22_pre = cell.mean_stress(1);
+    const double s11_pre = cell.meanStress(0);
+    const double s22_pre = cell.meanStress(1);
     law.commit();
     const double p_pre =
-        scalar_isv(law, "EquivalentViscoplasticStrain", 0);
+        scalarIsv(law, "EquivalentViscoplasticStrain", 0);
     std::printf("[laminate] pre-load: conv=%d it=%d eta=%.3e s11=%.12e "
                 "(exact %.12e) s22=%.12e (exact %.12e) p=%.3e\n",
                 pre_conv ? 1 : 0, cell.iterations(), cell.residual(), s11_pre,
@@ -518,14 +518,14 @@ int run_laminate(const std::string& norton_lib) {
                             kappa + (2.0 / 3.0) * d0, 1e-12);
     failures +=
         gold::check("laminate.preload_s22", s22_pre, kappa - d0 / 3.0, 1e-12);
-    failures += gold::check_abs("laminate.preload_p", p_pre, 0.0, 1e-12);
-    law.set_time_step(kLaminateDt);
+    failures += gold::checkAbs("laminate.preload_p", p_pre, 0.0, 1e-12);
+    law.setTimeStep(kLaminateDt);
 
     // The creep loop: solve (PLAIN fixed point), read, COMMIT -- the commit
     // sits between pseudo-steps and never inside a solve (the restart
     // discipline, MgisLaw's contract).
     const std::vector<double> rk4 =
-        rk4_d(kLaminateSteps, kLaminateDt, frac.f1, a_flow, frac.f2, a_flow);
+        rk4D(kLaminateSteps, kLaminateDt, frac.f1, a_flow, frac.f2, a_flow);
     double worst_rel = 0.0;
     double worst_rel_t = 0.0;
     double worst_rk4 = 0.0;
@@ -542,12 +542,12 @@ int run_laminate(const std::string& norton_lib) {
         ++failures;
         break;
       }
-      const double s11 = cell.mean_stress(0);
-      const double s22 = cell.mean_stress(1);
-      const double p = scalar_isv(law, "EquivalentViscoplasticStrain", 0);
+      const double s11 = cell.meanStress(0);
+      const double s22 = cell.meanStress(1);
+      const double p = scalarIsv(law, "EquivalentViscoplasticStrain", 0);
       const double t = kLaminateDt * static_cast<double>(step);
       const double d_cf =
-          closed_form_d(t, frac.f1, a_flow, frac.f2, a_flow);
+          closedFormD(t, frac.f1, a_flow, frac.f2, a_flow);
       const double s11_cf = kappa + (2.0 / 3.0) * d_cf;
       const double rel = std::abs(s11 - s11_cf) / s11_cf;
       const double rel_rk4 =
@@ -563,7 +563,7 @@ int run_laminate(const std::string& norton_lib) {
       // sigma_ss = d_end (the fixture's own bookkeeping).
       const double d_end = s11 - s22;
       const double flow_end =
-          series_rate(frac.f1, a_flow, frac.f2, a_flow, d_end);
+          seriesRate(frac.f1, a_flow, frac.f2, a_flow, d_end);
       rate_last = std::abs((p - p_prev) / kLaminateDt - flow_end) / flow_end;
       std::printf("  [laminate] t=%7.4g s11=%.10e (cf %.10e) s22=%.10e "
                   "p=%.8e dpdt=%.8e flow_end=%.8e rel=%.2e\n",
@@ -576,7 +576,7 @@ int run_laminate(const std::string& norton_lib) {
     }
 
     const double d_cf_end =
-        closed_form_d(kLaminateDt * kLaminateSteps, frac.f1, a_flow, frac.f2,
+        closedFormD(kLaminateDt * kLaminateSteps, frac.f1, a_flow, frac.f2,
                       a_flow);
     std::printf("[laminate] worst trajectory rel=%.3e at t=%g ; "
                 "worst |rk4-closed_form|=%.3e ; rate balance (last step)="
@@ -585,12 +585,12 @@ int run_laminate(const std::string& norton_lib) {
 
     failures += gold::check("laminate.s11_t_end", s11_end,
                             kappa + (2.0 / 3.0) * d_cf_end, 1e-4);
-    failures += gold::check_le("laminate.traj_worst_rel", worst_rel, 5e-3);
-    failures += gold::check_le("laminate.rate_last_balance", rate_last, 5e-3);
+    failures += gold::checkLe("laminate.traj_worst_rel", worst_rel, 5e-3);
+    failures += gold::checkLe("laminate.rate_last_balance", rate_last, 5e-3);
     // The sub-stepped RK4 (kRk4Substeps) makes this a FORMULA check; the pin
     // is set from the measured roundoff of the two evaluations.
     failures +=
-        gold::check_le("laminate.rk4_vs_closed_form", worst_rk4, 1e-12);
+        gold::checkLe("laminate.rk4_vs_closed_form", worst_rk4, 1e-12);
     failures += monotone ? 0 : 1;
     std::printf("  %s laminate.sigma11_strictly_decreasing\n",
                 monotone ? "PASS" : "FAIL");
@@ -610,7 +610,7 @@ int run_laminate(const std::string& norton_lib) {
  *
  * \return The number of failed checks.
  */
-int run_newton() {
+int runNewton() {
   const int nx = 8, ny = 4, nz = 1;
   const SpectralGrid grid(nx, ny, nz, static_cast<double>(nx),
                           static_cast<double>(ny), static_cast<double>(nz));
@@ -635,13 +635,13 @@ int run_newton() {
         }
       }
     }
-    MechanicsCell cell(grid, Runtime::mpi_comm(), lam, mu,
+    MechanicsCell cell(grid, Runtime::mpiComm(), lam, mu,
                        GreenOperatorKind::WillotHEX1, 1.5, 0.5, false);
-    cell.set_applied_strain(E);
-    m5ref::perturb_iterate(cell, m5ref::kNoiseAmplitude);
+    cell.setAppliedStrain(E);
+    m5ref::perturbIterate(cell, m5ref::kNoiseAmplitude);
     double eta[3] = {0.0, 0.0, 0.0};
     for (int n = 0; n < 3; ++n) {
-      const bool conv = cell.solve_newton(1, 0.0);
+      const bool conv = cell.solveNewton(1, 0.0);
       eta[n] = cell.residual();
       std::printf("  [newton] one step %d: conv=%d eta=%.6e it=%d\n", n,
                   conv ? 1 : 0, eta[n], cell.iterations());
@@ -651,30 +651,30 @@ int run_newton() {
     // 1.5e-16). The second step's ETA is at the double-precision floor and its
     // ratio is not a contraction factor -- checked in ABSOLUTE terms instead
     // (a ratio of two roundoff numbers is meaningless; measured 2.9e-17).
-    failures += gold::check_le("newton.linear_one_step_factor", eta[1] / eta[0],
+    failures += gold::checkLe("newton.linear_one_step_factor", eta[1] / eta[0],
                                1e-12);
     failures +=
-        gold::check_le("newton.linear_eta_second_step", eta[2], 1e-12);
+        gold::checkLe("newton.linear_eta_second_step", eta[2], 1e-12);
 
-    cell.set_applied_strain(E);
-    m5ref::perturb_iterate(cell, m5ref::kNoiseAmplitude);
-    const bool conv = cell.solve_newton(10, 1e-12);
-    std::printf("  [newton] solve_newton(10,1e-12): conv=%d it=%d eta=%.6e\n",
+    cell.setAppliedStrain(E);
+    m5ref::perturbIterate(cell, m5ref::kNoiseAmplitude);
+    const bool conv = cell.solveNewton(10, 1e-12);
+    std::printf("  [newton] solveNewton(10,1e-12): conv=%d it=%d eta=%.6e\n",
                 conv ? 1 : 0, cell.iterations(), cell.residual());
     failures += conv ? 0 : 1;
-    failures += gold::check("newton.linear_Cstar_xx", cell.mean_stress(0), 4.0,
+    failures += gold::check("newton.linear_Cstar_xx", cell.meanStress(0), 4.0,
                             1e-12);
-    failures += gold::check("newton.linear_Cstar_yy", cell.mean_stress(1), 2.0,
+    failures += gold::check("newton.linear_Cstar_yy", cell.meanStress(1), 2.0,
                             1e-12);
     failures +=
-        gold::check_abs("newton.linear_Cstar_xy", cell.mean_stress(3), 0.0,
+        gold::checkAbs("newton.linear_Cstar_xy", cell.meanStress(3), 0.0,
                         1e-12);
     double worst_mean_strain = 0.0;
     for (int a = 0; a < kSymComponents; ++a) {
       worst_mean_strain =
-          std::max(worst_mean_strain, std::abs(cell.mean_strain(a) - E[a]));
+          std::max(worst_mean_strain, std::abs(cell.meanStrain(a) - E[a]));
     }
-    failures += gold::check_le("newton.linear_mean_strain_vs_E",
+    failures += gold::checkLe("newton.linear_mean_strain_vs_E",
                                worst_mean_strain, 1e-12);
   }
 
@@ -684,14 +684,14 @@ int run_newton() {
               "noise=%g\n", gamma, m5ref::kNoiseAmplitude);
   {
     TraceLaw law(2.0, 1.0, gamma, E, false);
-    MechanicsCell cell(grid, Runtime::mpi_comm(), law,
+    MechanicsCell cell(grid, Runtime::mpiComm(), law,
                        GreenOperatorKind::WillotHEX1, 2.0, 1.0, false);
-    cell.set_applied_strain(E);
-    m5ref::perturb_iterate(cell, m5ref::kNoiseAmplitude);
+    cell.setAppliedStrain(E);
+    m5ref::perturbIterate(cell, m5ref::kNoiseAmplitude);
     constexpr int kSingleSteps = 7;
     double r[kSingleSteps + 1] = {0.0};
     for (int n = 0; n < kSingleSteps + 1; ++n) {
-      cell.solve_newton(1, 0.0);
+      cell.solveNewton(1, 0.0);
       r[n] = cell.residual();
     }
     std::printf("  [newton] residuals:");
@@ -716,20 +716,20 @@ int run_newton() {
     }
     std::printf("  [newton] slope check: min over the above-floor slopes = "
                 "%.4f (pre-registered >= %.2f)\n", min_slope, kSlopeFloor);
-    failures += gold::check_le("newton.quadratic_slope_margin",
+    failures += gold::checkLe("newton.quadratic_slope_margin",
                                kSlopeFloor - min_slope, 0.0);
 
-    cell.set_applied_strain(E);
-    m5ref::perturb_iterate(cell, m5ref::kNoiseAmplitude);
-    const bool conv = cell.solve_newton(10, 1e-12);
+    cell.setAppliedStrain(E);
+    m5ref::perturbIterate(cell, m5ref::kNoiseAmplitude);
+    const bool conv = cell.solveNewton(10, 1e-12);
     const double sx = 2.0 + 2.0 * 1.0 + gamma;  // sigma_xx at eps = E
     const double sy = 2.0 + gamma;              // sigma_yy = sigma_zz
-    std::printf("  [newton] solve_newton(10,1e-12): conv=%d it=%d eta=%.6e\n",
+    std::printf("  [newton] solveNewton(10,1e-12): conv=%d it=%d eta=%.6e\n",
                 conv ? 1 : 0, cell.iterations(), cell.residual());
     failures += conv ? 0 : 1;
-    failures += gold::check("newton.quadratic_sigma_xx", cell.mean_stress(0),
+    failures += gold::check("newton.quadratic_sigma_xx", cell.meanStress(0),
                             sx, 1e-12);
-    failures += gold::check("newton.quadratic_sigma_yy", cell.mean_stress(1),
+    failures += gold::check("newton.quadratic_sigma_yy", cell.meanStress(1),
                             sy, 1e-12);
   }
 
@@ -737,12 +737,12 @@ int run_newton() {
   std::printf("[newton] (c) refusals\n");
   {
     NoTangentLaw no_tan;
-    MechanicsCell c1(grid, Runtime::mpi_comm(), no_tan,
+    MechanicsCell c1(grid, Runtime::mpiComm(), no_tan,
                      GreenOperatorKind::WillotHEX1, 2.0, 1.0, false);
-    c1.set_applied_strain(E);
-    m5ref::perturb_iterate(c1, m5ref::kNoiseAmplitude);
-    failures += expect_refusal("no-tangent law (default LocalLaw)",
-                               [&] { c1.solve_newton(1, 0.0); });
+    c1.setAppliedStrain(E);
+    m5ref::perturbIterate(c1, m5ref::kNoiseAmplitude);
+    failures += expectRefusal("no-tangent law (default LocalLaw)",
+                               [&] { c1.solveNewton(1, 0.0); });
   }
   {
     Field<double> lam2("lam2", nx, ny, nz);
@@ -756,25 +756,25 @@ int run_newton() {
         }
       }
     }
-    MechanicsCell c2(grid, Runtime::mpi_comm(), lam2, mu2,
+    MechanicsCell c2(grid, Runtime::mpiComm(), lam2, mu2,
                      GreenOperatorKind::WillotHEX1,
                      alouette::homogenization::mechanics::kAutoMidpoint,
                      alouette::homogenization::mechanics::kAutoMidpoint, false);
-    c2.set_applied_strain(E);
-    m5ref::perturb_iterate(c2, m5ref::kNoiseAmplitude);
-    const bool conv2 = c2.solve_newton(20, 1e-12);
+    c2.setAppliedStrain(E);
+    m5ref::perturbIterate(c2, m5ref::kNoiseAmplitude);
+    const bool conv2 = c2.solveNewton(20, 1e-12);
     failures += conv2 ? 0 : 1;
-    failures += gold::check_le("newton.hetero_eta", c2.residual(), 1e-12);
+    failures += gold::checkLe("newton.hetero_eta", c2.residual(), 1e-12);
   }
   {
     TraceLaw local_law(2.0, 1.0, gamma, E, true);
-    MechanicsCell c3(grid, Runtime::mpi_comm(), local_law,
+    MechanicsCell c3(grid, Runtime::mpiComm(), local_law,
                      GreenOperatorKind::WillotHEX1, 2.0, 1.0, false);
-    c3.set_applied_strain(E);
-    m5ref::perturb_iterate(c3, m5ref::kNoiseAmplitude);
-    const bool conv3 = c3.solve_newton(20, 1e-12);
+    c3.setAppliedStrain(E);
+    m5ref::perturbIterate(c3, m5ref::kNoiseAmplitude);
+    const bool conv3 = c3.solveNewton(20, 1e-12);
     failures += conv3 ? 0 : 1;
-    failures += gold::check_le("newton.strain_dependent_eta", c3.residual(),
+    failures += gold::checkLe("newton.strain_dependent_eta", c3.residual(),
                                1e-12);
   }
 
@@ -862,7 +862,7 @@ int run_newton() {
         }
       }
     }
-    failures += gold::check_le("newton.isotropic_owned_copy_err", max_err, 1e-13);
+    failures += gold::checkLe("newton.isotropic_owned_copy_err", max_err, 1e-13);
   }
   return failures;
 }
@@ -878,7 +878,7 @@ int run_newton() {
  * \param j2_lib The built J2 behaviour library path.
  * \return The number of failed checks.
  */
-int run_j2(const std::string& j2_lib) {
+int runJ2(const std::string& j2_lib) {
   const int nx = 2, ny = 2, nz = 2;  // uniform: any point count, one value
   mats::MgisLaw law(nx, ny, nz, j2_lib, "J2",
                     mats::MgisHypothesis::Tridimensional, kJ2Dt, {},
@@ -915,7 +915,7 @@ int run_j2(const std::string& j2_lib) {
       p_expected = eps - s_expected / kJ2E;
       eyy_expected = -kJ2Nu * s_expected / kJ2E - 0.5 * p_expected;
     }
-    std::vector<Field<double>> strain = make_components("strain");
+    std::vector<Field<double>> strain = makeComponents("strain");
     for (auto& f : strain) {
       for (int k = 0; k < nz; ++k) {
         for (int j = 0; j < ny; ++j) {
@@ -934,12 +934,12 @@ int run_j2(const std::string& j2_lib) {
         }
       }
     }
-    std::vector<Field<double>> sigma = make_components("sigma");
+    std::vector<Field<double>> sigma = makeComponents("sigma");
     law.stress(strain, sigma);
     const double s_comp = sigma[0].host(0, 0, 0);
     const double sy_comp = sigma[1].host(0, 0, 0);
     const double sz_comp = sigma[2].host(0, 0, 0);
-    const double p_comp = scalar_isv(law, "EquivalentPlasticStrain", 0);
+    const double p_comp = scalarIsv(law, "EquivalentPlasticStrain", 0);
 
     const std::string tag = "j2.e" + std::to_string(eps);
     failures += gold::check((tag + ".sigma_xx").c_str(), s_comp, s_expected,
@@ -949,13 +949,13 @@ int run_j2(const std::string& j2_lib) {
           gold::check((tag + ".p").c_str(), p_comp, p_expected, 1e-12);
     } else {
       failures +=
-          gold::check_abs((tag + ".p").c_str(), p_comp, 0.0, 1e-12);
+          gold::checkAbs((tag + ".p").c_str(), p_comp, 0.0, 1e-12);
     }
     const double lateral_tol =
         kJ2LateralRoundoff * std::max(s_expected, kJ2S0);
-    failures += gold::check_abs((tag + ".sigma_yy").c_str(), sy_comp, 0.0,
+    failures += gold::checkAbs((tag + ".sigma_yy").c_str(), sy_comp, 0.0,
                                 lateral_tol);
-    failures += gold::check_abs((tag + ".sigma_zz").c_str(), sz_comp, 0.0,
+    failures += gold::checkAbs((tag + ".sigma_zz").c_str(), sz_comp, 0.0,
                                 lateral_tol);
     monotone_sigma = monotone_sigma && (s_comp > previous_sigma);
     monotone_p = monotone_p && (p_comp >= previous_p - 1e-15);
@@ -1009,11 +1009,11 @@ int main(int argc, char** argv) {
 
   int failures = 0;
   if (mode == "laminate") {
-    failures = run_laminate(norton_lib);
+    failures = runLaminate(norton_lib);
   } else if (mode == "newton") {
-    failures = run_newton();
+    failures = runNewton();
   } else if (mode == "j2") {
-    failures = run_j2(j2_lib);
+    failures = runJ2(j2_lib);
   } else {
     std::fprintf(stderr,
                  "unknown mode '%s' (expected laminate|newton|j2)\n",

@@ -99,7 +99,7 @@ constexpr double kExactTol = 1e-8;
 /// contrast-1e4 solve-level zeros.
 constexpr double kZeroFloor = 1e-9;
 
-/// Bound on `|mean_strain(a) - E_a|` after a solve: the k = 0 bookkeeping is
+/// Bound on `|meanStrain(a) - E_a|` after a solve: the k = 0 bookkeeping is
 /// exact in exact arithmetic, so this absorbs only the 64^3 MPI_Allreduce
 /// summation floor (measured worst 2.11e-12 here at np = 1; the m4
 /// `kMeanGradientTol` amendment).
@@ -151,7 +151,7 @@ constexpr std::array<int, alouette::homogenization::mechanics::kStrainComponents
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every numeric check goes through gold::check / gold::check_abs (computed
+ * Every numeric check goes through gold::check / gold::checkAbs (computed
  * AND reference printed) or the bound helper below; this carries only the
  * conditions that have no reference value, e.g. "the solve converged".
  *
@@ -169,7 +169,7 @@ static int check(bool ok, const char* what) {
 
 /**
  * \brief The global z-range rank `rank` owns under the house single-axis 3D
- *        z-split (the m4 `slab_z_range`, the heFFTe `split_world` rule).
+ *        z-split (the m4 `slabZRange`, the heFFTe `split_world` rule).
  *
  * For a kNz-long axis over np ranks: `nz = kNz / np + (rank < kNz % np)`,
  * `z0 = rank * (kNz / np) + min(rank, kNz % np)` -- the remainder planes
@@ -181,7 +181,7 @@ static int check(bool ok, const char* what) {
  * \param z0   OUT: global index of this rank's first z plane.
  * \param nz   OUT: number of z planes this rank owns.
  */
-static void slab_z_range(int rank, int np, int& z0, int& nz) {
+static void slabZRange(int rank, int np, int& z0, int& nz) {
   const int base = kNz / np;
   const int rem = kNz % np;
   nz = base + ((rank < rem) ? 1 : 0);
@@ -200,7 +200,7 @@ static void slab_z_range(int rank, int np, int& z0, int& nz) {
  * \param local The local counts and fractions from a raster call.
  * \return The global counts and the fractions recomputed from them.
  */
-static m5ref::VoxelFractions global_fractions(
+static m5ref::VoxelFractions globalFractions(
     const m5ref::VoxelFractions& local) {
   long long c1 = 0;
   long long c2 = 0;
@@ -224,7 +224,7 @@ static m5ref::VoxelFractions global_fractions(
  * Voxels with global `k < split` are phase 1, the rest phase 2. The x and y
  * axes are whole on every rank (the decomposition splits z only), so the
  * local i and j here ARE the global ones; only the phase test needs the
- * global k. This is the m4 `fill_lambda_laminate` pattern extended to the
+ * global k. This is the m4 `fillLambdaLaminate` pattern extended to the
  * (lambda, mu) pair, and it is the fixture that puts the interface ON the
  * np = 2 slab boundary.
  *
@@ -236,16 +236,16 @@ static m5ref::VoxelFractions global_fractions(
  * \param mu2     Phase 2 shear modulus.
  * \param split   The global k index where phase 2 starts.
  * \param z0      Global z index of the slab's local k = 0.
- * \return The LOCAL voxel counts (reduce with global_fractions).
+ * \return The LOCAL voxel counts (reduce with globalFractions).
  * \throws std::invalid_argument If the two fields' extents differ.
  */
-static m5ref::VoxelFractions fill_layers_z1(
+static m5ref::VoxelFractions fillLayersZ1(
     alouette::Field<double>& lambda, alouette::Field<double>& mu, double lambda1,
     double mu1, double lambda2, double mu2, int split, int z0) {
   if (lambda.extent(0) != mu.extent(0) || lambda.extent(1) != mu.extent(1) ||
       lambda.extent(2) != mu.extent(2)) {
     throw std::invalid_argument(
-        "fill_layers_z1: lambda and mu must have the same extents");
+        "fillLayersZ1: lambda and mu must have the same extents");
   }
   m5ref::VoxelFractions frac;
   for (int k = 0; k < lambda.extent(2); ++k) {
@@ -272,14 +272,14 @@ static m5ref::VoxelFractions fill_layers_z1(
  * (xx<->zz, yy fixed, xy<->yz, xz fixed). The rotation proof -- why the
  * relabeling is exact, with no sign table -- is in the file header. This is
  * a transcription of the invariance argument, not a new reference: the
- * arithmetic underneath is `laminate_stiffness_x1`'s own, so a bug in the
+ * arithmetic underneath is `laminateStiffnessX1`'s own, so a bug in the
  * closed form cannot be masked here and a bug in the PERMUTATION cannot
  * hide in the closed form.
  *
  * \param ref The x1-laminate stiffness at the measured fraction.
  * \return The same medium with the laminate normal relabeled x1 -> z.
  */
-static m5ref::Stiffness6 permute_xz(const m5ref::Stiffness6& ref) {
+static m5ref::Stiffness6 permuteXz(const m5ref::Stiffness6& ref) {
   m5ref::Stiffness6 out;
   for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
     for (int kl = 0; kl < alouette::homogenization::mechanics::kStrainComponents; ++kl) {
@@ -293,7 +293,7 @@ static m5ref::Stiffness6 permute_xz(const m5ref::Stiffness6& ref) {
 /**
  * \brief A STRICT two-sided interval check in the gold-print style.
  *
- * `gold.h` has `check_le` (one side) and the m4 `check_bound` (inclusive);
+ * `gold.h` has `checkLe` (one side) and the m4 `checkBound` (inclusive);
  * this check's criterion is STRICTLY inside (the check row: "strict inside"),
  * so the shared helper is spelled with `>` and `<` and prints BOTH margins.
  *
@@ -303,7 +303,7 @@ static m5ref::Stiffness6 permute_xz(const m5ref::Stiffness6& ref) {
  * \param hi_bound The exclusive upper bound.
  * \return 0 if the value lies strictly inside, 1 otherwise.
  */
-static int check_inside(const char* name, double computed, double lo_bound,
+static int checkInside(const char* name, double computed, double lo_bound,
                         double hi_bound) {
   const bool ok = (computed > lo_bound) && (computed < hi_bound);
   std::printf(
@@ -327,7 +327,7 @@ static int check_inside(const char* name, double computed, double lo_bound,
  * \param sweep The sweep result.
  * \return Number of failed checks (0 when every load converged).
  */
-static int check_sweep_evidence(const char* tag,
+static int checkSweepEvidence(const char* tag,
                                 const m5ref::SweepResult& sweep) {
   int failures = 0;
   for (const m5ref::LoadEvidence& ev : sweep.loads) {
@@ -347,7 +347,7 @@ static int check_sweep_evidence(const char* tag,
             .c_str());
   }
   failures +=
-      check(sweep.all_converged(), (std::string(tag) + ": every load must converge").c_str());
+      check(sweep.allConverged(), (std::string(tag) + ": every load must converge").c_str());
   return failures;
 }
 
@@ -370,7 +370,7 @@ static int check_sweep_evidence(const char* tag,
  *                    zeros.
  * \return Number of failed checks.
  */
-static int check_laminate_components(const char* tag,
+static int checkLaminateComponents(const char* tag,
                                      const m5ref::SweepResult& sweep,
                                      const m5ref::Stiffness6& ref,
                                      double* worst_rel, double* worst_zero) {
@@ -387,7 +387,7 @@ static int check_laminate_components(const char* tag,
             std::max(*worst_rel,
                      std::abs(measured - expected) / std::abs(expected));
       } else {
-        failures += gold::check_abs(name, measured, 0.0, kZeroFloor);
+        failures += gold::checkAbs(name, measured, 0.0, kZeroFloor);
         *worst_zero = std::max(*worst_zero, std::abs(measured));
       }
     }
@@ -404,7 +404,7 @@ static int check_laminate_components(const char* tag,
  * \param np        The communicator size (for the printed header).
  * \return Number of failed checks (0 on success).
  */
-static int run_x_laminate(const alouette::SpectralGrid& grid, int nz_local,
+static int runXLaminate(const alouette::SpectralGrid& grid, int nz_local,
                           int np) {
   int failures = 0;
   const auto t0 = std::chrono::steady_clock::now();
@@ -413,10 +413,10 @@ static int run_x_laminate(const alouette::SpectralGrid& grid, int nz_local,
   // cell, so they are declared BEFORE it in this scope.
   alouette::Field<double> lambda("lambda_xlam", kNx, kNy, nz_local);
   alouette::Field<double> mu("mu_xlam", kNx, kNy, nz_local);
-  const m5ref::VoxelFractions frac = global_fractions(m5ref::fill_layers_x1(
+  const m5ref::VoxelFractions frac = globalFractions(m5ref::fillLayersX1(
       lambda, mu, kLam1, kMu1, kLam2, kMu2, kLaminateSplitX));
   const m5ref::Stiffness6 ref =
-      m5ref::laminate_stiffness_x1(kLam1, kMu1, kLam2, kMu2, frac.f2);
+      m5ref::laminateStiffnessX1(kLam1, kMu1, kLam2, kMu2, frac.f2);
 
   std::printf("\n-- section 1: x1-normal two-layer laminate (x = %d), phases "
               "(%g, %g)/(%g, %g), np = %d\n",
@@ -424,17 +424,17 @@ static int run_x_laminate(const alouette::SpectralGrid& grid, int nz_local,
   std::printf("   measured fractions: count1=%lld count2=%lld f2=%.17g\n",
               frac.count1, frac.count2, frac.f2);
 
-  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpiComm(),
                                           lambda, mu);
   const m5ref::LoadControls controls{kLamMaxIter, kLamEtaTol};
-  const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
+  const m5ref::SweepResult sweep = m5ref::sweepStiffness(cell, controls);
 
-  failures += check_sweep_evidence("xlam", sweep);
+  failures += checkSweepEvidence("xlam", sweep);
 
   double worst_rel = 0.0;
   double worst_zero = 0.0;
   failures +=
-      check_laminate_components("xlam", sweep, ref, &worst_rel, &worst_zero);
+      checkLaminateComponents("xlam", sweep, ref, &worst_rel, &worst_zero);
   std::printf("   SUMMARY xlam: worst structural rel=%.3e (tol %.1e), worst "
               "structural zero=%.3e (floor %.1e)\n",
               worst_rel, kExactTol, worst_zero, kZeroFloor);
@@ -462,7 +462,7 @@ static int run_x_laminate(const alouette::SpectralGrid& grid, int nz_local,
  * \param np       The communicator size (for the printed header).
  * \return Number of failed checks (0 on success).
  */
-static int run_sphere(const alouette::SpectralGrid& grid, int z0, int nz_local,
+static int runSphere(const alouette::SpectralGrid& grid, int z0, int nz_local,
                       int np) {
   int failures = 0;
   const auto t0 = std::chrono::steady_clock::now();
@@ -470,11 +470,11 @@ static int run_sphere(const alouette::SpectralGrid& grid, int z0, int nz_local,
   alouette::Field<double> lambda("lambda_sphere", kNx, kNy, nz_local);
   alouette::Field<double> mu("mu_sphere", kNx, kNy, nz_local);
   // The raster is a function of the GLOBAL cell: the centre's z coordinate
-  // is shifted by z0 (fill_sphere works in the field's own frame; at np > 1
+  // is shifted by z0 (fillSphere works in the field's own frame; at np > 1
   // a local-index fill would give every rank the same rows -- the M2 IC bug
   // class -- and the measured fraction would lie).
   const m5ref::VoxelFractions frac =
-      global_fractions(m5ref::fill_sphere(
+      globalFractions(m5ref::fillSphere(
           lambda, mu, kLam1, kMu1, kLam2, kMu2, kSphereCentre, kSphereCentre,
           kSphereCentre - static_cast<double>(z0), kSphereRadius));
 
@@ -488,11 +488,11 @@ static int run_sphere(const alouette::SpectralGrid& grid, int z0, int nz_local,
 
   // The two reference headers this section consumes carry their own
   // transcription self-checks; they throw on the first violation, so their
-  // clean return is the reference-math proof (the m5.hs_bounds pattern).
+  // clean return is the reference-math proof (the m5.hsBounds pattern).
   try {
-    const m5ref::HsCheckReport hs_rep = m5ref::check_hs_reference_math();
+    const m5ref::HsCheckReport hs_rep = m5ref::checkHsReferenceMath();
     const m5ref::EshelbyCheckReport es_rep =
-        m5ref::check_eshelby_reference_math();
+        m5ref::checkEshelbyReferenceMath();
     std::printf("   reference math: HS %d checks (worst %.3e rel), Eshelby "
                 "%d checks (worst %.3e of tol) -- both clean\n",
                 hs_rep.checks, hs_rep.worst_rel, es_rep.checks,
@@ -505,12 +505,12 @@ static int run_sphere(const alouette::SpectralGrid& grid, int z0, int nz_local,
     ++failures;
   }
 
-  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpiComm(),
                                           lambda, mu);
   const m5ref::LoadControls controls{kSphereMaxIter, kSphereEtaTol};
-  const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
+  const m5ref::SweepResult sweep = m5ref::sweepStiffness(cell, controls);
 
-  failures += check_sweep_evidence("sph", sweep);
+  failures += checkSweepEvidence("sph", sweep);
 
   // The six diagonal/quasi-diagonal entries the extraction and the isotropy
   // statements consume: C_1111 (xx load), C_2222 (yy), C_3333 (zz),
@@ -550,22 +550,22 @@ static int run_sphere(const alouette::SpectralGrid& grid, int z0, int nz_local,
   const double kappa_star = (c1111 + 2.0 * c1122) / 3.0;
   const double mu_star = 0.5 * c1212;
   gold::record("sph.kappa_star", kappa_star);
-  gold::record("sph.mu_star", mu_star);
+  gold::record("sph.muStar", mu_star);
 
   // The 3D HS bounds at the MEASURED fraction (the 3D bulk moduli: the
   // dimension trap of section 3(f) is running the 2D forms here).
   const double kappa1 = kLam1 + 2.0 * kMu1 / 3.0;
   const double kappa2 = kLam2 + 2.0 * kMu2 / 3.0;
   const double kappa_lo =
-      m5ref::kappa_hs_lower_3d(kappa1, kMu1, kappa2, kMu2, frac.f2);
+      m5ref::kappaHsLower3d(kappa1, kMu1, kappa2, kMu2, frac.f2);
   const double kappa_hi =
-      m5ref::kappa_hs_upper_3d(kappa1, kMu1, kappa2, kMu2, frac.f2);
+      m5ref::kappaHsUpper3d(kappa1, kMu1, kappa2, kMu2, frac.f2);
   const double mu_lo =
-      m5ref::mu_hs_lower_3d(kappa1, kMu1, kappa2, kMu2, frac.f2);
+      m5ref::muHsLower3d(kappa1, kMu1, kappa2, kMu2, frac.f2);
   const double mu_hi =
-      m5ref::mu_hs_upper_3d(kappa1, kMu1, kappa2, kMu2, frac.f2);
-  failures += check_inside("sph.kappa_hs", kappa_star, kappa_lo, kappa_hi);
-  failures += check_inside("sph.mu_hs", mu_star, mu_lo, mu_hi);
+      m5ref::muHsUpper3d(kappa1, kMu1, kappa2, kMu2, frac.f2);
+  failures += checkInside("sph.kappa_hs", kappa_star, kappa_lo, kappa_hi);
+  failures += checkInside("sph.mu_hs", mu_star, mu_lo, mu_hi);
 
   // The 3D dilute, PRINTED BESIDE and RECORDED, NEVER CHECKED: the dilute is
   // the tangent of HS- at f2 = 0 and lies strictly below it for every
@@ -573,7 +573,7 @@ static int run_sphere(const alouette::SpectralGrid& grid, int z0, int nz_local,
   // inside the bounds would assert a falsehood. Only the solver's measured
   // value is asserted against the interval.
   const m5ref::EshelbyDilute3d dil =
-      m5ref::eshelby_dilute_coefficients_3d(kLam1, kMu1, kLam2, kMu2, frac.f2);
+      m5ref::eshelbyDiluteCoefficients3d(kLam1, kMu1, kLam2, kMu2, frac.f2);
   std::printf("   dilute beside (recorded, NOT checked -- the section 3(e) "
               "ordering trap):\n");
   std::printf("     kappa*: computed=%.17g dilute=%.17g gap=%+.3e\n",
@@ -607,17 +607,17 @@ static int run_sphere(const alouette::SpectralGrid& grid, int z0, int nz_local,
  * \param np       The communicator size (for the printed header).
  * \return Number of failed checks (0 on success).
  */
-static int run_z_laminate(const alouette::SpectralGrid& grid, int z0,
+static int runZLaminate(const alouette::SpectralGrid& grid, int z0,
                           int nz_local, int np) {
   int failures = 0;
   const auto t0 = std::chrono::steady_clock::now();
 
   alouette::Field<double> lambda("lambda_zlam", kNx, kNy, nz_local);
   alouette::Field<double> mu("mu_zlam", kNx, kNy, nz_local);
-  const m5ref::VoxelFractions frac = global_fractions(fill_layers_z1(
+  const m5ref::VoxelFractions frac = globalFractions(fillLayersZ1(
       lambda, mu, kLam1, kMu1, kLam2, kMu2, kLaminateSplitZ, z0));
   const m5ref::Stiffness6 ref =
-      permute_xz(m5ref::laminate_stiffness_x1(kLam1, kMu1, kLam2, kMu2,
+      permuteXz(m5ref::laminateStiffnessX1(kLam1, kMu1, kLam2, kMu2,
                                               frac.f2));
 
   std::printf("\n-- section 3: z-normal two-layer laminate (z = %d, the "
@@ -625,20 +625,20 @@ static int run_z_laminate(const alouette::SpectralGrid& grid, int z0,
               kLaminateSplitZ, np, kLam1, kMu1, kLam2, kMu2);
   std::printf("   measured fractions: count1=%lld count2=%lld f2=%.17g\n",
               frac.count1, frac.count2, frac.f2);
-  std::printf("   reference: laminate_stiffness_x1 relabeled by the x<->z "
+  std::printf("   reference: laminateStiffnessX1 relabeled by the x<->z "
               "permutation swap={2,1,0,5,4,3}\n");
 
-  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpiComm(),
                                           lambda, mu);
   const m5ref::LoadControls controls{kLamMaxIter, kLamEtaTol};
-  const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
+  const m5ref::SweepResult sweep = m5ref::sweepStiffness(cell, controls);
 
-  failures += check_sweep_evidence("zlam", sweep);
+  failures += checkSweepEvidence("zlam", sweep);
 
   double worst_rel = 0.0;
   double worst_zero = 0.0;
   failures +=
-      check_laminate_components("zlam", sweep, ref, &worst_rel, &worst_zero);
+      checkLaminateComponents("zlam", sweep, ref, &worst_rel, &worst_zero);
   std::printf("   SUMMARY zlam: worst structural rel=%.3e (tol %.1e), worst "
               "structural zero=%.3e (floor %.1e)\n",
               worst_rel, kExactTol, worst_zero, kZeroFloor);
@@ -655,7 +655,7 @@ static int run_z_laminate(const alouette::SpectralGrid& grid, int z0,
     std::snprintf(name, sizeof(name), "zlam.mean_eps_%s",
                   kComponentNames[static_cast<std::size_t>(a)]);
     const double want = (a == m5ref::kCompYZ) ? 1.0 : 0.0;
-    failures += gold::check_abs(name, cell.mean_strain(a), want,
+    failures += gold::checkAbs(name, cell.meanStrain(a), want,
                                 kMeanStrainTol);
   }
 
@@ -688,7 +688,7 @@ static int run() {
   // the backend's inbox, so a wrong convention is a loud throw.
   int z0 = 0;
   int nz_local = 0;
-  slab_z_range(rank, np, z0, nz_local);
+  slabZRange(rank, np, z0, nz_local);
   int nz_sum = 0;
   MPI_Allreduce(&nz_local, &nz_sum, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
   failures += check(nz_sum == kNz,
@@ -699,9 +699,9 @@ static int run() {
 
   const alouette::SpectralGrid grid(kNx, kNy, kNz, kLx, kLy, kLz);
 
-  failures += run_x_laminate(grid, nz_local, np);
-  failures += run_sphere(grid, z0, nz_local, np);
-  failures += run_z_laminate(grid, z0, nz_local, np);
+  failures += runXLaminate(grid, nz_local, np);
+  failures += runSphere(grid, z0, nz_local, np);
+  failures += runZLaminate(grid, z0, nz_local, np);
 
   int total = 0;
   // MAX, not SUM: every rank evaluates the same checks, so summing would

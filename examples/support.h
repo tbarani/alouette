@@ -13,16 +13,16 @@
  *   1. An initial condition must be a function of the GLOBAL cell index.
  *      Under a pencil decomposition each rank owns a different slab, so an IC
  *      built from local indices hands every rank the same field and the run
- *      silently changes with np. `noise_at` and `fill_noise` below are
+ *      silently changes with np. `noiseAt` and `fillNoise` below are
  *      functions of the global index for exactly that reason.
  *
  *   2. Every diagnostic that sums or maximises over the grid must be a GLOBAL
  *      reduction. A per-rank sum is a wrong number that looks like a right
- *      one. `global_mean` and `global_max_abs` reduce with MPI_Allreduce over
+ *      one. `globalMean` and `globalMaxAbs` reduce with MPI_Allreduce over
  *      the whole grid.
  *
  *   3. Anything printed once must be printed by one rank, or the output is
- *      duplicated np times. `is_rank0` is the guard.
+ *      duplicated np times. `isRank0` is the guard.
  *
  * This header is NOT part of the alouette library (it lives outside
  * include/alouette/) and a real application is expected to write its own
@@ -31,7 +31,7 @@
  * apart from this include.
  *
  * The examples run on MPI_COMM_WORLD, which is exactly what
- * `alouette::Runtime::mpi_comm()` returns; a driver that runs the solver on a
+ * `alouette::Runtime::mpiComm()` returns; a driver that runs the solver on a
  * sub-communicator would thread that communicator through instead.
  */
 #pragma once
@@ -57,14 +57,14 @@ namespace alouette_examples {
  * A hash of the index, not a sequential generator: a generator walked over the
  * local slab would produce a different sequence on every rank, so the IC -- and
  * therefore the whole run -- would depend on np. This is the same pattern the
- * CLI uses (`noise_at` in src/cli/main.cxx).
+ * CLI uses (`noiseAt` in src/cli/main.cxx).
  *
  * \param i    Global index along the fast axis.
  * \param j    Global index along the middle axis.
  * \param seed Seed, so two fields or two runs can differ.
  * \return A value in [-1, 1), identical on every rank for the same index.
  */
-inline double noise_at(int i, int j, unsigned seed) {
+inline double noiseAt(int i, int j, unsigned seed) {
   unsigned int h = 0x9E3779B9u ^ (seed * 0x85EBCA6Bu);
   h ^= static_cast<unsigned int>(i) * 0x85EBCA6Bu;
   h ^= static_cast<unsigned int>(j) * 0xC2B2AE35u;
@@ -81,7 +81,7 @@ inline double noise_at(int i, int j, unsigned seed) {
  * \param seed Seed, so two fields or two runs can differ.
  * \return A value in [-1, 1), identical on every rank for the same index.
  */
-inline double noise_at(int i, int j, int k, unsigned seed) {
+inline double noiseAt(int i, int j, int k, unsigned seed) {
   unsigned int h = 0x9E3779B9u ^ (seed * 0x85EBCA6Bu);
   h ^= static_cast<unsigned int>(i) * 0x85EBCA6Bu;
   h ^= static_cast<unsigned int>(j) * 0xC2B2AE35u;
@@ -101,20 +101,20 @@ inline double noise_at(int i, int j, int k, unsigned seed) {
  * \param f         The field to fill; must be 2D (Nz == 1), so `host(i, j)` is
  *                  valid rather than throwing.
  * \param x0        Global index of this rank's local i = 0
- *                  (`solver.local_x0()`).
+ *                  (`solver.localX0()`).
  * \param y0        Global index of this rank's local j = 0
- *                  (`solver.local_y0()`).
+ *                  (`solver.localY0()`).
  * \param mean      Mean of the field.
  * \param amplitude Amplitude of the noise around `mean`.
  * \param seed      Seed for the hash; pass a different one per field.
  */
-inline void fill_noise(alouette::Field<double>& f, int x0, int y0, double mean,
+inline void fillNoise(alouette::Field<double>& f, int x0, int y0, double mean,
                        double amplitude, unsigned seed) {
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
-      f.host(i, j) = mean + amplitude * noise_at(x0 + i, y0 + j, seed);
+      f.host(i, j) = mean + amplitude * noiseAt(x0 + i, y0 + j, seed);
     }
   }
 }
@@ -122,7 +122,7 @@ inline void fill_noise(alouette::Field<double>& f, int x0, int y0, double mean,
 /**
  * \brief Fill a 3D field with `mean + amplitude * noise` over THIS rank's slab.
  *
- * The 3D counterpart of fill_noise(): local extents, global coordinates,
+ * The 3D counterpart of fillNoise(): local extents, global coordinates,
  * including the slow axis.
  *
  * \param f         The field to fill; 3D (Nz > 1) or a single plane.
@@ -133,7 +133,7 @@ inline void fill_noise(alouette::Field<double>& f, int x0, int y0, double mean,
  * \param amplitude Amplitude of the noise around `mean`.
  * \param seed      Seed for the hash; pass a different one per field.
  */
-inline void fill_noise_3d(alouette::Field<double>& f, int x0, int y0, int z0,
+inline void fillNoise3d(alouette::Field<double>& f, int x0, int y0, int z0,
                           double mean, double amplitude, unsigned seed) {
   const int nx = f.extent(0);
   const int ny = f.extent(1);
@@ -142,7 +142,7 @@ inline void fill_noise_3d(alouette::Field<double>& f, int x0, int y0, int z0,
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
         f.host(i, j, k) =
-            mean + amplitude * noise_at(x0 + i, y0 + j, z0 + k, seed);
+            mean + amplitude * noiseAt(x0 + i, y0 + j, z0 + k, seed);
       }
     }
   }
@@ -162,7 +162,7 @@ inline void fill_noise_3d(alouette::Field<double>& f, int x0, int y0, int z0,
  * \param g The GLOBAL grid (the solver's grid()).
  * \return The mean over all Nx*Ny*Nz cells, identical on every rank.
  */
-inline double global_mean(const alouette::Field<double>& f,
+inline double globalMean(const alouette::Field<double>& f,
                           const alouette::SpectralGrid& g) {
   double local = 0.0;
   const int nx = f.extent(0);
@@ -193,7 +193,7 @@ inline double global_mean(const alouette::Field<double>& f,
  * \param f The field, this rank's slab.
  * \return max |f| over all cells, identical on every rank.
  */
-inline double global_max_abs(const alouette::Field<double>& f) {
+inline double globalMaxAbs(const alouette::Field<double>& f) {
   double local = 0.0;
   const int nx = f.extent(0);
   const int ny = f.extent(1);
@@ -222,7 +222,7 @@ inline double global_max_abs(const alouette::Field<double>& f) {
  * \param lo Output: the global minimum, valid on every rank.
  * \param hi Output: the global maximum, valid on every rank.
  */
-inline void global_min_max(const alouette::Field<double>& f, double& lo,
+inline void globalMinMax(const alouette::Field<double>& f, double& lo,
                            double& hi) {
   double lmin = std::numeric_limits<double>::infinity();
   double lmax = -std::numeric_limits<double>::infinity();
@@ -255,7 +255,7 @@ inline void global_min_max(const alouette::Field<double>& f, double& lo,
  *
  * \return True on rank 0.
  */
-inline bool is_rank0() {
+inline bool isRank0() {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   return rank == 0;
@@ -264,25 +264,25 @@ inline bool is_rank0() {
 /**
  * \brief Create a periodic `FieldState` matched to heFFTe's pencil slab.
  *
- * Queries `make_heffte_backend` for the exact local extents and global origin
+ * Queries `makeHeffteBackend` for the exact local extents and global origin
  * used by `SpectralEvolutionProblem` and `HomogenizationProblem`, so multi-rank
  * runs agree automatically without hard-coding decomposition logic in examples.
  *
  * \param grid      Global periodic spectral grid.
  * \param execution Target execution space (`Host` by default).
  * \param fft       Transform kind (`R2C` by default, or `C2C`).
- * \param mpi_comm  Optional opaque communicator (`nullptr` uses `Runtime::mpi_comm()`).
+ * \param mpi_comm  Optional opaque communicator (`nullptr` uses `Runtime::mpiComm()`).
  * \return Decomposition-matched `alouette::FieldState`.
  */
-inline alouette::FieldState make_periodic_state(
+inline alouette::FieldState makePeriodicState(
     const alouette::SpectralGrid& grid,
     alouette::ExecutionKind execution = alouette::ExecutionKind::Host,
     alouette::FftKind fft = alouette::FftKind::R2C, void* mpi_comm = nullptr) {
-  void* comm = (mpi_comm != nullptr) ? mpi_comm : alouette::Runtime::mpi_comm();
+  void* comm = (mpi_comm != nullptr) ? mpi_comm : alouette::Runtime::mpiComm();
   const auto backend =
-      alouette::make_heffte_backend(fft, grid.Nx, grid.Ny, grid.Nz, comm);
-  const auto lo = backend->inbox_low();
-  const auto hi = backend->inbox_high();
+      alouette::makeHeffteBackend(fft, grid.Nx, grid.Ny, grid.Nz, comm);
+  const auto lo = backend->inboxLow();
+  const auto hi = backend->inboxHigh();
   return alouette::FieldState(grid, execution, hi[0] - lo[0] + 1,
                               hi[1] - lo[1] + 1, hi[2] - lo[2] + 1, lo[0],
                               lo[1], lo[2]);

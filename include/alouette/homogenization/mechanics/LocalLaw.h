@@ -40,7 +40,7 @@ class LocalLaw {
   /// \brief Whether stress can execute with the requested buffer residency.
   /// \param execution Requested execution kind.
   /// \return By default, Host only (including MGIS).
-  virtual bool supports_execution(ExecutionKind execution) const noexcept {
+  virtual bool supportsExecution(ExecutionKind execution) const noexcept {
     return execution == ExecutionKind::Host;
   }
 
@@ -67,12 +67,12 @@ class LocalLaw {
   /**
    * \brief Whether this law can produce the consistent tangent.
    *
-   * The Newton driver (MechanicsCell::solve_newton, note D13) requires a
+   * The Newton driver (MechanicsCell::solveNewton, note D13) requires a
    * law that answers true; the plain fixed point never asks.
    *
    * \return false by default.
    */
-  virtual bool supports_tangent() const { return false; }
+  virtual bool supportsTangent() const { return false; }
 
   /**
    * \brief Evaluate the stress AND the consistent tangent over the whole
@@ -88,14 +88,14 @@ class LocalLaw {
    * \throws std::logic_error If the law supports no tangent (the default
    *         implementation -- a loud refusal, never a silent constant).
    */
-  virtual void stress_and_tangent(const std::vector<Field<double>>& strain,
+  virtual void stressAndTangent(const std::vector<Field<double>>& strain,
                                   std::vector<Field<double>>& sigma,
                                   std::vector<Field<double>>& tangent) {
     (void)strain;
     (void)sigma;
     (void)tangent;
     throw std::logic_error(
-        "LocalLaw::stress_and_tangent: this law supports no tangent");
+        "LocalLaw::stressAndTangent: this law supports no tangent");
   }
 };
 

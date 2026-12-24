@@ -26,7 +26,7 @@ enum class DeviceTransport {
 using CudaTransport = DeviceTransport;
 
 /// \return Whether GPU device execution was compiled in, not whether a device is visible.
-inline constexpr bool device_execution_compiled() noexcept {
+inline constexpr bool deviceExecutionCompiled() noexcept {
 #ifdef ALOUETTE_HAVE_GPU
   return true;
 #else
@@ -34,9 +34,9 @@ inline constexpr bool device_execution_compiled() noexcept {
 #endif
 }
 
-/// \return Compatibility alias for device_execution_compiled().
-inline constexpr bool cuda_execution_compiled() noexcept {
-  return device_execution_compiled();
+/// \return Compatibility alias for deviceExecutionCompiled().
+inline constexpr bool cudaExecutionCompiled() noexcept {
+  return deviceExecutionCompiled();
 }
 
 }  // namespace alouette

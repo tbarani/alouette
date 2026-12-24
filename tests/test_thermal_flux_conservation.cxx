@@ -39,12 +39,12 @@ constexpr double kDt = 1e-2;
 // The audit's fixture, in closed form.
 constexpr double kMod = 0.2;  // phi = 1/2 + kMod cos 6x
 constexpr double kM = 6.0;    // the single state mode
-double phi_fixture(double x) { return 0.5 + kMod * std::cos(kM * x); }
+double phiFixture(double x) { return 0.5 + kMod * std::cos(kM * x); }
 double H_fixture(double x) { return std::cos(kM * x); }
-double gphi_fixture(double x) { return -kMod * kM * std::sin(kM * x); }
-double gH_fixture(double x) { return -kM * std::sin(kM * x); }
-double lapPhi_fixture(double x) { return -kMod * kM * kM * std::cos(kM * x); }
-double lapH_fixture(double x) { return -kM * kM * std::cos(kM * x); }
+double gphiFixture(double x) { return -kMod * kM * std::sin(kM * x); }
+double gHFixture(double x) { return -kM * std::sin(kM * x); }
+double lapPhiFixture(double x) { return -kMod * kM * kM * std::cos(kM * x); }
+double lapHFixture(double x) { return -kM * kM * std::cos(kM * x); }
 
 /// The analytic mode expansion of `J = alpha(phi) grad T` on this fixture,
 /// `J = sum_m B_m sin(m x)` (re-derived with NumPy during the F02 land; the
@@ -55,23 +55,23 @@ constexpr double kB24 = 0.012;
 
 /// `div(alpha grad T) = sum_m m B_m cos(m x)`: -54 cos6 - 10.512 cos12 +
 /// 0.288 cos24.
-double analytic_div_flux(double x) {
+double analyticDivFlux(double x) {
   return kM * kB6 * std::cos(kM * x) + 12.0 * kB12 * std::cos(12.0 * x) +
          24.0 * kB24 * std::cos(24.0 * x);
 }
 
 /// The pre-F02 EXPANDED assembly, in-test and independent: the model's own
-/// public callables (`conductivity`, `interpolation_prime`) plus the fixture's
+/// public callables (`conductivity`, `interpolationPrime`) plus the fixture's
 /// analytic derivatives. `S_L = 0` and `c_p = 1`, so `lap T = lap H` and
 /// `grad T = grad H`. `dalpha = alpha_a - alpha_b` is passed in so the same
 /// helper serves the matched-alpha control (D-DEMO-3), where it must vanish.
-double expanded_assembly(const alouette::ThermalPhaseField& model, double dalpha,
+double expandedAssembly(const alouette::ThermalPhaseField& model, double dalpha,
                          double x) {
-  const double phi = phi_fixture(x);
+  const double phi = phiFixture(x);
   const double alpha = model.conductivity(phi);
   const double dap =
-      dalpha * alouette::ThermalPhaseField::interpolation_prime(phi);
-  return alpha * lapH_fixture(x) + dap * gphi_fixture(x) * gH_fixture(x);
+      dalpha * alouette::ThermalPhaseField::interpolationPrime(phi);
+  return alpha * lapHFixture(x) + dap * gphiFixture(x) * gHFixture(x);
 }
 
 // The retained-mode sets for the one-step prediction, per grid: the dealiasing
@@ -93,7 +93,7 @@ constexpr double kModes[3][3][2] = {
 ///   Hhat <- [Hhat + dt (A k^2 Hhat + i k Jhat)] / (1 + dt A k^2),
 /// so `delta(x) = dt sum_m m B_m cos(m x)/(1 + dt A m^2)`. Derived from the
 /// scheme's own update -- which is exact for these modes -- not fitted.
-double pred_at(double x, int grid_index, double A) {
+double predAt(double x, int grid_index, double A) {
   double s = 0.0;
   for (int q = 0; q < kModesCount[grid_index]; ++q) {
     const double m = kModes[grid_index][q][0];
@@ -104,9 +104,9 @@ double pred_at(double x, int grid_index, double A) {
 }
 
 /// The 2/3-rule cut, in-test. Serial by construction, so the local index IS the
-/// global mode; the zero tests are index-based so the `signed_mode` rule is
+/// global mode; the zero tests are index-based so the `signedMode` rule is
 /// written once.
-void dealias_serial(alouette::Field<std::complex<double>>& f, int N) {
+void dealiasSerial(alouette::Field<std::complex<double>>& f, int N) {
   for (int i = 0; i < N; ++i) {
     const int m = (i < (N + 1) / 2) ? i : i - N;
     if (3 * std::abs(m) > N) {
@@ -117,7 +117,7 @@ void dealias_serial(alouette::Field<std::complex<double>>& f, int N) {
 
 /// The spectral assembly the integrator runs for a `has_flux` field,
 /// `sum_c i k_c dealias(FT(J_{1,c}))`, built here from the model's OWN
-/// `flux_density` (public) with one in-test FftBackend. The per-component
+/// `fluxDensity` (public) with one in-test FftBackend. The per-component
 /// dealias runs BEFORE the `i k_c` multiply, exactly as D3 specifies.
 struct FluxSpectrum {
   /// `sum_c i k_c FT(J_c)`, in this rank's slab order.
@@ -126,7 +126,7 @@ struct FluxSpectrum {
   std::vector<double> f;
 };
 
-FluxSpectrum flux_of(const alouette::ThermalPhaseField& model, int N,
+FluxSpectrum fluxOf(const alouette::ThermalPhaseField& model, int N,
                      const alouette::SpectralGrid& grid) {
   alouette::Field<double> phi("phi", N, 1, 1);
   alouette::Field<double> H("H", N, 1, 1);
@@ -142,14 +142,14 @@ FluxSpectrum flux_of(const alouette::ThermalPhaseField& model, int N,
   lap.emplace_back("lH", N, 1, 1);
   for (int i = 0; i < N; ++i) {
     const double x = static_cast<double>(i) * grid.dx;
-    phi.host(i, 0) = phi_fixture(x);
+    phi.host(i, 0) = phiFixture(x);
     H.host(i, 0) = H_fixture(x);
-    grad[0].host(i, 0) = gphi_fixture(x);
+    grad[0].host(i, 0) = gphiFixture(x);
     grad[1].host(i, 0) = 0.0;  // the fixture has no y dependence (Ny = 1)
-    grad[2].host(i, 0) = gH_fixture(x);
+    grad[2].host(i, 0) = gHFixture(x);
     grad[3].host(i, 0) = 0.0;
-    lap[0].host(i, 0) = lapPhi_fixture(x);
-    lap[1].host(i, 0) = lapH_fixture(x);
+    lap[0].host(i, 0) = lapPhiFixture(x);
+    lap[1].host(i, 0) = lapHFixture(x);
   }
   alouette::FieldDerivatives d;
   d.n_fields = 2;
@@ -172,10 +172,10 @@ FluxSpectrum flux_of(const alouette::ThermalPhaseField& model, int N,
   for (alouette::Field<double>& f : Jf) {
     Js.push_back(std::ref(f));
   }
-  model.flux_density(us, d, Js);
+  model.fluxDensity(us, d, Js);
 
   std::unique_ptr<alouette::FftBackend> backend =
-      alouette::make_heffte_backend_2d_c2c(N, 1, alouette::Runtime::mpi_comm());
+      alouette::makeHeffteBackend2dC2c(N, 1, alouette::Runtime::mpiComm());
   alouette::Field<std::complex<double>> jhat("jhat", N, 1, 1);
   alouette::Field<std::complex<double>> acc("acc", N, 1, 1);
   for (int i = 0; i < N; ++i) {
@@ -184,11 +184,11 @@ FluxSpectrum flux_of(const alouette::ThermalPhaseField& model, int N,
   for (int c = 0; c < 2; ++c) {
     const alouette::Field<double>& jcd = Jf[static_cast<std::size_t>(2 + c)];
     backend->forward(jcd.data(), jhat.data());
-    dealias_serial(jhat, N);
+    dealiasSerial(jhat, N);
     if (c == 0) {
-      grid.apply_dx(jhat);
+      grid.applyDx(jhat);
     } else {
-      grid.apply_dy(jhat);  // no-op on an Ny = 1 grid, as in the solver
+      grid.applyDy(jhat);  // no-op on an Ny = 1 grid, as in the solver
     }
     for (int i = 0; i < N; ++i) {
       acc.host(i, 0) += jhat.host(i, 0);
@@ -207,17 +207,17 @@ FluxSpectrum flux_of(const alouette::ThermalPhaseField& model, int N,
 /// The fixture state written into a solver, `H_0` captured, one step taken.
 /// Returns `H_1 - H_0` at every node and the numbered-step helper below drives
 /// the multi-step drift.
-void set_fixture_state(alouette::StabilizedSemiImplicit& solver,
+void setFixtureState(alouette::StabilizedSemiImplicit& solver,
                        const alouette::SpectralGrid& grid) {
   const int N = solver.field(0).extent(0);
   for (int i = 0; i < N; ++i) {
     const double x = static_cast<double>(i) * grid.dx;
-    solver.field(0).host(i, 0) = phi_fixture(x);
+    solver.field(0).host(i, 0) = phiFixture(x);
     solver.field(1).host(i, 0) = H_fixture(x);
   }
 }
 
-double mean_H(const alouette::StabilizedSemiImplicit& solver) {
+double meanH(const alouette::StabilizedSemiImplicit& solver) {
   const int N = solver.field(1).extent(0);
   double s = 0.0;
   for (int i = 0; i < N; ++i) {
@@ -227,8 +227,8 @@ double mean_H(const alouette::StabilizedSemiImplicit& solver) {
 }
 
 /// A boolean refusal check, in the gold-line shape (the test's other checks are
-/// numeric, so `check_true` is not in gold.h).
-int check_true(const char* name, bool ok) {
+/// numeric, so `checkTrue` is not in gold.h).
+int checkTrue(const char* name, bool ok) {
   std::printf("  GOLD %-32s %s\n", name, ok ? "ok" : "MISMATCH");
   return ok ? 0 : 1;
 }
@@ -238,17 +238,17 @@ int check_true(const char* name, bool ok) {
  *        physics, because what is under test is the FRAMEWORK's refusal.
  *
  * One conserved field, the simplest valid symbols (L = -k^2, P = -k^2), a zero
- * density. `has_flux(0)` is TRUE unconditionally: the subclasses differ only in
- * how they answer `needs_gradients()` and whether they provide
- * `flux_density()`.
+ * density. `hasFlux(0)` is TRUE unconditionally: the subclasses differ only in
+ * how they answer `needsGradients()` and whether they provide
+ * `fluxDensity()`.
  */
 class FluxStubBase : public alouette::Model {
  public:
-  int n_nonconserved() const override { return 0; }
-  int n_conserved() const override { return 1; }
-  void linear_symbol(int, const alouette::SpectralGrid2D& grid,
+  int nNonconserved() const override { return 0; }
+  int nConserved() const override { return 1; }
+  void linearSymbol(int, const alouette::SpectralGrid2D& grid,
                      alouette::Field<std::complex<double>>& L) const override {
-    alouette::Runtime::for_each_3d(L.extent(0), L.extent(1), L.extent(2),
+    alouette::Runtime::forEach3d(L.extent(0), L.extent(1), L.extent(2),
                                    [&](alouette::Index3D ijk) {
                                      L.host(ijk.i, ijk.j, ijk.k) =
                                          std::complex<double>(
@@ -256,15 +256,15 @@ class FluxStubBase : public alouette::Model {
                                              0.0);
                                    });
   }
-  void explicit_rhs(const alouette::ConstFields&,
+  void explicitRhs(const alouette::ConstFields&,
                     const alouette::Fields& N) const override {
-    alouette::Runtime::for_each_3d(
+    alouette::Runtime::forEach3d(
         N[0].get().extent(0), N[0].get().extent(1), N[0].get().extent(2),
         [&](alouette::Index3D ijk) { N[0].get().host(ijk.i, ijk.j, ijk.k) = 0.0; });
   }
-  void nonlinear_symbol(int, const alouette::SpectralGrid2D& grid,
+  void nonlinearSymbol(int, const alouette::SpectralGrid2D& grid,
                         alouette::Field<std::complex<double>>& P) const override {
-    alouette::Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2),
+    alouette::Runtime::forEach3d(P.extent(0), P.extent(1), P.extent(2),
                                    [&](alouette::Index3D ijk) {
                                      P.host(ijk.i, ijk.j, ijk.k) =
                                          std::complex<double>(
@@ -273,31 +273,31 @@ class FluxStubBase : public alouette::Model {
                                    });
   }
   double stabilization(int) const override { return 0.0; }
-  void bulk_density(const alouette::ConstFields&,
+  void bulkDensity(const alouette::ConstFields&,
                     alouette::Field<double>& out) const override {
-    alouette::Runtime::for_each_3d(
+    alouette::Runtime::forEach3d(
         out.extent(0), out.extent(1), out.extent(2),
         [&](alouette::Index3D ijk) { out.host(ijk.i, ijk.j, ijk.k) = 0.0; });
   }
-  double gradient_coeff(int) const override { return 0.0; }
-  bool conserves_mass(int) const override { return true; }
-  bool has_flux(int) const override { return true; }
+  double gradientCoeff(int) const override { return 0.0; }
+  bool conservesMass(int) const override { return true; }
+  bool hasFlux(int) const override { return true; }
   std::string name() const override { return "flux_stub"; }
-  // needs_gradients() and flux_density() are deliberately left to the
+  // needsGradients() and fluxDensity() are deliberately left to the
   // subclasses: they are the two axes of the refusal contract.
 };
 
-/// D2's case: opts a field into the flux WITHOUT declaring needs_gradients().
+/// D2's case: opts a field into the flux WITHOUT declaring needsGradients().
 class FluxNoGrad : public FluxStubBase {
  public:
-  bool needs_gradients() const override { return false; }
+  bool needsGradients() const override { return false; }
 };
 
-/// D8's case: declares needs_gradients() and has_flux(), provides no
-/// flux_density() -- the throwing default must fire.
+/// D8's case: declares needsGradients() and hasFlux(), provides no
+/// fluxDensity() -- the throwing default must fire.
 class FluxGradNoFlux : public FluxStubBase {
  public:
-  bool needs_gradients() const override { return true; }
+  bool needsGradients() const override { return true; }
 };
 
 }  // namespace
@@ -328,13 +328,13 @@ static int run() {
   p.cp = 1.0;
   p.L_phi = 0.0;  // frozen phi: the drift must not be convolved with d_t phi
   alouette::ThermalPhaseField model(p);
-  const double A = model.reference_diffusivity();
+  const double A = model.referenceDiffusivity();
 
   std::printf("F02: the thermal transport in flux form (audit 2026-10-18)\n");
   std::printf("  fixture: phi = 1/2 + 0.2 cos 6x (L_phi = 0), H = cos 6x,\n");
   std::printf("           alpha_a = 2, alpha_b = 1, c_p = 1, S_L = 0, dt = %g\n",
               kDt);
-  std::printf("  A = (alpha_a + alpha_b)/(2 c_p) = %g\n\n", A);
+  std::printf("  A = (alphaA + alphaB)/(2 c_p) = %g\n\n", A);
 
   // ===== D-DEMO-1 (a)/(b): the assemblies' discrete means ==================
   std::printf(
@@ -349,17 +349,17 @@ static int run() {
       double sa = 0.0;
       for (int i = 0; i < N; ++i) {
         const double x = static_cast<double>(i) * grid.dx;
-        se += expanded_assembly(model, kAlphaA - kAlphaB, x);
-        sa += analytic_div_flux(x);
+        se += expandedAssembly(model, kAlphaA - kAlphaB, x);
+        sa += analyticDivFlux(x);
       }
       mean_exp[q] = se / static_cast<double>(N);
       mean_an[q] = sa / static_cast<double>(N);
     }
     char name[96];
     std::snprintf(name, sizeof name, "in-test expanded mean at Nx=24");
-    failures += gold::check_abs(name, mean_exp[0], 0.288, 1e-12);
+    failures += gold::checkAbs(name, mean_exp[0], 0.288, 1e-12);
     std::snprintf(name, sizeof name, "analytic expansion mean at Nx=24");
-    failures += gold::check_abs(name, mean_an[0], 0.288, 1e-12);
+    failures += gold::checkAbs(name, mean_an[0], 0.288, 1e-12);
     std::printf(
         "    (at Nx = 24 mode 24 IS the DC mode -- cos(24*2pi*i/24) = 1 on\n"
         "     every node -- so the mean is the mode-24 coefficient 0.288; the\n"
@@ -372,10 +372,10 @@ static int run() {
       // deterministic roundoff and stays 13 orders below the pre-fix value.
       std::snprintf(name, sizeof name, "in-test expanded mean at Nx=%d",
                     kNs[q]);
-      failures += gold::check_le(name, std::abs(mean_exp[q]), 1e-13);
+      failures += gold::checkLe(name, std::abs(mean_exp[q]), 1e-13);
       std::snprintf(name, sizeof name, "analytic expansion mean at Nx=%d",
                     kNs[q]);
-      failures += gold::check_le(name, std::abs(mean_an[q]), 1e-13);
+      failures += gold::checkLe(name, std::abs(mean_an[q]), 1e-13);
     }
     std::printf(
         "    (at Nx >= 48 the folding is a marginal-grid phenomenon: both\n"
@@ -391,20 +391,20 @@ static int run() {
     // where the whole analytic content (modes 6/12/24) is below the cut.
     const int N = 96;
     const alouette::SpectralGrid grid(N, 1, kTwoPi, 1.0);
-    const FluxSpectrum fs = flux_of(model, N, grid);
+    const FluxSpectrum fs = fluxOf(model, N, grid);
     double worst = 0.0;
     double scale = 0.0;
     for (int i = 0; i < N; ++i) {
       const double x = static_cast<double>(i) * grid.dx;
       worst = std::max(worst, std::abs(fs.f[static_cast<std::size_t>(i)] -
-                                       analytic_div_flux(x)));
-      scale = std::max(scale, std::abs(analytic_div_flux(x)));
+                                       analyticDivFlux(x)));
+      scale = std::max(scale, std::abs(analyticDivFlux(x)));
     }
     std::printf("    |div(alpha grad T)| max = %.6g at Nx = 96\n", scale);
     // The residual is the composition's roundoff: the two transforms of an
     // O(N * 54/2) spectrum leave ~5e-13 absolute (measured 5.4e-13, i.e. ~40
     // eps of the 2592-scale spectrum), so 1e-12 * scale keeps ~120x.
-    failures += gold::check_le("flux assembly vs analytic div (Nx=96)", worst,
+    failures += gold::checkLe("flux assembly vs analytic div (Nx=96)", worst,
                                1e-12 * scale);
 
     // (ii) The FULL field after one fixed step against the scheme's analytic
@@ -414,7 +414,7 @@ static int run() {
     for (int q = 0; q < 3; ++q) {
       const alouette::SpectralGrid gq(kNs[q], 1, kTwoPi, 1.0);
       alouette::StabilizedSemiImplicit solver(gq, model, kDt);
-      set_fixture_state(solver, gq);
+      setFixtureState(solver, gq);
       std::vector<double> h0(static_cast<std::size_t>(kNs[q]));
       for (int i = 0; i < kNs[q]; ++i) {
         h0[static_cast<std::size_t>(i)] = solver.field(1).host(i, 0);
@@ -426,7 +426,7 @@ static int run() {
         const double x = static_cast<double>(i) * gq.dx;
         const double delta =
             solver.field(1).host(i, 0) - h0[static_cast<std::size_t>(i)];
-        const double pred = pred_at(x, q, A);
+        const double pred = predAt(x, q, A);
         worst_q = std::max(worst_q, std::abs(delta - pred));
         scale_q = std::max(scale_q, std::abs(pred));
       }
@@ -442,7 +442,7 @@ static int run() {
       // 1e-12 * scale leaves ~2000x on the measured values; the leg's teeth are
       // O(1) -- a wrong alpha, a dropped mode or a sign error moves this field
       // by 1e-3 and up, never by 1e-15 (see the section's fixture note above).
-      failures += gold::check_le(name, worst_q, 1e-12 * scale_q);
+      failures += gold::checkLe(name, worst_q, 1e-12 * scale_q);
     }
     std::printf(
         "    (the retained sets: {6} / {6,12} / {6,12,24} -- at Nx = 24 the\n"
@@ -457,14 +457,14 @@ static int run() {
     for (int q = 0; q < 3; ++q) {
       const alouette::SpectralGrid grid(kNs[q], 1, kTwoPi, 1.0);
       alouette::StabilizedSemiImplicit solver(grid, model, kDt);
-      set_fixture_state(solver, grid);
-      const double m0 = mean_H(solver);
+      setFixtureState(solver, grid);
+      const double m0 = meanH(solver);
       solver.step();
-      const double d1 = mean_H(solver) - m0;
+      const double d1 = meanH(solver) - m0;
       for (int n = 1; n < 10; ++n) {
         solver.step();
       }
-      const double d10 = mean_H(solver) - m0;
+      const double d10 = meanH(solver) - m0;
       // Tolerance provenance: the flux's k = 0 symbol is zero EXACTLY, so the
       // only motion left is the roundoff of the density path's forward
       // transform (~0.1 eps of |H|, measured 1.2e-18 .. 3.4e-17 across the
@@ -474,9 +474,9 @@ static int run() {
       // measured value. The PRE-fix one-step drift was dt * 0.288 = 2.88e-3,
       // eleven orders above this.
       std::snprintf(name, sizeof name, "one-step mean drift (Nx=%d)", kNs[q]);
-      failures += gold::check_le(name, std::abs(d1), 1e-14);
+      failures += gold::checkLe(name, std::abs(d1), 1e-14);
       std::snprintf(name, sizeof name, "10-step mean drift (Nx=%d)", kNs[q]);
-      failures += gold::check_le(name, std::abs(d10), 1e-14);
+      failures += gold::checkLe(name, std::abs(d10), 1e-14);
     }
     std::printf(
         "    (the flux's k = 0 symbol is zero exactly, so this drift is only\n"
@@ -498,7 +498,7 @@ static int run() {
     pm.cp = 1.0;
     pm.L_phi = 0.0;
     alouette::ThermalPhaseField matched(pm);
-    const double Am = matched.reference_diffusivity();
+    const double Am = matched.referenceDiffusivity();
 
     const int N = 96;
     const alouette::SpectralGrid grid(N, 1, kTwoPi, 1.0);
@@ -507,8 +507,8 @@ static int run() {
     // must agree to roundoff (design note section 1.4), which is why the
     // refactor cannot silently move the matched cases.
     std::unique_ptr<alouette::FftBackend> backend =
-        alouette::make_heffte_backend_2d_c2c(N, 1,
-                                             alouette::Runtime::mpi_comm());
+        alouette::makeHeffteBackend2dC2c(N, 1,
+                                             alouette::Runtime::mpiComm());
     std::printf(
         "    (a) matched alpha: the expanded assembly and the flux divergence\n");
     double worst_k = 0.0;
@@ -518,11 +518,11 @@ static int run() {
       alouette::Field<std::complex<double>> ehat("ehat", N, 1, 1);
       for (int i = 0; i < N; ++i) {
         const double x = static_cast<double>(i) * grid.dx;
-        e.host(i, 0) = expanded_assembly(matched, 0.0, x);
+        e.host(i, 0) = expandedAssembly(matched, 0.0, x);
       }
       backend->forward(e.data(), ehat.data());
-      dealias_serial(ehat, N);
-      const FluxSpectrum fs = flux_of(matched, N, grid);
+      dealiasSerial(ehat, N);
+      const FluxSpectrum fs = fluxOf(matched, N, grid);
       for (int i = 0; i < N; ++i) {
         const std::complex<double> d =
             ehat.host(i, 0) - fs.fhat[static_cast<std::size_t>(i)];
@@ -534,7 +534,7 @@ static int run() {
     // Measured 5.5e-12 against a 2592-scale spectrum (~10 eps per transform
     // pair), i.e. ~470x of margin at 1e-12 * scale.
     failures +=
-        gold::check_le("matched: FT(n_exp) vs flux spectrum", worst_k,
+        gold::checkLe("matched: FT(n_exp) vs flux spectrum", worst_k,
                        1e-12 * scale_k);
 
     // (b) The solver leg too: the matched case's full one-step field against
@@ -543,7 +543,7 @@ static int run() {
     // retained set is {6} with the same amplitude kB6, i.e. set index 0.
     std::printf("    (b) matched alpha: the solver's one-step field\n");
     alouette::StabilizedSemiImplicit solver(grid, matched, kDt);
-    set_fixture_state(solver, grid);
+    setFixtureState(solver, grid);
     std::vector<double> h0(static_cast<std::size_t>(N));
     for (int i = 0; i < N; ++i) {
       h0[static_cast<std::size_t>(i)] = solver.field(1).host(i, 0);
@@ -555,7 +555,7 @@ static int run() {
       const double x = static_cast<double>(i) * grid.dx;
       const double delta =
           solver.field(1).host(i, 0) - h0[static_cast<std::size_t>(i)];
-      const double pred = pred_at(x, 0, Am);
+      const double pred = predAt(x, 0, Am);
       worst_m = std::max(worst_m, std::abs(delta - pred));
       scale_m = std::max(scale_m, std::abs(pred));
     }
@@ -566,7 +566,7 @@ static int run() {
     // and the residual is FFT roundoff (measured 1.7e-15 against |pred| ~
     // 0.35). A latent-on matched-alpha leg would agree only at the aliasing
     // level, so it is recorded in the design note, not pinned here.
-    failures += gold::check_le("matched: one-step field vs analytic", worst_m,
+    failures += gold::checkLe("matched: one-step field vs analytic", worst_m,
                                1e-12 * scale_m);
     std::printf("\n");
   }
@@ -575,7 +575,7 @@ static int run() {
   std::printf("D-DEMO-4  the interface refusals (D2, D8)\n");
   {
     const alouette::SpectralGrid grid(4, 4, kTwoPi, kTwoPi);
-    // D2: has_flux(a) on a model that did not declare needs_gradients() would
+    // D2: hasFlux(a) on a model that did not declare needsGradients() would
     // assemble the flux from absent derivatives, so the construction REFUSES.
     // (The refusal is checked before the FFT backend is built, so there is no
     // plan to leak and the leg needs no valid grid.)
@@ -588,11 +588,11 @@ static int run() {
       } catch (const std::invalid_argument&) {
         threw = true;
       }
-      failures += check_true(
-          "D2: has_flux without needs_gradients is refused", threw);
+      failures += checkTrue(
+          "D2: hasFlux without needsGradients is refused", threw);
     }
     // D8: the model declares the hook and the derivatives but provides no
-    // flux_density(). Construction proceeds; the THROWING DEFAULT fires the
+    // fluxDensity(). Construction proceeds; the THROWING DEFAULT fires the
     // moment the integrator asks for the flux, instead of silently evolving a
     // zero transport.
     {
@@ -604,8 +604,8 @@ static int run() {
       } catch (const std::logic_error&) {
         threw = true;
       }
-      failures += check_true(
-          "D8: no flux_density -> throw at the first step", threw);
+      failures += checkTrue(
+          "D8: no fluxDensity -> throw at the first step", threw);
     }
     std::printf("\n");
   }

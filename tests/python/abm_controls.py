@@ -39,7 +39,7 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def expect_exception(exception_type, call, label, required_message):
+def expectException(exception_type, call, label, required_message):
     """Require an exception type and a message naming the refused control."""
     global _checks
     _checks += 1
@@ -79,14 +79,14 @@ def main():
 
         # Keep the first missing-method failure in THIS frame so the exception
         # cleanup below can preserve its type and message as the primary RED.
-        defaults = (abm.predictor_order(), abm.corrector_order(),
-                    abm.corrector_steps())
+        defaults = (abm.predictorOrder(), abm.correctorOrder(),
+                    abm.correctorSteps())
         require(defaults == (2, 2, 0),
                 f"ABM defaults: got {defaults}, expected (2, 2, 0)")
 
         for setter_name, getter_name in (
-                ("set_predictor_order", "predictor_order"),
-                ("set_corrector_order", "corrector_order")):
+                ("setPredictorOrder", "predictorOrder"),
+                ("setCorrectorOrder", "correctorOrder")):
             setter = getattr(abm, setter_name)
             getter = getattr(abm, getter_name)
             for order in (1, 3, 5):
@@ -95,52 +95,52 @@ def main():
                         f"{getter_name} after set to {order}: got {getter()}")
 
         for steps in (0, 2):
-            abm.set_corrector_steps(steps)
-            require(abm.corrector_steps() == steps,
-                    f"corrector_steps after set to {steps}: "
-                    f"got {abm.corrector_steps()}")
+            abm.setCorrectorSteps(steps)
+            require(abm.correctorSteps() == steps,
+                    f"correctorSteps after set to {steps}: "
+                    f"got {abm.correctorSteps()}")
 
         # Every refused setter must leave ALL THREE observed values unchanged.
         for setter_name, getter_name, control in (
-                ("set_predictor_order", "predictor_order", "predictor_order"),
-                ("set_corrector_order", "corrector_order", "corrector_order")):
+                ("setPredictorOrder", "predictorOrder", "predictorOrder"),
+                ("setCorrectorOrder", "correctorOrder", "correctorOrder")):
             setter = getattr(abm, setter_name)
             getter = getattr(abm, getter_name)
             for order in (0, 6):
-                before = (abm.predictor_order(), abm.corrector_order(),
-                          abm.corrector_steps())
-                expect_exception(ValueError, lambda: setter(order),
+                before = (abm.predictorOrder(), abm.correctorOrder(),
+                          abm.correctorSteps())
+                expectException(ValueError, lambda: setter(order),
                                  f"{control}={order}", control)
-                after = (abm.predictor_order(), abm.corrector_order(),
-                         abm.corrector_steps())
+                after = (abm.predictorOrder(), abm.correctorOrder(),
+                         abm.correctorSteps())
                 require(after == before,
                         f"{control}={order} changed state: {before} -> {after}")
 
-        before = (abm.predictor_order(), abm.corrector_order(),
-                  abm.corrector_steps())
-        expect_exception(ValueError, lambda: abm.set_corrector_steps(-1),
-                         "corrector_steps=-1", "corrector_steps")
-        after = (abm.predictor_order(), abm.corrector_order(),
-                 abm.corrector_steps())
+        before = (abm.predictorOrder(), abm.correctorOrder(),
+                  abm.correctorSteps())
+        expectException(ValueError, lambda: abm.setCorrectorSteps(-1),
+                         "correctorSteps=-1", "correctorSteps")
+        after = (abm.predictorOrder(), abm.correctorOrder(),
+                 abm.correctorSteps())
         require(after == before,
-                f"corrector_steps=-1 changed state: {before} -> {after}")
+                f"correctorSteps=-1 changed state: {before} -> {after}")
 
         wrong_controls = (
-            ("set_predictor_order", lambda: stabilized.set_predictor_order(3)),
-            ("predictor_order", lambda: stabilized.predictor_order()),
-            ("set_corrector_order", lambda: stabilized.set_corrector_order(3)),
-            ("corrector_order", lambda: stabilized.corrector_order()),
-            ("set_corrector_steps", lambda: stabilized.set_corrector_steps(2)),
-            ("corrector_steps", lambda: stabilized.corrector_steps()),
+            ("setPredictorOrder", lambda: stabilized.setPredictorOrder(3)),
+            ("predictorOrder", lambda: stabilized.predictorOrder()),
+            ("setCorrectorOrder", lambda: stabilized.setCorrectorOrder(3)),
+            ("correctorOrder", lambda: stabilized.correctorOrder()),
+            ("setCorrectorSteps", lambda: stabilized.setCorrectorSteps(2)),
+            ("correctorSteps", lambda: stabilized.correctorSteps()),
         )
         for name, call in wrong_controls:
-            expect_exception(RuntimeError, call, f"stabilized.{name}",
+            expectException(RuntimeError, call, f"stabilized.{name}",
                              'scheme="abm"')
 
-        abm.set_predictor_order(3)
-        abm.set_corrector_order(4)
-        abm.set_corrector_steps(2)
-        abm.set_field(0, np.full((1, NY, NX), 0.25, dtype=np.float64))
+        abm.setPredictorOrder(3)
+        abm.setCorrectorOrder(4)
+        abm.setCorrectorSteps(2)
+        abm.setField(0, np.full((1, NY, NX), 0.25, dtype=np.float64))
         for _ in range(CHECKPOINT_STEPS):
             abm.step()
         require(math.isclose(abm.time(), CHECKPOINT_STEPS * DT,
@@ -150,11 +150,11 @@ def main():
 
         with tempfile.TemporaryDirectory(prefix="m8_abm_controls_") as directory:
             checkpoint = Path(directory) / "abm_controls.h5"
-            abm.save_checkpoint(str(checkpoint))
-            report = abm.load_checkpoint(str(checkpoint))
+            abm.saveCheckpoint(str(checkpoint))
+            report = abm.loadCheckpoint(str(checkpoint))
 
-        live = (abm.predictor_order(), abm.corrector_order(),
-                abm.corrector_steps())
+        live = (abm.predictorOrder(), abm.correctorOrder(),
+                abm.correctorSteps())
         require(live == (3, 4, 2),
                 f"checkpoint getters: got {live}, expected (3, 4, 2)")
         stored = (report["stored_predictor_order"],
@@ -170,9 +170,9 @@ def main():
             "steps_advanced": CHECKPOINT_STEPS,
             "time": abm.time(),
             "getters": {
-                "predictor_order": live[0],
-                "corrector_order": live[1],
-                "corrector_steps": live[2],
+                "predictorOrder": live[0],
+                "correctorOrder": live[1],
+                "correctorSteps": live[2],
             },
             "stored_predictor_order": report["stored_predictor_order"],
             "stored_corrector_order": report["stored_corrector_order"],

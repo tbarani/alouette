@@ -60,7 +60,7 @@ void require(bool ok, const std::string& msg) {
   }
 }
 
-void require_mpi(bool ok, const std::string& msg, MPI_Comm comm) {
+void requireMpi(bool ok, const std::string& msg, MPI_Comm comm) {
   int local = ok ? 0 : 1;
   int failed = 0;
   MPI_Allreduce(&local, &failed, 1, MPI_INT, MPI_MAX, comm);
@@ -70,7 +70,7 @@ void require_mpi(bool ok, const std::string& msg, MPI_Comm comm) {
 }
 
 template <class Ex, class Fn>
-void require_throws_serial(Fn&& fn, const std::string& msg) {
+void requireThrowsSerial(Fn&& fn, const std::string& msg) {
   bool caught = false;
   try {
     fn();
@@ -81,19 +81,19 @@ void require_throws_serial(Fn&& fn, const std::string& msg) {
 }
 
 template <class Ex, class Fn>
-void require_throws_mpi(Fn&& fn, const std::string& msg, MPI_Comm comm) {
+void requireThrowsMpi(Fn&& fn, const std::string& msg, MPI_Comm comm) {
   bool caught = false;
   try {
     fn();
   } catch (const Ex&) {
     caught = true;
   }
-  require_mpi(caught, msg, comm);
+  requireMpi(caught, msg, comm);
 }
 
-void seed_abm_field(alouette::StabilizedSemiImplicit& solver, double offset,
+void seedAbmField(alouette::StabilizedSemiImplicit& solver, double offset,
                     double amp) {
-  const auto [nx, ny, nz] = solver.local_shape();
+  const auto [nx, ny, nz] = solver.localShape();
   const auto& grid = solver.grid();
   alouette::Field<double> host("ic", nx, ny, nz);
   for (int k = 0; k < nz; ++k) {
@@ -105,23 +105,23 @@ void seed_abm_field(alouette::StabilizedSemiImplicit& solver, double offset,
       }
     }
   }
-  solver.field(0).copy_from(host);
+  solver.field(0).copyFrom(host);
 }
 
-void test_anderson_aliased_iterate() {
+void testAndersonAliasedIterate() {
   using namespace alouette;
-  core::Anderson anderson(4, 4, 1, 2, 2, Runtime::mpi_comm(),
+  core::Anderson anderson(4, 4, 1, 2, 2, Runtime::mpiComm(),
                           FieldResidency::Host);
   Field<double> x0("x0", 4, 4, 1);
   Field<double> g0("g0", 4, 4, 1);
   Field<double> g1("g1", 4, 4, 1);
   Field<double> r0("r0", 4, 4, 1);
   Field<double> r1("r1", 4, 4, 1);
-  std::fill_n(x0.host_data(), x0.size(), 1.0);
-  std::fill_n(g0.host_data(), g0.size(), 1.1);
-  std::fill_n(g1.host_data(), g1.size(), 1.2);
-  std::fill_n(r0.host_data(), r0.size(), 0.1);
-  std::fill_n(r1.host_data(), r1.size(), 0.2);
+  std::fill_n(x0.hostData(), x0.size(), 1.0);
+  std::fill_n(g0.hostData(), g0.size(), 1.1);
+  std::fill_n(g1.hostData(), g1.size(), 1.2);
+  std::fill_n(r0.hostData(), r0.size(), 0.1);
+  std::fill_n(r1.hostData(), r1.size(), 0.2);
 
   std::vector<Field<double>*> iterate{&x0, &x0};
   std::vector<Field<double>*> g{&g0, &g1};
@@ -137,7 +137,7 @@ void test_anderson_aliased_iterate() {
           "Anderson::step must throw std::invalid_argument for aliased iterate");
 }
 
-void test_cg_nan_rnorm_refusal() {
+void testCgNanRnormRefusal() {
   using namespace alouette::core;
   const std::vector<double> rhs{1.0, 2.0, 3.0, 4.0};
   std::vector<double> x{0.0, 0.0, 0.0, 0.0};
@@ -147,9 +147,9 @@ void test_cg_nan_rnorm_refusal() {
   params.max_iter = 10;
 
   // Case 1: NaN injected into residual via apply(x, ap).
-  require_throws_serial<std::runtime_error>(
+  requireThrowsSerial<std::runtime_error>(
       [&] {
-        (void)preconditioned_cg(
+        (void)preconditionedCg(
             [](std::span<const double>, std::span<double> out) {
               std::fill(out.begin(), out.end(), 0.0);
               out[0] = std::numeric_limits<double>::quiet_NaN();
@@ -157,14 +157,14 @@ void test_cg_nan_rnorm_refusal() {
             [](std::span<const double>, std::span<double> out) {
               std::fill(out.begin(), out.end(), 1.0);
             },
-            rhs, x, alouette::Runtime::mpi_comm(), params);
+            rhs, x, alouette::Runtime::mpiComm(), params);
       },
-      "preconditioned_cg must refuse NaN residual with check_initial_residual=false");
+      "preconditionedCg must refuse NaN residual with check_initial_residual=false");
 
   // Case 2: Finite rz0 = 0 while r_norm overflows to +inf.
-  require_throws_serial<std::runtime_error>(
+  requireThrowsSerial<std::runtime_error>(
       [&] {
-        (void)preconditioned_cg(
+        (void)preconditionedCg(
             [](std::span<const double>, std::span<double> out) {
               std::fill(out.begin(), out.end(), 0.0);
               out[0] = -1e200;
@@ -172,12 +172,12 @@ void test_cg_nan_rnorm_refusal() {
             [](std::span<const double>, std::span<double> out) {
               std::fill(out.begin(), out.end(), 0.0);
             },
-            rhs, x, alouette::Runtime::mpi_comm(), params);
+            rhs, x, alouette::Runtime::mpiComm(), params);
       },
-      "preconditioned_cg must refuse non-finite r_norm even when rz0 is finite");
+      "preconditionedCg must refuse non-finite r_norm even when rz0 is finite");
 }
 
-void test_newton_krylov_atol_zero_refusal() {
+void testNewtonKrylovAtolZeroRefusal() {
   using namespace alouette::core;
   using Vec = std::vector<double>;
   Vec inc{0.0};
@@ -199,12 +199,12 @@ void test_newton_krylov_atol_zero_refusal() {
       cb{noop_vec2, noop_vec1, noop_vec2, noop_vec2,
          norms,     solve_lin, axpy,      noop_vec2};
 
-  require_throws_serial<std::invalid_argument>(
-      [&] { (void)newton_krylov_solve(params, inc, ws, cb); },
-      "newton_krylov_solve must refuse atol == 0.0");
+  requireThrowsSerial<std::invalid_argument>(
+      [&] { (void)newtonKrylovSolve(params, inc, ws, cb); },
+      "newtonKrylovSolve must refuse atol == 0.0");
 }
 
-void test_pvd_precision_roundtrip() {
+void testPvdPrecisionRoundtrip() {
   const std::string pvd_path = "/tmp/track_a_pvd_test.pvd";
   std::remove(pvd_path.c_str());
   {
@@ -226,34 +226,34 @@ void test_pvd_precision_roundtrip() {
           "PVD missing verbatim timestep=\"1.000000123456789\"");
 }
 
-void test_abm_checkpoint_transactionality() {
+void testAbmCheckpointTransactionality() {
   using namespace alouette;
   const std::string ckpt_path = "/tmp/track_a_abm_tx.h5";
   std::remove(ckpt_path.c_str());
 
-  const auto model = generated::make_model("spinodal_ch");
+  const auto model = generated::makeModel("spinodal_ch");
   require(static_cast<bool>(model), "spinodal_ch model unavailable");
   const SpectralGrid grid(16, 12, 1, 8.0, 6.0, 1.0);
   constexpr double kDt = 0.015;
 
   {
-    AdamsBashforthMoulton solver1(grid, *model, kDt, Runtime::mpi_comm(),
+    AdamsBashforthMoulton solver1(grid, *model, kDt, Runtime::mpiComm(),
                                   FftKind::R2C);
-    seed_abm_field(solver1, 0.25, 0.08);
+    seedAbmField(solver1, 0.25, 0.08);
     for (int s = 0; s < 3; ++s) {
       solver1.step();
     }
-    solver1.save_checkpoint(ckpt_path);
+    solver1.saveCheckpoint(ckpt_path);
   }
 
-  AdamsBashforthMoulton solver2(grid, *model, kDt, Runtime::mpi_comm(),
+  AdamsBashforthMoulton solver2(grid, *model, kDt, Runtime::mpiComm(),
                                 FftKind::R2C);
-  seed_abm_field(solver2, -0.22, 0.06);
+  seedAbmField(solver2, -0.22, 0.06);
   solver2.step();
   const double expected_time = solver2.time();
   const std::size_t n_cells = solver2.field(0).size();
   std::vector<double> before(n_cells);
-  std::memcpy(before.data(), solver2.field(0).host_data(),
+  std::memcpy(before.data(), solver2.field(0).hostData(),
               n_cells * sizeof(double));
 
   {
@@ -280,41 +280,41 @@ void test_abm_checkpoint_transactionality() {
     H5Fclose(f);
   }
 
-  require_throws_serial<std::runtime_error>(
-      [&] { (void)solver2.load_checkpoint(ckpt_path); },
-      "load_checkpoint must throw on corrupted ABM history");
+  requireThrowsSerial<std::runtime_error>(
+      [&] { (void)solver2.loadCheckpoint(ckpt_path); },
+      "loadCheckpoint must throw on corrupted ABM history");
   std::remove(ckpt_path.c_str());
 
   require(solver2.time() == expected_time,
-          "failed load_checkpoint mutated solver2.time()");
-  require(std::memcmp(before.data(), solver2.field(0).host_data(),
+          "failed loadCheckpoint mutated solver2.time()");
+  require(std::memcmp(before.data(), solver2.field(0).hostData(),
                       n_cells * sizeof(double)) == 0,
-          "failed load_checkpoint mutated solver2.field(0)");
+          "failed loadCheckpoint mutated solver2.field(0)");
 
   solver2.step();
   require(std::abs(solver2.time() - (expected_time + kDt)) < 1e-15,
-          "solver2.step() failed after refused load_checkpoint");
-  const double* post = solver2.field(0).host_data();
+          "solver2.step() failed after refused loadCheckpoint");
+  const double* post = solver2.field(0).hostData();
   for (std::size_t i = 0; i < n_cells; ++i) {
     require(std::isfinite(post[i]),
             "solver2.step() produced non-finite value after refused load");
   }
 }
 
-void run_serial() {
-  test_anderson_aliased_iterate();
-  test_cg_nan_rnorm_refusal();
-  test_newton_krylov_atol_zero_refusal();
-  test_pvd_precision_roundtrip();
-  test_abm_checkpoint_transactionality();
+void runSerial() {
+  testAndersonAliasedIterate();
+  testCgNanRnormRefusal();
+  testNewtonKrylovAtolZeroRefusal();
+  testPvdPrecisionRoundtrip();
+  testAbmCheckpointTransactionality();
   std::cout << "PASS track_a.serial\n";
 }
 
-void run_mpi(int rank, int np) {
+void runMpi(int rank, int np) {
   using namespace alouette;
   MPI_Comm comm = MPI_COMM_WORLD;
   require(np == 2, "track_a.mpi_np2 requires np == 2");
-  void* opaque_comm = Runtime::mpi_comm();
+  void* opaque_comm = Runtime::mpiComm();
 
   // 1. BoundaryConduction rank-disagreement refusal on faces.
   {
@@ -323,7 +323,7 @@ void run_mpi(int rank, int np) {
     faces.y_faces = thermal::FaceKind::Dirichlet;
     faces.bottom = 300.0;
     faces.top = (rank == 0) ? 300.0 : 400.0;
-    require_throws_mpi<std::invalid_argument>(
+    requireThrowsMpi<std::invalid_argument>(
         [&] { thermal::BoundaryConduction bc(grid, faces); },
         "BoundaryConduction must refuse rank-disagreeing faces", comm);
   }
@@ -336,13 +336,13 @@ void run_mpi(int rank, int np) {
     faces.bottom = 300.0;
     faces.top = 350.0;
     thermal::BoundaryConduction bc(grid, faces);
-    Field<double> k("k", grid.nx(), grid.local_ny());
-    Field<double> s("s", grid.nx(), grid.local_ny());
-    std::fill_n(k.host_data(), k.size(), 1.0);
-    std::fill_n(s.host_data(), s.size(), 0.0);
-    bc.set_conductivity(k);
-    bc.set_source(s);
-    require_throws_mpi<std::invalid_argument>(
+    Field<double> k("k", grid.nx(), grid.localNy());
+    Field<double> s("s", grid.nx(), grid.localNy());
+    std::fill_n(k.hostData(), k.size(), 1.0);
+    std::fill_n(s.hostData(), s.size(), 0.0);
+    bc.setConductivity(k);
+    bc.setSource(s);
+    requireThrowsMpi<std::invalid_argument>(
         [&] { (void)bc.solve(100, (rank == 0) ? 1e-8 : 1e-6, 1e-12); },
         "BoundaryConduction::solve must refuse rank-disagreeing rtol", comm);
   }
@@ -350,14 +350,14 @@ void run_mpi(int rank, int np) {
   // 3. ThermalCell scalar ctor rank-disagreement refusal on lambda_ref.
   {
     const SpectralGrid grid(8, 8, 8.0, 8.0);
-    auto backend = make_heffte_backend(FftKind::R2C, 8, 8, 1, opaque_comm);
-    const auto low = backend->inbox_low();
-    const auto high = backend->inbox_high();
+    auto backend = makeHeffteBackend(FftKind::R2C, 8, 8, 1, opaque_comm);
+    const auto low = backend->inboxLow();
+    const auto high = backend->inboxHigh();
     const int sx = high[0] - low[0] + 1;
     const int sy = high[1] - low[1] + 1;
     Field<double> lambda("lambda", sx, sy, 1);
-    std::fill_n(lambda.host_data(), lambda.size(), 1.0);
-    require_throws_mpi<std::invalid_argument>(
+    std::fill_n(lambda.hostData(), lambda.size(), 1.0);
+    requireThrowsMpi<std::invalid_argument>(
         [&] {
           homogenization::thermal::ThermalCell cell(
               grid, opaque_comm, lambda,
@@ -373,7 +373,7 @@ void run_mpi(int rank, int np) {
     const core::BoundaryGrid grid(8, 8, 1.0, 1.0, opaque_comm);
     const auto bx = (rank == 0) ? fft::RealBasis::CosineII
                                 : fft::RealBasis::SineII;
-    require_throws_mpi<std::invalid_argument>(
+    requireThrowsMpi<std::invalid_argument>(
         [&] {
           detail::FieldRealTransform transform(grid, bx,
                                                fft::RealBasis::CosineII);
@@ -387,15 +387,15 @@ void run_mpi(int rank, int np) {
 }
 
 #ifdef ALOUETTE_HAVE_GPU
-void test_field_access_view_device() {
+void testFieldAccessViewDevice() {
   using namespace alouette;
   Field<double> dev("fa_dev", 4, 4, 1, FieldResidency::Cuda);
   {
-    auto lease = dev.overwrite_host();
+    auto lease = dev.overwriteHost();
     for (std::size_t i = 0; i < dev.size(); ++i) {
       lease.values()[i] = static_cast<double>(i) + 1.5;
     }
-    require_throws_serial<std::logic_error>(
+    requireThrowsSerial<std::logic_error>(
         [&] {
           (void)detail::FieldAccess::view<detail::DeviceExec>(dev, true);
         },
@@ -412,20 +412,20 @@ void test_field_access_view_device() {
   }
 
   Field<double> host_only("fa_host", 4, 4, 1, FieldResidency::Host);
-  require_throws_serial<std::logic_error>(
+  requireThrowsSerial<std::logic_error>(
       [&] {
         (void)detail::FieldAccess::view<detail::DeviceExec>(host_only, true);
       },
       "FieldAccess::view<DeviceExec> must refuse Host residency");
 }
 
-void test_phase_field_map_nyquist_parity() {
+void testPhaseFieldMapNyquistParity() {
   using namespace alouette;
   using namespace alouette::homogenization::composite;
   constexpr int kNx = 16;
   constexpr int kNy = 12;
   const SpectralGrid grid(kNx, kNy, 8.0, 12.0);
-  void* comm = Runtime::mpi_comm();
+  void* comm = Runtime::mpiComm();
 
   Field<double> host_phi("host_phi", kNx, kNy, 1);
   Field<double> dev_phi("dev_phi", kNx, kNy, 1, FieldResidency::Cuda);
@@ -440,7 +440,7 @@ void test_phase_field_map_nyquist_parity() {
       host_phi.host(i, j) = 0.5 + 0.15 * std::sin(phase) + 0.08 * nyquist;
     }
   }
-  dev_phi.copy_from(host_phi);
+  dev_phi.copyFrom(host_phi);
 
   PhaseFieldMap host_map(grid, comm, 0.3, 0.7, FftKind::R2C, ExecutionKind::Host);
   PhaseFieldMap dev_map(grid, comm, 0.3, 0.7, FftKind::R2C,
@@ -449,45 +449,45 @@ void test_phase_field_map_nyquist_parity() {
   const InterfaceGeometry dgeom = dev_map.compute(dev_phi);
 
   require(dgeom.band_voxels == hgeom.band_voxels,
-          "PhaseFieldMap device band_voxels mismatch");
+          "PhaseFieldMap device bandVoxels mismatch");
   require(dgeom.fallback_voxels == hgeom.fallback_voxels,
-          "PhaseFieldMap device fallback_voxels mismatch");
+          "PhaseFieldMap device fallbackVoxels mismatch");
 
   const auto check_field = [](const Field<double>& h, const Field<double>& d,
                               const char* label) {
-    auto d_host = d.read_host();
+    auto d_host = d.readHost();
     double max_abs_diff = 0.0;
     for (std::size_t idx = 0; idx < h.size(); ++idx) {
       max_abs_diff =
-          std::max(max_abs_diff, std::abs(h.host_data()[idx] - d_host.values()[idx]));
+          std::max(max_abs_diff, std::abs(h.hostData()[idx] - d_host.values()[idx]));
     }
     require(max_abs_diff < 1e-13,
             std::string("PhaseFieldMap Host vs Device parity failed on ") +
                 label + ": max_abs_diff=" + std::to_string(max_abs_diff));
   };
-  check_field(hgeom.f2, dgeom.f2, "f2");
-  check_field(hgeom.nx, dgeom.nx, "nx");
-  check_field(hgeom.ny, dgeom.ny, "ny");
-  check_field(hgeom.nz, dgeom.nz, "nz");
+  checkField(hgeom.f2, dgeom.f2, "f2");
+  checkField(hgeom.nx, dgeom.nx, "nx");
+  checkField(hgeom.ny, dgeom.ny, "ny");
+  checkField(hgeom.nz, dgeom.nz, "nz");
 }
 
-void test_device_mark_written_before_throw() {
+void testDeviceMarkWrittenBeforeThrow() {
   using namespace alouette;
   constexpr int kNx = 4;
   constexpr int kNy = 4;
   constexpr FieldResidency kDev = FieldResidency::Cuda;
 
-  // FissionGas device bulk path (clean + failure after mark_written).
+  // FissionGas device bulk path (clean + failure after markWritten).
   {
-    FissionGas fg(FissionGas::kim_parameters(1));
-    const auto hooks = detail::device_fission_gas(fg).value();
+    FissionGas fg(FissionGas::kimParameters(1));
+    const auto hooks = detail::deviceFissionGas(fg).value();
     Field<double> eta0("eta0", kNx, kNy, 1, kDev);
     Field<double> eta1("eta1", kNx, kNy, 1, kDev);
     Field<double> cg("cg", kNx, kNy, 1, kDev);
     Field<double> cv("cv", kNx, kNy, 1, kDev);
     Field<double> out("fg_out", kNx, kNy, 1, kDev);
     auto fill_dev = [](Field<double>& f, double v) {
-      auto l = f.overwrite_host();
+      auto l = f.overwriteHost();
       std::fill(l.values().begin(), l.values().end(), v);
       l.commit();
     };
@@ -498,48 +498,48 @@ void test_device_mark_written_before_throw() {
     const ConstFields state{eta0, eta1, cg, cv};
     hooks.bulk(hooks.parameters.get(), state, out);
     {
-      auto r = out.read_host();
+      auto r = out.readHost();
       for (double v : r.values()) {
         require(std::isfinite(v), "FissionGas device bulk produced non-finite");
       }
     }
-    // Poison c_g with NaN and seed host staging on out; mark_written must invalidate staging before throw.
+    // Poison c_g with NaN and seed host staging on out; markWritten must invalidate staging before throw.
     fill_dev(out, 12345.0);
     {
-      auto l = cg.edit_host();
+      auto l = cg.editHost();
       l.values()[0] = std::numeric_limits<double>::quiet_NaN();
       l.commit();
     }
-    require_throws_serial<std::runtime_error>(
+    requireThrowsSerial<std::runtime_error>(
         [&] { hooks.bulk(hooks.parameters.get(), state, out); },
         "FissionGas device bulk must throw on NaN");
-    auto r = out.read_host();
+    auto r = out.readHost();
     require(r.values().size() == out.size(),
-            "FissionGas out unreadable after mark_written + throw");
+            "FissionGas out unreadable after markWritten + throw");
   }
 
 }
 
-void run_gpu_serial() {
-  test_field_access_view_device();
-  test_phase_field_map_nyquist_parity();
-  test_device_mark_written_before_throw();
+void runGpuSerial() {
+  testFieldAccessViewDevice();
+  testPhaseFieldMapNyquistParity();
+  testDeviceMarkWrittenBeforeThrow();
   std::cout << "PASS track_a.gpu_serial\n";
 }
 
-void run_gpu_mpi(int rank, int np) {
+void runGpuMpi(int rank, int np) {
   using namespace alouette;
   using namespace alouette::homogenization::thermal;
   MPI_Comm comm = MPI_COMM_WORLD;
   require(np == 2, "track_a.gpu_mpi_np2 requires np == 2");
-  void* opaque_comm = Runtime::mpi_comm();
+  void* opaque_comm = Runtime::mpiComm();
 
   constexpr int kNx = 12;
   constexpr int kNy = 10;
   const SpectralGrid grid(kNx, kNy, 6.0, 5.0);
-  auto backend = make_heffte_backend(FftKind::R2C, kNx, kNy, 1, opaque_comm);
-  const auto low = backend->inbox_low();
-  const auto high = backend->inbox_high();
+  auto backend = makeHeffteBackend(FftKind::R2C, kNx, kNy, 1, opaque_comm);
+  const auto low = backend->inboxLow();
+  const auto high = backend->inboxHigh();
   const int sx = high[0] - low[0] + 1;
   const int sy = high[1] - low[1] + 1;
 
@@ -556,7 +556,7 @@ void run_gpu_mpi(int rank, int np) {
   Field<double> rank_lambda(
       "rank_lambda", sx, sy, 1,
       (rank == 0) ? FieldResidency::Host : FieldResidency::Cuda);
-  rank_lambda.copy_from(host_lambda);
+  rank_lambda.copyFrom(host_lambda);
 
   ThermalCell mixed_device(grid, opaque_comm, rank_lambda,
                            GreenOperatorKind::WillotFD, FaceRule::HarmonicMean,
@@ -567,18 +567,18 @@ void run_gpu_mpi(int rank, int np) {
                            std::numeric_limits<double>::quiet_NaN(), true,
                            FftKind::R2C, ExecutionKind::Host);
 
-  mixed_device.set_applied_gradient({1.0, 0.0, 0.0});
-  uniform_host.set_applied_gradient({1.0, 0.0, 0.0});
+  mixed_device.setAppliedGradient({1.0, 0.0, 0.0});
+  uniform_host.setAppliedGradient({1.0, 0.0, 0.0});
   const bool ok_dev = mixed_device.solve(200, 1e-10);
   const bool ok_host = uniform_host.solve(200, 1e-10);
-  require_mpi(ok_dev && ok_host,
+  requireMpi(ok_dev && ok_host,
               "mixed Host/Device ThermalCell failed to converge", comm);
 
   const double lambda0_diff =
       std::abs(mixed_device.lambda0() - uniform_host.lambda0());
   const double eff_diff =
       std::abs(mixed_device.effective(0, 0) - uniform_host.effective(0, 0));
-  require_mpi(lambda0_diff < 1e-13 && eff_diff < 1e-9,
+  requireMpi(lambda0_diff < 1e-13 && eff_diff < 1e-9,
               "mixed Host/Device ThermalCell disagrees with uniform Host", comm);
 
   if (rank == 0) {
@@ -607,7 +607,7 @@ int main(int argc, char** argv) {
   try {
 #ifdef ALOUETTE_HAVE_GPU
     if (is_gpu_mode) {
-      alouette::Runtime::configure_device(alouette::Runtime::mpi_comm(), true);
+      alouette::Runtime::configureDevice(alouette::Runtime::mpiComm(), true);
     }
 #endif
     alouette::Runtime::init(argc, argv);
@@ -615,18 +615,18 @@ int main(int argc, char** argv) {
     MPI_Comm_size(MPI_COMM_WORLD, &np);
 
     if (mode == "serial") {
-      run_serial();
+      runSerial();
     } else if (mode == "mpi") {
-      run_mpi(rank, np);
+      runMpi(rank, np);
     } else if (mode == "gpu_serial") {
 #ifdef ALOUETTE_HAVE_GPU
-      run_gpu_serial();
+      runGpuSerial();
 #else
       throw std::runtime_error("gpu_serial requires ALOUETTE_WITH_GPU=ON");
 #endif
     } else if (mode == "gpu_mpi") {
 #ifdef ALOUETTE_HAVE_GPU
-      run_gpu_mpi(rank, np);
+      runGpuMpi(rank, np);
 #else
       throw std::runtime_error("gpu_mpi requires ALOUETTE_WITH_GPU=ON");
 #endif

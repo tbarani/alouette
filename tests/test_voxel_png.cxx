@@ -64,7 +64,7 @@ constexpr unsigned kAllFilters = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 3) |
 /// \param x Fast voxel index (the PNG column).
 /// \param y Slow voxel index (the PNG row).
 /// \return The fixture's gray value.
-std::uint16_t lam_gray(int x, int /*y*/) {
+std::uint16_t lamGray(int x, int /*y*/) {
   return x < kLamSplit ? 0u : 255u;
 }
 
@@ -72,7 +72,7 @@ std::uint16_t lam_gray(int x, int /*y*/) {
 /// \param x Fast voxel index.
 /// \param y Slow voxel index.
 /// \return The fixture's gray value.
-std::uint16_t pattern_gray(int x, int y) {
+std::uint16_t patternGray(int x, int y) {
   return kLabels[(x + 2 * y) % 5];
 }
 
@@ -80,7 +80,7 @@ std::uint16_t pattern_gray(int x, int y) {
 /// \param x Fast voxel index.
 /// \param y Slow voxel index.
 /// \return The fixture's gray value.
-std::uint16_t planted_gray(int x, int y) {
+std::uint16_t plantedGray(int x, int y) {
   return static_cast<std::uint16_t>((3 * x + 5 * y) % 7);
 }
 
@@ -88,7 +88,7 @@ std::uint16_t planted_gray(int x, int y) {
 /// \param x Fast voxel index.
 /// \param y Slow voxel index.
 /// \return The fixture's gray value.
-std::uint16_t planted16_gray(int x, int y) {
+std::uint16_t planted16Gray(int x, int y) {
   return static_cast<std::uint16_t>(0x0100 + 2 * x + y);
 }
 
@@ -109,17 +109,17 @@ struct PngFixture {
 /// that choice is not this check's contract); the two hand-authored IDATs
 /// carry the planted filters the coverage assertion needs.
 const PngFixture kValidFixtures[] = {
-    {"lam2d_8bit.png", 64, 64, "Gray8", lam_gray, 0u,
+    {"lam2d_8bit.png", 64, 64, "Gray8", lamGray, 0u,
      "PIL encoder (adaptive; measured {1,2})"},
-    {"pattern_16bit.png", 16, 8, "Gray16", pattern_gray, 0u,
+    {"pattern_16bit.png", 16, 8, "Gray16", patternGray, 0u,
      "PIL encoder (adaptive)"},
-    {"multi_idat.png", 64, 64, "Gray8", lam_gray, 0u,
-     "byte-split twin of lam2d_8bit (3 IDATs, middle zero-length)"},
-    {"ancillary.png", 64, 64, "Gray8", lam_gray, 0u,
+    {"multi_idat.png", 64, 64, "Gray8", lamGray, 0u,
+     "byte-split twin of lam2d8bit (3 IDATs, middle zero-length)"},
+    {"ancillary.png", 64, 64, "Gray8", lamGray, 0u,
      "PIL encoder + pHYs/tEXt (ancillary: skipped, not refused)"},
-    {"filters_planted.png", 12, 10, "Gray8", planted_gray, 0x1Fu,
+    {"filters_planted.png", 12, 10, "Gray8", plantedGray, 0x1Fu,
      "PLANTED rows 0,1,2,3,4,0,1,2,3,4 (hand-authored IDAT)"},
-    {"filters_16bit.png", 8, 6, "Gray16", planted16_gray, 1u << 4,
+    {"filters_16bit.png", 8, 6, "Gray16", planted16Gray, 1u << 4,
      "PLANTED Paeth (4) every row, bpp = 2 (hand-authored IDAT)"},
 };
 
@@ -172,7 +172,7 @@ constexpr int kPngNy = 64;
 /// \param got The computed value.
 /// \param want The reference value.
 /// \return 0 when equal, 1 otherwise (so callers can sum failures).
-int check_int(const char* what, long long got, long long want) {
+int checkInt(const char* what, long long got, long long want) {
   const bool ok = got == want;
   std::printf("  %-46s computed=%-12lld reference=%-12lld %s\n", what, got,
               want, ok ? "ok" : "MISMATCH");
@@ -185,7 +185,7 @@ int check_int(const char* what, long long got, long long want) {
 /// \param got The computed value.
 /// \param want The reference value.
 /// \return 0 when equal, 1 otherwise.
-int check_double_exact(const char* what, double got, double want) {
+int checkDoubleExact(const char* what, double got, double want) {
   const bool ok = got == want;
   std::printf("  %-46s computed=%-14.17g reference=%-14.17g %s\n", what, got,
               want, ok ? "ok" : "MISMATCH");
@@ -196,7 +196,7 @@ int check_double_exact(const char* what, double got, double want) {
 /// \param what The check's name.
 /// \param ok The outcome.
 /// \return 0 when true, 1 otherwise.
-int check_true(const char* what, bool ok) {
+int checkTrue(const char* what, bool ok) {
   std::printf("  %-66s %s\n", what, ok ? "ok" : "FAIL");
   return ok ? 0 : 1;
 }
@@ -208,13 +208,13 @@ struct ReadAttempt {
   alouette::voxel::VoxelStructure structure;    ///< valid when ok.
 };
 
-/// Run read_png_gray and capture both outcomes.
+/// Run readPngGray and capture both outcomes.
 /// \param path The fixture to read.
 /// \return The attempt.
-ReadAttempt read_attempt(const std::string& path) {
+ReadAttempt readAttempt(const std::string& path) {
   ReadAttempt a;
   try {
-    a.structure = alouette::voxel::read_png_gray(path);
+    a.structure = alouette::voxel::readPngGray(path);
     a.ok = true;
   } catch (const std::exception& e) {
     a.message = e.what();
@@ -226,7 +226,7 @@ ReadAttempt read_attempt(const std::string& path) {
 /// \param a The attempt.
 /// \param what The check's name.
 /// \return 0 when the read succeeded, 1 otherwise.
-int require_read(const ReadAttempt& a, const std::string& what) {
+int requireRead(const ReadAttempt& a, const std::string& what) {
   std::printf("  READ    %-58s %s\n", what.c_str(), a.ok ? "ok" : "FAIL");
   if (!a.ok) {
     std::printf("            threw: %s\n", a.message.c_str());
@@ -242,7 +242,7 @@ int require_read(const ReadAttempt& a, const std::string& what) {
 /// MODIFIED in place; the caller still prints the original.
 /// \param message The reader's message (rewritten).
 /// \param path The fixture's path.
-void strip_path(std::string& message, const std::string& path) {
+void stripPath(std::string& message, const std::string& path) {
   const std::size_t slash = path.find_last_of('/');
   const std::string base =
       slash == std::string::npos ? path : path.substr(slash + 1);
@@ -267,11 +267,11 @@ void strip_path(std::string& message, const std::string& path) {
 /// \param what The check's name.
 /// \param reasons Acceptable spellings of the reason.
 /// \return 0 when the read was refused for a named reason, 1 otherwise.
-int require_refusal(const ReadAttempt& a, const std::string& path,
+int requireRefusal(const ReadAttempt& a, const std::string& path,
                     const char* what,
                     std::initializer_list<const char*> reasons) {
   std::string message = a.message;
-  strip_path(message, path);
+  stripPath(message, path);
   bool named = false;
   for (const char* reason : reasons) {
     if (message.find(reason) != std::string::npos) {
@@ -291,7 +291,7 @@ int require_refusal(const ReadAttempt& a, const std::string& path,
 /// \param message The message to search.
 /// \param id The id.
 /// \return true when one of the spellings is present.
-bool message_names_id(const std::string& message, unsigned id) {
+bool messageNamesId(const std::string& message, unsigned id) {
   char lower[16];
   char upper[16];
   std::snprintf(lower, sizeof lower, "0x%x", id);
@@ -311,17 +311,17 @@ bool message_names_id(const std::string& message, unsigned id) {
 /// reused because the rule is the same one).
 /// \tparam F The callable type, invoked with no arguments.
 /// \param label The check's label, printed with the outcome.
-/// \param fn The callable expected to throw (`fill_local`, never `at()`).
+/// \param fn The callable expected to throw (`fillLocal`, never `at()`).
 /// \param id The unmapped id the message must name.
 /// \return 0 on success, 1 on no throw, a wrong type, or an unnamed id.
 template <class F>
-int expect_out_of_range_naming_id(const std::string& label, F&& fn,
+int expectOutOfRangeNamingId(const std::string& label, F&& fn,
                                   unsigned id) {
   try {
     fn();
   } catch (const std::out_of_range& e) {
     const std::string what = e.what();
-    const bool named = message_names_id(what, id);
+    const bool named = messageNamesId(what, id);
     std::printf("  %-62s threw std::out_of_range: \"%s\" -- names id %u: %s\n",
                 label.c_str(), what.c_str(), id, named ? "ok" : "FAIL");
     return named ? 0 : 1;
@@ -355,7 +355,7 @@ std::map<std::uint16_t, long long> histogram(
 /// \param fx The fixture (its formula and dims are the reference).
 /// \param ids The read payload.
 /// \return Number of failed checks.
-int check_full_array_and_histogram(const PngFixture& fx,
+int checkFullArrayAndHistogram(const PngFixture& fx,
                                    const std::vector<std::uint16_t>& ids) {
   int fails = 0;
   const std::size_t n = static_cast<std::size_t>(fx.nx) *
@@ -427,7 +427,7 @@ int check_full_array_and_histogram(const PngFixture& fx,
 /// \param fx The fixture (the expectations).
 /// \param s The read structure.
 /// \return Number of failed checks.
-int check_structure_contract(const PngFixture& fx,
+int checkStructureContract(const PngFixture& fx,
                              const alouette::voxel::VoxelStructure& s) {
   int fails = 0;
   std::printf("  STRUCTURE %-24s nx=%d ny=%d nz=%d spacing=(%.17g,%.17g,%.17g) "
@@ -436,37 +436,37 @@ int check_structure_contract(const PngFixture& fx,
               s.scalar_name.c_str(), s.integral ? "true" : "false",
               s.ids.size(), s.values.size());
   const std::string tag(fx.file);
-  fails += check_int((tag + ": nx").c_str(), s.nx, fx.nx);
-  fails += check_int((tag + ": ny").c_str(), s.ny, fx.ny);
-  fails += check_int((tag + ": nz (a PNG is one plane: nz == 1)").c_str(),
+  fails += checkInt((tag + ": nx").c_str(), s.nx, fx.nx);
+  fails += checkInt((tag + ": ny").c_str(), s.ny, fx.ny);
+  fails += checkInt((tag + ": nz (a PNG is one plane: nz == 1)").c_str(),
                      s.nz, 1);
-  fails += check_double_exact((tag + ": dx (spacing is exactly 1)").c_str(),
+  fails += checkDoubleExact((tag + ": dx (spacing is exactly 1)").c_str(),
                               s.dx, 1.0);
-  fails += check_double_exact((tag + ": dy (spacing is exactly 1)").c_str(),
+  fails += checkDoubleExact((tag + ": dy (spacing is exactly 1)").c_str(),
                               s.dy, 1.0);
-  fails += check_double_exact((tag + ": dz (spacing is exactly 1)").c_str(),
+  fails += checkDoubleExact((tag + ": dz (spacing is exactly 1)").c_str(),
                               s.dz, 1.0);
-  fails += check_true((tag + ": scalar_name == \"" + fx.scalar_name + "\"")
+  fails += checkTrue((tag + ": scalar_name == \"" + fx.scalar_name + "\"")
                           .c_str(),
                       s.scalar_name == fx.scalar_name);
-  fails += check_true((tag + ": integral == true (the gray=id path)").c_str(),
+  fails += checkTrue((tag + ": integral == true (the gray=id path)").c_str(),
                       s.integral);
-  fails += check_true((tag + ": values is empty (one payload, fully)").c_str(),
+  fails += checkTrue((tag + ": values is empty (one payload, fully)").c_str(),
                       s.values.empty());
-  fails += check_int((tag + ": voxel_count()").c_str(),
-                     static_cast<long long>(s.voxel_count()),
+  fails += checkInt((tag + ": voxelCount()").c_str(),
+                     static_cast<long long>(s.voxelCount()),
                      static_cast<long long>(fx.nx) * fx.ny);
   return fails;
 }
 
 /// Check that two structures are IDENTICAL in every field (the two-paths
-/// precedent: multi_idat must equal its single-IDAT twin, and the
+/// precedent: multiIdat must equal its single-IDAT twin, and the
 /// ancillary-chunk file must equal the plain one).
 /// \param label The comparison's name.
 /// \param got The structure under test.
 /// \param ref The reference structure.
 /// \return Number of failed checks.
-int check_structures_identical(const char* label,
+int checkStructuresIdentical(const char* label,
                                const alouette::voxel::VoxelStructure& got,
                                const alouette::voxel::VoxelStructure& ref) {
   int fails = 0;
@@ -516,7 +516,7 @@ struct ScriptRun {
 /// Whether a file can be opened for reading.
 /// \param path The path to test.
 /// \return true when it opens.
-bool readable_file(const std::string& path) {
+bool readableFile(const std::string& path) {
   std::ifstream in(path, std::ios::binary);
   return static_cast<bool>(in);
 }
@@ -532,7 +532,7 @@ bool readable_file(const std::string& path) {
 /// \param script The verifier script's path.
 /// \param file The fixture to verify.
 /// \return The run's status and captured dump.
-ScriptRun run_script(const std::string& script, const std::string& file) {
+ScriptRun runScript(const std::string& script, const std::string& file) {
   ScriptRun run;
   const std::string cmd = "\"" + script + "\" \"" + file + "\"";
   std::printf("  $ %s\n", cmd.c_str());
@@ -572,7 +572,7 @@ struct PngDump {
 /// failure (`parsed == false`), never a guess.
 /// \param text The script's stdout.
 /// \return The parsed dump.
-PngDump parse_dump(const std::string& text) {
+PngDump parseDump(const std::string& text) {
   PngDump dump;
   std::size_t start = 0;
   bool first = true;
@@ -617,7 +617,7 @@ PngDump parse_dump(const std::string& text) {
 /// printed evidence ("" when there is none).
 /// \param text The script's stdout.
 /// \return The first line starting with FAIL, or "".
-std::string first_fail_line(const std::string& text) {
+std::string firstFailLine(const std::string& text) {
   std::size_t start = 0;
   while (start <= text.size()) {
     const std::size_t eol = text.find('\n', start);
@@ -636,21 +636,21 @@ std::string first_fail_line(const std::string& text) {
 }
 
 /// The two-reader comparison: the PIL dump's FULL array against both
-/// read_png_gray's payload and the generator's formula.
+/// readPngGray's payload and the generator's formula.
 /// \param fx The fixture (its formula and dims).
 /// \param dump The parsed PIL dump.
-/// \param s The structure read_png_gray produced.
+/// \param s The structure readPngGray produced.
 /// \return Number of failed checks.
-int check_cross_read(const PngFixture& fx, const PngDump& dump,
+int checkCrossRead(const PngFixture& fx, const PngDump& dump,
                      const alouette::voxel::VoxelStructure& s) {
   int fails = 0;
   const std::size_t n = static_cast<std::size_t>(fx.nx) *
                         static_cast<std::size_t>(fx.ny);
-  fails += check_int((std::string(fx.file) + ": PIL dims nx").c_str(), dump.nx,
+  fails += checkInt((std::string(fx.file) + ": PIL dims nx").c_str(), dump.nx,
                      fx.nx);
-  fails += check_int((std::string(fx.file) + ": PIL dims ny").c_str(), dump.ny,
+  fails += checkInt((std::string(fx.file) + ": PIL dims ny").c_str(), dump.ny,
                      fx.ny);
-  fails += check_true(
+  fails += checkTrue(
       (std::string(fx.file) + ": the dump carries one line per pixel (FULL "
                              "array)").c_str(),
       dump.values.size() == n);
@@ -675,7 +675,7 @@ int check_cross_read(const PngFixture& fx, const PngDump& dump,
       first_bad = p;
     }
   }
-  std::printf("  CROSS     %-26s PIL == read_png_gray == the formula: %zu/%zu "
+  std::printf("  CROSS     %-26s PIL == readPngGray == the formula: %zu/%zu "
               "pixels agree\n",
               fx.file, agree, n);
   if (agree != n || dump.i.size() != n) {
@@ -705,7 +705,7 @@ int check_cross_read(const PngFixture& fx, const PngDump& dump,
 /// The filter-coverage table: print generate.py's per-fixture mapping and check
 /// the union against {0,1,2,3,4}.
 /// \return Number of failed checks.
-int check_filter_coverage() {
+int checkFilterCoverage() {
   std::printf("\n-- filter coverage (the reader cannot report filters; the "
               "table is generate.py's, the teeth are the full arrays)\n");
   unsigned union_mask = 0;
@@ -726,19 +726,19 @@ int check_filter_coverage() {
 /// The gray=id negative control, bounded by its positive control.
 ///
 /// A map covering only {0, 1} on the 0/255 fixture must refuse through
-/// fill_local (naming 255, as std::out_of_range): a renumbering decoder that
+/// fillLocal (naming 255, as std::out_of_range): a renumbering decoder that
 /// turned the two grays into 0 and 1 would fill it happily, so the refusal IS
 /// the proof that nothing was renumbered. The full map must then fill the
 /// same structure, placing each value on exactly half the voxels.
 /// \param dir The fixture directory.
 /// \return Number of failed checks.
-int check_gray_is_id(const std::string& dir) {
+int checkGrayIsId(const std::string& dir) {
   std::printf("\n-- the gray=id semantics: a {{0,1}}-map on the 0/255 fixture "
               "must refuse, naming 255\n");
   int fails = 0;
   const std::string path = dir + "/lam2d_8bit.png";
-  const ReadAttempt a = read_attempt(path);
-  fails += require_read(a, "lam2d_8bit.png (the gray=id control's fixture)");
+  const ReadAttempt a = readAttempt(path);
+  fails += requireRead(a, "lam2d_8bit.png (the gray=id control's fixture)");
   if (!a.ok) {
     return fails;
   }
@@ -748,10 +748,10 @@ int check_gray_is_id(const std::string& dir) {
   renumbered.define(0, 1.0);
   renumbered.define(1, 2.0);
   alouette::Field<double> lambda("lambda_renumbered", s.nx, s.ny);
-  fails += expect_out_of_range_naming_id(
-      "fill_local: a {0,1} map on the 0/255 fixture (a renumbering decoder "
+  fails += expectOutOfRangeNamingId(
+      "fillLocal: a {0,1} map on the 0/255 fixture (a renumbering decoder "
       "would fill it)",
-      [&] { alouette::voxel::fill_local(s, renumbered, 0, 0, 0, lambda); },
+      [&] { alouette::voxel::fillLocal(s, renumbered, 0, 0, 0, lambda); },
       255);
 
   // The positive control: the map that COVERS the fixture's grays fills, and
@@ -762,7 +762,7 @@ int check_gray_is_id(const std::string& dir) {
   std::printf("  CONTROL %-56s map covers {%u, %u}, size=%zu\n",
               "a full map on the same structure fills", kGrayLow, kGrayHigh,
               full.size());
-  alouette::voxel::fill_local(s, full, 0, 0, 0, lambda);
+  alouette::voxel::fillLocal(s, full, 0, 0, 0, lambda);
   long long n_low = 0;
   long long n_high = 0;
   for (int j = 0; j < lambda.extent(1); ++j) {
@@ -774,9 +774,9 @@ int check_gray_is_id(const std::string& dir) {
       }
     }
   }
-  fails += check_int("positive control: voxels at lambda(gray 0)", n_low,
+  fails += checkInt("positive control: voxels at lambda(gray 0)", n_low,
                      static_cast<long long>(kPngNx) * kPngNy / 2);
-  fails += check_int("positive control: voxels at lambda(gray 255)", n_high,
+  fails += checkInt("positive control: voxels at lambda(gray 255)", n_high,
                      static_cast<long long>(kPngNx) * kPngNy / 2);
   return fails;
 }
@@ -785,7 +785,7 @@ int check_gray_is_id(const std::string& dir) {
 /// \param data Pointer to the chunk type followed by chunk payload.
 /// \param length Number of bytes in `type || data`.
 /// \return The 32-bit CRC checksum.
-std::uint32_t png_crc32(const unsigned char* data, std::size_t length) {
+std::uint32_t pngCrc32(const unsigned char* data, std::size_t length) {
   std::uint32_t crc = 0xFFFFFFFFu;
   for (std::size_t i = 0; i < length; ++i) {
     crc ^= static_cast<std::uint32_t>(data[i]);
@@ -799,7 +799,7 @@ std::uint32_t png_crc32(const unsigned char* data, std::size_t length) {
 /// Append a 32-bit unsigned integer in big-endian byte order.
 /// \param out Destination byte buffer.
 /// \param value Value to encode.
-void append_be32(std::vector<unsigned char>& out, std::uint32_t value) {
+void appendBe32(std::vector<unsigned char>& out, std::uint32_t value) {
   out.push_back(static_cast<unsigned char>((value >> 24) & 0xFFu));
   out.push_back(static_cast<unsigned char>((value >> 16) & 0xFFu));
   out.push_back(static_cast<unsigned char>((value >> 8) & 0xFFu));
@@ -810,17 +810,17 @@ void append_be32(std::vector<unsigned char>& out, std::uint32_t value) {
 /// \param out Destination byte buffer.
 /// \param type Four-character chunk type.
 /// \param data Chunk payload bytes.
-void append_png_chunk(std::vector<unsigned char>& out, const char (&type)[5],
+void appendPngChunk(std::vector<unsigned char>& out, const char (&type)[5],
                       const std::vector<unsigned char>& data) {
-  append_be32(out, static_cast<std::uint32_t>(data.size()));
+  appendBe32(out, static_cast<std::uint32_t>(data.size()));
   const std::size_t crc_start = out.size();
   for (std::size_t i = 0; i < 4; ++i) {
     out.push_back(static_cast<unsigned char>(type[i]));
   }
   out.insert(out.end(), data.begin(), data.end());
   const std::uint32_t crc =
-      png_crc32(out.data() + crc_start, out.size() - crc_start);
-  append_be32(out, crc);
+      pngCrc32(out.data() + crc_start, out.size() - crc_start);
+  appendBe32(out, crc);
 }
 
 /// RAII guard that removes a temporary file on scope exit.
@@ -837,7 +837,7 @@ struct TempFileGuard {
 /// triggers the inflated-size guard immediately (`std::runtime_error`)
 /// without attempting a multi-gigabyte allocation.
 /// \return 0 when refused as `std::runtime_error` naming the size limit, 1 else.
-int check_ihdr_oom_bomb_refusal() {
+int checkIhdrOomBombRefusal() {
   const std::string path = "test_voxel_png_oom_bomb.png";
   TempFileGuard cleanup{path};
 
@@ -845,16 +845,16 @@ int check_ihdr_oom_bomb_refusal() {
                                     0x0Du, 0x0Au, 0x1Au, 0x0Au};
   std::vector<unsigned char> ihdr;
   ihdr.reserve(13);
-  append_be32(ihdr, 100000u);  // width
-  append_be32(ihdr, 100000u);  // height
+  appendBe32(ihdr, 100000u);  // width
+  appendBe32(ihdr, 100000u);  // height
   ihdr.push_back(8u);          // bit depth 8
   ihdr.push_back(0u);          // color type 0 (grayscale)
   ihdr.push_back(0u);          // compression 0
   ihdr.push_back(0u);          // filter 0
   ihdr.push_back(0u);          // interlace 0
-  append_png_chunk(png, "IHDR", ihdr);
-  append_png_chunk(png, "IDAT", {0x78u, 0x9Cu});
-  append_png_chunk(png, "IEND", {});
+  appendPngChunk(png, "IHDR", ihdr);
+  appendPngChunk(png, "IDAT", {0x78u, 0x9Cu});
+  appendPngChunk(png, "IEND", {});
 
   {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -874,7 +874,7 @@ int check_ihdr_oom_bomb_refusal() {
   bool threw_runtime_error = false;
   std::string message;
   try {
-    (void)alouette::voxel::read_png_gray(path);
+    (void)alouette::voxel::readPngGray(path);
   } catch (const std::runtime_error& e) {
     threw_runtime_error = true;
     message = e.what();
@@ -883,7 +883,7 @@ int check_ihdr_oom_bomb_refusal() {
   }
 
   std::string stripped = message;
-  strip_path(stripped, path);
+  stripPath(stripped, path);
   const bool named =
       stripped.find("inflated") != std::string::npos &&
       stripped.find("maximum") != std::string::npos;
@@ -901,22 +901,22 @@ int check_ihdr_oom_bomb_refusal() {
 /// The nine malformed fixtures: each must be refused, with the reason named.
 /// \param dir The fixture directory.
 /// \return Number of failed checks.
-int check_refusals(const std::string& dir) {
+int checkRefusals(const std::string& dir) {
   std::printf("\n-- the refusals (each expect-thrown, the reason named; the "
               "fixture's path stripped before matching)\n");
   int fails = 0;
   const auto refusal = [&dir](const char* file, const char* what,
                               std::initializer_list<const char*> reasons) {
     const std::string path = dir + "/" + file;
-    return require_refusal(read_attempt(path), path, what, reasons);
+    return requireRefusal(readAttempt(path), path, what, reasons);
   };
 
   fails += refusal("rgb_color.png", "rgb_color.png (color type 2)", {"color"});
   // Phase 3: bw_palette.png (color type 3) and bw_1bit.png (bit depth 1) are now
   // supported and verified as exact 8x8 (x + y) % 2 checkerboards.
   for (const char* name : {"bw_palette.png", "bw_1bit.png"}) {
-    const ReadAttempt attempt = read_attempt(dir + "/" + name);
-    const int rc = require_read(attempt, name);
+    const ReadAttempt attempt = readAttempt(dir + "/" + name);
+    const int rc = requireRead(attempt, name);
     fails += rc;
     if (rc == 0) {
       bool match = (attempt.structure.nx == 8 && attempt.structure.ny == 8 &&
@@ -932,7 +932,7 @@ int check_refusals(const std::string& dir) {
           }
         }
       }
-      fails += check_true((std::string(name) + ": exact 8x8 checkerboard ids").c_str(),
+      fails += checkTrue((std::string(name) + ": exact 8x8 checkerboard ids").c_str(),
                           match);
     }
   }
@@ -959,14 +959,14 @@ int check_refusals(const std::string& dir) {
                    {"extent", "zero", "width"});
   // The two header-promised refusals with no dedicated fixture: a missing
   // path, and a real non-PNG file (the generator script itself).
-  fails += require_refusal(read_attempt(dir + "/does_not_exist.png"),
+  fails += requireRefusal(readAttempt(dir + "/does_not_exist.png"),
                            dir + "/does_not_exist.png",
                            "a missing file (cannot open)", {"open", "missing"});
-  fails += require_refusal(read_attempt(dir + "/generate.py"),
+  fails += requireRefusal(readAttempt(dir + "/generate.py"),
                            dir + "/generate.py",
                            "a non-PNG file (the signature is checked first)",
                            {"signature", "not a PNG"});
-  fails += check_ihdr_oom_bomb_refusal();
+  fails += checkIhdrOomBombRefusal();
   return fails;
 }
 
@@ -976,15 +976,15 @@ int check_refusals(const std::string& dir) {
 /// \param script The verifier script path (argv[2]).
 /// \param dir The fixture directory (argv[3]).
 /// \return true when every check passed.
-bool run_png_read(const std::string& script, const std::string& dir) {
+bool runPngRead(const std::string& script, const std::string& dir) {
   const int before = failures;
   std::printf("voxel.png_read: the checked-in PNG fixtures (%s), read by "
-              "read_png_gray and by PIL\n",
+              "readPngGray and by PIL\n",
               dir.c_str());
   std::printf("  verifier: %s\n", script.c_str());
 
   // ---- the filter coverage table -----------------------------------------
-  failures += check_filter_coverage();
+  failures += checkFilterCoverage();
 
   // ---- every valid fixture, full-array -----------------------------------
   std::printf("\n-- the valid fixtures, against generate.py's own formulas\n");
@@ -992,11 +992,11 @@ bool run_png_read(const std::string& script, const std::string& dir) {
     const std::string path = dir + "/" + fx.file;
     std::printf("\n[%s] %d x %d, gray = %s\n", fx.file, fx.nx, fx.ny,
                 fx.filter_note);
-    const ReadAttempt a = read_attempt(path);
-    failures += require_read(a, fx.file);
+    const ReadAttempt a = readAttempt(path);
+    failures += requireRead(a, fx.file);
     if (a.ok) {
-      failures += check_structure_contract(fx, a.structure);
-      failures += check_full_array_and_histogram(fx, a.structure.ids);
+      failures += checkStructureContract(fx, a.structure);
+      failures += checkFullArrayAndHistogram(fx, a.structure.ids);
     }
   }
 
@@ -1004,25 +1004,25 @@ bool run_png_read(const std::string& script, const std::string& dir) {
   std::printf("\n-- the two-paths checks: a byte-split file and an "
               "ancillary-chunk file must read as their twin\n");
   {
-    const ReadAttempt twin = read_attempt(dir + "/lam2d_8bit.png");
-    const ReadAttempt multi = read_attempt(dir + "/multi_idat.png");
-    const ReadAttempt anc = read_attempt(dir + "/ancillary.png");
-    const int twin_rc = require_read(twin, "lam2d_8bit.png (the twins' reference)");
+    const ReadAttempt twin = readAttempt(dir + "/lam2d_8bit.png");
+    const ReadAttempt multi = readAttempt(dir + "/multi_idat.png");
+    const ReadAttempt anc = readAttempt(dir + "/ancillary.png");
+    const int twin_rc = requireRead(twin, "lam2d_8bit.png (the twins' reference)");
     failures += twin_rc;
     const int multi_rc =
-        require_read(multi, "multi_idat.png (three IDATs, one empty)");
+        requireRead(multi, "multi_idat.png (three IDATs, one empty)");
     failures += multi_rc;
     const int anc_rc =
-        require_read(anc, "ancillary.png (pHYs + tEXt present)");
+        requireRead(anc, "ancillary.png (pHYs + tEXt present)");
     failures += anc_rc;
     if (twin_rc == 0 && multi_rc == 0) {
-      failures += check_structures_identical(
-          "multi_idat vs lam2d_8bit (IDAT concatenation)", multi.structure,
+      failures += checkStructuresIdentical(
+          "multi_idat vs lam2d8bit (IDAT concatenation)", multi.structure,
           twin.structure);
     }
     if (twin_rc == 0 && anc_rc == 0) {
-      failures += check_structures_identical(
-          "ancillary vs lam2d_8bit (ancillary chunks skipped)", anc.structure,
+      failures += checkStructuresIdentical(
+          "ancillary vs lam2d8bit (ancillary chunks skipped)", anc.structure,
           twin.structure);
     }
   }
@@ -1030,7 +1030,7 @@ bool run_png_read(const std::string& script, const std::string& dir) {
   // ---- the independent reader ---------------------------------------------
   std::printf("\n-- the independent PIL re-read (scripts/verify_png_gray.py, "
               "out of process)\n");
-  const bool have_script = readable_file(script);
+  const bool have_script = readableFile(script);
   if (!have_script) {
     std::fprintf(stderr,
                  "FAIL: the PIL verifier is not readable: %s\n"
@@ -1052,16 +1052,16 @@ bool run_png_read(const std::string& script, const std::string& dir) {
         }
       }
       const std::string path = dir + "/" + file;
-      const ScriptRun run = run_script(script, path);
-      const PngDump dump = parse_dump(run.text);
-      const ReadAttempt own = read_attempt(path);
+      const ScriptRun run = runScript(script, path);
+      const PngDump dump = parseDump(run.text);
+      const ReadAttempt own = readAttempt(path);
       std::printf("  PIL      %-26s exit=%d verdict=\"%s\"\n", file, run.status,
                   dump.verdict.c_str());
-      failures += check_true(
+      failures += checkTrue(
           (std::string(file) + ": the script exits 0 on a valid fixture")
               .c_str(),
           run.status == 0);
-      failures += check_true(
+      failures += checkTrue(
           (std::string(file) + ": the dump matches the canonical grammar")
               .c_str(),
           dump.parsed && !run.truncated);
@@ -1071,8 +1071,8 @@ bool run_png_read(const std::string& script, const std::string& dir) {
         ++failures;
         continue;
       }
-      if (require_read(own, file) == 0) {
-        failures += check_cross_read(*fx, dump, own.structure);
+      if (requireRead(own, file) == 0) {
+        failures += checkCrossRead(*fx, dump, own.structure);
       }
     }
 
@@ -1080,22 +1080,22 @@ bool run_png_read(const std::string& script, const std::string& dir) {
     // verifier that cannot reject makes the cross-read vacuous.
     std::printf("\n  SELFTEST: the script must REJECT corrupt_crc.png\n");
     const std::string bad = dir + "/corrupt_crc.png";
-    const ScriptRun run = run_script(script, bad);
-    const bool rejected = run.status != 0 || !first_fail_line(run.text).empty();
+    const ScriptRun run = runScript(script, bad);
+    const bool rejected = run.status != 0 || !firstFailLine(run.text).empty();
     std::printf("  SELFTEST %-26s exit=%d %s\n", "corrupt_crc.png", run.status,
                 rejected ? "REJECTED ok" : "ACCEPTED FAIL");
     std::printf("            the script said: \"%s\"\n",
-                first_fail_line(run.text).c_str());
-    failures += check_true(
+                firstFailLine(run.text).c_str());
+    failures += checkTrue(
         "the PIL verifier REJECTS corrupt_crc.png (a verifier with teeth)",
         rejected);
   }
 
   // ---- the refusals --------------------------------------------------------
-  failures += check_refusals(dir);
+  failures += checkRefusals(dir);
 
   // ---- the semantics: gray = id, no renumbering ----------------------------
-  failures += check_gray_is_id(dir);
+  failures += checkGrayIsId(dir);
 
   if (failures == before) {
     std::printf(
@@ -1116,17 +1116,17 @@ bool run_png_read(const std::string& script, const std::string& dir) {
 /// Grid extents and sizes of an already-read structure.
 /// \param s The structure.
 /// \return The 2D spectral grid (L = n*dx per axis).
-alouette::SpectralGrid grid_from_structure(
+alouette::SpectralGrid gridFromStructure(
     const alouette::voxel::VoxelStructure& s) {
   return alouette::SpectralGrid(s.nx, s.ny, static_cast<double>(s.nx) * s.dx,
                                 static_cast<double>(s.ny) * s.dy);
 }
 
 /// Add the deterministic noisy perturbation to every axis' iterate (the m4
-/// checks' discipline: call AFTER set_applied_gradient, which resets the
+/// checks' discipline: call AFTER setAppliedGradient, which resets the
 /// iterate to eps = E and clears the Anderson history).
 /// \param cell The solver; its non-const gradient(axis) views are perturbed.
-void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int axis = 0; axis < cell.d(); ++axis) {
     alouette::Field<double>& eps = cell.gradient(axis);
     const int nx = eps.extent(0);
@@ -1149,31 +1149,31 @@ void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
 /// \param E The applied unit load.
 /// \param label The case label for the printed line and failures.
 /// \return Number of failed checks.
-int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
+int loadSolveNoisy(alouette::homogenization::thermal::ThermalCell& cell,
                      const std::array<double, 3>& E, const char* label) {
-  cell.set_applied_gradient(E);
-  perturb_iterate(cell);
+  cell.setAppliedGradient(E);
+  perturbIterate(cell);
   const bool converged = cell.solve(kMaxIter, kEtaTol);
   std::printf("   %-24s iterations=%-5d eta=%.3e converged=%s\n", label,
               cell.iterations(), cell.residual(), converged ? "yes" : "no");
   int fails = 0;
-  fails += check_true((std::string(label) +
+  fails += checkTrue((std::string(label) +
                        ": solve() must converge from the noisy iterate")
                           .c_str(),
                       converged);
-  fails += check_true((std::string(label) +
+  fails += checkTrue((std::string(label) +
                        ": the noisy start must force at least one iteration")
                           .c_str(),
                       cell.iterations() >= 1);
   return fails;
 }
 
-/// Mode `png_thermal_cell`: the 8-bit laminate fixture -> read_png_gray ->
-/// PhaseMap (0 -> 1.0, 255 -> 10.0) -> fill_local -> ThermalCell -> the m4
+/// Mode `png_thermal_cell`: the 8-bit laminate fixture -> readPngGray ->
+/// PhaseMap (0 -> 1.0, 255 -> 10.0) -> fillLocal -> ThermalCell -> the m4
 /// laminate's pinned anchors, both directions, from a noisy iterate.
 /// \param dir The fixture directory (argv[3]).
 /// \return true when every check passed.
-bool run_png_thermal_cell(const std::string& dir) {
+bool runPngThermalCell(const std::string& dir) {
   const int before = failures;
   int rank = 0;
   int np = 1;
@@ -1184,37 +1184,37 @@ bool run_png_thermal_cell(const std::string& dir) {
       std::fprintf(stderr,
                    "FAIL: voxel.png_thermal_cell is the np=1 mode; it is "
                    "wired without mpirun (np=%d). The reader is MPI-free and "
-                   "fill_local is format-blind, so there is no PNG MPI check "
+                   "fillLocal is format-blind, so there is no PNG MPI check "
                    "(design note section 12).\n",
                    np);
     }
     return false;
   }
 
-  std::printf("voxel.png_thermal_cell: lam2d_8bit.png -> read_png_gray -> "
-              "PhaseMap(0=1, 255=10) -> fill_local -> ThermalCell\n");
+  std::printf("voxel.png_thermal_cell: lam2d_8bit.png -> readPngGray -> "
+              "PhaseMap(0=1, 255=10) -> fillLocal -> ThermalCell\n");
   const std::string path = dir + "/lam2d_8bit.png";
   const alouette::voxel::VoxelStructure s =
-      alouette::voxel::read_png_gray(path);
+      alouette::voxel::readPngGray(path);
   std::printf("   read: %d x %d x %d, spacing (%.17g, %.17g, %.17g), "
               "scalar \"%s\", %zu ids\n",
               s.nx, s.ny, s.nz, s.dx, s.dy, s.dz, s.scalar_name.c_str(),
-              s.voxel_count());
-  failures += check_int("the pipeline fixture's nx", s.nx, kPngNx);
-  failures += check_int("the pipeline fixture's ny", s.ny, kPngNy);
-  failures += check_int("the pipeline fixture's nz", s.nz, 1);
-  failures += check_true("the pipeline fixture is integral (gray=id)",
+              s.voxelCount());
+  failures += checkInt("the pipeline fixture's nx", s.nx, kPngNx);
+  failures += checkInt("the pipeline fixture's ny", s.ny, kPngNy);
+  failures += checkInt("the pipeline fixture's nz", s.nz, 1);
+  failures += checkTrue("the pipeline fixture is integral (gray=id)",
                          s.integral);
-  failures += check_true("scalar_name == \"Gray8\" (the 8-bit path)",
+  failures += checkTrue("scalar_name == \"Gray8\" (the 8-bit path)",
                          s.scalar_name == "Gray8");
 
   alouette::voxel::PhaseMap map;
   map.define(kGrayLow, kLam1);
   map.define(kGrayHigh, kLam2);
-  failures += check_int("the map's phase count", static_cast<long long>(map.size()),
+  failures += checkInt("the map's phase count", static_cast<long long>(map.size()),
                         2);
   alouette::Field<double> lambda("lambda_png", s.nx, s.ny);
-  alouette::voxel::fill_local(s, map, 0, 0, 0, lambda);
+  alouette::voxel::fillLocal(s, map, 0, 0, 0, lambda);
   long long n_low = 0;
   long long n_high = 0;
   for (int j = 0; j < lambda.extent(1); ++j) {
@@ -1229,23 +1229,23 @@ bool run_png_thermal_cell(const std::string& dir) {
   std::printf("   filled field: %lld voxels at lambda=%g (gray 0), %lld at "
               "lambda=%g (gray 255)\n",
               n_low, kLam1, n_high, kLam2);
-  failures += check_int("the 50/50 split: voxels at lambda(gray 0)", n_low,
+  failures += checkInt("the 50/50 split: voxels at lambda(gray 0)", n_low,
                         static_cast<long long>(kPngNx) * kPngNy / 2);
-  failures += check_int("the 50/50 split: voxels at lambda(gray 255)", n_high,
+  failures += checkInt("the 50/50 split: voxels at lambda(gray 255)", n_high,
                         static_cast<long long>(kPngNx) * kPngNy / 2);
 
-  const alouette::SpectralGrid grid = grid_from_structure(s);
+  const alouette::SpectralGrid grid = gridFromStructure(s);
   std::printf("   grid from the file: Lx = %d * %.17g = %.17g, Ly = %.17g "
               "(the m4 fixture is 64 x 64 at h = 1)\n",
               s.nx, s.dx, grid.Lx, grid.Ly);
-  failures += check_double_exact("L = n*dx reproduces the h = 1 grid (Lx)",
+  failures += checkDoubleExact("L = n*dx reproduces the h = 1 grid (Lx)",
                                  grid.Lx, 64.0);
-  failures += check_double_exact("L = n*dx reproduces the h = 1 grid (Ly)",
+  failures += checkDoubleExact("L = n*dx reproduces the h = 1 grid (Ly)",
                                  grid.Ly, 64.0);
 
-  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                       lambda);
-  failures += check_int("the fixture is 2D (cell.d())", cell.d(), 2);
+  failures += checkInt("the fixture is 2D (cell.d())", cell.d(), 2);
 
   // The references recomputed from the FILLED field -- the same bookkeeping as
   // the solve's input -- and the pre-registered m4 anchors they must coincide
@@ -1277,14 +1277,14 @@ bool run_png_thermal_cell(const std::string& dir) {
                           kRefParallel, 1e-12);
 
   // SERIES: layers normal to x, load along x -> the harmonic mean.
-  failures += load_solve_noisy(cell, {1.0, 0.0, 0.0}, "png.lam series");
+  failures += loadSolveNoisy(cell, {1.0, 0.0, 0.0}, "png.lam series");
   failures += gold::check("voxel.png.series_lamxx", cell.effective(0, 0),
                           kRefSeries, kRelTol);
 
   // PARALLEL: layers tangent to the load, load along y -> the arithmetic mean.
   // eps = E is the exact solution here, so the noisy start is what makes this
   // half non-vacuous.
-  failures += load_solve_noisy(cell, {0.0, 1.0, 0.0}, "png.lam parallel");
+  failures += loadSolveNoisy(cell, {0.0, 1.0, 0.0}, "png.lam parallel");
   failures += gold::check("voxel.png.parallel_lamyy", cell.effective(1, 1),
                           kRefParallel, kRelTol);
 
@@ -1325,12 +1325,12 @@ int main(int argc, char** argv) {
   int rc = 1;
   try {
     if (mode == "png_read") {
-      rc = run_png_read(script, dir) ? 0 : 1;
+      rc = runPngRead(script, dir) ? 0 : 1;
     } else if (mode == "png_thermal_cell") {
-      rc = run_png_thermal_cell(dir) ? 0 : 1;
+      rc = runPngThermalCell(dir) ? 0 : 1;
     } else if (mode == "all") {
-      const bool read_ok = run_png_read(script, dir);
-      const bool cell_ok = run_png_thermal_cell(dir);
+      const bool read_ok = runPngRead(script, dir);
+      const bool cell_ok = runPngThermalCell(dir);
       rc = (read_ok && cell_ok) ? 0 : 1;
       std::printf("voxel png reader, all modes: %s\n",
                   rc == 0 ? "PASS" : "FAILURES (see above)");

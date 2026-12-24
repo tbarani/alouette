@@ -35,19 +35,19 @@ constexpr int kTangentComponents = kStrainComponents * kStrainComponents;
 constexpr double kShearFactor = 2.0;
 
 /// Map field residency to its matching Kokkos execution kind.
-ExecutionKind exec_of(FieldResidency residency) noexcept {
+ExecutionKind execOf(FieldResidency residency) noexcept {
   return residency == FieldResidency::Device ? ExecutionKind::Device
                                              : ExecutionKind::Host;
 }
 
 /// The local shape of a field, for the refusal messages.
-std::string shape_of(const Field<double>& f) {
+std::string shapeOf(const Field<double>& f) {
   return "(" + std::to_string(f.extent(0)) + ", " +
          std::to_string(f.extent(1)) + ", " + std::to_string(f.extent(2)) + ")";
 }
 
 /// Convert a flat x-fastest linear index back to local voxel coordinates `(i, j, k)`.
-void decode_coords(std::size_t idx, int nx, int ny, int& i, int& j,
+void decodeCoords(std::size_t idx, int nx, int ny, int& i, int& j,
                    int& k) noexcept {
   const std::size_t unx = static_cast<std::size_t>(nx);
   const std::size_t uny = static_cast<std::size_t>(ny);
@@ -58,7 +58,7 @@ void decode_coords(std::size_t idx, int nx, int ny, int& i, int& j,
 
 /// Read one scalar value from `view(idx)` onto the host for error reporting.
 template <class Exec>
-double read_scalar_at(const detail::ConstRealView<Exec>& view,
+double readScalarAt(const detail::ConstRealView<Exec>& view,
                       std::size_t idx) {
   double val = 0.0;
   const Kokkos::View<double, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>
@@ -87,7 +87,7 @@ double read_scalar_at(const detail::ConstRealView<Exec>& view,
  * \param field_name Which field the value came from (for the message).
  * \throws std::invalid_argument If the value is not positive and finite.
  */
-void check_positive_finite(double value, int i, int j, int k,
+void checkPositiveFinite(double value, int i, int j, int k,
                            const char* field_name) {
   if (!(value > 0.0) || !std::isfinite(value)) {
     throw std::invalid_argument(
@@ -99,11 +99,11 @@ void check_positive_finite(double value, int i, int j, int k,
   }
 }
 
-FieldResidency validate_construction_inputs(const Field<double>& lambda_voxels,
+FieldResidency validateConstructionInputs(const Field<double>& lambda_voxels,
                                             const Field<double>& mu_voxels,
                                             ExecutionKind execution) {
   if (execution != ExecutionKind::Host &&
-      (execution != ExecutionKind::Device || !device_execution_compiled())) {
+      (execution != ExecutionKind::Device || !deviceExecutionCompiled())) {
     throw std::invalid_argument("IsotropicLaw: unsupported execution kind");
   }
   if (lambda_voxels.extent(0) != mu_voxels.extent(0) ||
@@ -111,8 +111,8 @@ FieldResidency validate_construction_inputs(const Field<double>& lambda_voxels,
       lambda_voxels.extent(2) != mu_voxels.extent(2)) {
     throw std::invalid_argument(
         "IsotropicLaw: lambda_voxels has local shape " +
-        shape_of(lambda_voxels) + " but mu_voxels has local shape " +
-        shape_of(mu_voxels));
+        shapeOf(lambda_voxels) + " but mu_voxels has local shape " +
+        shapeOf(mu_voxels));
   }
   if (execution == ExecutionKind::Host) {
     (void)lambda_voxels.data();
@@ -124,7 +124,7 @@ FieldResidency validate_construction_inputs(const Field<double>& lambda_voxels,
 
 /// Validate that all Lamé voxels are strictly positive and finite in `Exec`.
 template <class Exec>
-void validate_lame_impl(const Field<double>& lambda, const Field<double>& mu) {
+void validateLameImpl(const Field<double>& lambda, const Field<double>& mu) {
   detail::FieldAccess::check<Exec>(lambda);
   detail::FieldAccess::check<Exec>(mu);
   const std::size_t n = lambda.size();
@@ -158,15 +158,15 @@ void validate_lame_impl(const Field<double>& lambda, const Field<double>& mu) {
     int i = 0;
     int j = 0;
     int k = 0;
-    decode_coords(idx, lambda.extent(0), lambda.extent(1), i, j, k);
-    const double bad_val = read_scalar_at<Exec>(is_mu ? mu_v : lam_v, idx);
-    check_positive_finite(bad_val, i, j, k,
+    decodeCoords(idx, lambda.extent(0), lambda.extent(1), i, j, k);
+    const double bad_val = readScalarAt<Exec>(is_mu ? mu_v : lam_v, idx);
+    checkPositiveFinite(bad_val, i, j, k,
                           is_mu ? "mu_voxels" : "lambda_voxels");
   }
 }
 
 /// Validate component counts and local slab shapes for `stress()`.
-void validate_stress_shapes(const Field<double>& lambda,
+void validateStressShapes(const Field<double>& lambda,
                             const std::vector<Field<double>>& strain,
                             const std::vector<Field<double>>& sigma) {
   const std::size_t n_components =
@@ -187,26 +187,26 @@ void validate_stress_shapes(const Field<double>& lambda,
     if (s.extent(0) != nx || s.extent(1) != ny || s.extent(2) != nz) {
       throw std::invalid_argument(
           "IsotropicLaw::stress: strain_" + std::to_string(a) +
-          " has local shape " + shape_of(s) + " but the Lame fields are " +
-          shape_of(lambda));
+          " has local shape " + shapeOf(s) + " but the Lame fields are " +
+          shapeOf(lambda));
     }
     const Field<double>& out = sigma[static_cast<std::size_t>(a)];
     if (out.extent(0) != nx || out.extent(1) != ny || out.extent(2) != nz) {
       throw std::invalid_argument(
           "IsotropicLaw::stress: sigma_" + std::to_string(a) +
-          " has local shape " + shape_of(out) + " but the Lame fields are " +
-          shape_of(lambda));
+          " has local shape " + shapeOf(out) + " but the Lame fields are " +
+          shapeOf(lambda));
     }
   }
 }
 
 /// Portable Kokkos Hooke's law evaluation in `Exec` (Host or Device).
 template <class Exec>
-void stress_impl(const Field<double>& lambda_field,
+void stressImpl(const Field<double>& lambda_field,
                  const Field<double>& mu_field,
                  const std::vector<Field<double>>& strain,
                  std::vector<Field<double>>& sigma) {
-  validate_stress_shapes(lambda_field, strain, sigma);
+  validateStressShapes(lambda_field, strain, sigma);
   detail::FieldAccess::check<Exec>(lambda_field);
   detail::FieldAccess::check<Exec>(mu_field);
   Kokkos::Array<detail::ConstRealView<Exec>, kStrainComponents> e{};
@@ -219,7 +219,7 @@ void stress_impl(const Field<double>& lambda_field,
   const std::size_t n = lambda_field.size();
   if (n == 0) {
     for (auto& out : sigma) {
-      detail::FieldAccess::mark_written<Exec>(out);
+      detail::FieldAccess::markWritten<Exec>(out);
     }
     return;
   }
@@ -249,9 +249,9 @@ void stress_impl(const Field<double>& lambda_field,
     int i = 0;
     int j = 0;
     int k = 0;
-    decode_coords(bad_idx, lambda_field.extent(0), lambda_field.extent(1),
+    decodeCoords(bad_idx, lambda_field.extent(0), lambda_field.extent(1),
                   i, j, k);
-    const double bad_val = read_scalar_at<Exec>(e[bad_a], bad_idx);
+    const double bad_val = readScalarAt<Exec>(e[bad_a], bad_idx);
     throw std::runtime_error(
         "IsotropicLaw::stress: strain_" + std::to_string(bad_a) + "(" +
         std::to_string(i) + ", " + std::to_string(j) + ", " +
@@ -282,13 +282,13 @@ void stress_impl(const Field<double>& lambda_field,
         }
       });
   for (auto& out : sigma) {
-    detail::FieldAccess::mark_written<Exec>(out);
+    detail::FieldAccess::markWritten<Exec>(out);
   }
 }
 
 /// Portable Kokkos stress + 6x6 consistent tangent evaluation in `Exec`.
 template <class Exec>
-void stress_and_tangent_impl(const Field<double>& lambda_field,
+void stressAndTangentImpl(const Field<double>& lambda_field,
                              const Field<double>& mu_field,
                              const std::vector<Field<double>>& strain,
                              std::vector<Field<double>>& sigma,
@@ -296,12 +296,12 @@ void stress_and_tangent_impl(const Field<double>& lambda_field,
   for (auto& t : tangent) {
     detail::FieldAccess::check<Exec>(t);
   }
-  stress_impl<Exec>(lambda_field, mu_field, strain, sigma);
+  stressImpl<Exec>(lambda_field, mu_field, strain, sigma);
 
   const std::size_t n = lambda_field.size();
   if (n == 0) {
     for (auto& t : tangent) {
-      detail::FieldAccess::mark_written<Exec>(t);
+      detail::FieldAccess::markWritten<Exec>(t);
     }
     return;
   }
@@ -340,7 +340,7 @@ void stress_and_tangent_impl(const Field<double>& lambda_field,
         }
       });
   for (auto& t : tangent) {
-    detail::FieldAccess::mark_written<Exec>(t);
+    detail::FieldAccess::markWritten<Exec>(t);
   }
 }
 
@@ -362,20 +362,20 @@ IsotropicLaw::IsotropicLaw(const Field<double>& lambda_voxels,
                            const Field<double>& mu_voxels, ExecutionKind execution)
     : lambda_("isotropic_lambda", lambda_voxels.extent(0),
               lambda_voxels.extent(1), lambda_voxels.extent(2),
-              validate_construction_inputs(lambda_voxels, mu_voxels, execution)),
+              validateConstructionInputs(lambda_voxels, mu_voxels, execution)),
       mu_("isotropic_mu", mu_voxels.extent(0), mu_voxels.extent(1),
           mu_voxels.extent(2),
           execution == ExecutionKind::Device ? FieldResidency::Device
                                              : FieldResidency::Host) {
-  lambda_.copy_from(lambda_voxels);
-  mu_.copy_from(mu_voxels);
+  lambda_.copyFrom(lambda_voxels);
+  mu_.copyFrom(mu_voxels);
 
-  detail::dispatch_exec(exec_of(lambda_.residency()), [&](auto tag) {
-    validate_lame_impl<typename decltype(tag)::type>(lambda_, mu_);
+  detail::dispatchExec(execOf(lambda_.residency()), [&](auto tag) {
+    validateLameImpl<typename decltype(tag)::type>(lambda_, mu_);
   });
 }
 
-bool IsotropicLaw::supports_execution(ExecutionKind execution) const noexcept {
+bool IsotropicLaw::supportsExecution(ExecutionKind execution) const noexcept {
   return execution == (lambda_.residency() == FieldResidency::Device
                            ? ExecutionKind::Device
                            : ExecutionKind::Host);
@@ -398,8 +398,8 @@ bool IsotropicLaw::supports_execution(ExecutionKind execution) const noexcept {
  */
 void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
                           std::vector<Field<double>>& sigma) {
-  detail::dispatch_exec(exec_of(lambda_.residency()), [&](auto tag) {
-    stress_impl<typename decltype(tag)::type>(lambda_, mu_, strain, sigma);
+  detail::dispatchExec(execOf(lambda_.residency()), [&](auto tag) {
+    stressImpl<typename decltype(tag)::type>(lambda_, mu_, strain, sigma);
   });
 }
 
@@ -409,7 +409,7 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
  *        documentation in IsotropicLaw.h).
  * \return Always true (Host and Device).
  */
-bool IsotropicLaw::supports_tangent() const {
+bool IsotropicLaw::supportsTangent() const {
   return true;
 }
 
@@ -427,7 +427,7 @@ bool IsotropicLaw::supports_tangent() const {
  * \throws std::runtime_error On the first non-finite strain value (from
  *         stress validation).
  */
-void IsotropicLaw::stress_and_tangent(
+void IsotropicLaw::stressAndTangent(
     const std::vector<Field<double>>& strain,
     std::vector<Field<double>>& sigma,
     std::vector<Field<double>>& tangent) {
@@ -455,19 +455,19 @@ void IsotropicLaw::stress_and_tangent(
     const Field<double>& t = tangent[static_cast<std::size_t>(a)];
     if (t.extent(0) != nx || t.extent(1) != ny || t.extent(2) != nz) {
       throw std::invalid_argument(
-          "IsotropicLaw::stress_and_tangent: tangent_" + std::to_string(a) +
-          " has local shape " + shape_of(t) + " but the Lame fields are " +
-          shape_of(lambda_));
+          "IsotropicLaw::stressAndTangent: tangent_" + std::to_string(a) +
+          " has local shape " + shapeOf(t) + " but the Lame fields are " +
+          shapeOf(lambda_));
     }
     if (t.residency() != res) {
       throw std::invalid_argument(
-          "IsotropicLaw::stress_and_tangent: tangent_" + std::to_string(a) +
+          "IsotropicLaw::stressAndTangent: tangent_" + std::to_string(a) +
           " residency does not match law residency");
     }
   }
 
-  detail::dispatch_exec(exec_of(res), [&](auto tag) {
-    stress_and_tangent_impl<typename decltype(tag)::type>(
+  detail::dispatchExec(execOf(res), [&](auto tag) {
+    stressAndTangentImpl<typename decltype(tag)::type>(
         lambda_, mu_, strain, sigma, tangent);
   });
 }

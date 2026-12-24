@@ -14,16 +14,16 @@
  * budget-exhausted exit the driver used to average the NEW `eps_` with the
  * OLD `sigma_`: and with `max_iter == 0` with the constructor's
  * (uninitialised) `sigma_`. Measured pre-fix on this fixture,
- * `solve(1, 1e-10)`: `mean_stress(0) = 7.5` (the iteration-0 Voigt value)
- * while the volume average of `C(x):strain()` was 4.8; `mean_strain(0) = 1`
+ * `solve(1, 1e-10)`: `meanStress(0) = 7.5` (the iteration-0 Voigt value)
+ * while the volume average of `C(x):strain()` was 4.8; `meanStrain(0) = 1`
  * and `residual() = 0.38`, so nothing told the caller the two halves
  * described different states.
  *
  * THE CHECK. Every leg recomputes the volume average of `sigma_xx =
  * lambda tr(eps) + 2 mu eps_xx` from the cell's OWN returned strain fields,
  * with the same expression and the same k,j,i accumulation order the
- * production `core::cell::global_mean` uses, and asserts it equals
- * `mean_stress(0)` to 1e-14. The value is also pinned: 4.8 = 24/5 on the
+ * production `core::cell::globalMean` uses, and asserts it equals
+ * `meanStress(0)` to 1e-14. The value is also pinned: 4.8 = 24/5 on the
  * one-step legs (the two-layer laminate closed form; derivation in
  * `test_m5_iterate_guards.cxx`'s header), and the Voigt value 7.5 on the
  * `max_iter == 0` legs (the state there IS the uniform `E`).
@@ -120,7 +120,7 @@ int check(bool ok, const std::string& what) {
  * \param lambda OUT: the first Lame coefficient per voxel.
  * \param mu     OUT: the shear modulus per voxel.
  */
-void fill_laminate(Field<double>& lambda, Field<double>& mu) {
+void fillLaminate(Field<double>& lambda, Field<double>& mu) {
   for (int k = 0; k < lambda.extent(2); ++k) {
     for (int j = 0; j < lambda.extent(1); ++j) {
       for (int i = 0; i < lambda.extent(0); ++i) {
@@ -137,8 +137,8 @@ void fill_laminate(Field<double>& lambda, Field<double>& mu) {
  *        from the cell's OWN returned strain fields.
  *
  * The expression and the k,j,i accumulation order are the production
- * `IsotropicLaw` / `core::cell::global_mean` ones, so the result is the
- * same arithmetic the solver's `mean_stress(0)` performs: an INDEPENDENT
+ * `IsotropicLaw` / `core::cell::globalMean` ones, so the result is the
+ * same arithmetic the solver's `meanStress(0)` performs: an INDEPENDENT
  * recomputation with no access to the solver's `sigma_` buffers.
  *
  * \param cell   The solved cell (its `strain(a)` accessors are read).
@@ -146,7 +146,7 @@ void fill_laminate(Field<double>& lambda, Field<double>& mu) {
  * \param mu     The fixture's mu voxel field.
  * \return `<sigma_xx>`, reduced over MPI_COMM_WORLD.
  */
-double average_sigma_xx(MechanicsCell& cell, const Field<double>& lambda,
+double averageSigmaXx(MechanicsCell& cell, const Field<double>& lambda,
                         const Field<double>& mu) {
   const Field<double>& e0 = cell.strain(0);
   const Field<double>& e1 = cell.strain(1);
@@ -176,22 +176,22 @@ double average_sigma_xx(MechanicsCell& cell, const Field<double>& lambda,
  * \param expected The leg's pinned mean-stress value.
  * \return The number of failed checks.
  */
-int check_consistent(const std::string& leg, MechanicsCell& cell,
+int checkConsistent(const std::string& leg, MechanicsCell& cell,
                      const Field<double>& lambda, const Field<double>& mu,
                      double expected) {
   int failures = 0;
-  const double average = average_sigma_xx(cell, lambda, mu);
-  const double reported = cell.mean_stress(0);
+  const double average = averageSigmaXx(cell, lambda, mu);
+  const double reported = cell.meanStress(0);
   const std::string consistency_name = leg + ".consistency";
   const std::string value_name = leg + ".mean_stress_xx";
-  failures += gold::check_abs(consistency_name.c_str(), reported, average,
+  failures += gold::checkAbs(consistency_name.c_str(), reported, average,
                               kConsistencyTol);
   failures += gold::check(value_name.c_str(), reported, expected, kValueTol);
-  failures += gold::check_abs((leg + ".mean_strain_xx").c_str(),
-                              cell.mean_strain(0), 1.0, 1e-12);
-  std::printf("  %s: mean_stress(0)=%.17g independent average=%.17g "
-              "mean_strain(0)=%.17g\n",
-              leg.c_str(), reported, average, cell.mean_strain(0));
+  failures += gold::checkAbs((leg + ".mean_strain_xx").c_str(),
+                              cell.meanStrain(0), 1.0, 1e-12);
+  std::printf("  %s: meanStress(0)=%.17g independent average=%.17g "
+              "meanStrain(0)=%.17g\n",
+              leg.c_str(), reported, average, cell.meanStrain(0));
   return failures;
 }
 
@@ -204,8 +204,8 @@ int check_consistent(const std::string& leg, MechanicsCell& cell,
  *
  * \param cell The cell.
  */
-void reset_to_uniform_load(MechanicsCell& cell) {
-  cell.set_applied_strain(
+void resetToUniformLoad(MechanicsCell& cell) {
+  cell.setAppliedStrain(
       std::array<double, kStrainComponents>{1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
 }
 
@@ -215,40 +215,40 @@ void reset_to_uniform_load(MechanicsCell& cell) {
  * \param mu     The fixture's mu field.
  * \return The number of failed checks.
  */
-int run_solve_one_step(const Field<double>& lambda, const Field<double>& mu) {
+int runSolveOneStep(const Field<double>& lambda, const Field<double>& mu) {
   const alouette::SpectralGrid grid(kN, kN, kL, kLy);
   std::optional<MechanicsCell> cell;
-  cell.emplace(grid, alouette::Runtime::mpi_comm(), lambda, mu,
+  cell.emplace(grid, alouette::Runtime::mpiComm(), lambda, mu,
                GreenOperatorKind::WillotHEX1, kAutoMidpoint, kAutoMidpoint,
                false);
-  reset_to_uniform_load(*cell);
+  resetToUniformLoad(*cell);
   const bool converged = cell->solve(kOneStep, kEtaTol);
   int failures = check(!converged,
                        "solve(1): the one-step budget must be exhausted (the "
                        "non-converged exit is the subject)");
-  failures += check_consistent("solve_one_step", *cell, lambda, mu,
+  failures += checkConsistent("solve_one_step", *cell, lambda, mu,
                                kOneStepAnchor);
   return failures;
 }
 
 /**
- * \brief The `solve_newton` one-step leg (the constant-tangent fixture law).
+ * \brief The `solveNewton` one-step leg (the constant-tangent fixture law).
  * \param lambda The fixture's lambda field.
  * \param mu     The fixture's mu field.
  * \return The number of failed checks.
  */
-int run_newton_one_step(const Field<double>& lambda, const Field<double>& mu) {
+int runNewtonOneStep(const Field<double>& lambda, const Field<double>& mu) {
   const alouette::SpectralGrid grid(kN, kN, kL, kLy);
   m5ref::FrozenTangentLaw law(lambda, mu, kLambda0, kMu0);
   std::optional<MechanicsCell> cell;
-  cell.emplace(grid, alouette::Runtime::mpi_comm(), law,
+  cell.emplace(grid, alouette::Runtime::mpiComm(), law,
                GreenOperatorKind::WillotHEX1, kLambda0, kMu0, false);
-  reset_to_uniform_load(*cell);
-  const bool converged = cell->solve_newton(kOneStep, kEtaTol);
+  resetToUniformLoad(*cell);
+  const bool converged = cell->solveNewton(kOneStep, kEtaTol);
   int failures = check(!converged,
-                       "solve_newton(1): the one-step budget must be "
+                       "solveNewton(1): the one-step budget must be "
                        "exhausted (the non-converged exit is the subject)");
-  failures += check_consistent("newton_one_step", *cell, lambda, mu,
+  failures += checkConsistent("newton_one_step", *cell, lambda, mu,
                                kOneStepAnchor);
   return failures;
 }
@@ -259,31 +259,31 @@ int run_newton_one_step(const Field<double>& lambda, const Field<double>& mu) {
  * \param mu     The fixture's mu field.
  * \return The number of failed checks.
  */
-int run_zero_steps(const Field<double>& lambda, const Field<double>& mu) {
+int runZeroSteps(const Field<double>& lambda, const Field<double>& mu) {
   const alouette::SpectralGrid grid(kN, kN, kL, kLy);
   int failures = 0;
   {
     std::optional<MechanicsCell> cell;
-    cell.emplace(grid, alouette::Runtime::mpi_comm(), lambda, mu,
+    cell.emplace(grid, alouette::Runtime::mpiComm(), lambda, mu,
                  GreenOperatorKind::WillotHEX1, kAutoMidpoint, kAutoMidpoint,
                  false);
-    reset_to_uniform_load(*cell);
+    resetToUniformLoad(*cell);
     const bool converged = cell->solve(kZeroSteps, kEtaTol);
     failures += check(!converged,
                       "solve(0): no iteration must report converged");
-    failures += check_consistent("solve_zero_steps", *cell, lambda, mu,
+    failures += checkConsistent("solve_zero_steps", *cell, lambda, mu,
                                  kVoigtAnchor);
   }
   {
     m5ref::FrozenTangentLaw law(lambda, mu, kLambda0, kMu0);
     std::optional<MechanicsCell> cell;
-    cell.emplace(grid, alouette::Runtime::mpi_comm(), law,
+    cell.emplace(grid, alouette::Runtime::mpiComm(), law,
                  GreenOperatorKind::WillotHEX1, kLambda0, kMu0, false);
-    reset_to_uniform_load(*cell);
-    const bool converged = cell->solve_newton(kZeroSteps, kEtaTol);
+    resetToUniformLoad(*cell);
+    const bool converged = cell->solveNewton(kZeroSteps, kEtaTol);
     failures += check(!converged,
-                      "solve_newton(0): no iteration must report converged");
-    failures += check_consistent("newton_zero_steps", *cell, lambda, mu,
+                      "solveNewton(0): no iteration must report converged");
+    failures += checkConsistent("newton_zero_steps", *cell, lambda, mu,
                                  kVoigtAnchor);
   }
   return failures;
@@ -305,10 +305,10 @@ int main(int argc, char** argv) {
     // destroyed BEFORE finalize(), or their deallocation aborts after it.
     Field<double> lambda("lambda", kN, kN);
     Field<double> mu("mu", kN, kN);
-    fill_laminate(lambda, mu);
-    failures += run_solve_one_step(lambda, mu);
-    failures += run_newton_one_step(lambda, mu);
-    failures += run_zero_steps(lambda, mu);
+    fillLaminate(lambda, mu);
+    failures += runSolveOneStep(lambda, mu);
+    failures += runNewtonOneStep(lambda, mu);
+    failures += runZeroSteps(lambda, mu);
   }
 
   if (failures != 0) {

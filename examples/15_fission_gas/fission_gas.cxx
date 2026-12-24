@@ -93,16 +93,16 @@ double logistic(double x, double x0, double width) {
 }
 
 /// Reproducible bubble y-centre, in metres.
-double bubble_y(int k) {
+double bubbleY(int k) {
   const double jitter = 0.18 * std::sin(7.3 * static_cast<double>(k) + 1.1);
   return (static_cast<double>(k) + 0.5 + jitter) * kSpacing;
 }
 
 /// Bubble order parameter: max over the ten bubbles (five per boundary).
-double bubble_field(double x, double y) {
+double bubbleField(double x, double y) {
   double eta_b = 0.0;
   for (int k = 0; k < kBubbles; ++k) {
-    const double yk = bubble_y(k);
+    const double yk = bubbleY(k);
     for (double xgb : {kGb1, kGb2}) {
       const double dx = wrap(x - xgb, kLx);
       const double dy = wrap(y - yk, kLy);
@@ -115,7 +115,7 @@ double bubble_field(double x, double y) {
 }
 
 /// Grain-1 profile: 1 around x = 0/1200 nm, 0 in (kGb1, kGb2).
-double grain_field(double x) {
+double grainField(double x) {
   return logistic(x, kGb1, kWidth / 4.0) +
          1.0 - logistic(x, kGb2, kWidth / 4.0);
 }
@@ -148,7 +148,7 @@ struct Options {
  * \return Parsed double value.
  * \throws UsageError If `text` is not a finite number.
  */
-double parse_double(const std::string& text, const char* flag) {
+double parseDouble(const std::string& text, const char* flag) {
   char* end = nullptr;
   const double value = std::strtod(text.c_str(), &end);
   if (end == text.c_str() || *end != '\0' || !std::isfinite(value)) {
@@ -165,7 +165,7 @@ double parse_double(const std::string& text, const char* flag) {
  * \return Parsed integer value.
  * \throws UsageError If `text` is not an integer.
  */
-int parse_int(const std::string& text, const char* flag) {
+int parseInt(const std::string& text, const char* flag) {
   char* end = nullptr;
   const long value = std::strtol(text.c_str(), &end, 10);
   if (end == text.c_str() || *end != '\0') {
@@ -179,7 +179,7 @@ int parse_int(const std::string& text, const char* flag) {
  * \brief Print the command-line grammar.
  * \param stream Output stream (`stdout` for `--help`, `stderr` otherwise).
  */
-void print_usage(FILE* stream = stderr) {
+void printUsage(FILE* stream = stderr) {
   std::fprintf(
       stream,
       "usage: fission_gas [out_dir] [steps] [snapshot_every] [options]\n"
@@ -191,7 +191,7 @@ void print_usage(FILE* stream = stderr) {
       "  --cuda-transport staged|aware  CUDA MPI buffers (default staged)\n"
       "  --cuda-share-device     allow MPI ranks to share a GPU (tests only)\n"
       "  --help                  this text\n",
-      kDt, alouette::cuda_execution_compiled() ? "compiled" : "not compiled");
+      kDt, alouette::cudaExecutionCompiled() ? "compiled" : "not compiled");
 }
 
 /**
@@ -201,7 +201,7 @@ void print_usage(FILE* stream = stderr) {
  * \return Parsed options.
  * \throws UsageError On unknown flags, invalid values, or illegal combinations.
  */
-Options parse_args(int argc, char** argv) {
+Options parseArgs(int argc, char** argv) {
   Options opt;
   int positional = 0;
   for (int k = 1; k < argc; ++k) {
@@ -214,19 +214,19 @@ Options parse_args(int argc, char** argv) {
     };
     if (arg == "--mobility-factor") {
       opt.mobility_factor =
-          parse_double(next("--mobility-factor"), "--mobility-factor");
+          parseDouble(next("--mobility-factor"), "--mobility-factor");
     } else if (arg == "--diffusivity-factor") {
       opt.diffusivity_factor =
-          parse_double(next("--diffusivity-factor"), "--diffusivity-factor");
+          parseDouble(next("--diffusivity-factor"), "--diffusivity-factor");
     } else if (arg == "--source-factor") {
       opt.source_factor =
-          parse_double(next("--source-factor"), "--source-factor");
+          parseDouble(next("--source-factor"), "--source-factor");
     } else if (arg == "--dt") {
-      opt.dt = parse_double(next("--dt"), "--dt");
+      opt.dt = parseDouble(next("--dt"), "--dt");
     } else if (arg == "--execution") {
       const std::string what = next("--execution");
       if (what == "cuda") {
-        if (!alouette::cuda_execution_compiled()) {
+        if (!alouette::cudaExecutionCompiled()) {
           throw UsageError("--execution cuda requires ALOUETTE_WITH_GPU=ON");
         }
         opt.execution = alouette::ExecutionKind::Cuda;
@@ -257,10 +257,10 @@ Options parse_args(int argc, char** argv) {
       opt.out_dir = arg;
       ++positional;
     } else if (positional == 1) {
-      opt.steps = parse_int(arg, "steps");
+      opt.steps = parseInt(arg, "steps");
       ++positional;
     } else if (positional == 2) {
-      opt.snapshot_every = parse_int(arg, "snapshot_every");
+      opt.snapshot_every = parseInt(arg, "snapshot_every");
       ++positional;
     } else {
       throw UsageError("unexpected extra argument '" + arg + "'");
@@ -283,7 +283,7 @@ Options parse_args(int argc, char** argv) {
  * \return 0 on success.
  */
 int run(const Options& opt) {
-  void* comm = alouette::Runtime::mpi_comm();
+  void* comm = alouette::Runtime::mpiComm();
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
   auto model = std::make_shared<alouette::FissionGas>(parameters(
       opt.mobility_factor, opt.diffusivity_factor, opt.source_factor));
@@ -297,13 +297,13 @@ int run(const Options& opt) {
   all_output_names.insert(all_output_names.end(), derived_names.begin(),
                           derived_names.end());
 
-  alouette::FieldState state = alouette_examples::make_periodic_state(
+  alouette::FieldState state = alouette_examples::makePeriodicState(
       grid, opt.execution, alouette::FftKind::R2C, comm);
   for (const auto& name : evolved_names) {
-    state.add_field(name, true);
+    state.addField(name, true);
   }
   for (const auto& name : derived_names) {
-    state.add_field(name, false);
+    state.addField(name, false);
   }
 
   const auto& g = state.geometry();
@@ -338,8 +338,8 @@ int run(const Options& opt) {
     const double y = grid.dy * static_cast<double>(y0 + j);
     for (int i = 0; i < lnx; ++i) {
       const double x = grid.dx * static_cast<double>(x0 + i);
-      const double eta_b = bubble_field(x, y);
-      const double s1 = std::min(1.0, std::max(0.0, grain_field(x)));
+      const double eta_b = bubbleField(x, y);
+      const double s1 = std::min(1.0, std::max(0.0, grainField(x)));
       ic_field(0).host(i, j) = eta_b;
       ic_field(1).host(i, j) = (1.0 - eta_b) * s1;
       ic_field(2).host(i, j) = (1.0 - eta_b) * (1.0 - s1);
@@ -350,7 +350,7 @@ int run(const Options& opt) {
   // Initialize c_g, c_v to c_eq(h) at mu = 0 using the model's own h.
   {
     alouette::Field<double> h("h", lnx, lny, 1, alouette::FieldResidency::Host);
-    if (!model->derived_field("h", host_views, h)) {
+    if (!model->derivedField("h", host_views, h)) {
       throw std::runtime_error("the model does not provide h");
     }
     const auto& gas = model->params().gas;
@@ -367,7 +367,7 @@ int run(const Options& opt) {
   }
   if (device) {
     for (std::size_t a = 0; a < evolved_names.size(); ++a) {
-      state.current(evolved_names[a]).copy_from(host_state[a]);
+      state.current(evolved_names[a]).copyFrom(host_state[a]);
     }
   }
   state.update();
@@ -377,8 +377,8 @@ int run(const Options& opt) {
       (opt.transport == alouette::CudaTransport::Aware) ? "aware" : "staged";
   alouette::SpectralEvolutionProblem evolution("fission_gas", grid,
                                                opt.execution, comm);
-  evolution.set_model(model, evolved_names);
-  evolution.set_time_integrator(
+  evolution.setModel(model, evolved_names);
+  evolution.setTimeIntegrator(
       "StabilizedSemiImplicit",
       alouette::Parameters{{"fft", "r2c"},
                            {"transport", transport_name},
@@ -403,7 +403,7 @@ int run(const Options& opt) {
     state_views.clear();
     if (device) {
       for (std::size_t a = 0; a < evolved_names.size(); ++a) {
-        staged_state[a].copy_from(state.current(evolved_names[a]));
+        staged_state[a].copyFrom(state.current(evolved_names[a]));
         state_views.emplace_back(std::cref(staged_state[a]));
       }
     } else {
@@ -419,14 +419,14 @@ int run(const Options& opt) {
     alouette::Field<double> scratch("derived", lnx, lny, 1,
                                     alouette::FieldResidency::Host);
     for (const auto& name : derived_names) {
-      if (!model->derived_field(name, u, scratch)) {
+      if (!model->derivedField(name, u, scratch)) {
         throw std::runtime_error("the model does not provide '" + name + "'");
       }
-      state.current(name).copy_from(scratch);
+      state.current(name).copyFrom(scratch);
     }
   };
 
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf(
         "fission_gas: %dx%d cells, dx = %.3g nm, dt = %.3g s, %d steps\n",
         kNx, kNy, grid.dx * 1e9, opt.dt, opt.steps);
@@ -480,7 +480,7 @@ int run(const Options& opt) {
   auto accumulate_production = [&]() {
     const auto& u = refresh_state();
     alouette::Field<double> h("h", lnx, lny, 1, alouette::FieldResidency::Host);
-    model->derived_field("h", u, h);
+    model->derivedField("h", u, h);
     double local_gas = 0.0;
     double local_vacancy = 0.0;
     for (int j = 0; j < lny; ++j) {
@@ -520,18 +520,18 @@ int run(const Options& opt) {
                                  alouette::FieldResidency::Host);
     alouette::Field<double> mu_v("mu_v", lnx, lny, 1,
                                  alouette::FieldResidency::Host);
-    model->derived_field("mu_g", u, mu_g);
-    model->derived_field("mu_v", u, mu_v);
+    model->derivedField("mu_g", u, mu_g);
+    model->derivedField("mu_v", u, mu_v);
     double lo_g = 0.0, hi_g = 0.0, lo_v = 0.0, hi_v = 0.0;
-    alouette_examples::global_min_max(mu_g, lo_g, hi_g);
-    alouette_examples::global_min_max(mu_v, lo_v, hi_v);
-    const double mean_gas = alouette_examples::global_mean(u[3].get(), grid);
+    alouette_examples::globalMinMax(mu_g, lo_g, hi_g);
+    alouette_examples::globalMinMax(mu_v, lo_v, hi_v);
+    const double mean_gas = alouette_examples::globalMean(u[3].get(), grid);
     const double mean_vacancy =
-        alouette_examples::global_mean(u[4].get(), grid);
-    const double mean_mu_g = alouette_examples::global_mean(mu_g, grid);
-    const double mean_mu_v = alouette_examples::global_mean(mu_v, grid);
+        alouette_examples::globalMean(u[4].get(), grid);
+    const double mean_mu_g = alouette_examples::globalMean(mu_g, grid);
+    const double mean_mu_v = alouette_examples::globalMean(mu_v, grid);
     const double F = evolution.lyapunov();
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf(
           "  t=%8.3g  eta_b=%11.5f nm2  [left=%11.5f right=%11.5f]  "
           "c_g=%.9f c_v=%.9f  mu_g mean=%.3e [%.3e,%.3e] "
@@ -571,7 +571,7 @@ int run(const Options& opt) {
                 MPI_COMM_WORLD);
   MPI_Allreduce(&produced_vacancy, &total_produced_vacancy, 1, MPI_DOUBLE,
                 MPI_SUM, MPI_COMM_WORLD);
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("  gas inventory    : delta = %.9e, production = %.9e, "
                 "budget residual = %.3e (relative)\n",
                 final_gas - initial_gas, total_produced_gas,
@@ -597,16 +597,16 @@ int run(const Options& opt) {
 /**
  * \brief Example 15 entry point.
  * \param argc Argument count.
- * \param argv Argument vector; see print_usage().
+ * \param argv Argument vector; see printUsage().
  * \return 0 on success, 1 on a runtime failure, 2 on bad usage.
  */
 int main(int argc, char** argv) {
   bool own_mpi = false;
   int rc = 0;
   try {
-    const Options opt = parse_args(argc, argv);
+    const Options opt = parseArgs(argc, argv);
     if (opt.help) {
-      print_usage(stdout);
+      printUsage(stdout);
     } else {
       if (opt.execution == alouette::ExecutionKind::Cuda) {
         int initialized = 0;
@@ -615,7 +615,7 @@ int main(int argc, char** argv) {
           MPI_Init(&argc, &argv);
           own_mpi = true;
         }
-        alouette::Runtime::configure_cuda(alouette::Runtime::mpi_comm(),
+        alouette::Runtime::configureCuda(alouette::Runtime::mpiComm(),
                                           opt.cuda_share_device);
       }
       alouette::Runtime::init(argc, argv);

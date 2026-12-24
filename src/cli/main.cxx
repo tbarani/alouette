@@ -44,14 +44,14 @@
 
 namespace {
 
-std::unique_ptr<alouette::Model> make_model(const std::string& name) {
+std::unique_ptr<alouette::Model> makeModel(const std::string& name) {
   // Generated: see tools/codegen_registry.py. The hand-written version this
   // replaced had drifted out of sync with free_energies/, so five of nine
   // declarations could not be selected from the command line at all.
-  return alouette::generated::make_model(name);
+  return alouette::generated::makeModel(name);
 }
 
-void top_level_usage(FILE* stream = stderr) {
+void topLevelUsage(FILE* stream = stderr) {
   std::fprintf(
       stream,
       "usage: alouette <command> [options]\n"
@@ -70,7 +70,7 @@ void top_level_usage(FILE* stream = stderr) {
       "run 'alouette <command> --help' for command-specific options.\n");
 }
 
-void phase_field_usage(FILE* stream = stderr) {
+void phaseFieldUsage(FILE* stream = stderr) {
   std::fprintf(stream,
                "usage: alouette phase_field_run --model <json> --steps N "
                "--dt dt --out out/\n"
@@ -91,15 +91,15 @@ void phase_field_usage(FILE* stream = stderr) {
                "workload/memory report)\n"
                "            --report-only             (print it and exit "
                "before output)\n",
-               alouette::cuda_execution_compiled() ? "compiled" : "not compiled");
+               alouette::cudaExecutionCompiled() ? "compiled" : "not compiled");
 }
 
-void phase_field_usage_stderr() { phase_field_usage(stderr); }
+void phaseFieldUsageStderr() { phaseFieldUsage(stderr); }
 
-void phase_field_run_help() { phase_field_usage(stdout); }
+void phaseFieldRunHelp() { phaseFieldUsage(stdout); }
 
-void print_version() {
-  const auto info = nlohmann::json::parse(alouette::build_info_json());
+void printVersion() {
+  const auto info = nlohmann::json::parse(alouette::buildInfoJson());
   std::printf("alouette %s (revision %s; tracked dirty: %s)\n",
               info.at("project_version").get<std::string>().c_str(),
               info.at("source").at("revision").get<std::string>().c_str(),
@@ -113,7 +113,7 @@ void print_version() {
 // over the local slab: with a pencil decomposition each rank owns a different
 // slab, so a sequential generator would hand every rank a different sequence
 // and the run would change with np.
-double noise_at(int i, int j, int k, unsigned seed) {
+double noiseAt(int i, int j, int k, unsigned seed) {
   unsigned int h = 0x9E3779B9u ^ (seed * 0x85EBCA6Bu);
   h ^= static_cast<unsigned int>(i) * 0x85EBCA6Bu;
   h ^= static_cast<unsigned int>(j) * 0xC2B2AE35u;
@@ -129,7 +129,7 @@ double noise_at(int i, int j, int k, unsigned seed) {
 // take the physical coordinate from the GLOBAL index. The solver works on a
 // copy of the grid, so the grid the caller passed in has no decomposition
 // information -- looping to its Nx/Ny would write past the end of the slab.
-/// Seed the fields from the declaration's `initial_condition` block.
+/// Seed the fields from the declaration's `initialCondition` block.
 ///
 /// Why this exists. The generic noise above fills EVERY field, so a
 /// grand-potential run started at c ~ 0 when the physical composition is ~0.75:
@@ -137,7 +137,7 @@ double noise_at(int i, int j, int k, unsigned seed) {
 /// initial condition is physics, so it belongs with the physics.
 ///
 /// Schema, per field name:
-///   "initial_condition": {
+///   "initialCondition": {
 ///     "phi": {"kind": "noise",   "mean": 0.5, "amplitude": 0.1},
 ///     "c":   {"kind": "uniform", "value": 0.75}
 ///   }
@@ -150,9 +150,9 @@ double noise_at(int i, int j, int k, unsigned seed) {
 /// \param seed Seed for the `noise` kind.
 /// \throws std::invalid_argument On an unknown kind or a malformed entry.
 /// \return The resolved initializer settings actually applied.
-nlohmann::json init_from_spec(alouette::StabilizedSemiImplicit& s,
+nlohmann::json initFromSpec(alouette::StabilizedSemiImplicit& s,
                     const nlohmann::json& spec, unsigned seed) {
-  const nlohmann::json ic = spec.value("initial_condition",
+  const nlohmann::json ic = spec.value("initialCondition",
                                        nlohmann::json::object());
 
   // The declaration fixes the field layout (non-conserved first, then
@@ -166,23 +166,23 @@ nlohmann::json init_from_spec(alouette::StabilizedSemiImplicit& s,
       }
     }
   }
-  if (static_cast<int>(names.size()) != s.n_fields()) {
+  if (static_cast<int>(names.size()) != s.nFields()) {
     throw std::invalid_argument(
-        "initial_condition: the declaration lists " +
+        "initialCondition: the declaration lists " +
         std::to_string(names.size()) + " field names but the model has " +
-        std::to_string(s.n_fields()) + " fields");
+        std::to_string(s.nFields()) + " fields");
   }
 
-  const int x0 = s.local_x0();
-  const int y0 = s.local_y0();
+  const int x0 = s.localX0();
+  const int y0 = s.localY0();
   const auto [nx, ny, nz] = s.field(0).shape3();
   nlohmann::json resolved = {{"initializer", "global_index_noise_or_uniform_v1"},
                             {"seed", seed}, {"fields", nlohmann::json::object()}};
   std::unique_ptr<alouette::Field<double>> staging;
   if (s.execution() == alouette::ExecutionKind::Cuda) {
-    staging = std::make_unique<alouette::Field<double>>("initial_condition", nx, ny, nz);
+    staging = std::make_unique<alouette::Field<double>>("initialCondition", nx, ny, nz);
   }
-  for (int a = 0; a < s.n_fields(); ++a) {
+  for (int a = 0; a < s.nFields(); ++a) {
     auto& f = staging ? *staging : s.field(a);
 
     // Fall back to the generic noise when the declaration says nothing, so
@@ -200,7 +200,7 @@ nlohmann::json init_from_spec(alouette::StabilizedSemiImplicit& s,
     }
     if (kind != "noise" && kind != "uniform") {
       throw std::invalid_argument(
-          "initial_condition for '" + names[static_cast<std::size_t>(a)] +
+          "initialCondition for '" + names[static_cast<std::size_t>(a)] +
           "': unknown kind '" + kind + "' (expected 'noise' or 'uniform')");
     }
     resolved["fields"][names[static_cast<std::size_t>(a)]] = kind == "uniform"
@@ -209,13 +209,13 @@ nlohmann::json init_from_spec(alouette::StabilizedSemiImplicit& s,
     for (int k = 0; k < nz; ++k) {
       for (int j = 0; j < ny; ++j) {
         for (int i = 0; i < nx; ++i) {
-          // noise_at returns [-0.1, 0.1); preserve the historical 2D initializer.
+          // noiseAt returns [-0.1, 0.1); preserve the historical 2D initializer.
           f.host(i, j, k) = (kind == "uniform") ? value :
-              mean + amp * (noise_at(x0+i, y0+j, s.local_z0()+k, seed) / 0.1);
+              mean + amp * (noiseAt(x0+i, y0+j, s.localZ0()+k, seed) / 0.1);
         }
       }
     }
-    if (staging) s.field(a).copy_from(*staging);
+    if (staging) s.field(a).copyFrom(*staging);
   }
   return resolved;
 }
@@ -223,7 +223,7 @@ nlohmann::json init_from_spec(alouette::StabilizedSemiImplicit& s,
 // Circular-grain initial condition for the multi-phase Allen-Cahn model:
 // phase 0 inside radius R0 (tanh profile), phase 1 outside. Same rule: local
 // extents, global coordinates.
-nlohmann::json init_grain(alouette::StabilizedSemiImplicit& s) {
+nlohmann::json initGrain(alouette::StabilizedSemiImplicit& s) {
   const alouette::SpectralGrid& g = s.grid();
   const double cx = 0.5 * g.Lx;
   const double cy = 0.5 * g.Ly;
@@ -231,8 +231,8 @@ nlohmann::json init_grain(alouette::StabilizedSemiImplicit& s) {
   const double cz = 0.5 * g.Lz;
   const double R0 = 0.25 * (three_d ? std::min({g.Lx, g.Ly, g.Lz}) : std::min(g.Lx, g.Ly));
   const double w = std::sqrt(2.0);
-  const int x0 = s.local_x0();
-  const int y0 = s.local_y0();
+  const int x0 = s.localX0();
+  const int y0 = s.localY0();
   const auto [nx, ny, nz] = s.field(0).shape3();
   std::unique_ptr<alouette::Field<double>> host0, host1;
   if (s.execution() == alouette::ExecutionKind::Cuda) {
@@ -242,7 +242,7 @@ nlohmann::json init_grain(alouette::StabilizedSemiImplicit& s) {
   auto& p0 = host0 ? *host0 : s.field(0);
   auto& p1 = host1 ? *host1 : s.field(1);
   for (int k = 0; k < nz; ++k) {
-    const double z = three_d ? (s.local_z0() + k) * g.dz - cz : 0.0;
+    const double z = three_d ? (s.localZ0() + k) * g.dz - cz : 0.0;
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
         const double x = (x0 + i) * g.dx - cx;
@@ -255,8 +255,8 @@ nlohmann::json init_grain(alouette::StabilizedSemiImplicit& s) {
     }
   }
   if (host0) {
-    s.field(0).copy_from(*host0);
-    s.field(1).copy_from(*host1);
+    s.field(0).copyFrom(*host0);
+    s.field(1).copyFrom(*host1);
   }
   if (three_d) return {{"initializer", "spherical_grain_tanh_v1"},
                       {"center_xyz", {cx, cy, cz}}, {"radius", R0}, {"width", w}};
@@ -264,11 +264,11 @@ nlohmann::json init_grain(alouette::StabilizedSemiImplicit& s) {
           {"center_xy", {cx, cy}}, {"radius", R0}, {"width", w}};
 }
 
-int phase_field_run_main(int argc, char** argv) {
-  return alouette::cli::run_cli_driver(
-      "phase_field_run", phase_field_usage_stderr,
+int phaseFieldRunMain(int argc, char** argv) {
+  return alouette::cli::runCliDriver(
+      "phase_field_run", phaseFieldUsageStderr,
       [&](alouette::cli::CliRuntime& runtime) -> int {
-    runtime.start_mpi(argc, argv);
+    runtime.startMpi(argc, argv);
     std::string command;
     std::string model_json;
     std::string out_dir = "out";
@@ -290,22 +290,22 @@ int phase_field_run_main(int argc, char** argv) {
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
       auto next = [&](const char* name) -> std::string {
-        return alouette::cli::next_value(argc, argv, k, name);
+        return alouette::cli::nextValue(argc, argv, k, name);
       };
       if (k == 1 && arg == "phase_field_run") {
         command = arg;
       } else if (arg == "--model") {
         model_json = next("--model");
       } else if (arg == "--steps") {
-        steps = alouette::cli::nonnegative_long(next("--steps"), "--steps");
+        steps = alouette::cli::nonnegativeLong(next("--steps"), "--steps");
       } else if (arg == "--dt") {
-        dt = alouette::cli::positive_double(next("--dt"), "--dt");
+        dt = alouette::cli::positiveDouble(next("--dt"), "--dt");
       } else if (arg == "--out") {
         out_dir = next("--out");
       } else if (arg == "--snapshot-every") {
-        snap_every = alouette::cli::nonnegative_long(next("--snapshot-every"), "--snapshot-every");
+        snap_every = alouette::cli::nonnegativeLong(next("--snapshot-every"), "--snapshot-every");
       } else if (arg == "--seed") {
-        seed = alouette::cli::unsigned_seed(next("--seed"), "--seed");
+        seed = alouette::cli::unsignedSeed(next("--seed"), "--seed");
       } else if (arg == "--restart") {
         restart_path = next("--restart");
       } else if (arg == "--restart-allow-timestep-change") {
@@ -315,12 +315,12 @@ int phase_field_run_main(int argc, char** argv) {
       } else if (arg == "--checkpoint") {
         checkpoint_path = next("--checkpoint");
       } else if (arg == "--checkpoint-every") {
-        checkpoint_every = alouette::cli::nonnegative_long(next("--checkpoint-every"), "--checkpoint-every");
+        checkpoint_every = alouette::cli::nonnegativeLong(next("--checkpoint-every"), "--checkpoint-every");
       } else if (arg == "--format") {
         format_name = next("--format");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
-      } else if (alouette::cli::try_parse_execution_flag(argc, argv, k, exec_opts)) {
+      } else if (alouette::cli::tryParseExecutionFlag(argc, argv, k, exec_opts)) {
         // handled by ExecutionOptions
       } else if (arg == "--snapshot-bulk-energy") {
         snapshot_bulk_energy = true;
@@ -343,24 +343,24 @@ int phase_field_run_main(int argc, char** argv) {
     }
 
     const alouette::OutputFormat output_format =
-        alouette::parse_output_format(format_name, "--format");
-    const alouette::FftKind fft_kind = alouette::cli::parse_fft_kind(fft_name);
+        alouette::parseOutputFormat(format_name, "--format");
+    const alouette::FftKind fft_kind = alouette::cli::parseFftKind(fft_name);
     const auto execution = exec_opts.execution;
     const auto transport = exec_opts.cuda_transport;
     const bool device = execution == alouette::ExecutionKind::Cuda;
     runtime.start(argc, argv, exec_opts);
     const nlohmann::json spec =
-        alouette::cli::collective_read_json(model_json, alouette::Runtime::mpi_comm());
+        alouette::cli::collectiveReadJson(model_json, alouette::Runtime::mpiComm());
 
     std::string name;
     std::unique_ptr<alouette::Model> model;
     try {
-      alouette::core::collective_guard(alouette::Runtime::mpi_comm(),
+      alouette::core::collectiveGuard(alouette::Runtime::mpiComm(),
                                        "phase_field_run physics validation", [&] {
         name = spec.value("name", "");
-        model = make_model(name);
+        model = makeModel(name);
         if (!model) throw std::invalid_argument("unknown model name " + name);
-        alouette::validate_physics_definition(*model, spec.dump());
+        alouette::validatePhysicsDefinition(*model, spec.dump());
       });
     } catch (const std::runtime_error& e) {
       // A usage/configuration refusal stays a usage error (exit 2), even after
@@ -373,7 +373,7 @@ int phase_field_run_main(int argc, char** argv) {
     double Lx = 2.0 * M_PI, Ly = 2.0 * M_PI, Lz = 1.0;
     std::optional<alouette::SpectralGrid> input_grid;
     try {
-      alouette::core::collective_guard(alouette::Runtime::mpi_comm(), "phase_field_run grid", [&] {
+      alouette::core::collectiveGuard(alouette::Runtime::mpiComm(), "phase_field_run grid", [&] {
       if (spec.contains("grid")) {
         const auto& g = spec["grid"];
         if (!g.is_object()) {
@@ -401,17 +401,17 @@ int phase_field_run_main(int argc, char** argv) {
     const auto& grid = *input_grid;
 
     alouette::StabilizedSemiImplicit solver(grid, *model, dt, nullptr, fft_kind, execution, transport);
-    const auto transfers_before_io = alouette::field_transfers();
+    const auto transfers_before_io = alouette::fieldTransfers();
     alouette::CheckpointInfo restart_info;
     nlohmann::json initialization;
     if (!restart_path.empty()) {
       // Continue an existing run: the checkpoint supplies the state, so the
       // initial condition must NOT be laid down on top of it.
-      restart_info = solver.load_checkpoint(restart_path, restart_options);
+      restart_info = solver.loadCheckpoint(restart_path, restart_options);
       initialization = {{"initializer", "checkpoint"}, {"path", restart_path}};
     } else {
-      alouette::core::collective_guard(solver.mpi_comm(), "phase_field_run initialization", [&] {
-        initialization = name == "grain_growth" ? init_grain(solver) : init_from_spec(solver, spec, seed);
+      alouette::core::collectiveGuard(solver.mpiComm(), "phase_field_run initialization", [&] {
+        initialization = name == "grain_growth" ? initGrain(solver) : initFromSpec(solver, spec, seed);
       });
     }
 
@@ -427,10 +427,10 @@ int phase_field_run_main(int argc, char** argv) {
     unsigned long long sum_report_bytes = 0;
     int report_ranks = 1;
     if (report || report_only) {
-      workload = solver.workload_report();
+      workload = solver.workloadReport();
       local_report_bytes =
-          static_cast<unsigned long long>(workload.total_bytes());
-      MPI_Comm report_comm = alouette::core::to_mpi_comm(solver.mpi_comm());
+          static_cast<unsigned long long>(workload.totalBytes());
+      MPI_Comm report_comm = alouette::core::toMpiComm(solver.mpiComm());
       MPI_Comm_size(report_comm, &report_ranks);
       MPI_Allreduce(&local_report_bytes, &min_report_bytes, 1,
                     MPI_UNSIGNED_LONG_LONG, MPI_MIN, report_comm);
@@ -440,7 +440,7 @@ int phase_field_run_main(int argc, char** argv) {
                     MPI_UNSIGNED_LONG_LONG, MPI_SUM, report_comm);
     }
 
-    const MPI_Comm solver_comm = alouette::core::to_mpi_comm(solver.mpi_comm());
+    const MPI_Comm solver_comm = alouette::core::toMpiComm(solver.mpiComm());
     int rank = 0;
     MPI_Comm_rank(solver_comm, &rank);
     if (rank == 0) {
@@ -449,7 +449,7 @@ int phase_field_run_main(int argc, char** argv) {
           name.c_str(), Nx, Ny, dt, steps);
       std::printf("  execution       = %s (Nz=%d)\n", device ? "cuda" : "host", Nz);
       std::printf("  compiled physics = %s\n",
-                  alouette::physics_fingerprint(model->physics_definition()).c_str());
+                  alouette::physicsFingerprint(model->physicsDefinition()).c_str());
       if (!restart_path.empty()) {
         std::printf("  restarted from  = %s (t=%g)\n", restart_path.c_str(),
                     solver.time());
@@ -464,7 +464,7 @@ int phase_field_run_main(int argc, char** argv) {
         }
       }
       if (report || report_only) {
-        std::printf("%s", alouette::format_workload_report(workload).c_str());
+        std::printf("%s", alouette::formatWorkloadReport(workload).c_str());
         std::printf("  across %d rank(s): local solver buffers min=%llu "
                     "max=%llu sum=%llu bytes\n", report_ranks,
                     min_report_bytes, max_report_bytes, sum_report_bytes);
@@ -476,37 +476,37 @@ int phase_field_run_main(int argc, char** argv) {
     }
 
     alouette::OutputSeries series(out_dir, name,
-                                  alouette::output_grid(solver.grid()),
-                                  alouette::Runtime::mpi_comm(), output_format);
+                                  alouette::outputGrid(solver.grid()),
+                                  alouette::Runtime::mpiComm(), output_format);
     nlohmann::json run_context = {{"command", "phase_field_run"},
         {"status", "configured"}, {"requested_steps", steps}, {"completed_steps", 0},
         {"initialization", initialization}, {"output_directory", out_dir},
-        {"output_format", alouette::output_format_name(output_format)},
+        {"output_format", alouette::outputFormatName(output_format)},
         {"snapshot_every", snap_every}, {"snapshot_bulk_energy", snapshot_bulk_energy},
-        {"checkpoint_path", checkpoint_path},
+        {"checkpointPath", checkpoint_path},
         {"checkpoint_every", checkpoint_every}};
-    const std::string manifest_path = out_dir + "/run_manifest.json";
-    solver.write_run_manifest(manifest_path, run_context.dump());
+    const std::string manifest_path = out_dir + "/runManifest.json";
+    solver.writeRunManifest(manifest_path, run_context.dump());
     const bool writes_frames = snap_every > 0 && steps >= snap_every;
-    alouette::core::collective_guard(solver.mpi_comm(), "phase_field_run snapshot fields", [&] {
+    alouette::core::collectiveGuard(solver.mpiComm(), "phase_field_run snapshot fields", [&] {
       if (!device || writes_frames) {
-        for (int a = 0; a < solver.n_fields(); ++a) series.add("u" + std::to_string(a), solver.field(a));
+        for (int a = 0; a < solver.nFields(); ++a) series.add("u" + std::to_string(a), solver.field(a));
       }
     });
 
     const alouette::ConstFields derived_views =
-        alouette::cli::solver_state_views(solver);
-    alouette::core::collective_guard(solver.mpi_comm(), "phase_field_run snapshot bulk", [&] {
+        alouette::cli::solverStateViews(solver);
+    alouette::core::collectiveGuard(solver.mpiComm(), "phase_field_run snapshot bulk", [&] {
       if (snapshot_bulk_energy && writes_frames) {
-        series.add_derived("bulk_energy", derived_views, [&model](const auto& fields, auto& out) {
-          model->bulk_density(fields, out);
+        series.addDerived("bulk_energy", derived_views, [&model](const auto& fields, auto& out) {
+          model->bulkDensity(fields, out);
           return true;
         });
       }
     });
     if (!device || writes_frames) {
       constexpr std::array<const char*, 2> kDerivedCandidates = {"mu", "c"};
-      const auto registered = alouette::cli::register_derived_fields(
+      const auto registered = alouette::cli::registerDerivedFields(
           series, solver, *model, derived_views, kDerivedCandidates, false);
       if (rank == 0) {
         for (const auto& derived : registered) {
@@ -516,14 +516,14 @@ int phase_field_run_main(int argc, char** argv) {
       }
     }
 
-    const long completed_steps = alouette::cli::run_periodic_loop(
+    const long completed_steps = alouette::cli::runPeriodicLoop(
         solver, series,
         {steps, snap_every, checkpoint_path, checkpoint_every});
     if (!checkpoint_path.empty() && checkpoint_every <= 0 && rank == 0) {
       std::printf("  checkpoint      = %s\n", checkpoint_path.c_str());
     }
     if (rank == 0) {
-      std::printf("  output          = %s\n", series.collector_path().c_str());
+      std::printf("  output          = %s\n", series.collectorPath().c_str());
     }
 
     const double F = solver.lyapunov();  // collective: every rank must call it
@@ -532,12 +532,12 @@ int phase_field_run_main(int argc, char** argv) {
       std::printf("  Lyapunov F      = %.12g\n", F);
     }
     const auto field_means =
-        alouette::cli::compute_field_means(solver, solver.n_fields());
-    for (int a = 0; a < solver.n_fields(); ++a) {
+        alouette::cli::computeFieldMeans(solver, solver.nFields());
+    for (int a = 0; a < solver.nFields(); ++a) {
       if (rank == 0) {
         std::printf("  field %d mean    = %.12g%s\n", a,
                     field_means[static_cast<std::size_t>(a)],
-                    model->conserves_mass(a) ? " (conserved)" : "");
+                    model->conservesMass(a) ? " (conserved)" : "");
       }
     }
 
@@ -549,29 +549,29 @@ int phase_field_run_main(int argc, char** argv) {
       if (device) {
         // Probe with zeroed Host storage first so models without derived
         // fields (e.g. spinodal_ch, grain_growth) incur zero D2H transfers.
-        host_state.reserve(static_cast<std::size_t>(model->n_fields()));
-        us.reserve(static_cast<std::size_t>(model->n_fields()));
-        for (int a = 0; a < model->n_fields(); ++a) {
+        host_state.reserve(static_cast<std::size_t>(model->nFields()));
+        us.reserve(static_cast<std::size_t>(model->nFields()));
+        for (int a = 0; a < model->nFields(); ++a) {
           host_state.emplace_back("derived_state", nx, ny, nz);
           us.push_back(std::cref(host_state.back()));
         }
       } else {
-        us.reserve(static_cast<std::size_t>(model->n_fields()));
-        for (int a = 0; a < model->n_fields(); ++a) {
+        us.reserve(static_cast<std::size_t>(model->nFields()));
+        for (int a = 0; a < model->nFields(); ++a) {
           us.push_back(std::cref(solver.field(a)));
         }
       }
       for (const char* derived : {"mu", "c"}) {
         alouette::Field<double> d(derived, nx, ny, nz);
-        if (!model->derived_field(derived, us, d)) {
+        if (!model->derivedField(derived, us, d)) {
           continue;
         }
         if (device && !host_copied) {
-          for (int a = 0; a < model->n_fields(); ++a) {
-            host_state[static_cast<std::size_t>(a)].copy_from(solver.field(a));
+          for (int a = 0; a < model->nFields(); ++a) {
+            host_state[static_cast<std::size_t>(a)].copyFrom(solver.field(a));
           }
           host_copied = true;
-          model->derived_field(derived, us, d);
+          model->derivedField(derived, us, d);
         }
         double local_d = 0.0;
         for (int k = 0; k < nz; ++k) {
@@ -591,14 +591,14 @@ int phase_field_run_main(int argc, char** argv) {
     }
     run_context["status"] = "completed";
     run_context["completed_steps"] = completed_steps;
-    alouette::cli::record_cuda_field_io(run_context, solver, series,
+    alouette::cli::recordCudaFieldIo(run_context, solver, series,
                                         transfers_before_io);
-    solver.write_run_manifest(manifest_path, run_context.dump());
+    solver.writeRunManifest(manifest_path, run_context.dump());
     return 0;
   });
 }
 
-bool is_cli_root_rank() noexcept {
+bool isCliRootRank() noexcept {
   for (const char* var :
        {"OMPI_COMM_WORLD_RANK", "PMI_RANK", "PMIX_RANK", "SLURM_PROCID"}) {
     if (const char* v = std::getenv(var);
@@ -610,10 +610,10 @@ bool is_cli_root_rank() noexcept {
 }
 
 constexpr alouette::cli::Subcommand kSubcommands[] = {
-    {"run", alouette::cli::sim_run_main, alouette::cli::sim_run_help},
-    {"phase_field_run", phase_field_run_main, phase_field_run_help},
-    {"fission_gas_run", alouette::cli::fission_gas_run_main,
-     alouette::cli::fission_gas_run_help},
+    {"run", alouette::cli::simRunMain, alouette::cli::simRunHelp},
+    {"phase_field_run", phaseFieldRunMain, phaseFieldRunHelp},
+    {"fission_gas_run", alouette::cli::fissionGasRunMain,
+     alouette::cli::fissionGasRunHelp},
 };
 
 }  // namespace
@@ -625,55 +625,55 @@ constexpr alouette::cli::Subcommand kSubcommands[] = {
  * \return 0 on success; 2 on a usage or configuration error; 1 on a failed run.
  */
 int main(int argc, char** argv) {
-  if (argc == 1 || (argc == 2 && alouette::cli::has_help_flag(argc, argv, 1))) {
-    if (is_cli_root_rank()) {
-      top_level_usage(stdout);
+  if (argc == 1 || (argc == 2 && alouette::cli::hasHelpFlag(argc, argv, 1))) {
+    if (isCliRootRank()) {
+      topLevelUsage(stdout);
     }
     return 0;
   }
   const std::string_view command_name = argc > 1 ? argv[1] : "";
   if (argc == 2 && command_name == "--version") {
-    if (is_cli_root_rank()) {
-      print_version();
+    if (isCliRootRank()) {
+      printVersion();
     }
     return 0;
   }
   if (command_name == "--list-physics") {
-    if (alouette::cli::has_help_flag(argc, argv, 2)) {
-      if (is_cli_root_rank()) {
-        alouette::cli::list_physics_help();
+    if (alouette::cli::hasHelpFlag(argc, argv, 2)) {
+      if (isCliRootRank()) {
+        alouette::cli::listPhysicsHelp();
       }
       return 0;
     }
-    return alouette::cli::list_physics_main(argc, argv);
+    return alouette::cli::listPhysicsMain(argc, argv);
   }
   if (command_name == "--describe") {
-    if (alouette::cli::has_help_flag(argc, argv, 2)) {
-      if (is_cli_root_rank()) {
-        alouette::cli::describe_physics_help();
+    if (alouette::cli::hasHelpFlag(argc, argv, 2)) {
+      if (isCliRootRank()) {
+        alouette::cli::describePhysicsHelp();
       }
       return 0;
     }
-    return alouette::cli::describe_physics_main(argc, argv);
+    return alouette::cli::describePhysicsMain(argc, argv);
   }
-  const auto* sub = alouette::cli::find_subcommand(kSubcommands, command_name);
+  const auto* sub = alouette::cli::findSubcommand(kSubcommands, command_name);
   if (sub == nullptr) {
-    if (is_cli_root_rank()) {
+    if (isCliRootRank()) {
       std::fprintf(stderr, "unknown or missing command '%s'\n",
                    std::string(command_name).c_str());
-      top_level_usage(stderr);
+      topLevelUsage(stderr);
     }
     return 2;
   }
-  if (alouette::cli::has_help_flag(argc, argv, 2)) {
-    if (is_cli_root_rank()) {
+  if (alouette::cli::hasHelpFlag(argc, argv, 2)) {
+    if (isCliRootRank()) {
       sub->print_help();
     }
     return 0;
   }
   if (argc == 3 && std::string_view(argv[2]) == "--version") {
-    if (is_cli_root_rank()) {
-      print_version();
+    if (isCliRootRank()) {
+      printVersion();
     }
     return 0;
   }

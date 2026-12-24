@@ -52,7 +52,7 @@ constexpr int kDefaultMaxIter = 2000;
 constexpr double kDefaultEtaTol = 1e-10;
 constexpr int kDefaultNewtonMaxIter = 50;
 
-alouette::ExecutionKind parse_mech_device(const std::string& device,
+alouette::ExecutionKind parseMechDevice(const std::string& device,
                                           const char* caller) {
   if (device.empty() || device == "host") {
     return alouette::ExecutionKind::Host;
@@ -70,7 +70,7 @@ alouette::ExecutionKind parse_mech_device(const std::string& device,
                               device + "' (expected 'host', 'device', or 'cuda')");
 }
 
-alouette::FftKind parse_mech_fft(const std::string& fft, const char* caller) {
+alouette::FftKind parseMechFft(const std::string& fft, const char* caller) {
   if (fft.empty() || fft == "r2c") {
     return alouette::FftKind::R2C;
   }
@@ -81,7 +81,7 @@ alouette::FftKind parse_mech_fft(const std::string& fft, const char* caller) {
                               "' (expected 'c2c' or 'r2c')");
 }
 
-alouette::DeviceTransport parse_mech_transport(const std::string& transport,
+alouette::DeviceTransport parseMechTransport(const std::string& transport,
                                                const char* caller) {
   if (transport.empty() || transport == "staged") {
     return alouette::DeviceTransport::Staged;
@@ -94,7 +94,7 @@ alouette::DeviceTransport parse_mech_transport(const std::string& transport,
                               "' (expected 'staged' or 'aware')");
 }
 
-alouette::homogenization::mechanics::GreenOperatorKind parse_mech_kind(
+alouette::homogenization::mechanics::GreenOperatorKind parseMechKind(
     const std::string& kind) {
   if (kind.empty() || kind == "willot_hex1") {
     return alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1;
@@ -106,7 +106,7 @@ alouette::homogenization::mechanics::GreenOperatorKind parse_mech_kind(
                               "' (expected 'willot_hex1' or 'continuum')");
 }
 
-alouette::Field<double> field_from_numpy_3d(
+alouette::Field<double> fieldFromNumpy3d(
     const std::string& name,
     py::array_t<double, py::array::c_style | py::array::forcecast> arr,
     alouette::ExecutionKind execution, const char* caller) {
@@ -123,32 +123,32 @@ alouette::Field<double> field_from_numpy_3d(
                                 ": array extents must be positive");
   }
   alouette::Field<double> host_field(name, nx, ny, nz);
-  std::memcpy(host_field.host_data(), arr.data(),
+  std::memcpy(host_field.hostData(), arr.data(),
               static_cast<std::size_t>(arr.size()) * sizeof(double));
   if (execution == alouette::ExecutionKind::Device) {
     alouette::Field<double> dev_field(name, nx, ny, nz,
                                       alouette::FieldResidency::Device);
-    dev_field.copy_from(host_field);
+    dev_field.copyFrom(host_field);
     return dev_field;
   }
   return host_field;
 }
 
-py::array_t<double> numpy_from_field(const alouette::Field<double>& f) {
+py::array_t<double> numpyFromField(const alouette::Field<double>& f) {
   const std::array<int, 3> s = f.shape3();
   py::array_t<double> out({s[2], s[1], s[0]});
   if (f.residency() == alouette::FieldResidency::Device) {
-    auto lease = f.read_host();
+    auto lease = f.readHost();
     std::memcpy(out.mutable_data(), lease.values().data(),
                 static_cast<std::size_t>(out.size()) * sizeof(double));
   } else {
-    std::memcpy(out.mutable_data(), f.host_data(),
+    std::memcpy(out.mutable_data(), f.hostData(),
                 static_cast<std::size_t>(out.size()) * sizeof(double));
   }
   return out;
 }
 
-std::array<double, kSymComponents> extract_vec6(
+std::array<double, kSymComponents> extractVec6(
     const std::vector<double>& values, const char* caller) {
   if (values.size() != static_cast<std::size_t>(kSymComponents)) {
     throw std::invalid_argument(std::string(caller) + ": expected " +
@@ -163,7 +163,7 @@ std::array<double, kSymComponents> extract_vec6(
   return out;
 }
 
-std::vector<alouette::Field<double>> extract_strain_fields(
+std::vector<alouette::Field<double>> extractStrainFields(
     const std::vector<
         py::array_t<double, py::array::c_style | py::array::forcecast>>& strain,
     alouette::ExecutionKind execution, const char* caller) {
@@ -176,14 +176,14 @@ std::vector<alouette::Field<double>> extract_strain_fields(
   std::vector<alouette::Field<double>> out;
   out.reserve(static_cast<std::size_t>(kSymComponents));
   for (int c = 0; c < kSymComponents; ++c) {
-    out.push_back(field_from_numpy_3d("strain_" + std::to_string(c),
+    out.push_back(fieldFromNumpy3d("strain_" + std::to_string(c),
                                       strain[static_cast<std::size_t>(c)],
                                       execution, caller));
   }
   return out;
 }
 
-std::vector<alouette::Field<double>> allocate_stress_fields(
+std::vector<alouette::Field<double>> allocateStressFields(
     const std::vector<alouette::Field<double>>& eps,
     alouette::ExecutionKind execution) {
   const std::array<int, 3> s = eps[0].shape3();
@@ -200,20 +200,20 @@ std::vector<alouette::Field<double>> allocate_stress_fields(
   return sigma;
 }
 
-py::list stress_fields_to_list(
+py::list stressFieldsToList(
     const std::vector<alouette::Field<double>>& sigma) {
   py::list out;
   for (const auto& f : sigma) {
-    out.append(numpy_from_field(f));
+    out.append(numpyFromField(f));
   }
   return out;
 }
 
-py::array_t<double> tangent_fields_to_array(
+py::array_t<double> tangentFieldsToArray(
     const std::vector<alouette::Field<double>>& tangent) {
   if (tangent.size() != static_cast<std::size_t>(kTangentComponents)) {
     throw std::runtime_error(
-        "LocalLaw.stress_and_tangent: expected 36 tangent fields, got " +
+        "LocalLaw.stressAndTangent: expected 36 tangent fields, got " +
         std::to_string(tangent.size()));
   }
   const std::array<int, 3> s = tangent[0].shape3();
@@ -225,11 +225,11 @@ py::array_t<double> tangent_fields_to_array(
   for (int a = 0; a < kTangentComponents; ++a) {
     const auto& f = tangent[static_cast<std::size_t>(a)];
     if (f.residency() == alouette::FieldResidency::Device) {
-      auto lease = f.read_host();
+      auto lease = f.readHost();
       std::memcpy(dst + static_cast<std::size_t>(a) * n_cells,
                   lease.values().data(), n_cells * sizeof(double));
     } else {
-      std::memcpy(dst + static_cast<std::size_t>(a) * n_cells, f.host_data(),
+      std::memcpy(dst + static_cast<std::size_t>(a) * n_cells, f.hostData(),
                   n_cells * sizeof(double));
     }
   }
@@ -241,9 +241,9 @@ class PyInterfaceGeometry {
   explicit PyInterfaceGeometry(
       alouette::homogenization::composite::InterfaceGeometry geometry)
       : geometry_(std::move(geometry)) {
-    live_object_inc();
+    liveObjectInc();
   }
-  ~PyInterfaceGeometry() { live_object_dec(); }
+  ~PyInterfaceGeometry() { liveObjectDec(); }
 
   PyInterfaceGeometry(const PyInterfaceGeometry&) = delete;
   PyInterfaceGeometry& operator=(const PyInterfaceGeometry&) = delete;
@@ -253,8 +253,8 @@ class PyInterfaceGeometry {
   const alouette::homogenization::composite::InterfaceGeometry& get() const {
     return geometry_;
   }
-  long band_voxels() const { return geometry_.band_voxels; }
-  long fallback_voxels() const { return geometry_.fallback_voxels; }
+  long bandVoxels() const { return geometry_.band_voxels; }
+  long fallbackVoxels() const { return geometry_.fallback_voxels; }
 
  private:
   alouette::homogenization::composite::InterfaceGeometry geometry_;
@@ -265,15 +265,15 @@ class PyPhaseFieldMap {
   PyPhaseFieldMap(const alouette::SpectralGrid& grid, double c1, double c2,
                   const std::string& fft, const std::string& device,
                   const std::string& transport, py::object comm)
-      : execution_(parse_mech_device(device, "PhaseFieldMap")) {
-    require_init("PhaseFieldMap");
-    void* opaque = extract_mpi_comm(comm, "PhaseFieldMap");
+      : execution_(parseMechDevice(device, "PhaseFieldMap")) {
+    requireInit("PhaseFieldMap");
+    void* opaque = extractMpiComm(comm, "PhaseFieldMap");
     if (opaque == nullptr) {
-      opaque = alouette::Runtime::mpi_comm();
+      opaque = alouette::Runtime::mpiComm();
     }
-    const alouette::FftKind fft_kind = parse_mech_fft(fft, "PhaseFieldMap");
+    const alouette::FftKind fft_kind = parseMechFft(fft, "PhaseFieldMap");
     const alouette::DeviceTransport dev_transport =
-        parse_mech_transport(transport, "PhaseFieldMap");
+        parseMechTransport(transport, "PhaseFieldMap");
     if (execution_ == alouette::ExecutionKind::Host &&
         dev_transport != alouette::DeviceTransport::Staged) {
       throw std::invalid_argument(
@@ -281,9 +281,9 @@ class PyPhaseFieldMap {
     }
     map_ = std::make_unique<alouette::homogenization::composite::PhaseFieldMap>(
         grid, opaque, c1, c2, fft_kind, execution_, dev_transport);
-    live_object_inc();
+    liveObjectInc();
   }
-  ~PyPhaseFieldMap() { live_object_dec(); }
+  ~PyPhaseFieldMap() { liveObjectDec(); }
 
   PyPhaseFieldMap(const PyPhaseFieldMap&) = delete;
   PyPhaseFieldMap& operator=(const PyPhaseFieldMap&) = delete;
@@ -293,7 +293,7 @@ class PyPhaseFieldMap {
   std::unique_ptr<PyInterfaceGeometry> compute(
       py::array_t<double, py::array::c_style | py::array::forcecast> phi) {
     alouette::Field<double> phi_field =
-        field_from_numpy_3d("phi", phi, execution_, "PhaseFieldMap.compute");
+        fieldFromNumpy3d("phi", phi, execution_, "PhaseFieldMap.compute");
     alouette::homogenization::composite::InterfaceGeometry geom = [&]() {
       py::gil_scoped_release release;
       return map_->compute(phi_field);
@@ -301,15 +301,15 @@ class PyPhaseFieldMap {
     return std::make_unique<PyInterfaceGeometry>(std::move(geom));
   }
 
-  py::array_t<double> scalar_property(
+  py::array_t<double> scalarProperty(
       const PyInterfaceGeometry& geometry,
       alouette::homogenization::composite::ScalarMap scalar_map, double lambda1,
       double lambda2) const {
     alouette::Field<double> prop = [&]() {
       py::gil_scoped_release release;
-      return map_->scalar_property(geometry.get(), scalar_map, lambda1, lambda2);
+      return map_->scalarProperty(geometry.get(), scalar_map, lambda1, lambda2);
     }();
-    return numpy_from_field(prop);
+    return numpyFromField(prop);
   }
 
   double c1() const { return map_->c1(); }
@@ -326,17 +326,17 @@ class PyIsotropicLaw {
       py::array_t<double, py::array::c_style | py::array::forcecast> lam,
       py::array_t<double, py::array::c_style | py::array::forcecast> mu,
       const std::string& device)
-      : execution_(parse_mech_device(device, "IsotropicLaw")) {
-    require_init("IsotropicLaw");
+      : execution_(parseMechDevice(device, "IsotropicLaw")) {
+    requireInit("IsotropicLaw");
     alouette::Field<double> lam_f =
-        field_from_numpy_3d("lambda", lam, execution_, "IsotropicLaw");
+        fieldFromNumpy3d("lambda", lam, execution_, "IsotropicLaw");
     alouette::Field<double> mu_f =
-        field_from_numpy_3d("mu", mu, execution_, "IsotropicLaw");
+        fieldFromNumpy3d("mu", mu, execution_, "IsotropicLaw");
     law_ = std::make_unique<alouette::homogenization::mechanics::IsotropicLaw>(
         lam_f, mu_f, execution_);
-    live_object_inc();
+    liveObjectInc();
   }
-  ~PyIsotropicLaw() { live_object_dec(); }
+  ~PyIsotropicLaw() { liveObjectDec(); }
 
   PyIsotropicLaw(const PyIsotropicLaw&) = delete;
   PyIsotropicLaw& operator=(const PyIsotropicLaw&) = delete;
@@ -344,37 +344,37 @@ class PyIsotropicLaw {
   PyIsotropicLaw& operator=(PyIsotropicLaw&&) = delete;
 
   alouette::homogenization::mechanics::LocalLaw& law() { return *law_; }
-  bool supports_execution(const std::string& device) const {
-    return law_->supports_execution(
-        parse_mech_device(device, "IsotropicLaw.supports_execution"));
+  bool supportsExecution(const std::string& device) const {
+    return law_->supportsExecution(
+        parseMechDevice(device, "IsotropicLaw.supportsExecution"));
   }
-  bool supports_tangent() const { return law_->supports_tangent(); }
+  bool supportsTangent() const { return law_->supportsTangent(); }
 
   py::list stress(
       const std::vector<
           py::array_t<double, py::array::c_style | py::array::forcecast>>& strain) {
-    auto eps = extract_strain_fields(strain, execution_, "IsotropicLaw.stress");
-    auto sigma = allocate_stress_fields(eps, execution_);
+    auto eps = extractStrainFields(strain, execution_, "IsotropicLaw.stress");
+    auto sigma = allocateStressFields(eps, execution_);
     {
       py::gil_scoped_release release;
       law_->stress(eps, sigma);
     }
-    return stress_fields_to_list(sigma);
+    return stressFieldsToList(sigma);
   }
 
-  py::tuple stress_and_tangent(
+  py::tuple stressAndTangent(
       const std::vector<
           py::array_t<double, py::array::c_style | py::array::forcecast>>& strain) {
-    auto eps = extract_strain_fields(strain, execution_,
-                                     "IsotropicLaw.stress_and_tangent");
-    auto sigma = allocate_stress_fields(eps, execution_);
+    auto eps = extractStrainFields(strain, execution_,
+                                     "IsotropicLaw.stressAndTangent");
+    auto sigma = allocateStressFields(eps, execution_);
     std::vector<alouette::Field<double>> tangent;
     {
       py::gil_scoped_release release;
-      law_->stress_and_tangent(eps, sigma, tangent);
+      law_->stressAndTangent(eps, sigma, tangent);
     }
-    return py::make_tuple(stress_fields_to_list(sigma),
-                          tangent_fields_to_array(tangent));
+    return py::make_tuple(stressFieldsToList(sigma),
+                          tangentFieldsToArray(tangent));
   }
 
  private:
@@ -390,12 +390,12 @@ class PyLaminateLaw {
         execution_(residency_ == alouette::FieldResidency::Device
                        ? alouette::ExecutionKind::Device
                        : alouette::ExecutionKind::Host) {
-    require_init("LaminateLaw");
+    requireInit("LaminateLaw");
     law_ = std::make_unique<alouette::homogenization::composite::LaminateLaw>(
         geometry.get(), lambda1, mu1, lambda2, mu2);
-    live_object_inc();
+    liveObjectInc();
   }
-  ~PyLaminateLaw() { live_object_dec(); }
+  ~PyLaminateLaw() { liveObjectDec(); }
 
   PyLaminateLaw(const PyLaminateLaw&) = delete;
   PyLaminateLaw& operator=(const PyLaminateLaw&) = delete;
@@ -403,39 +403,39 @@ class PyLaminateLaw {
   PyLaminateLaw& operator=(PyLaminateLaw&&) = delete;
 
   alouette::homogenization::mechanics::LocalLaw& law() { return *law_; }
-  double stiffness_ratio() const { return law_->stiffness_ratio(); }
-  long band_voxels() const { return law_->band_voxels(); }
-  bool supports_execution(const std::string& device) const {
-    return law_->supports_execution(
-        parse_mech_device(device, "LaminateLaw.supports_execution"));
+  double stiffnessRatio() const { return law_->stiffnessRatio(); }
+  long bandVoxels() const { return law_->bandVoxels(); }
+  bool supportsExecution(const std::string& device) const {
+    return law_->supportsExecution(
+        parseMechDevice(device, "LaminateLaw.supportsExecution"));
   }
-  bool supports_tangent() const { return law_->supports_tangent(); }
+  bool supportsTangent() const { return law_->supportsTangent(); }
 
   py::list stress(
       const std::vector<
           py::array_t<double, py::array::c_style | py::array::forcecast>>& strain) {
-    auto eps = extract_strain_fields(strain, execution_, "LaminateLaw.stress");
-    auto sigma = allocate_stress_fields(eps, execution_);
+    auto eps = extractStrainFields(strain, execution_, "LaminateLaw.stress");
+    auto sigma = allocateStressFields(eps, execution_);
     {
       py::gil_scoped_release release;
       law_->stress(eps, sigma);
     }
-    return stress_fields_to_list(sigma);
+    return stressFieldsToList(sigma);
   }
 
-  py::tuple stress_and_tangent(
+  py::tuple stressAndTangent(
       const std::vector<
           py::array_t<double, py::array::c_style | py::array::forcecast>>& strain) {
-    auto eps = extract_strain_fields(strain, execution_,
-                                     "LaminateLaw.stress_and_tangent");
-    auto sigma = allocate_stress_fields(eps, execution_);
+    auto eps = extractStrainFields(strain, execution_,
+                                     "LaminateLaw.stressAndTangent");
+    auto sigma = allocateStressFields(eps, execution_);
     std::vector<alouette::Field<double>> tangent;
     {
       py::gil_scoped_release release;
-      law_->stress_and_tangent(eps, sigma, tangent);
+      law_->stressAndTangent(eps, sigma, tangent);
     }
-    return py::make_tuple(stress_fields_to_list(sigma),
-                          tangent_fields_to_array(tangent));
+    return py::make_tuple(stressFieldsToList(sigma),
+                          tangentFieldsToArray(tangent));
   }
 
  private:
@@ -455,12 +455,12 @@ class PyMechanicsCell {
       const std::string& fft, const std::string& device,
       const std::string& transport, py::object comm)
       : grid_(std::move(grid)) {
-    require_init("MechanicsCell");
-    void* opaque = extract_mpi_comm(comm, "MechanicsCell");
+    requireInit("MechanicsCell");
+    void* opaque = extractMpiComm(comm, "MechanicsCell");
     if (opaque == nullptr) {
-      opaque = alouette::Runtime::mpi_comm();
+      opaque = alouette::Runtime::mpiComm();
     }
-    MPI_Comm mpi_comm = alouette::core::to_mpi_comm(opaque);
+    MPI_Comm mpi_comm = alouette::core::toMpiComm(opaque);
     int rank = 0;
     int np = 1;
     MPI_Comm_rank(mpi_comm, &rank);
@@ -470,11 +470,11 @@ class PyMechanicsCell {
     const int split_extent = is_2d ? grid_.Ny : grid_.Nz;
     const char* split_axis = is_2d ? "y" : "z";
 
-    execution_ = parse_mech_device(device, "MechanicsCell");
-    const auto op = parse_mech_kind(kind);
-    const auto fft_kind = parse_mech_fft(fft, "MechanicsCell");
+    execution_ = parseMechDevice(device, "MechanicsCell");
+    const auto op = parseMechKind(kind);
+    const auto fft_kind = parseMechFft(fft, "MechanicsCell");
     const auto dev_transport =
-        parse_mech_transport(transport, "MechanicsCell");
+        parseMechTransport(transport, "MechanicsCell");
     if (execution_ == alouette::ExecutionKind::Host &&
         dev_transport != alouette::DeviceTransport::Staged) {
       throw std::invalid_argument(
@@ -511,7 +511,7 @@ class PyMechanicsCell {
       local_err = e.what();
     }
     const std::string refusal =
-        alouette::core::collective_failure(local_err.empty(), local_err, opaque);
+        alouette::core::collectiveFailure(local_err.empty(), local_err, opaque);
     if (!refusal.empty()) {
       throw std::invalid_argument(refusal);
     }
@@ -549,8 +549,8 @@ class PyMechanicsCell {
                                       alouette::FieldResidency::Device);
       alouette::Field<double> mu_dev("mu_dev", grid_.Nx, lny, lnz,
                                      alouette::FieldResidency::Device);
-      lam_dev.copy_from(lam_in);
-      mu_dev.copy_from(mu_in);
+      lam_dev.copyFrom(lam_in);
+      mu_dev.copyFrom(mu_in);
       lam_in = std::move(lam_dev);
       mu_in = std::move(mu_dev);
     }
@@ -564,7 +564,7 @@ class PyMechanicsCell {
     cell_ = std::make_unique<alouette::homogenization::mechanics::MechanicsCell>(
         grid_, opaque, lam_in, mu_in, op, lref, mref, use_anderson, fft_kind,
         execution_, dev_transport);
-    live_object_inc();
+    liveObjectInc();
   }
 
   PyMechanicsCell(alouette::SpectralGrid grid, py::object law_obj,
@@ -573,16 +573,16 @@ class PyMechanicsCell {
                   const std::string& device, const std::string& transport,
                   py::object comm)
       : grid_(std::move(grid)) {
-    require_init("MechanicsCell");
-    void* opaque = extract_mpi_comm(comm, "MechanicsCell");
+    requireInit("MechanicsCell");
+    void* opaque = extractMpiComm(comm, "MechanicsCell");
     if (opaque == nullptr) {
-      opaque = alouette::Runtime::mpi_comm();
+      opaque = alouette::Runtime::mpiComm();
     }
-    execution_ = parse_mech_device(device, "MechanicsCell");
-    const auto op = parse_mech_kind(kind);
-    const auto fft_kind = parse_mech_fft(fft, "MechanicsCell");
+    execution_ = parseMechDevice(device, "MechanicsCell");
+    const auto op = parseMechKind(kind);
+    const auto fft_kind = parseMechFft(fft, "MechanicsCell");
     const auto dev_transport =
-        parse_mech_transport(transport, "MechanicsCell");
+        parseMechTransport(transport, "MechanicsCell");
     if (execution_ == alouette::ExecutionKind::Host &&
         dev_transport != alouette::DeviceTransport::Staged) {
       throw std::invalid_argument(
@@ -602,24 +602,24 @@ class PyMechanicsCell {
     cell_ = std::make_unique<alouette::homogenization::mechanics::MechanicsCell>(
         grid_, opaque, *law_ptr, op, lambda_ref, mu_ref, use_anderson, fft_kind,
         execution_, dev_transport);
-    live_object_inc();
+    liveObjectInc();
   }
 
-  ~PyMechanicsCell() { live_object_dec(); }
+  ~PyMechanicsCell() { liveObjectDec(); }
 
   PyMechanicsCell(const PyMechanicsCell&) = delete;
   PyMechanicsCell& operator=(const PyMechanicsCell&) = delete;
   PyMechanicsCell(PyMechanicsCell&&) = delete;
   PyMechanicsCell& operator=(PyMechanicsCell&&) = delete;
 
-  void set_applied_strain(const std::vector<double>& E) {
-    cell_->set_applied_strain(
-        extract_vec6(E, "MechanicsCell.set_applied_strain"));
+  void setAppliedStrain(const std::vector<double>& E) {
+    cell_->setAppliedStrain(
+        extractVec6(E, "MechanicsCell.setAppliedStrain"));
   }
 
-  void set_applied_stress(const std::vector<double>& Sigma) {
-    cell_->set_applied_stress(
-        extract_vec6(Sigma, "MechanicsCell.set_applied_stress"));
+  void setAppliedStress(const std::vector<double>& Sigma) {
+    cell_->setAppliedStress(
+        extractVec6(Sigma, "MechanicsCell.setAppliedStress"));
   }
 
   bool solve(int max_iter, double eta_tol) {
@@ -627,7 +627,7 @@ class PyMechanicsCell {
     return cell_->solve(max_iter, eta_tol);
   }
 
-  bool solve_newton(int max_iter, double eta_tol, double krylov_rtol,
+  bool solveNewton(int max_iter, double eta_tol, double krylov_rtol,
                     int krylov_max_iter, int krylov_restart,
                     bool use_line_search, double armijo_c1,
                     int max_backtracks) {
@@ -639,23 +639,23 @@ class PyMechanicsCell {
     opts.armijo_c1 = armijo_c1;
     opts.max_backtracks = max_backtracks;
     py::gil_scoped_release release;
-    return cell_->solve_newton(max_iter, eta_tol, opts);
+    return cell_->solveNewton(max_iter, eta_tol, opts);
   }
 
-  double mean_stress(int component) const {
+  double meanStress(int component) const {
     if (component < 0 || component >= kSymComponents) {
-      throw std::out_of_range("MechanicsCell.mean_stress: component " +
+      throw std::out_of_range("MechanicsCell.meanStress: component " +
                               std::to_string(component) + " is outside 0..5");
     }
-    return cell_->mean_stress(component);
+    return cell_->meanStress(component);
   }
 
-  double mean_strain(int component) const {
+  double meanStrain(int component) const {
     if (component < 0 || component >= kSymComponents) {
-      throw std::out_of_range("MechanicsCell.mean_strain: component " +
+      throw std::out_of_range("MechanicsCell.meanStrain: component " +
                               std::to_string(component) + " is outside 0..5");
     }
-    return cell_->mean_strain(component);
+    return cell_->meanStrain(component);
   }
 
   int iterations() const { return cell_->iterations(); }
@@ -667,52 +667,52 @@ class PyMechanicsCell {
     return execution_ == alouette::ExecutionKind::Device ? "cuda" : "host";
   }
 
-  py::array_t<double> strain_snapshot(int component) const {
+  py::array_t<double> strainSnapshot(int component) const {
     if (component < 0 || component >= kSymComponents) {
-      throw std::out_of_range("MechanicsCell.strain_snapshot: component " +
+      throw std::out_of_range("MechanicsCell.strainSnapshot: component " +
                               std::to_string(component) + " is outside 0..5");
     }
-    return numpy_from_field(cell_->strain(component));
+    return numpyFromField(cell_->strain(component));
   }
 
-  py::array_t<double> stress_snapshot(int component) const {
+  py::array_t<double> stressSnapshot(int component) const {
     if (component < 0 || component >= kSymComponents) {
-      throw std::out_of_range("MechanicsCell.stress_snapshot: component " +
+      throw std::out_of_range("MechanicsCell.stressSnapshot: component " +
                               std::to_string(component) + " is outside 0..5");
     }
-    return numpy_from_field(cell_->stress(component));
+    return numpyFromField(cell_->stress(component));
   }
 
-  void set_strain_local(
+  void setStrainLocal(
       int component,
       py::array_t<double, py::array::c_style | py::array::forcecast> values) {
     if (component < 0 || component >= kSymComponents) {
-      throw std::out_of_range("MechanicsCell.set_strain_local: component " +
+      throw std::out_of_range("MechanicsCell.setStrainLocal: component " +
                               std::to_string(component) + " is outside 0..5");
     }
     auto& f = cell_->strain(component);
     if (values.ndim() != 3) {
       throw std::invalid_argument(
-          "MechanicsCell.set_strain_local: expected a 3-D (Nz, Ny, Nx) array");
+          "MechanicsCell.setStrainLocal: expected a 3-D (Nz, Ny, Nx) array");
     }
     const std::array<int, 3> s = f.shape3();
     if (values.shape(0) != s[2] || values.shape(1) != s[1] ||
         values.shape(2) != s[0]) {
       throw std::invalid_argument(
-          "MechanicsCell.set_strain_local: shape mismatch with local slab");
+          "MechanicsCell.setStrainLocal: shape mismatch with local slab");
     }
     if (f.residency() == alouette::FieldResidency::Device) {
-      auto edit = f.overwrite_host();
+      auto edit = f.overwriteHost();
       std::memcpy(edit.values().data(), values.data(),
                   static_cast<std::size_t>(values.size()) * sizeof(double));
       edit.commit();
     } else {
-      std::memcpy(f.host_data(), values.data(),
+      std::memcpy(f.hostData(), values.data(),
                   static_cast<std::size_t>(values.size()) * sizeof(double));
     }
   }
 
-  py::array_t<double> effective_stiffness(int max_iter, double eta_tol,
+  py::array_t<double> effectiveStiffness(int max_iter, double eta_tol,
                                           bool use_newton) {
     py::array_t<double> C_eff({kSymComponents, kSymComponents});
     auto out = C_eff.mutable_unchecked<2>();
@@ -730,18 +730,18 @@ class PyMechanicsCell {
         }
         std::array<double, kSymComponents> E{};
         E[static_cast<std::size_t>(j)] = 1.0;
-        cell_->set_applied_strain(E);
-        const bool ok = use_newton ? cell_->solve_newton(max_iter, eta_tol)
+        cell_->setAppliedStrain(E);
+        const bool ok = use_newton ? cell_->solveNewton(max_iter, eta_tol)
                                    : cell_->solve(max_iter, eta_tol);
         if (!ok) {
           throw std::runtime_error(
-              "MechanicsCell.effective_stiffness: load " + std::to_string(j) +
+              "MechanicsCell.effectiveStiffness: load " + std::to_string(j) +
               " failed to converge within max_iter=" +
               std::to_string(max_iter) +
               " (residual=" + std::to_string(cell_->residual()) + ")");
         }
         for (int i = 0; i < kSymComponents; ++i) {
-          out(i, j) = cell_->mean_stress(i);
+          out(i, j) = cell_->meanStress(i);
         }
       }
     }
@@ -761,10 +761,10 @@ class PyMechanicsCell {
  * \brief Register M5/M6 mechanics and composite classes on the module.
  * \param m The pybind11 module to register the classes on.
  */
-void bind_mechanics(py::module_& m) {
+void bindMechanics(py::module_& m) {
   py::enum_<alouette::homogenization::composite::ScalarMap>(
       m, "ScalarMap",
-      "Scalar property interpolation rules for PhaseFieldMap.scalar_property.")
+      "Scalar property interpolation rules for PhaseFieldMap.scalarProperty.")
       .value("HInterpolation",
              alouette::homogenization::composite::ScalarMap::HInterpolation)
       .value("VoigtMixture",
@@ -778,20 +778,20 @@ void bind_mechanics(py::module_& m) {
       m, "InterfaceGeometry",
       "Per-snapshot lever-rule fraction and spectral normal produced by "
       "PhaseFieldMap.compute(). Counted by alouette.finalize().")
-      .def_property_readonly("band_voxels", &PyInterfaceGeometry::band_voxels)
-      .def_property_readonly("fallback_voxels",
-                             &PyInterfaceGeometry::fallback_voxels)
-      .def("f2_snapshot",
-           [](const PyInterfaceGeometry& g) { return numpy_from_field(g.get().f2); },
+      .def_property_readonly("bandVoxels", &PyInterfaceGeometry::bandVoxels)
+      .def_property_readonly("fallbackVoxels",
+                             &PyInterfaceGeometry::fallbackVoxels)
+      .def("f2Snapshot",
+           [](const PyInterfaceGeometry& g) { return numpyFromField(g.get().f2); },
            "Owned (Nz, Ny, Nx) float64 copy of the phase-2 fraction field.")
-      .def("nx_snapshot",
-           [](const PyInterfaceGeometry& g) { return numpy_from_field(g.get().nx); },
+      .def("nxSnapshot",
+           [](const PyInterfaceGeometry& g) { return numpyFromField(g.get().nx); },
            "Owned (Nz, Ny, Nx) float64 copy of the normal x-component.")
-      .def("ny_snapshot",
-           [](const PyInterfaceGeometry& g) { return numpy_from_field(g.get().ny); },
+      .def("nySnapshot",
+           [](const PyInterfaceGeometry& g) { return numpyFromField(g.get().ny); },
            "Owned (Nz, Ny, Nx) float64 copy of the normal y-component.")
-      .def("nz_snapshot",
-           [](const PyInterfaceGeometry& g) { return numpy_from_field(g.get().nz); },
+      .def("nzSnapshot",
+           [](const PyInterfaceGeometry& g) { return numpyFromField(g.get().nz); },
            "Owned (Nz, Ny, Nx) float64 copy of the normal z-component.");
 
   py::class_<PyPhaseFieldMap>(
@@ -816,7 +816,7 @@ void bind_mechanics(py::module_& m) {
       .def("compute", &PyPhaseFieldMap::compute, py::arg("phi"),
            "Compute interface geometry (fraction + spectral normal) from a "
            "local (Nz, Ny, Nx) float64 phase-field array.")
-      .def("scalar_property", &PyPhaseFieldMap::scalar_property,
+      .def("scalarProperty", &PyPhaseFieldMap::scalarProperty,
            py::arg("geometry"), py::arg("scalar_map"), py::arg("lambda1"),
            py::arg("lambda2"),
            "Evaluate a scalar property map over an InterfaceGeometry snapshot.");
@@ -837,12 +837,12 @@ void bind_mechanics(py::module_& m) {
            py::arg("lambda_voxels"), py::arg("mu_voxels"),
            py::arg("device") = std::string("host"),
            "Construct from local (Nz, Ny, Nx) float64 Lame coefficient arrays.")
-      .def("supports_execution", &PyIsotropicLaw::supports_execution,
+      .def("supportsExecution", &PyIsotropicLaw::supportsExecution,
            py::arg("device") = std::string("host"))
-      .def("supports_tangent", &PyIsotropicLaw::supports_tangent)
+      .def("supportsTangent", &PyIsotropicLaw::supportsTangent)
       .def("stress", &PyIsotropicLaw::stress, py::arg("strain"),
            "Evaluate sigma = C(x) : eps for 6 local (Nz, Ny, Nx) strain arrays.")
-      .def("stress_and_tangent", &PyIsotropicLaw::stress_and_tangent,
+      .def("stressAndTangent", &PyIsotropicLaw::stressAndTangent,
            py::arg("strain"),
            "Evaluate (sigma_list[6], tangent(36, Nz, Ny, Nx)) in TFEL order.");
 
@@ -857,14 +857,14 @@ void bind_mechanics(py::module_& m) {
            py::arg("geometry"), py::arg("lambda1"), py::arg("mu1"),
            py::arg("lambda2"), py::arg("mu2"),
            "Assemble rank-one laminate effective stiffness C*(x) per voxel.")
-      .def("stiffness_ratio", &PyLaminateLaw::stiffness_ratio)
-      .def("band_voxels", &PyLaminateLaw::band_voxels)
-      .def("supports_execution", &PyLaminateLaw::supports_execution,
+      .def("stiffnessRatio", &PyLaminateLaw::stiffnessRatio)
+      .def("bandVoxels", &PyLaminateLaw::bandVoxels)
+      .def("supportsExecution", &PyLaminateLaw::supportsExecution,
            py::arg("device") = std::string("host"))
-      .def("supports_tangent", &PyLaminateLaw::supports_tangent)
+      .def("supportsTangent", &PyLaminateLaw::supportsTangent)
       .def("stress", &PyLaminateLaw::stress, py::arg("strain"),
            "Evaluate laminate stress for 6 local (Nz, Ny, Nx) strain arrays.")
-      .def("stress_and_tangent", &PyLaminateLaw::stress_and_tangent,
+      .def("stressAndTangent", &PyLaminateLaw::stressAndTangent,
            py::arg("strain"),
            "Evaluate (sigma_list[6], tangent(36, Nz, Ny, Nx)) in TFEL order.");
 
@@ -916,38 +916,38 @@ void bind_mechanics(py::module_& m) {
            py::keep_alive<1, 3>(),
            py::keep_alive<1, 11>(),
            "Construct a MechanicsCell from an IsotropicLaw or LaminateLaw.")
-      .def("set_applied_strain", &PyMechanicsCell::set_applied_strain,
+      .def("setAppliedStrain", &PyMechanicsCell::setAppliedStrain,
            py::arg("E"),
            "Set applied macroscopic strain (6 floats in TFEL order).")
-      .def("set_applied_stress", &PyMechanicsCell::set_applied_stress,
+      .def("setAppliedStress", &PyMechanicsCell::setAppliedStress,
            py::arg("Sigma"),
            "Set applied macroscopic stress (6 floats in TFEL order).")
       .def("solve", &PyMechanicsCell::solve,
            py::arg("max_iter") = kDefaultMaxIter,
            py::arg("eta_tol") = kDefaultEtaTol,
            "Run the fixed-point iteration to tolerance.")
-      .def("solve_newton", &PyMechanicsCell::solve_newton,
+      .def("solveNewton", &PyMechanicsCell::solveNewton,
            py::arg("max_iter") = kDefaultNewtonMaxIter,
            py::arg("eta_tol") = kDefaultEtaTol,
            py::arg("krylov_rtol") = 1e-4, py::arg("krylov_max_iter") = 60,
            py::arg("krylov_restart") = 30, py::arg("use_line_search") = true,
            py::arg("armijo_c1") = 1e-4, py::arg("max_backtracks") = 8,
            "Run the matrix-free Newton-Krylov solver to tolerance.")
-      .def("mean_stress", &PyMechanicsCell::mean_stress, py::arg("component"))
-      .def("mean_strain", &PyMechanicsCell::mean_strain, py::arg("component"))
+      .def("meanStress", &PyMechanicsCell::meanStress, py::arg("component"))
+      .def("meanStrain", &PyMechanicsCell::meanStrain, py::arg("component"))
       .def("iterations", &PyMechanicsCell::iterations)
       .def("residual", &PyMechanicsCell::residual)
       .def("d", &PyMechanicsCell::d)
       .def("lambda0", &PyMechanicsCell::lambda0)
       .def("mu0", &PyMechanicsCell::mu0)
       .def("execution", &PyMechanicsCell::execution)
-      .def("strain_snapshot", &PyMechanicsCell::strain_snapshot,
+      .def("strainSnapshot", &PyMechanicsCell::strainSnapshot,
            py::arg("component"))
-      .def("stress_snapshot", &PyMechanicsCell::stress_snapshot,
+      .def("stressSnapshot", &PyMechanicsCell::stressSnapshot,
            py::arg("component"))
-      .def("set_strain_local", &PyMechanicsCell::set_strain_local,
+      .def("setStrainLocal", &PyMechanicsCell::setStrainLocal,
            py::arg("component"), py::arg("values"))
-      .def("effective_stiffness", &PyMechanicsCell::effective_stiffness,
+      .def("effectiveStiffness", &PyMechanicsCell::effectiveStiffness,
            py::arg("max_iter") = kDefaultMaxIter,
            py::arg("eta_tol") = kDefaultEtaTol,
            py::arg("use_newton") = false,

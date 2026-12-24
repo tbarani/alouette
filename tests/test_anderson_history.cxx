@@ -40,7 +40,7 @@ void clear(Field<double>& f) {
   }
 }
 
-void set_component(Field<double>& f, int component, double value) {
+void setComponent(Field<double>& f, int component, double value) {
   clear(f);
   f.host(component, 0, 0) = value;
 }
@@ -52,8 +52,8 @@ void set_component(Field<double>& f, int component, double value) {
 double drive(alouette::core::Anderson& aa, Field<double>& iterate,
              Field<double>& g, Field<double>& residual, int component,
              double g_value, double f_value) {
-  set_component(g, component, g_value);
-  set_component(residual, component, f_value);
+  setComponent(g, component, g_value);
+  setComponent(residual, component, f_value);
   std::vector<Field<double>*> it{&iterate};
   std::vector<Field<double>*> gv{&g};
   std::vector<Field<double>*> rv{&residual};
@@ -64,7 +64,7 @@ double drive(alouette::core::Anderson& aa, Field<double>& iterate,
 // alpha_i = (1 / f_i^2) / sum_j (1 / f_j^2). This is the independent reference
 // for the ordering test: it uses the live residuals the test supplied, not the
 // accelerator's internal state.
-std::vector<double> diagonal_weights(const std::vector<double>& f) {
+std::vector<double> diagonalWeights(const std::vector<double>& f) {
   double sum = 0.0;
   for (double v : f) {
     sum += 1.0 / (v * v);
@@ -76,7 +76,7 @@ std::vector<double> diagonal_weights(const std::vector<double>& f) {
   return alpha;
 }
 
-void test_circular_order() {
+void testCircularOrder() {
   std::printf("Circular history ordering\n");
   constexpr int kNx = 4;
   constexpr int kNy = 1;
@@ -84,12 +84,12 @@ void test_circular_order() {
   constexpr int kD = 1;
   constexpr int kM = 3;
   alouette::core::Anderson aa(kNx, kNy, kNz, kD, kM,
-                               alouette::Runtime::mpi_comm());
+                               alouette::Runtime::mpiComm());
   Field<double> iterate("iterate", kNx, kNy, kNz);
   Field<double> g("g", kNx, kNy, kNz);
   Field<double> residual("residual", kNx, kNy, kNz);
 
-  check(aa.history_size() == 0, "a fresh accelerator has no live history");
+  check(aa.historySize() == 0, "a fresh accelerator has no live history");
 
   // f0 = 1 e0, f1 = 0.9 e1, f2 = 0.8 e2: orthogonal residuals with strictly
   // decreasing norms, so the stagnation policy does not fire and the Gram is
@@ -97,9 +97,9 @@ void test_circular_order() {
   const std::vector<double> f_values = {1.0, 0.9, 0.8};
   for (int i = 0; i < 3; ++i) {
     drive(aa, iterate, g, residual, i, 1.0, f_values[static_cast<std::size_t>(i)]);
-    check(aa.history_size() == i + 1, "history grows one live slot per step");
+    check(aa.historySize() == i + 1, "history grows one live slot per step");
   }
-  const std::vector<double> alpha3 = diagonal_weights(f_values);
+  const std::vector<double> alpha3 = diagonalWeights(f_values);
   for (int i = 0; i < 3; ++i) {
     check(close(iterate.host(i, 0, 0), alpha3[static_cast<std::size_t>(i)]),
           "three live entries: the mix uses the inverse-variance weights");
@@ -110,10 +110,10 @@ void test_circular_order() {
   // must be exactly zero (e0 is gone), and components 1..3 carry the new
   // weights.
   drive(aa, iterate, g, residual, 3, 1.0, 0.7);
-  check(aa.history_size() == kM, "the history stays full at m()");
+  check(aa.historySize() == kM, "the history stays full at m()");
   check(iterate.host(0, 0, 0) == 0.0,
         "the oldest entry is overwritten, not reused");
-  const std::vector<double> alpha3_after = diagonal_weights({0.9, 0.8, 0.7});
+  const std::vector<double> alpha3_after = diagonalWeights({0.9, 0.8, 0.7});
   for (int i = 0; i < 3; ++i) {
     check(close(iterate.host(i + 1, 0, 0),
                 alpha3_after[static_cast<std::size_t>(i)]),
@@ -121,7 +121,7 @@ void test_circular_order() {
   }
 }
 
-void test_no_allocation_after_warmup() {
+void testNoAllocationAfterWarmup() {
   std::printf("Steady-state allocation gate\n");
   constexpr int kNx = 8;
   constexpr int kNy = 1;
@@ -129,7 +129,7 @@ void test_no_allocation_after_warmup() {
   constexpr int kD = 1;
   constexpr int kM = 5;
   alouette::core::Anderson aa(kNx, kNy, kNz, kD, kM,
-                               alouette::Runtime::mpi_comm());
+                               alouette::Runtime::mpiComm());
   Field<double> iterate("iterate", kNx, kNy, kNz);
   Field<double> g("g", kNx, kNy, kNz);
   Field<double> residual("residual", kNx, kNy, kNz);
@@ -140,21 +140,21 @@ void test_no_allocation_after_warmup() {
     scale *= 0.99;
     drive(aa, iterate, g, residual, n % kNx, 1.0, scale);
   }
-  const std::size_t before = Field<double>::total_allocations();
-  const std::size_t live_before = Field<double>::live_allocations();
+  const std::size_t before = Field<double>::totalAllocations();
+  const std::size_t live_before = Field<double>::liveAllocations();
   for (int n = 0; n < 50; ++n) {
     scale *= 0.99;
     drive(aa, iterate, g, residual, n % kNx, 1.0, scale);
   }
-  const std::size_t after = Field<double>::total_allocations();
-  const std::size_t live_after = Field<double>::live_allocations();
+  const std::size_t after = Field<double>::totalAllocations();
+  const std::size_t live_after = Field<double>::liveAllocations();
   check(after == before,
         "no Field backing-store allocation after warm-up");
   check(live_after == live_before,
         "the steady state leaks no Field backing store");
 }
 
-void test_rank_deficient_history() {
+void testRankDeficientHistory() {
   std::printf("Rank-deficient history\n");
   constexpr int kNx = 4;
   constexpr int kNy = 1;
@@ -162,7 +162,7 @@ void test_rank_deficient_history() {
   constexpr int kD = 1;
   constexpr int kM = 2;
   alouette::core::Anderson aa(kNx, kNy, kNz, kD, kM,
-                               alouette::Runtime::mpi_comm());
+                               alouette::Runtime::mpiComm());
   Field<double> iterate("iterate", kNx, kNy, kNz);
   Field<double> g("g", kNx, kNy, kNz);
   Field<double> residual("residual", kNx, kNy, kNz);
@@ -174,9 +174,9 @@ void test_rank_deficient_history() {
   // stays finite and bounded -- not a cancellation-dominated blow-up -- and the
   // backward-error check accepts it because the solved system is accurate.
   drive(aa, iterate, g, residual, 0, 1.0, 1.0);
-  set_component(g, 0, 0.5);
+  setComponent(g, 0, 0.5);
   g.host(1, 0, 0) = 1e-8;
-  set_component(residual, 0, 0.5);
+  setComponent(residual, 0, 0.5);
   residual.host(1, 0, 0) = 1e-8;
   std::vector<Field<double>*> it{&iterate};
   std::vector<Field<double>*> gv{&g};
@@ -194,7 +194,7 @@ void test_rank_deficient_history() {
   // the constraint picks the newest entry. This exercises the zero-pivot row
   // without relying on the unobservable exact-singular fallback.
   alouette::core::Anderson zero(kNx, kNy, kNz, kD, kM,
-                                alouette::Runtime::mpi_comm());
+                                alouette::Runtime::mpiComm());
   Field<double> z_iterate("z_iterate", kNx, kNy, kNz);
   Field<double> z_g("z_g", kNx, kNy, kNz);
   Field<double> z_residual("z_residual", kNx, kNy, kNz);
@@ -204,7 +204,7 @@ void test_rank_deficient_history() {
         "a zero residual row still yields the newest entry, not a NaN");
 }
 
-void test_reset() {
+void testReset() {
   std::printf("Reset\n");
   constexpr int kNx = 4;
   constexpr int kNy = 1;
@@ -212,18 +212,18 @@ void test_reset() {
   constexpr int kD = 1;
   constexpr int kM = 3;
   alouette::core::Anderson aa(kNx, kNy, kNz, kD, kM,
-                               alouette::Runtime::mpi_comm());
+                               alouette::Runtime::mpiComm());
   Field<double> iterate("iterate", kNx, kNy, kNz);
   Field<double> g("g", kNx, kNy, kNz);
   Field<double> residual("residual", kNx, kNy, kNz);
   for (int i = 0; i < kM; ++i) {
     drive(aa, iterate, g, residual, i, 1.0, 1.0 - 0.1 * i);
   }
-  check(aa.history_size() == kM, "the history is full before reset");
+  check(aa.historySize() == kM, "the history is full before reset");
   aa.reset();
-  check(aa.history_size() == 0, "reset clears the live history");
+  check(aa.historySize() == 0, "reset clears the live history");
   drive(aa, iterate, g, residual, 0, 1.0, 0.5);
-  check(aa.history_size() == 1, "the first step after reset is live again");
+  check(aa.historySize() == 1, "the first step after reset is live again");
 }
 
 }  // namespace
@@ -237,10 +237,10 @@ void test_reset() {
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   std::printf("Anderson circular history\n");
-  test_circular_order();
-  test_no_allocation_after_warmup();
-  test_rank_deficient_history();
-  test_reset();
+  testCircularOrder();
+  testNoAllocationAfterWarmup();
+  testRankDeficientHistory();
+  testReset();
   alouette::Runtime::finalize();
   if (failures != 0) {
     std::printf("FAIL: %d check(s) failed\n", failures);

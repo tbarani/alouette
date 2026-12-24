@@ -38,10 +38,10 @@ static int run() {
 
   alouette::Field<std::complex<double>> phi_hat("phi_hat", Nx, Ny);
 
-  auto fft = alouette::make_heffte_backend_2d_c2c(Nx, Ny,
-                                                  alouette::Runtime::mpi_comm());
-  assert(fft->size_inbox() == Nx * Ny);
-  assert(fft->size_outbox() == Nx * Ny);
+  auto fft = alouette::makeHeffteBackend2dC2c(Nx, Ny,
+                                                  alouette::Runtime::mpiComm());
+  assert(fft->sizeInbox() == Nx * Ny);
+  assert(fft->sizeOutbox() == Nx * Ny);
 
   // Forward: real -> spectral (the c2c backend embeds the reals internally).
   fft->forward(phi.data(), phi_hat.data());

@@ -158,8 +158,8 @@ constexpr std::array<int, 3> kExcludedChannels = {2, 4, 5};
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every numeric check goes through gold::check / gold::check_abs /
- * gold::check_le (computed AND reference printed); this helper carries only
+ * Every numeric check goes through gold::check / gold::checkAbs /
+ * gold::checkLe (computed AND reference printed); this helper carries only
  * the conditions that have no reference value, e.g. "the solve converged" or
  * "the two solves started from the same iterate".
  *
@@ -182,8 +182,8 @@ static int check(bool ok, const char* what) {
  * axis neighbours carries the OTHER phase's value. The fixture writes exactly
  * the two phase values into `lambda`, so a value comparison IS the phase
  * comparison (no tolerance, no epsilon: a third value cannot occur by
- * construction of `fill_disk`). The v2 mode uses this as the DISJOINTNESS
- * partner of its interior mask (`build_mask`): the mask must not touch the
+ * construction of `fillDisk`). The v2 mode uses this as the DISJOINTNESS
+ * partner of its interior mask (`buildMask`): the mask must not touch the
  * band, and the check asserts it executably.
  *
  * \param lambda The per-voxel first Lame coefficient (this rank's slab).
@@ -192,7 +192,7 @@ static int check(bool ok, const char* what) {
  * \param band   OUT: `nx * ny` flags, 1 for a band voxel (resized).
  * \return The number of band voxels.
  */
-static long long build_band(const alouette::Field<double>& lambda, int nx,
+static long long buildBand(const alouette::Field<double>& lambda, int nx,
                             int ny, std::vector<char>& band) {
   band.assign(static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny), 0);
   long long count = 0;
@@ -219,7 +219,7 @@ static long long build_band(const alouette::Field<double>& lambda, int nx,
  *        ball lies fully inside the inclusion phase.
  *
  * The phase test is a value comparison against the inclusion value the raster
- * wrote (exact equality -- `fill_disk` writes exactly two values); the ball's
+ * wrote (exact equality -- `fillDisk` writes exactly two values); the ball's
  * offsets are periodic, so the test is total rather than silently truncated
  * at the boundary (this fixture's inclusion does not touch it).
  *
@@ -231,7 +231,7 @@ static long long build_band(const alouette::Field<double>& lambda, int nx,
  * \param mask      OUT: `nx * ny` flags, 1 for a masked voxel (resized).
  * \return The number of masked voxels.
  */
-static long long build_mask(const alouette::Field<double>& lambda, int nx,
+static long long buildMask(const alouette::Field<double>& lambda, int nx,
                             int ny, double inclusion, int margin,
                             std::vector<char>& mask) {
   mask.assign(static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny), 0);
@@ -282,11 +282,11 @@ struct MaskIndex {
  *        cell's current iterate (a serial real-space pass over the slab's
  *        host storage).
  * \param cell       The solver; its six `strain(a)` views are read.
- * \param mask       The interior mask (`build_mask`).
+ * \param mask       The interior mask (`buildMask`).
  * \param mask_count The number of masked voxels (nonzero).
  * \return The per-component means and L2 deviations.
  */
-static MaskIndex compute_mask_index(alouette::homogenization::mechanics::MechanicsCell& cell,
+static MaskIndex computeMaskIndex(alouette::homogenization::mechanics::MechanicsCell& cell,
                                     const std::vector<char>& mask,
                                     long long mask_count) {
   const int nx = cell.strain(0).extent(0);
@@ -347,7 +347,7 @@ static std::vector<double> snapshot(alouette::homogenization::mechanics::Mechani
  * \param b The other snapshot (same size).
  * \return `max |a_i - b_i|` (0 for empty input).
  */
-static double max_abs_difference(const std::vector<double>& a,
+static double maxAbsDifference(const std::vector<double>& a,
                                  const std::vector<double>& b) {
   double worst = 0.0;
   const std::size_t n = std::min(a.size(), b.size());
@@ -394,7 +394,7 @@ static SettleResult settle(alouette::homogenization::mechanics::MechanicsCell& c
     cell.solve(kStagnationChunk, 0.0);
     out.iterations += kStagnationChunk;
     const std::vector<double> cur = snapshot(cell);
-    out.delta = max_abs_difference(prev, cur);
+    out.delta = maxAbsDifference(prev, cur);
     prev = cur;
     if (out.delta <= bound) {
       out.quiet = true;
@@ -423,7 +423,7 @@ static SettleResult settle(alouette::homogenization::mechanics::MechanicsCell& c
  * \param worst_zero OUT: the worst absolute residue on a zero seen.
  * \return 0 if every gold check passed, the number of failures otherwise.
  */
-static int compare_dilute_entries(const char* tag,
+static int compareDiluteEntries(const char* tag,
                                   const m5ref::Stiffness6& measured,
                                   const m5ref::Stiffness6& ref,
                                   const int* loads, int n_loads, double rel_tol,
@@ -444,7 +444,7 @@ static int compare_dilute_entries(const char* tag,
         failures += gold::check(name, m, e, rel_tol);
         wr = std::max(wr, std::fabs(m - e) / std::fabs(e));
       } else {
-        failures += gold::check_abs(name, m, 0.0, zero_tol);
+        failures += gold::checkAbs(name, m, 0.0, zero_tol);
         wz = std::max(wz, std::fabs(m));
       }
     }
@@ -463,7 +463,7 @@ static int compare_dilute_entries(const char* tag,
  * \param worst_zero   OUT: the worst absolute residue on a structural zero.
  * \return 0 if every check passed, the number of failures otherwise.
  */
-static int run_dilute_2d(int n, double* worst_rel, double* worst_zero) {
+static int runDilute2d(int n, double* worst_rel, double* worst_zero) {
   int failures = 0;
   const double ln = static_cast<double>(n);
   const alouette::SpectralGrid grid(n, n, ln, ln);
@@ -476,13 +476,13 @@ static int run_dilute_2d(int n, double* worst_rel, double* worst_zero) {
 
   alouette::Field<double> lambda("lambda_dilute", n, n);
   alouette::Field<double> mu("mu_dilute", n, n);
-  const m5ref::VoxelFractions frac = m5ref::fill_disk(
+  const m5ref::VoxelFractions frac = m5ref::fillDisk(
       lambda, mu, lam1, mu1, lam2, mu2, centre, centre, radius);
 
   // The reference takes the MEASURED fraction, never the nominal phi (the m4
   // discipline; the raster's own count is the authority).
   const m5ref::Stiffness6 ref =
-      m5ref::eshelby_dilute_stiffness_2d(lam1, mu1, lam2, mu2, frac.f2);
+      m5ref::eshelbyDiluteStiffness2d(lam1, mu1, lam2, mu2, frac.f2);
 
   std::printf("\n-- dilute 2D N=%d: disk radius %.9g at (%.1f, %.1f), phases "
               "(%g, %g)/(%g, %g)\n",
@@ -494,13 +494,13 @@ static int run_dilute_2d(int n, double* worst_rel, double* worst_zero) {
               ref.at(0, 0), ref.at(0, 1), ref.at(3, 3), ref.at(4, 4),
               ref.at(2, 0));
 
-  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpiComm(),
                                           lambda, mu);
   std::printf("   derived reference C0: lambda0=%.17g mu0=%.17g\n",
               cell.lambda0(), cell.mu0());
 
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
-  const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
+  const m5ref::SweepResult sweep = m5ref::sweepStiffness(cell, controls);
 
   for (const m5ref::LoadEvidence& ev : sweep.loads) {
     std::printf("   load %-2s iterations=%-5d eta=%.3e converged=%s\n",
@@ -518,14 +518,14 @@ static int run_dilute_2d(int n, double* worst_rel, double* worst_zero) {
          ": the noisy start must force at least one iteration")
             .c_str());
   }
-  failures += check(sweep.all_converged(),
+  failures += check(sweep.allConverged(),
                     (std::string("dilute 2D N=") + std::to_string(n) +
                      ": every load must converge")
                         .c_str());
 
   char tag[32];
   std::snprintf(tag, sizeof(tag), "eshelby.2d%d", n);
-  failures += compare_dilute_entries(
+  failures += compareDiluteEntries(
       tag, sweep.stiffness, ref, m5ref::kLoadComponents2d.data(),
       static_cast<int>(m5ref::kLoadComponents2d.size()), kDiluteRelTol2d,
       kDiluteZeroTol2d, worst_rel, worst_zero);
@@ -543,7 +543,7 @@ static int run_dilute_2d(int n, double* worst_rel, double* worst_zero) {
  * \param worst_zero   OUT: the worst absolute residue on a structural zero.
  * \return 0 if every check passed, the number of failures otherwise.
  */
-static int run_dilute_3d(int n, double* worst_rel, double* worst_zero) {
+static int runDilute3d(int n, double* worst_rel, double* worst_zero) {
   int failures = 0;
   const double ln = static_cast<double>(n);
   const alouette::SpectralGrid grid(n, n, n, ln, ln, ln);
@@ -556,11 +556,11 @@ static int run_dilute_3d(int n, double* worst_rel, double* worst_zero) {
 
   alouette::Field<double> lambda("lambda_dilute", n, n, n);
   alouette::Field<double> mu("mu_dilute", n, n, n);
-  const m5ref::VoxelFractions frac = m5ref::fill_sphere(
+  const m5ref::VoxelFractions frac = m5ref::fillSphere(
       lambda, mu, lam1, mu1, lam2, mu2, centre, centre, centre, radius);
 
   const m5ref::Stiffness6 ref =
-      m5ref::eshelby_dilute_stiffness_3d(lam1, mu1, lam2, mu2, frac.f2);
+      m5ref::eshelbyDiluteStiffness3d(lam1, mu1, lam2, mu2, frac.f2);
 
   std::printf("\n-- dilute 3D N=%d: sphere radius %.9g at (%.1f, %.1f, %.1f), "
               "phases (%g, %g)/(%g, %g)\n",
@@ -571,13 +571,13 @@ static int run_dilute_3d(int n, double* worst_rel, double* worst_zero) {
               "C1122=%.10g C1212=%.10g\n",
               ref.at(0, 0), ref.at(0, 1), ref.at(3, 3));
 
-  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpiComm(),
                                           lambda, mu);
   std::printf("   derived reference C0: lambda0=%.17g mu0=%.17g\n",
               cell.lambda0(), cell.mu0());
 
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
-  const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
+  const m5ref::SweepResult sweep = m5ref::sweepStiffness(cell, controls);
 
   for (const m5ref::LoadEvidence& ev : sweep.loads) {
     std::printf("   load %-2s iterations=%-5d eta=%.3e converged=%s\n",
@@ -595,14 +595,14 @@ static int run_dilute_3d(int n, double* worst_rel, double* worst_zero) {
          ": the noisy start must force at least one iteration")
             .c_str());
   }
-  failures += check(sweep.all_converged(),
+  failures += check(sweep.allConverged(),
                     (std::string("dilute 3D N=") + std::to_string(n) +
                      ": every load must converge")
                         .c_str());
 
   char tag[32];
   std::snprintf(tag, sizeof(tag), "eshelby.3d%d", n);
-  failures += compare_dilute_entries(
+  failures += compareDiluteEntries(
       tag, sweep.stiffness, ref, m5ref::kLoadComponents3d.data(),
       static_cast<int>(m5ref::kLoadComponents3d.size()), kDiluteRelTol3d,
       kDiluteZeroTol3d, worst_rel, worst_zero);
@@ -617,35 +617,35 @@ static int run_dilute_3d(int n, double* worst_rel, double* worst_zero) {
  *        formula.
  * \return 0 on success, 1 on any failed check or reference-math failure.
  */
-static int run_dilute() {
+static int runDilute() {
   int failures = 0;
 
   // The reference is validated BEFORE it is used: a broken reference must be
   // reported as a reference-math failure, not as a check mismatch against it.
   std::printf("== reference math (before any solve) ==\n");
   try {
-    const m5ref::EshelbyCheckReport rep = m5ref::check_eshelby_reference_math();
-    std::printf("   m5ref::check_eshelby_reference_math(): %d checks, worst "
+    const m5ref::EshelbyCheckReport rep = m5ref::checkEshelbyReferenceMath();
+    std::printf("   m5ref::checkEshelbyReferenceMath(): %d checks, worst "
                 "%.4g (units of its own checking tolerance; 1.0 would be a "
                 "violation)\n",
                 rep.checks, rep.worst_rel);
   } catch (const std::exception& e) {
     std::fprintf(stderr,
                  "FAIL: REFERENCE-MATH FAILURE in "
-                 "m5ref::check_eshelby_reference_math: %s\n",
+                 "m5ref::checkEshelbyReferenceMath: %s\n",
                  e.what());
     return 1;
   }
   try {
-    const m5ref::HsCheckReport rep = m5ref::check_hs_reference_math();
-    std::printf("   m5ref::check_hs_reference_math(): %d checks, worst %.4g "
+    const m5ref::HsCheckReport rep = m5ref::checkHsReferenceMath();
+    std::printf("   m5ref::checkHsReferenceMath(): %d checks, worst %.4g "
                 "(the same units, the dilute-consistency slope ties "
                 "included)\n",
                 rep.checks, rep.worst_rel);
   } catch (const std::exception& e) {
     std::fprintf(stderr,
                  "FAIL: REFERENCE-MATH FAILURE in "
-                 "m5ref::check_hs_reference_math: %s\n",
+                 "m5ref::checkHsReferenceMath: %s\n",
                  e.what());
     return 1;
   }
@@ -654,8 +654,8 @@ static int run_dilute() {
   double coarse_zero = 0.0;
   double fine_rel = 0.0;
   double fine_zero = 0.0;
-  failures += run_dilute_2d(kN2dCoarse, &coarse_rel, &coarse_zero);
-  failures += run_dilute_2d(kN2dFine, &fine_rel, &fine_zero);
+  failures += runDilute2d(kN2dCoarse, &coarse_rel, &coarse_zero);
+  failures += runDilute2d(kN2dFine, &fine_rel, &fine_zero);
 
   // The observed order of the periodic finite-size bias (section 3e: printed,
   // not assumed at an order). Only meaningful while both runs produce a
@@ -670,7 +670,7 @@ static int run_dilute() {
 
   double three_d_rel = 0.0;
   double three_d_zero = 0.0;
-  failures += run_dilute_3d(kN3d, &three_d_rel, &three_d_zero);
+  failures += runDilute3d(kN3d, &three_d_rel, &three_d_zero);
 
   std::printf("\n   SUMMARY dilute: 2D worst_rel %.6e / %.6e (N=%d/%d), 3D "
               "worst_rel %.6e (N=%d)\n",
@@ -707,7 +707,7 @@ static int run_dilute() {
  *
  * \return 0 if every check passed, 1 otherwise.
  */
-static int run_checkerboard() {
+static int runCheckerboard() {
   int failures = 0;
   const double ln = static_cast<double>(kNCheck);
   const alouette::SpectralGrid grid(kNCheck, kNCheck, ln, ln);
@@ -722,15 +722,15 @@ static int run_checkerboard() {
   // pattern, so they are built once here and reused for every scan point.
   alouette::Field<double> lambda("lambda_checker", kNCheck, kNCheck);
   alouette::Field<double> mu("mu_checker", kNCheck, kNCheck);
-  const m5ref::VoxelFractions frac = m5ref::fill_disk(
+  const m5ref::VoxelFractions frac = m5ref::fillDisk(
       lambda, mu, lam1, mu1, base_contrast * lam1, base_contrast * mu1, centre,
       centre, radius);
 
   std::vector<char> mask;
   std::vector<char> band;
-  const long long mask_count = build_mask(lambda, kNCheck, kNCheck, inclusion,
+  const long long mask_count = buildMask(lambda, kNCheck, kNCheck, inclusion,
                                           kCheckerMaskMargin, mask);
-  const long long band_count = build_band(lambda, kNCheck, kNCheck, band);
+  const long long band_count = buildBand(lambda, kNCheck, kNCheck, band);
   long long mask_band_overlap = 0;
   for (std::size_t k = 0; k < mask.size(); ++k) {
     if (mask[k] != 0 && band[k] != 0) {
@@ -788,25 +788,25 @@ static int run_checkerboard() {
   double worst_cont_stag = 0.0;
   for (int ci = 0; ci < kRows; ++ci) {
     const double contrast = kCheckerContrasts[static_cast<std::size_t>(ci)];
-    m5ref::fill_disk(lambda, mu, lam1, mu1, contrast * lam1, contrast * mu1,
+    m5ref::fillDisk(lambda, mu, lam1, mu1, contrast * lam1, contrast * mu1,
                      centre, centre, radius);
 
     alouette::homogenization::mechanics::MechanicsCell hex(
-        grid, alouette::Runtime::mpi_comm(), lambda, mu,
+        grid, alouette::Runtime::mpiComm(), lambda, mu,
         alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1);
     alouette::homogenization::mechanics::MechanicsCell cont(
-        grid, alouette::Runtime::mpi_comm(), lambda, mu,
+        grid, alouette::Runtime::mpiComm(), lambda, mu,
         alouette::homogenization::mechanics::GreenOperatorKind::Continuum);
 
     std::array<double, alouette::homogenization::mechanics::kStrainComponents> E{};
     E[static_cast<std::size_t>(m5ref::kCompXY)] = 1.0;
 
-    hex.set_applied_strain(E);
-    m5ref::perturb_iterate(hex);
+    hex.setAppliedStrain(E);
+    m5ref::perturbIterate(hex);
     const std::vector<double> hex_start = snapshot(hex);
-    cont.set_applied_strain(E);
-    m5ref::perturb_iterate(cont);
-    const double start_delta = max_abs_difference(hex_start, snapshot(cont));
+    cont.setAppliedStrain(E);
+    m5ref::perturbIterate(cont);
+    const double start_delta = maxAbsDifference(hex_start, snapshot(cont));
 
     // HEX1: the house tolerance stop (its convergence evidence), then the
     // SAME stagnation contract as the Continuum -- the stop bounds the
@@ -827,8 +827,8 @@ static int run_checkerboard() {
 
     Row& row = rows[static_cast<std::size_t>(ci)];
     row.contrast = contrast;
-    row.hex_idx = compute_mask_index(hex, mask, mask_count);
-    row.cont_idx = compute_mask_index(cont, mask, mask_count);
+    row.hex_idx = computeMaskIndex(hex, mask, mask_count);
+    row.cont_idx = computeMaskIndex(cont, mask, mask_count);
     for (int ic = 0; ic < static_cast<int>(kCriterionComponents.size());
          ++ic) {
       const std::size_t c = static_cast<std::size_t>(
@@ -918,7 +918,7 @@ static int run_checkerboard() {
                   pr.ratio[ic] >= kPreRegisteredRatio ? "[met]" : "[NOT MET]");
       char named[64];
       std::snprintf(named, sizeof(named), "checker.x_hex1_%s", name);
-      failures += gold::check_le(named, pr.x_hex[ic], kHex1InteriorBound);
+      failures += gold::checkLe(named, pr.x_hex[ic], kHex1InteriorBound);
       std::snprintf(named, sizeof(named), "checker.x_continuum_%s", name);
       gold::record(named, pr.x_cont[ic]);
       char what[192];
@@ -1002,9 +1002,9 @@ int main(int argc, char** argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   int rc = 2;
   if (mode == "dilute") {
-    rc = run_dilute();
+    rc = runDilute();
   } else if (mode == "checkerboard") {
-    rc = run_checkerboard();
+    rc = runCheckerboard();
   } else {
     std::fprintf(stderr, "usage: %s [dilute|checkerboard]\n", argv[0]);
   }

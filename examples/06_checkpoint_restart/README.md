@@ -1,8 +1,8 @@
 # 06: Checkpoint and restart
 
 **Teaches:** how to stop a long composable run and continue the **same**
-trajectory using `FieldState` HDF5 persistence (`save_field_state_h5` /
-`load_field_state_h5`).
+trajectory using `FieldState` HDF5 persistence (`saveFieldStateH5` /
+`loadFieldStateH5`).
 
 ## The physics
 
@@ -24,7 +24,7 @@ A single parallel HDF5 file (`H5Pset_fapl_mpio`), written atomically via
 * each rank selects its own hyperslab, so a checkpoint written on one rank
   count is **readable on another**.
 
-On load, `load_field_state_h5` validates metadata, geometry, field names,
+On load, `loadFieldStateH5` validates metadata, geometry, field names,
 history presence, and dataset shapes **transactionally** before mutating
 `state`. It returns a `FieldStateCheckpointInfo` carrying the restored `time`,
 `dt`, and `metrics`. Inspect any file with `h5dump -H <file>`.
@@ -36,11 +36,11 @@ The example proves restart exactness on itself, in one process:
 1. **run A**: 400 steps uninterrupted via `SpectralEvolutionProblem` on
    `state_a` (the reference trajectory);
 2. **run B, first half**: 200 steps on `first_state`, then
-   `save_field_state_h5(ckpt, first_state, t_half, kDt, last_report.metrics, comm)`;
+   `saveFieldStateH5(ckpt, first_state, t_half, kDt, last_report.metrics, comm)`;
    the first-half `FieldState` and problem are **destroyed** at the closing
    brace so the state exists only in the file;
 3. **run B, second half**: a fresh `state_b` calls
-   `load_field_state_h5(ckpt, state_b, comm)` (it is **not** re-initialized
+   `loadFieldStateH5(ckpt, state_b, comm)` (it is **not** re-initialized
    from `ic`), and a fresh `SpectralEvolutionProblem` finishes the remaining
    `steps - half` steps starting from `info.time` with step `info.dt`;
 4. **compare**: the two final fields elementwise (via global `MPI_Allreduce`),
@@ -69,8 +69,8 @@ The zero is the point: `0` exactly, not "small".
 [`checkpoint_restart.py`](checkpoint_restart.py) runs inside
 `with alouette.session():` (with all live handles in `_run_body` / `_first_half`
 so they die before `finalize()`), using `FieldState.periodic`,
-`NoiseCoefficient`, `SpectralEvolutionProblem`, `alouette.save_field_state_h5`,
-and `alouette.load_field_state_h5`:
+`NoiseCoefficient`, `SpectralEvolutionProblem`, `alouette.saveFieldStateH5`,
+and `alouette.loadFieldStateH5`:
 
 ```bash
 source ./envAlouette.sh build
@@ -98,7 +98,7 @@ Measured (`... checkpoint_restart.py 200`):
 
 ## Go deeper
 
-* `include/alouette/problems/PostProcessing.h`, `save_field_state_h5`,
-  `load_field_state_h5`, and `CheckpointPostProcessing`.
+* `include/alouette/problems/PostProcessing.h`, `saveFieldStateH5`,
+  `loadFieldStateH5`, and `CheckpointPostProcessing`.
 * `include/alouette/io/Checkpoint.h`, the lower-level solver checkpoint API.
 * `tests/test_checkpoint.cxx`, the checked restart and cross-`np` tests.

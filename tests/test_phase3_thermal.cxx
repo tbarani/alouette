@@ -40,7 +40,7 @@ void require(bool ok, const char* msg) {
 }
 
 template <typename Fn>
-void require_throws(Fn&& fn, const char* msg) {
+void requireThrows(Fn&& fn, const char* msg) {
   bool threw = false;
   try {
     fn();
@@ -50,7 +50,7 @@ void require_throws(Fn&& fn, const char* msg) {
   require(threw, msg);
 }
 
-double scalar_3d_property(int i, int j, int k, int nx, int ny, int nz) {
+double scalar3dProperty(int i, int j, int k, int nx, int ny, int nz) {
   const double dx = static_cast<double>(i) - 0.5 * nx + 0.5;
   const double dy = static_cast<double>(j) - 0.5 * ny + 0.5;
   const double dz = static_cast<double>(k) - 0.5 * nz + 0.5;
@@ -58,13 +58,13 @@ double scalar_3d_property(int i, int j, int k, int nx, int ny, int nz) {
   return core ? 25.0 : 1.0 + 0.3 * ((i + j + k) % 3);
 }
 
-void test_multiaxis_scalar_halos(void* comm, int rank, int np) {
+void testMultiaxisScalarHalos(void* comm, int rank, int np) {
   // Nz = 2 forces a multi-axis (y, z) pencil split whenever np >= 4!
   const int Nx = 8, Ny = 8, Nz = 2;
   const SpectralGrid grid(Nx, Ny, Nz, 8.0, 8.0, 2.0);
-  auto backend = alouette::make_heffte_backend(FftKind::R2C, Nx, Ny, Nz, comm);
-  const auto lo = backend->inbox_low();
-  const auto hi = backend->inbox_high();
+  auto backend = alouette::makeHeffteBackend(FftKind::R2C, Nx, Ny, Nz, comm);
+  const auto lo = backend->inboxLow();
+  const auto hi = backend->inboxHigh();
   const int lx = hi[0] - lo[0] + 1;
   const int ly = hi[1] - lo[1] + 1;
   const int lz = hi[2] - lo[2] + 1;
@@ -74,7 +74,7 @@ void test_multiaxis_scalar_halos(void* comm, int rank, int np) {
     for (int j = 0; j < ly; ++j) {
       for (int i = 0; i < lx; ++i) {
         local_k.host(i, j, k) =
-            scalar_3d_property(lo[0] + i, lo[1] + j, lo[2] + k, Nx, Ny, Nz);
+            scalar3dProperty(lo[0] + i, lo[1] + j, lo[2] + k, Nx, Ny, Nz);
       }
     }
   }
@@ -87,7 +87,7 @@ void test_multiaxis_scalar_halos(void* comm, int rank, int np) {
   for (int k = 0; k < Nz; ++k) {
     for (int j = 0; j < Ny; ++j) {
       for (int i = 0; i < Nx; ++i) {
-        global_k.host(i, j, k) = scalar_3d_property(i, j, k, Nx, Ny, Nz);
+        global_k.host(i, j, k) = scalar3dProperty(i, j, k, Nx, Ny, Nz);
       }
     }
   }
@@ -99,8 +99,8 @@ void test_multiaxis_scalar_halos(void* comm, int rank, int np) {
   for (int load = 0; load < 3; ++load) {
     std::array<double, 3> E{};
     E[static_cast<std::size_t>(load)] = 1.0;
-    dist.set_applied_gradient(E);
-    serial.set_applied_gradient(E);
+    dist.setAppliedGradient(E);
+    serial.setAppliedGradient(E);
     require(dist.solve(1000, 1e-12), "multi-axis distributed thermal solve failed");
     require(serial.solve(1000, 1e-12), "serial reference thermal solve failed");
     for (int row = 0; row < 3; ++row) {
@@ -116,11 +116,11 @@ void test_multiaxis_scalar_halos(void* comm, int rank, int np) {
   for (int load = 0; load < 3; ++load) {
     std::array<double, 3> E{};
     E[static_cast<std::size_t>(load)] = 1.0;
-    dist_gpu.set_applied_gradient(E);
-    serial.set_applied_gradient(E);
-    const auto b = alouette::field_transfers();
+    dist_gpu.setAppliedGradient(E);
+    serial.setAppliedGradient(E);
+    const auto b = alouette::fieldTransfers();
     require(dist_gpu.solve(1000, 1e-12), "multi-axis CUDA thermal solve failed");
-    const auto a = alouette::field_transfers();
+    const auto a = alouette::fieldTransfers();
     require(b.host_to_device_calls == a.host_to_device_calls &&
             b.device_to_host_calls == a.device_to_host_calls,
             "multi-axis CUDA thermal solve staged a Field");
@@ -136,12 +136,12 @@ void test_multiaxis_scalar_halos(void* comm, int rank, int np) {
   }
 }
 
-void test_anisotropic_2d_crystal_and_laminate(void* comm, int rank, int np) {
+void testAnisotropic2dCrystalAndLaminate(void* comm, int rank, int np) {
   const int Nx = 16, Ny = 16;
   const SpectralGrid grid(Nx, Ny, 1, 16.0, 16.0, 1.0);
-  auto backend = alouette::make_heffte_backend(FftKind::R2C, Nx, Ny, 1, comm);
-  const auto lo = backend->inbox_low();
-  const auto hi = backend->inbox_high();
+  auto backend = alouette::makeHeffteBackend(FftKind::R2C, Nx, Ny, 1, comm);
+  const auto lo = backend->inboxLow();
+  const auto hi = backend->inboxHigh();
   const int lx = hi[0] - lo[0] + 1;
   const int ly = hi[1] - lo[1] + 1;
 
@@ -170,7 +170,7 @@ void test_anisotropic_2d_crystal_and_laminate(void* comm, int rank, int np) {
   for (int load = 0; load < 2; ++load) {
     std::array<double, 3> E{};
     E[static_cast<std::size_t>(load)] = 1.0;
-    crystal.set_applied_gradient(E);
+    crystal.setAppliedGradient(E);
     for (int a = 0; a < 2; ++a) {
       for (int j = 0; j < ly; ++j) {
         for (int i = 0; i < lx; ++i) {
@@ -203,7 +203,7 @@ void test_anisotropic_2d_crystal_and_laminate(void* comm, int rank, int np) {
   for (int load = 0; load < 2; ++load) {
     std::array<double, 3> E{};
     E[static_cast<std::size_t>(load)] = 1.0;
-    crystal6.set_applied_gradient(E);
+    crystal6.setAppliedGradient(E);
     require(crystal6.solve(200, 1e-12), "2D 6-comp anisotropic solve failed");
   }
   require(std::abs(crystal6.effective(0, 1) - kxy_u) < 1e-11,
@@ -224,7 +224,7 @@ void test_anisotropic_2d_crystal_and_laminate(void* comm, int rank, int np) {
   for (int load = 0; load < 2; ++load) {
     std::array<double, 3> E{};
     E[static_cast<std::size_t>(load)] = 1.0;
-    lam2d.set_applied_gradient(E);
+    lam2d.setAppliedGradient(E);
     require(lam2d.solve(500, 1e-12), "2D anisotropic laminate failed");
   }
   const double inv_xx_avg = 0.5 * (1.0 / a_xx + 1.0 / b_xx);
@@ -243,11 +243,11 @@ void test_anisotropic_2d_crystal_and_laminate(void* comm, int rank, int np) {
   std::vector<Field<double>> bad2;
   bad2.emplace_back("b0", lx, ly, 1);
   bad2.emplace_back("b1", lx, ly, 1);
-  require_throws([&] { ThermalCell c_bad(grid, comm, bad2); },
+  requireThrows([&] { ThermalCell c_bad(grid, comm, bad2); },
                  "2-component tensor in 2D did not throw");
 
   k3[2].host(0, 0, 0) = std::sqrt(k3[0].host(0, 0, 0) * k3[1].host(0, 0, 0)) + 0.1;
-  require_throws([&] { ThermalCell c_bad_spd(grid, comm, k3); },
+  requireThrows([&] { ThermalCell c_bad_spd(grid, comm, k3); },
                  "non-SPD 2D tensor did not throw");
   k3[2].host(0, 0, 0) = a_xy;
 
@@ -255,7 +255,7 @@ void test_anisotropic_2d_crystal_and_laminate(void* comm, int rank, int np) {
     if (rank == 1) {
       k3[0].host(0, 0, 0) = std::numeric_limits<double>::quiet_NaN();
     }
-    require_throws([&] { ThermalCell c_nan(grid, comm, k3); },
+    requireThrows([&] { ThermalCell c_nan(grid, comm, k3); },
                    "rank-1 NaN tensor did not throw collectively");
   }
 
@@ -274,10 +274,10 @@ void test_anisotropic_2d_crystal_and_laminate(void* comm, int rank, int np) {
   for (int load = 0; load < 2; ++load) {
     std::array<double, 3> E{};
     E[static_cast<std::size_t>(load)] = 1.0;
-    lam2d_gpu.set_applied_gradient(E);
-    const auto b = alouette::field_transfers();
+    lam2d_gpu.setAppliedGradient(E);
+    const auto b = alouette::fieldTransfers();
     require(lam2d_gpu.solve(500, 1e-12), "CUDA 2D anisotropic laminate failed");
-    const auto a = alouette::field_transfers();
+    const auto a = alouette::fieldTransfers();
     require(b.host_to_device_calls == a.host_to_device_calls &&
             b.device_to_host_calls == a.device_to_host_calls,
             "CUDA 2D anisotropic solve staged a Field");
@@ -291,12 +291,12 @@ void test_anisotropic_2d_crystal_and_laminate(void* comm, int rank, int np) {
   }
 }
 
-void test_anisotropic_3d_laminate(void* comm, int rank) {
+void testAnisotropic3dLaminate(void* comm, int rank) {
   const int Nx = 8, Ny = 8, Nz = 4;
   const SpectralGrid grid(Nx, Ny, Nz, 8.0, 8.0, 4.0);
-  auto backend = alouette::make_heffte_backend(FftKind::R2C, Nx, Ny, Nz, comm);
-  const auto lo = backend->inbox_low();
-  const auto hi = backend->inbox_high();
+  auto backend = alouette::makeHeffteBackend(FftKind::R2C, Nx, Ny, Nz, comm);
+  const auto lo = backend->inboxLow();
+  const auto hi = backend->inboxHigh();
   const int lx = hi[0] - lo[0] + 1;
   const int ly = hi[1] - lo[1] + 1;
   const int lz = hi[2] - lo[2] + 1;
@@ -323,7 +323,7 @@ void test_anisotropic_3d_laminate(void* comm, int rank) {
   for (int load = 0; load < 3; ++load) {
     std::array<double, 3> E{};
     E[static_cast<std::size_t>(load)] = 1.0;
-    lam3d.set_applied_gradient(E);
+    lam3d.setAppliedGradient(E);
     require(lam3d.solve(500, 1e-12), "3D anisotropic laminate failed");
   }
 
@@ -363,7 +363,7 @@ void test_anisotropic_3d_laminate(void* comm, int rank) {
 
   // Verify 3x3 Sylvester refusal (2x2 SPD, 3x3 indefinite).
   k6[4].host(0, 0, 0) = 10.0;
-  require_throws([&] { ThermalCell bad3d(grid, comm, k6); },
+  requireThrows([&] { ThermalCell bad3d(grid, comm, k6); },
                  "3x3 non-SPD tensor did not throw");
   k6[4].host(0, 0, 0) = k1[4];
 
@@ -374,7 +374,7 @@ void test_anisotropic_3d_laminate(void* comm, int rank) {
   for (int load = 0; load < 3; ++load) {
     std::array<double, 3> E{};
     E[static_cast<std::size_t>(load)] = 1.0;
-    lam3d_gpu.set_applied_gradient(E);
+    lam3d_gpu.setAppliedGradient(E);
     require(lam3d_gpu.solve(500, 1e-12), "CUDA 3D anisotropic laminate failed");
   }
   for (int i = 0; i < 3; ++i) {
@@ -404,13 +404,13 @@ int main(int argc, char** argv) {
   MPI_Comm_size(MPI_COMM_WORLD, &np);
   try {
 #ifdef ALOUETTE_HAVE_GPU
-    Runtime::configure_cuda(Runtime::mpi_comm(), true);
+    Runtime::configureCuda(Runtime::mpiComm(), true);
 #endif
     Runtime::init(argc, argv);
-    void* comm = Runtime::mpi_comm();
-    test_multiaxis_scalar_halos(comm, rank, np);
-    test_anisotropic_2d_crystal_and_laminate(comm, rank, np);
-    test_anisotropic_3d_laminate(comm, rank);
+    void* comm = Runtime::mpiComm();
+    testMultiaxisScalarHalos(comm, rank, np);
+    testAnisotropic2dCrystalAndLaminate(comm, rank, np);
+    testAnisotropic3dLaminate(comm, rank);
     Runtime::finalize();
     if (rank == 0) {
       std::printf("PASS: phase3.thermal (np=%d)\n", np);

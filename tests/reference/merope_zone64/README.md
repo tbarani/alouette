@@ -28,8 +28,8 @@ phase 1 (`md5 a962a7e87f4c26cb662e2cb8a181abf7`).
 `docs/DESIGN_VOXEL_INPUT.md` §11): Mérope's own header conventions matched the
 design note's §2 spec byte-for-byte (`DIMENSIONS 65 65 65` — the +1 node-count
 trap, real; `ORIGIN` with two spaces; `CELL_DATA 262144`); the real VTK legacy
-reader and `alouette::voxel::read_structure` agree on **all 262 144 voxels**;
-and the pipeline (reader → `from_coeffs` → `to_lambda` → `ThermalCell`)
+reader and `alouette::voxel::readStructure` agree on **all 262 144 voxels**;
+and the pipeline (reader → `fromCoeffs` → `toLambda` → `ThermalCell`)
 converged on all three loads (η ≈ 9e-11 in ~130 iterations) with
 λ\* = diag(1.208, 1.218, 1.215) inside the Wiener bracket, near-isotropic as
 the random-sphere RVE requires, symmetry 1.6e-13.

@@ -60,22 +60,22 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    void* comm = alouette::Runtime::mpi_comm();
+    void* comm = alouette::Runtime::mpiComm();
 
     // ---- 1. grid and decomposition-matched FieldState ----------------------
     // A 2D problem is Nz = 1; a 3D one passes three extents (example 08).
-    // make_periodic_state queries heFFTe's r2c pencil layout so FieldState
+    // makePeriodicState queries heFFTe's r2c pencil layout so FieldState
     // owns the exact local slab used by SpectralEvolutionProblem.
     const alouette::SpectralGrid2D grid(kN, kN, kL, kL);
-    alouette::FieldState state = alouette_examples::make_periodic_state(
+    alouette::FieldState state = alouette_examples::makePeriodicState(
         grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
-    state.add_field("phi", true);
+    state.addField("phi", true);
 
     // ---- 2. initial state --------------------------------------------------
     // NoiseCoefficient hashes the GLOBAL index (ox0 + i, oy0 + j, oz0 + k), so
     // the initial condition is identical regardless of MPI rank count.
     const alouette::NoiseCoefficient ic(kMeanPhi, kNoiseAmp, kSeed);
-    state.initialize_field("phi", ic, 0.0);
+    state.initializeField("phi", ic, 0.0);
 
     // ---- 3. model and SpectralEvolutionProblem -----------------------------
     // The generated Model subclass of free_energies/spinodal_ch.json. Its
@@ -84,8 +84,8 @@ int main(int argc, char** argv) {
     auto model = std::make_shared<alouette::generated::FreeEnergy_spinodal_ch>();
     alouette::SpectralEvolutionProblem problem(
         "spinodal_ch", grid, alouette::ExecutionKind::Host, comm);
-    problem.set_model(model, {"phi"});
-    problem.set_time_integrator("StabilizedSemiImplicit",
+    problem.setModel(model, {"phi"});
+    problem.setTimeIntegrator("StabilizedSemiImplicit",
                                 alouette::Parameters{{"fft", "r2c"}});
 
     // ---- 4. post-processing observers --------------------------------------
@@ -93,22 +93,22 @@ int main(int argc, char** argv) {
     // CsvDiagnosticsPostProcessing logs globally reduced mass/min/max and all
     // numeric metrics emitted by SolveReport (including lyapunov).
     const std::string csv_path = out_dir + "/diagnostics.csv";
-    problem.add_post_processing(std::make_unique<alouette::VtiPostProcessing>(
+    problem.addPostProcessing(std::make_unique<alouette::VtiPostProcessing>(
         out_dir, "spinodal", std::vector<std::string>{"phi"}, kSnapEvery,
         comm));
-    problem.add_post_processing(
+    problem.addPostProcessing(
         std::make_unique<alouette::CsvDiagnosticsPostProcessing>(
             csv_path, std::vector<std::string>{"phi"}, comm, kSnapEvery));
 
     // Validate fields, build the underlying spectral solver, and stage state.
     problem.initialize(state);
 
-    // Collective calls BEFORE the guard: lyapunov() and global_mean() reduce
+    // Collective calls BEFORE the guard: lyapunov() and globalMean() reduce
     // across ranks, so every rank must call them.
     const double F0 = problem.lyapunov();
-    const double mean0 = alouette_examples::global_mean(
+    const double mean0 = alouette_examples::globalMean(
         state.current("phi"), problem.solver().grid());
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("spinodal_decomposition: %dx%d, L=%g, dt=%g, steps=%ld\n",
                   kN, kN, kL, kDt, steps);
       std::printf("  F(0) = %.10g   mean phi = %.12g\n", F0, mean0);
@@ -120,12 +120,12 @@ int main(int argc, char** argv) {
       const alouette::SolveReport report = problem.solve(state, t, kDt);
       state.update();
       t += kDt;
-      problem.execute_post_processings(state, t, kDt);
+      problem.executePostProcessings(state, t, kDt);
       if ((n + 1) % kSnapEvery == 0) {
-        const double F_now = report.metrics.get_double("lyapunov");
+        const double F_now = report.metrics.getDouble("lyapunov");
         const double vmax =
-            alouette_examples::global_max_abs(state.current("phi"));
-        if (alouette_examples::is_rank0()) {
+            alouette_examples::globalMaxAbs(state.current("phi"));
+        if (alouette_examples::isRank0()) {
           std::printf("  t=%7.3f  F=%.10g  max|phi|=%.4f\n", t, F_now, vmax);
         }
       }
@@ -133,9 +133,9 @@ int main(int argc, char** argv) {
 
     // ---- 6. final report ---------------------------------------------------
     const double F1 = problem.lyapunov();
-    const double mean1 = alouette_examples::global_mean(
+    const double mean1 = alouette_examples::globalMean(
         state.current("phi"), problem.solver().grid());
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("  F(%ld) = %.10g  (%s)\n", steps, F1,
                   F1 < F0 ? "decreased" : "DID NOT DECREASE");
       std::printf("  mean phi drift = %.3g  (conserved to roundoff)\n",

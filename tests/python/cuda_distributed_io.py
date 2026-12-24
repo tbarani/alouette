@@ -71,7 +71,7 @@ def main():
                     "--snapshot-every", "2", "--checkpoint", str(work / f"{out}.h5"),
                     "--report", *extra]
 
-        def host_base(out, steps=STEPS, extra=()):
+        def hostBase(out, steps=STEPS, extra=()):
             return [str(host_cli) if item == args.cli else item
                     for item in base(out, steps, extra)]
 
@@ -83,17 +83,17 @@ def main():
                 np=4, launcher=args.launcher)
         run(base("cuda_np4_long", steps=2 * STEPS,
                  extra=("--execution", "cuda", "--cuda-share-device")), np=4, launcher=args.launcher)
-        run(host_base("host_np1"))
-        run(host_base("host_np1_long", steps=2 * STEPS), env=hidden)
+        run(hostBase("host_np1"))
+        run(hostBase("host_np1_long", steps=2 * STEPS), env=hidden)
         run(base("cuda_np1", extra=("--execution", "cuda")))
         restart = ("--restart", str(work / "cuda_np4_staged.h5"))
         run(base("cuda_exact_from4", steps=0, extra=("--execution", "cuda", *restart)))
         run(base("cuda_np2_exact_from4", steps=0,
                  extra=("--execution", "cuda", "--cuda-share-device", *restart)),
             np=2, launcher=args.launcher)
-        run(host_base("host_exact_from4", steps=0, extra=restart), env=hidden)
+        run(hostBase("host_exact_from4", steps=0, extra=restart), env=hidden)
         run(base("cuda_from4", extra=("--execution", "cuda", *restart)))
-        run(host_base("host_from4", extra=restart), env=hidden)
+        run(hostBase("host_from4", extra=restart), env=hidden)
         run(base("cuda_np2_from4",
                  extra=("--execution", "cuda", "--cuda-share-device", *restart)),
             np=2, launcher=args.launcher)
@@ -168,7 +168,7 @@ def verify(work, dimension, fft, payload):
     print(f"PASS real VTK: two {fft} .pvti mosaics with {len(names)} complete arrays each")
 
     def manifest(label, expected_size, transport="none"):
-        data = json.loads((work / label / "run_manifest.json").read_text())
+        data = json.loads((work / label / "runManifest.json").read_text())
         runtime = data["runtime"]
         require(runtime["mpi_size"] == expected_size, f"{label}: wrong rank count")
         require(runtime["execution"] == runtime["field_residency"] == "cuda", "bad residency")

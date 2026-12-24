@@ -44,7 +44,7 @@ void initialize(Field<double>& grad, Field<double>& seed, double load) {
     for (int i = 0; i < nx; ++i)
       seed.host(i,j) = load + kPerturbation *
           std::sin(kPeriod * i / nx) * std::cos(kPeriod * j / nx);
-  grad.copy_from(seed);
+  grad.copyFrom(seed);
 }
 
 void run(ExecutionKind backend, bool mechanics, int n, int samples) {
@@ -64,7 +64,7 @@ void run(ExecutionKind backend, bool mechanics, int n, int samples) {
       lambda.host(i,j) = mechanics ? (disk ? 4.0 : 0.4) : (disk ? 100.0 : 1.0);
       mu.host(i,j) = lambda.host(i,j);
     }
-  auto* comm = Runtime::mpi_comm();
+  auto* comm = Runtime::mpiComm();
   std::puts("backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1");
   // One untimed warmup (sample zero), then independent cell constructions.
   for (int sample = 0; sample <= samples; ++sample) {
@@ -81,7 +81,7 @@ void run(ExecutionKind backend, bool mechanics, int n, int samples) {
         std::array<double,elastic::kSymComponents> e{};
         e[component] = 1.0;
         start = Clock::now();
-        cell.set_applied_strain(e);
+        cell.setAppliedStrain(e);
         for (int a = 0; a < elastic::kSymComponents; ++a) initialize(cell.strain(a), seed, e[a]);
         prepare += elapsed(start);
         start = Clock::now();
@@ -89,7 +89,7 @@ void run(ExecutionKind backend, bool mechanics, int n, int samples) {
         solve += elapsed(start);
         iterations += cell.iterations();
         max_eta = std::max(max_eta, cell.residual());
-        response[l] = cell.mean_stress(component);
+        response[l] = cell.meanStress(component);
       }
     } else {
       thermal::ThermalCell cell(grid, comm, lambda, thermal::GreenOperatorKind::WillotFD,
@@ -99,7 +99,7 @@ void run(ExecutionKind backend, bool mechanics, int n, int samples) {
         std::array<double,3> e{};
         e[l] = 1.0;
         start = Clock::now();
-        cell.set_applied_gradient(e);
+        cell.setAppliedGradient(e);
         for (int a = 0; a < 2; ++a) initialize(cell.gradient(a), seed, e[a]);
         prepare += elapsed(start);
         start = Clock::now();

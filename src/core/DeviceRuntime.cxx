@@ -26,13 +26,13 @@ namespace alouette::detail {
 
 namespace {
 #if defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_CUDA)
-void require_status(cudaError_t status, const char* action) {
+void requireStatus(cudaError_t status, const char* action) {
   if (status != cudaSuccess) {
     throw std::runtime_error(std::string(action) + ": " + cudaGetErrorString(status));
   }
 }
 #elif defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_HIP)
-void require_status(hipError_t status, const char* action) {
+void requireStatus(hipError_t status, const char* action) {
   if (status != hipSuccess) {
     throw std::runtime_error(std::string(action) + ": " + hipGetErrorString(status));
   }
@@ -42,7 +42,7 @@ int g_selected_sycl_device = 0;
 #endif
 }  // namespace
 
-int DeviceRuntime::device_count() noexcept {
+int DeviceRuntime::deviceCount() noexcept {
 #if defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_CUDA)
   int count = 0;
   if (cudaGetDeviceCount(&count) != cudaSuccess) return -1;
@@ -64,48 +64,48 @@ int DeviceRuntime::device_count() noexcept {
 #endif
 }
 
-int DeviceRuntime::current_device() {
+int DeviceRuntime::currentDevice() {
 #if defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_CUDA)
   int ordinal = -1;
-  require_status(cudaGetDevice(&ordinal), "Device current ordinal");
+  requireStatus(cudaGetDevice(&ordinal), "Device current ordinal");
   return ordinal;
 #elif defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_HIP)
   int ordinal = -1;
-  require_status(hipGetDevice(&ordinal), "Device current ordinal");
+  requireStatus(hipGetDevice(&ordinal), "Device current ordinal");
   return ordinal;
 #elif defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_SYCL)
   return Kokkos::is_initialized() ? Kokkos::device_id() : g_selected_sycl_device;
 #else
-  throw std::invalid_argument("DeviceRuntime::current_device requires a supported GPU backend");
+  throw std::invalid_argument("DeviceRuntime::currentDevice requires a supported GPU backend");
 #endif
 }
 
-void DeviceRuntime::set_device(int ordinal) {
+void DeviceRuntime::setDevice(int ordinal) {
 #if defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_CUDA)
-  require_status(cudaSetDevice(ordinal), "Device selection");
+  requireStatus(cudaSetDevice(ordinal), "Device selection");
 #elif defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_HIP)
-  require_status(hipSetDevice(ordinal), "Device selection");
+  requireStatus(hipSetDevice(ordinal), "Device selection");
 #elif defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_SYCL)
-  const int count = device_count();
+  const int count = deviceCount();
   if (count <= 0 || ordinal < 0 || ordinal >= count) {
     throw std::runtime_error("Device selection: SYCL GPU ordinal out of range");
   }
   g_selected_sycl_device = ordinal;
 #else
   (void)ordinal;
-  throw std::invalid_argument("DeviceRuntime::set_device requires a supported GPU backend");
+  throw std::invalid_argument("DeviceRuntime::setDevice requires a supported GPU backend");
 #endif
 }
 
-void DeviceRuntime::read_uuid(int ordinal, std::array<unsigned char, 16>& uuid) {
+void DeviceRuntime::readUuid(int ordinal, std::array<unsigned char, 16>& uuid) {
 #if defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_CUDA)
   cudaDeviceProp prop{};
-  require_status(cudaGetDeviceProperties(&prop, ordinal), "Device properties");
+  requireStatus(cudaGetDeviceProperties(&prop, ordinal), "Device properties");
   static_assert(sizeof(prop.uuid.bytes) == 16);
   std::copy_n(prop.uuid.bytes, uuid.size(), uuid.begin());
 #elif defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_HIP)
   hipUUID raw{};
-  require_status(hipDeviceGetUuid(&raw, ordinal), "Device UUID");
+  requireStatus(hipDeviceGetUuid(&raw, ordinal), "Device UUID");
   static_assert(sizeof(raw.bytes) == 16);
   std::copy_n(raw.bytes, uuid.size(), uuid.begin());
 #elif defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_SYCL)
@@ -130,7 +130,7 @@ void DeviceRuntime::read_uuid(int ordinal, std::array<unsigned char, 16>& uuid) 
 #else
   (void)ordinal;
   (void)uuid;
-  throw std::invalid_argument("DeviceRuntime::read_uuid requires a supported GPU backend");
+  throw std::invalid_argument("DeviceRuntime::readUuid requires a supported GPU backend");
 #endif
 }
 

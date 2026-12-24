@@ -25,8 +25,8 @@ namespace alouette {
 
 namespace detail {
 /// \cond INTERNAL
-void begin_abm_source_cache(const StabilizedSemiImplicit* solver, double t);
-void end_abm_source_cache() noexcept;
+void beginAbmSourceCache(const StabilizedSemiImplicit* solver, double t);
+void endAbmSourceCache() noexcept;
 /// \endcond
 }  // namespace detail
 
@@ -36,10 +36,10 @@ struct SourceCacheGuard {
   bool active = false;
   SourceCacheGuard(bool enable, const StabilizedSemiImplicit* solver, double t)
       : active(enable) {
-    if (active) detail::begin_abm_source_cache(solver, t);
+    if (active) detail::beginAbmSourceCache(solver, t);
   }
   ~SourceCacheGuard() {
-    if (active) detail::end_abm_source_cache();
+    if (active) detail::endAbmSourceCache();
   }
   SourceCacheGuard(const SourceCacheGuard&) = delete;
   SourceCacheGuard& operator=(const SourceCacheGuard&) = delete;
@@ -77,7 +77,7 @@ constexpr double kAlpha[AdamsBashforthMoulton::kMaxOrder]
      -19.0 / 720.0},  // AM5
 };
 
-void check_order(int order, const char* what) {
+void checkOrder(int order, const char* what) {
   if (order < 1 || order > AdamsBashforthMoulton::kMaxOrder) {
     throw std::invalid_argument(std::string("AdamsBashforthMoulton: ") + what +
                                 " must be in 1.." +
@@ -87,7 +87,7 @@ void check_order(int order, const char* what) {
 
 // Allocate the pre-sized spectral history and u^n copy in the execution's own
 // residency. The slots are allocated once here; updates copy into them.
-void allocate_history(std::vector<std::vector<Field<std::complex<double>>>>& hist,
+void allocateHistory(std::vector<std::vector<Field<std::complex<double>>>>& hist,
                       std::vector<Field<std::complex<double>>>& un, int fields,
                       int snx, int sny, int snz, FieldResidency residency) {
   hist.reserve(static_cast<std::size_t>(fields));
@@ -110,7 +110,7 @@ AdamsBashforthMoulton::AdamsBashforthMoulton(const SpectralGrid2D& grid,
                                              const Model& model, double dt,
                                              void* mpi_comm, FftKind kind)
     : StabilizedSemiImplicit(grid, model, dt, mpi_comm, kind) {
-  allocate_history(hist_, un_, n_fields(), snx(), sny(), snz(),
+  allocateHistory(hist_, un_, nFields(), snx(), sny(), snz(),
                    FieldResidency::Host);
 }
 
@@ -120,30 +120,30 @@ AdamsBashforthMoulton::AdamsBashforthMoulton(const SpectralGrid2D& grid,
                                               ExecutionKind execution,
                                               CudaTransport transport)
     : StabilizedSemiImplicit(grid, model, dt, mpi_comm, kind, execution, transport) {
-  allocate_history(hist_, un_, n_fields(), snx(), sny(), snz(),
-                   step_ops()->residency());
+  allocateHistory(hist_, un_, nFields(), snx(), sny(), snz(),
+                   stepOps()->residency());
 }
 
-void AdamsBashforthMoulton::set_predictor_order(int order) {
-  check_order(order, "predictor_order");
+void AdamsBashforthMoulton::setPredictorOrder(int order) {
+  checkOrder(order, "predictorOrder");
   pred_order_ = order;
 }
 
-void AdamsBashforthMoulton::set_corrector_order(int order) {
-  check_order(order, "corrector_order");
+void AdamsBashforthMoulton::setCorrectorOrder(int order) {
+  checkOrder(order, "correctorOrder");
   corr_order_ = order;
 }
 
-void AdamsBashforthMoulton::set_corrector_steps(int steps) {
+void AdamsBashforthMoulton::setCorrectorSteps(int steps) {
   if (steps < 0) {
     throw std::invalid_argument(
-        "AdamsBashforthMoulton: corrector_steps must be >= 0");
+        "AdamsBashforthMoulton: correctorSteps must be >= 0");
   }
   corr_steps_ = steps;
 }
 
-CheckpointIntegration AdamsBashforthMoulton::integration_metadata() const {
-  auto data = StabilizedSemiImplicit::integration_metadata();
+CheckpointIntegration AdamsBashforthMoulton::integrationMetadata() const {
+  auto data = StabilizedSemiImplicit::integrationMetadata();
   data.scheme = "adams_bashforth_moulton";
   data.predictor_order = pred_order_;
   data.corrector_order = corr_order_;
@@ -153,18 +153,18 @@ CheckpointIntegration AdamsBashforthMoulton::integration_metadata() const {
   return data;
 }
 
-CheckpointHistoryPayload AdamsBashforthMoulton::stage_checkpoint_history() const {
+CheckpointHistoryPayload AdamsBashforthMoulton::stageCheckpointHistory() const {
   CheckpointHistoryPayload payload;
   if (hist_len_ <= 0 || last_h_ <= 0.0 || !std::isfinite(last_h_)) {
     return payload;
   }
-  const int nf = n_fields();
+  const int nf = nFields();
   payload.hist_len = hist_len_;
   payload.last_h = last_h_;
   payload.real_slots.reserve(static_cast<std::size_t>(hist_len_) *
                              static_cast<std::size_t>(nf));
 
-  if (cuda_execution()) {
+  if (cudaExecution()) {
     Field<double> dev_real("abm_hist_stage_dev", lnx(), lny(), lnz(),
                            FieldResidency::Device);
     for (int s = 0; s < hist_len_; ++s) {
@@ -175,10 +175,10 @@ CheckpointHistoryPayload AdamsBashforthMoulton::stage_checkpoint_history() const
         payload.real_slots.emplace_back(
             "abm_hist_s" + std::to_string(s) + "_f" + std::to_string(a),
             lnx(), lny(), lnz(), FieldResidency::Host);
-        payload.real_slots.back().copy_from(dev_real);
+        payload.real_slots.back().copyFrom(dev_real);
       }
     }
-    step_ops()->fence();
+    stepOps()->fence();
     return payload;
   }
 
@@ -188,7 +188,7 @@ CheckpointHistoryPayload AdamsBashforthMoulton::stage_checkpoint_history() const
       "abm_hist_spec_scratch", snx(), sny(), snz(), FieldResidency::Host);
   for (int s = 0; s < hist_len_; ++s) {
     for (int a = 0; a < nf; ++a) {
-      step_ops()->copy_spectrum(
+      stepOps()->copySpectrum(
           hist_[static_cast<std::size_t>(a)][static_cast<std::size_t>(s)],
           spec_scratch);
       payload.real_slots.emplace_back(
@@ -200,63 +200,63 @@ CheckpointHistoryPayload AdamsBashforthMoulton::stage_checkpoint_history() const
   return payload;
 }
 
-void AdamsBashforthMoulton::stage_checkpoint_history_restore(
+void AdamsBashforthMoulton::stageCheckpointHistoryRestore(
     const CheckpointHistoryPayload& payload) {
-  const int nf = n_fields();
-  const auto expected_shape = local_shape();
-  core::collective_guard(mpi_comm_, "restore_checkpoint_history preflight", [&] {
+  const int nf = nFields();
+  const auto expected_shape = localShape();
+  core::collectiveGuard(mpi_comm_, "restoreCheckpointHistory preflight", [&] {
     if (payload.hist_len < 0 || payload.hist_len > kMaxOrder - 1) {
       throw std::invalid_argument(
-          "AdamsBashforthMoulton::restore_checkpoint_history: invalid hist_len");
+          "AdamsBashforthMoulton::restoreCheckpointHistory: invalid hist_len");
     }
     if (payload.hist_len == 0) {
       if (!payload.real_slots.empty()) {
         throw std::invalid_argument(
-            "AdamsBashforthMoulton::restore_checkpoint_history: non-empty "
+            "AdamsBashforthMoulton::restoreCheckpointHistory: non-empty "
             "slots with zero hist_len");
       }
       return;
     }
     if (!(payload.last_h > 0.0) || !std::isfinite(payload.last_h)) {
       throw std::invalid_argument(
-          "AdamsBashforthMoulton::restore_checkpoint_history: last_h must be "
+          "AdamsBashforthMoulton::restoreCheckpointHistory: last_h must be "
           "positive and finite");
     }
     const std::size_t want_slots =
         static_cast<std::size_t>(payload.hist_len) * static_cast<std::size_t>(nf);
     if (payload.real_slots.size() != want_slots) {
       throw std::invalid_argument(
-          "AdamsBashforthMoulton::restore_checkpoint_history: slot count "
+          "AdamsBashforthMoulton::restoreCheckpointHistory: slot count "
           "mismatch");
     }
     if (static_cast<int>(hist_.size()) != nf) {
       throw std::logic_error(
-          "AdamsBashforthMoulton::restore_checkpoint_history: history field "
+          "AdamsBashforthMoulton::restoreCheckpointHistory: history field "
           "count mismatch");
     }
     for (int a = 0; a < nf; ++a) {
       if (static_cast<int>(hist_[static_cast<std::size_t>(a)].size()) <
           payload.hist_len) {
         throw std::logic_error(
-            "AdamsBashforthMoulton::restore_checkpoint_history: history slot "
+            "AdamsBashforthMoulton::restoreCheckpointHistory: history slot "
             "capacity mismatch");
       }
     }
     for (const Field<double>& slot : payload.real_slots) {
       if (slot.residency() != FieldResidency::Host) {
         throw std::invalid_argument(
-            "AdamsBashforthMoulton::restore_checkpoint_history: history slots "
+            "AdamsBashforthMoulton::restoreCheckpointHistory: history slots "
             "must be Host-resident");
       }
       if (slot.shape3() != expected_shape) {
         throw std::invalid_argument(
-            "AdamsBashforthMoulton::restore_checkpoint_history: history slot "
+            "AdamsBashforthMoulton::restoreCheckpointHistory: history slot "
             "shape mismatch");
       }
       if (!std::all_of(slot.data(), slot.data() + slot.size(),
                        [](double x) { return std::isfinite(x); })) {
         throw std::runtime_error(
-            "AdamsBashforthMoulton::restore_checkpoint_history: nonfinite "
+            "AdamsBashforthMoulton::restoreCheckpointHistory: nonfinite "
             "history slot payload");
       }
     }
@@ -272,11 +272,11 @@ void AdamsBashforthMoulton::stage_checkpoint_history_restore(
 
   std::vector<std::vector<Field<std::complex<double>>>> next_hist(
       static_cast<std::size_t>(nf));
-  const FieldResidency residency = step_ops()->residency();
+  const FieldResidency residency = stepOps()->residency();
 
   std::unique_ptr<Field<double>> dev_real;
-  core::collective_guard(mpi_comm_, "restore_checkpoint_history staging", [&] {
-    if (cuda_execution()) {
+  core::collectiveGuard(mpi_comm_, "restoreCheckpointHistory staging", [&] {
+    if (cudaExecution()) {
       dev_real = std::make_unique<Field<double>>(
           "abm_hist_restore_dev", lnx(), lny(), lnz(), FieldResidency::Device);
     }
@@ -293,21 +293,21 @@ void AdamsBashforthMoulton::stage_checkpoint_history_restore(
     }
   });
 
-  if (cuda_execution()) {
+  if (cudaExecution()) {
     for (int s = 0; s < payload.hist_len; ++s) {
       for (int a = 0; a < nf; ++a) {
         const Field<double>& slot =
             payload.real_slots[static_cast<std::size_t>(s) *
                                    static_cast<std::size_t>(nf) +
                                static_cast<std::size_t>(a)];
-        core::collective_guard(mpi_comm_, "restore_checkpoint_history upload",
-                               [&] { dev_real->copy_from(slot); });
+        core::collectiveGuard(mpi_comm_, "restoreCheckpointHistory upload",
+                               [&] { dev_real->copyFrom(slot); });
         forward(*dev_real,
                 next_hist[static_cast<std::size_t>(a)]
                          [static_cast<std::size_t>(s)]);
       }
     }
-    step_ops()->fence();
+    stepOps()->fence();
   } else {
     for (int s = 0; s < payload.hist_len; ++s) {
       for (int a = 0; a < nf; ++a) {
@@ -328,7 +328,7 @@ void AdamsBashforthMoulton::stage_checkpoint_history_restore(
   has_staged_hist_ = true;
 }
 
-void AdamsBashforthMoulton::commit_staged_checkpoint_history() noexcept {
+void AdamsBashforthMoulton::commitStagedCheckpointHistory() noexcept {
   if (!has_staged_hist_) {
     return;
   }
@@ -354,27 +354,27 @@ void AdamsBashforthMoulton::commit_staged_checkpoint_history() noexcept {
   has_staged_hist_ = false;
 }
 
-void AdamsBashforthMoulton::discard_staged_checkpoint_history() noexcept {
+void AdamsBashforthMoulton::discardStagedCheckpointHistory() noexcept {
   staged_hist_.clear();
   staged_hist_len_ = 0;
   staged_last_h_ = -1.0;
   has_staged_hist_ = false;
 }
 
-void AdamsBashforthMoulton::restore_checkpoint_history(
+void AdamsBashforthMoulton::restoreCheckpointHistory(
     const CheckpointHistoryPayload& payload) {
-  stage_checkpoint_history_restore(payload);
-  commit_staged_checkpoint_history();
+  stageCheckpointHistoryRestore(payload);
+  commitStagedCheckpointHistory();
 }
 
-void AdamsBashforthMoulton::reset_checkpoint_history() noexcept {
+void AdamsBashforthMoulton::resetCheckpointHistory() noexcept {
   // See the header: the extrapolation history is not physical state and cannot
   // be recovered from one, so reset it rather than risk reusing a stale one.
   hist_len_ = 0;
   last_h_ = -1.0;
 }
 
-std::size_t AdamsBashforthMoulton::scheme_history_bytes() const {
+std::size_t AdamsBashforthMoulton::schemeHistoryBytes() const {
   std::size_t bytes = 0;
   for (const auto& per_field : hist_) {
     for (const auto& entry : per_field) {
@@ -387,8 +387,8 @@ std::size_t AdamsBashforthMoulton::scheme_history_bytes() const {
   return bytes;
 }
 
-void AdamsBashforthMoulton::apply_update(double h, double t) {
-  const int nf = n_fields();
+void AdamsBashforthMoulton::applyUpdate(double h, double t) {
+  const int nf = nFields();
 
   // A change of step size invalidates EVERY stored sample: the multistep
   // weights assume a constant spacing. Discard the history and ramp back up on
@@ -404,7 +404,7 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
     hist_len_ = 0;
   }
 
-  detail::StepOpsBase* ops = step_ops();
+  detail::StepOpsBase* ops = stepOps();
 
   // Keep u^n: the corrector re-applies the update from u^n, not from the
   // predicted value.
@@ -412,7 +412,7 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
     if (caps_[static_cast<std::size_t>(a)].frozen) {
       continue;
     }
-    ops->copy_spectrum(uhat_[a], un_[a]);
+    ops->copySpectrum(uhat_[a], un_[a]);
   }
 
   // ---- Adams-Bashforth predictor ----------------------------------------
@@ -424,7 +424,7 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
       continue;
     }
     const int order = std::min(hist_len_, pred_order_ - 1);
-    ops->abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
+    ops->abmCombine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
                      hist_[a].data(), order + 1, kBeta[order], h);
   }
 
@@ -440,10 +440,10 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
       continue;
     }
     for (int i = hist_len_ - 1; i > 0; --i) {
-      ops->copy_spectrum(hist_[a][static_cast<std::size_t>(i - 1)],
+      ops->copySpectrum(hist_[a][static_cast<std::size_t>(i - 1)],
                          hist_[a][static_cast<std::size_t>(i)]);
     }
-    ops->copy_spectrum(nhat_[a], hist_[a][0]);
+    ops->copySpectrum(nhat_[a], hist_[a][0]);
   }
 
   // ---- Adams-Moulton corrector (optional) -------------------------------
@@ -455,9 +455,9 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
   // re-apply the update from u^n with the AM weights. The source is evaluated
   // at the stage END t + h -- NOT at time_ + h, which coincides with it only
   // during the first substep of a step() (audit F06).
-  SourceCacheGuard source_cache(corr_steps_ >= 2 && model_->has_source(), this, t + h);
+  SourceCacheGuard source_cache(corr_steps_ >= 2 && model_->hasSource(), this, t + h);
   for (int it = 0; it < corr_steps_; ++it) {
-    compute_nhat(t + h);
+    computeNhat(t + h);
 
     // The available history after the push above: hist_[a][0] is Nhat^n,
     // hist_[a][1] is Nhat^{n-1}, ...  The AM row of order q uses
@@ -468,7 +468,7 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
       if (caps_[static_cast<std::size_t>(a)].frozen) {
         continue;
       }
-      ops->abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
+      ops->abmCombine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
                        hist_[a].data(), order, kAlpha[order - 1], h);
     }
   }

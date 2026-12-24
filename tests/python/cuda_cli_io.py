@@ -32,7 +32,7 @@ def fixture(dimension):
     }
 
 
-def run_matrix(host_cli, cuda_cli, root, dimension, fft):
+def runMatrix(host_cli, cuda_cli, root, dimension, fft):
     cfg = fixture(dimension)
     separate_host = Path(host_cli).resolve() != Path(cuda_cli).resolve()
     hidden = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
@@ -104,8 +104,8 @@ def verify(work, dimension, fft):
             require(tuple(float(f.attrs[f"l{ax}"]) for ax in "xyz") == cfg["length"],
                     f"{label}: wrong domain lengths")
             if identity is None:
-                identity = f.attrs["physics_definition"]
-            require(f.attrs["physics_definition"] == identity, "execution changed physics identity")
+                identity = f.attrs["physicsDefinition"]
+            require(f.attrs["physicsDefinition"] == identity, "execution changed physics identity")
             for a in names:
                 require(f[a].shape == cfg["shape"][::-1], f"{label}: wrong HDF5 layout")
                 require(f[a].dtype.kind == "f" and f[a].dtype.itemsize == 8, "wrong HDF5 type")
@@ -156,7 +156,7 @@ def verify(work, dimension, fft):
     print(f"PASS real VTK: two fresh frames, bulk error={worst_bulk:.3e}, change={fresh:.3e}")
 
     def manifest(label, backend):
-        data = json.loads((work / label / "run_manifest.json").read_text())
+        data = json.loads((work / label / "runManifest.json").read_text())
         runtime = data["runtime"]
         require(runtime["execution"] == runtime["field_residency"] == backend, "bad execution provenance")
         require(runtime["mpi_size"] == 1 and runtime["ranks"][0]["real_origin_xyz"] == [0, 0, 0],
@@ -169,7 +169,7 @@ def verify(work, dimension, fft):
 
     host_m, cuda_m = manifest("host_first", "host"), manifest("cuda_first", "cuda")
     require(host_m["physics"] == cuda_m["physics"], "manifest changed compiled physics")
-    require(cuda_m["build"]["features"]["cuda_execution"], "missing CUDA capability")
+    require(cuda_m["build"]["features"]["cudaExecution"], "missing CUDA capability")
     require(cuda_m["runtime"]["execution_space"].endswith("Cuda"), "wrong execution-space name")
     require(cuda_m["driver"]["field_io"] == {
         "snapshot_staging_bytes": payload,
@@ -231,7 +231,7 @@ def main():
     if args.dimension is None:
         refusal(args.cli, args.root, args.launcher, args.compiled)
     else:
-        run_matrix(args.host_cli or args.cli, args.cli, args.root, args.dimension, args.fft)
+        runMatrix(args.host_cli or args.cli, args.cli, args.root, args.dimension, args.fft)
 
 
 if __name__ == "__main__":

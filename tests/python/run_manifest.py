@@ -21,7 +21,7 @@ def cli(command, spec, directory, *options, expected_steps=0):
                              "--steps", "0", "--out", directory, *options],
                             capture_output=True, text=True, timeout=40)
     assert result.returncode == 0, result.stderr
-    manifest = json.loads((Path(directory) / "run_manifest.json").read_text())
+    manifest = json.loads((Path(directory) / "runManifest.json").read_text())
     assert manifest["driver"]["status"] == "completed"
     assert manifest["driver"]["completed_steps"] == expected_steps
     assert manifest["driver"]["command"] == command
@@ -31,11 +31,11 @@ def cli(command, spec, directory, *options, expected_steps=0):
 
 def main():
     # Querying build information must not initialize MPI before CLI subprocesses.
-    build = alouette.build_info()
-    assert build["schema_version"] == 1
+    build = alouette.buildInfo()
+    assert build["schemaVersion"] == 1
     assert build["binary_digest"] is None
     assert not build["reproducible_build_certified"]
-    spec = json.loads(alouette.Model("spinodal_ch").physics_definition())
+    spec = json.loads(alouette.Model("spinodal_ch").physicsDefinition())
     spec["grid"] = {"Nx": 16, "Ny": 12, "Lx": 8.0, "Ly": 6.0}
     manifest = cli("phase_field_run", spec, "manifest_generic", "--seed", "987",
                    "--dt", "0.01", "--checkpoint", "manifest_cli.h5")
@@ -57,7 +57,7 @@ def main():
                              "--checkpoint", "manifest_failed"],
                             capture_output=True, text=True, timeout=40)
     assert failed.returncode != 0
-    assert json.loads(Path("manifest_failed/run_manifest.json").read_text())["driver"]["status"] == "configured"
+    assert json.loads(Path("manifest_failed/runManifest.json").read_text())["driver"]["status"] == "configured"
     restart = cli("phase_field_run", spec, "manifest_restarted", "--dt", "0.02",
                   "--restart", "manifest_cli.h5", "--restart-allow-timestep-change")
     assert restart["restart"]["timestep_changed"]
@@ -69,7 +69,7 @@ def main():
     fission = cli("fission_gas_run", {
         "grid": {"Nx": 16, "Ny": 12, "Lx": 8e-7, "Ly": 6e-7},
         "params": {}, "output": {},
-        "initial_condition": {"kind": "uniform", "values": [0, 1, 0, 0.1, 0.1]}},
+        "initialCondition": {"kind": "uniform", "values": [0, 1, 0, 0.1, 0.1]}},
         "manifest_fission", "--fft", "c2c")
     assert fission["fft"]["representation"] == "c2c"
     assert fission["driver"]["initialization"]["values"] == [0, 1, 0, 0.1, 0.1]
@@ -78,23 +78,23 @@ def main():
     grid = alouette.Grid(nx=16, ny=12, lx=8.0, ly=6.0)
     model = alouette.Model("spinodal_ch")
     solver = alouette.Solver(grid, model, dt=0.01, scheme="abm")
-    report = solver.run_manifest({"purpose": "python"})
+    report = solver.runManifest({"purpose": "python"})
     assert report["integration"]["scheme"] == "adams_bashforth_moulton"
     assert report["driver"] == {"purpose": "python"}
-    solver.write_run_manifest("manifest_python.json", {"purpose": "python"})
+    solver.writeRunManifest("manifest_python.json", {"purpose": "python"})
     assert json.loads(Path("manifest_python.json").read_text()) == report
     try:
-        solver.run_manifest([])
+        solver.runManifest([])
     except RuntimeError as error:
         assert "JSON object" in str(error)
     else:
         raise AssertionError("non-object context accepted")
-    solver.save_checkpoint("manifest_python.h5")
-    solver.load_checkpoint("manifest_python.h5", allow_history_reset=True)
-    assert solver.run_manifest()["restart"]["history_reset"]
+    solver.saveCheckpoint("manifest_python.h5")
+    solver.loadCheckpoint("manifest_python.h5", allow_history_reset=True)
+    assert solver.runManifest()["restart"]["history_reset"]
     del solver
     alouette.finalize()
-    assert alouette.build_info() == build
+    assert alouette.buildInfo() == build
     print("PASS Python/all-CLI resolved run manifests")
 
 

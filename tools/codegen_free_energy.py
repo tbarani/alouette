@@ -22,9 +22,9 @@ except ImportError:
     raise
 
 try:
-    from _safe_expr import DEFAULT_ALLOWED_FUNCS, safe_parse_expr
+    from _safe_expr import DEFAULT_ALLOWED_FUNCS, safeParseExpr
 except ImportError:
-    from tools._safe_expr import DEFAULT_ALLOWED_FUNCS, safe_parse_expr
+    from tools._safe_expr import DEFAULT_ALLOWED_FUNCS, safeParseExpr
 
 ## Elementary functions we know how to render (any other sympy node makes the
 ## codegen fail loudly rather than emit something unverifiable).
@@ -59,7 +59,7 @@ PORTABLE_FUNC_MAP = {
 }
 
 
-def to_c(expr, sym_map, device=False, portable=False):
+def toC(expr, sym_map, device=False, portable=False):
     r"""Render a sympy expression as a C++ double expression.
 
     `sym_map` maps a sympy symbol name to the C++ text that accesses it
@@ -82,12 +82,12 @@ def to_c(expr, sym_map, device=False, portable=False):
         return sym_map.get(expr.name, expr.name)
     if expr.is_Add:
         return " + ".join(
-            f"({to_c(a, sym_map, device=device, portable=portable)})"
+            f"({toC(a, sym_map, device=device, portable=portable)})"
             for a in expr.args
         )
     if expr.is_Mul:
         return " * ".join(
-            f"({to_c(a, sym_map, device=device, portable=portable)})"
+            f"({toC(a, sym_map, device=device, portable=portable)})"
             for a in expr.args
         )
     if expr.is_Pow:
@@ -97,7 +97,7 @@ def to_c(expr, sym_map, device=False, portable=False):
             if n == 0:
                 return "1.0"
             return "(" + " * ".join(
-                f"({to_c(base, sym_map, device=device, portable=portable)})"
+                f"({toC(base, sym_map, device=device, portable=portable)})"
                 for _ in range(n)
             ) + ")"
         if portable:
@@ -107,8 +107,8 @@ def to_c(expr, sym_map, device=False, portable=False):
         else:
             pow_fn = "std::pow"
         return (
-            f"{pow_fn}({to_c(base, sym_map, device=device, portable=portable)}, "
-            f"{to_c(exp, sym_map, device=device, portable=portable)})"
+            f"{pow_fn}({toC(base, sym_map, device=device, portable=portable)}, "
+            f"{toC(exp, sym_map, device=device, portable=portable)})"
         )
     name = type(expr).__name__
     if portable:
@@ -118,14 +118,14 @@ def to_c(expr, sym_map, device=False, portable=False):
     else:
         fmap = FUNC_MAP
     if name in fmap:
-        return f"{fmap[name]}({to_c(expr.args[0], sym_map, device=device, portable=portable)})"
+        return f"{fmap[name]}({toC(expr.args[0], sym_map, device=device, portable=portable)})"
     raise ValueError(
         f"codegen: unsupported expression node {name!r} in {expr}. "
         "Simplify the free-energy expression or extend the codegen."
     )
 
 
-def cse_block(exprs, sym_map, indent, device=False, prefix="x", portable=False):
+def cseBlock(exprs, sym_map, indent, device=False, prefix="x", portable=False):
     r"""Return (declaration_lines, [rendered_exprs]) with shared CSE.
 
     Common subexpressions are lifted into `const double` temporaries so the
@@ -146,11 +146,11 @@ def cse_block(exprs, sym_map, indent, device=False, prefix="x", portable=False):
     if not isinstance(reduced, (list, tuple)):
         reduced = [reduced]
     lines = [
-        f"{indent}const double {sym} = {to_c(sub, sym_map, device=device, portable=portable)};"
+        f"{indent}const double {sym} = {toC(sub, sym_map, device=device, portable=portable)};"
         for sym, sub in reps
     ]
     return lines, [
-        to_c(r, sym_map, device=device, portable=portable) for r in reduced
+        toC(r, sym_map, device=device, portable=portable) for r in reduced
     ]
 
 
@@ -184,7 +184,7 @@ class CodegenError(Exception):
 
 
 ## Field names the generated translation unit already uses as C++ identifiers
-## or as expression symbols. `to_c` emits an unmapped symbol VERBATIM (that is
+## or as expression symbols. `toC` emits an unmapped symbol VERBATIM (that is
 ## how the manufactured source's x/y/z/t reach the generated code), so a field
 ## with one of those names would be rendered as the coordinate instead of
 ## through its `u[a]` accessor.
@@ -200,7 +200,7 @@ _EMITTER_KEYWORDS = frozenset({
 })
 
 
-def validate_field_names(fields, params):
+def validateFieldNames(fields, params):
     r"""Refuse field names the generated code cannot keep distinct.
 
     A07 of the 2026-11-09 audit. The field list is `nonconserved + conserved`,
@@ -244,11 +244,11 @@ def validate_field_names(fields, params):
                 "another".format(fld))
 
 
-def validate_coefficients(fields, kappas, mobilities, Ss):
+def validateCoefficients(fields, kappas, mobilities, Ss):
     r"""Refuse a non-finite or negative kappa, mobility or stabilization.
 
     A07 of the 2026-11-09 audit. The grand-potential path already refuses a
-    negative mobility (`parse_grand_potential_mobility`); the standard path
+    negative mobility (`parseGrandPotentialMobility`); the standard path
     accepted one, and a negative kappa or M turns the implicit linear symbol
     into an anti-diffusion that will run and amplify. `kappa = 0` is legal (no
     gradient energy), negative is not.
@@ -280,7 +280,7 @@ COMPOSITION = sp.Symbol("c", real=True)
 MU = sp.Symbol("mu", real=True)
 
 
-def build_grand_potential(spec, params, fields):
+def buildGrandPotential(spec, params, fields):
     r"""Derive the grand-potential quantities, or refuse with a reason.
 
     The symbolic job, and the three refusals that keep it honest:
@@ -302,16 +302,16 @@ def build_grand_potential(spec, params, fields):
     \return Dict of derived sympy expressions and names.
     \raises CodegenError On any refusal, naming the cause.
     """
-    gp = spec["grand_potential"]
+    gp = spec["grandPotential"]
     phases = gp.get("phases", {})
     interp = gp.get("interpolation", {})
     if len(phases) != 2:
         raise CodegenError(
-            "grand_potential requires exactly two phases, got {}.".format(
+            "grandPotential requires exactly two phases, got {}.".format(
                 len(phases)))
     if set(interp) != set(phases):
         raise CodegenError(
-            "grand_potential: 'interpolation' must name exactly the declared "
+            "grandPotential: 'interpolation' must name exactly the declared "
             "phases {}; got {}.".format(sorted(phases), sorted(interp)))
 
     # A phase f may reference parameters BY NAME (unlike `helmholtz`, whose
@@ -328,8 +328,8 @@ def build_grand_potential(spec, params, fields):
     for pname, pdef in phases.items():
         if "f" not in pdef:
             raise CodegenError(
-                "grand_potential phase {!r} declares no 'f'.".format(pname))
-        expr = safe_parse_expr(
+                "grandPotential phase {!r} declares no 'f'.".format(pname))
+        expr = safeParseExpr(
             pdef["f"],
             locals_map=dict(syms, c=COMPOSITION),
             allowed_funcs=DEFAULT_ALLOWED_FUNCS,
@@ -339,28 +339,28 @@ def build_grand_potential(spec, params, fields):
         bad = [u for u in unknown if str(u) not in params]
         if bad:
             raise CodegenError(
-                "grand_potential phase {!r}: 'f' mentions {} which is neither a "
+                "grandPotential phase {!r}: 'f' mentions {} which is neither a "
                 "declared parameter nor the composition symbol 'c'.".format(
                     pname, ", ".join(sorted(str(u) for u in bad))))
         f_expr = sp.expand(expr.subs({u: float(params[str(u)]) for u in unknown}))
 
         if COMPOSITION not in f_expr.free_symbols:
             raise CodegenError(
-                "grand_potential phase {!r}: 'f' does not depend on 'c', so "
+                "grandPotential phase {!r}: 'f' does not depend on 'c', so "
                 "f'(c) = mu cannot be inverted.".format(pname))
 
         fpp = sp.diff(f_expr, COMPOSITION, 2)
         roots = sp.solve(sp.Eq(sp.diff(f_expr, COMPOSITION), MU), COMPOSITION)
         if len(roots) != 1:
             raise CodegenError(
-                "grand_potential phase {!r}: f'(c) = mu has {} roots, not one, "
+                "grandPotential phase {!r}: f'(c) = mu has {} roots, not one, "
                 "so the local-equilibrium solve would be ambiguous. Use a free "
                 "energy with a single-valued inverse (a parabola does).".format(
                     pname, len(roots)))
         c_of_mu = sp.simplify(roots[0])
         if c_of_mu.atoms(sp.RootOf):
             raise CodegenError(
-                "grand_potential phase {!r}: f'(c) = mu has NO CLOSED FORM "
+                "grandPotential phase {!r}: f'(c) = mu has NO CLOSED FORM "
                 "(sympy returned a RootOf). A runtime root find is deliberately "
                 "not generated: it would hide a per-cell Newton solve in the "
                 "inner loop. Use a free energy that inverts in closed form."
@@ -368,14 +368,14 @@ def build_grand_potential(spec, params, fields):
 
         derived[pname] = {
             "f": f_expr,
-            "c_of_mu": sp.expand(c_of_mu),
+            "cOfMu": sp.expand(c_of_mu),
             "omega": sp.expand(sp.simplify(
                 f_expr.subs(COMPOSITION, c_of_mu) - MU * c_of_mu)),
             "chi": sp.simplify(1 / fpp),
         }
 
     # Each phase's susceptibility must be a CONSTANT. That much is required for
-    # the closed-form recovery mu = mu_eq + (c - c_eq(phi))/chi(phi) to be a
+    # the closed-form recovery mu = muEq + (c - c_eq(phi))/chi(phi) to be a
     # division rather than a root find.
     #
     # Whether the phases must have the SAME constant is a different question, and
@@ -386,7 +386,7 @@ def build_grand_potential(spec, params, fields):
     for pname, d in derived.items():
         if d["chi"].free_symbols:
             raise CodegenError(
-                "grand_potential phase {!r}: the susceptibility 1/f'' = {} "
+                "grandPotential phase {!r}: the susceptibility 1/f'' = {} "
                 "depends on the composition, so it is not a constant. Only "
                 "constant susceptibilities are supported.".format(
                     pname, d["chi"]))
@@ -396,7 +396,7 @@ def build_grand_potential(spec, params, fields):
         # force, so it is refused rather than carried.
         if d["chi"].is_real and d["chi"] <= 0:
             raise CodegenError(
-                "grand_potential phase {!r}: the susceptibility 1/f'' = {} is "
+                "grandPotential phase {!r}: the susceptibility 1/f'' = {} is "
                 "not positive. f must be convex in c for the inversion to be "
                 "well posed.".format(pname, d["chi"]))
     ref_name = next(iter(derived))
@@ -407,7 +407,7 @@ def build_grand_potential(spec, params, fields):
     h_exprs = {}
     for p, h in interp.items():
         try:
-            h_expr = safe_parse_expr(
+            h_expr = safeParseExpr(
                 h,
                 locals_map=syms,
                 allowed_funcs=DEFAULT_ALLOWED_FUNCS,
@@ -415,12 +415,12 @@ def build_grand_potential(spec, params, fields):
             )
         except (sp.SympifyError, SyntaxError, TypeError, ValueError) as e:
             raise CodegenError(
-                "grand_potential interpolation {!r}: invalid expression {!r} ({})."
+                "grandPotential interpolation {!r}: invalid expression {!r} ({})."
                 .format(p, h, e)) from e
         unknown_h = h_expr.free_symbols - set(syms.values())
         if unknown_h:
             raise CodegenError(
-                "grand_potential interpolation {!r} mentions {} which are not "
+                "grandPotential interpolation {!r} mentions {} which are not "
                 "declared fields {}.".format(
                     p, ", ".join(sorted(str(s) for s in unknown_h)),
                     ", ".join(sorted(syms))))
@@ -428,7 +428,7 @@ def build_grand_potential(spec, params, fields):
     h_sum = sp.simplify(sum(h_exprs.values()) - 1)
     if h_sum != 0:
         raise CodegenError(
-            "grand_potential: the interpolation functions must sum to 1; their "
+            "grandPotential: the interpolation functions must sum to 1; their "
             "sum minus 1 simplifies to {}.".format(h_sum))
 
     interp_out = {}
@@ -436,7 +436,7 @@ def build_grand_potential(spec, params, fields):
         deps = h_expr.free_symbols & set(syms.values())
         if len(deps) != 1:
             raise CodegenError(
-                "grand_potential interpolation {!r} depends on {} order "
+                "grandPotential interpolation {!r} depends on {} order "
                 "parameters; exactly one is required.".format(
                     pname, len(deps)))
         phi = next(iter(deps))
@@ -445,24 +445,24 @@ def build_grand_potential(spec, params, fields):
 
     out = {"phases": derived, "interpolation": interp_out,
            "chi": ref_chi, "chi_matched": chi_matched,
-           "composition_field": gp.get("composition_field", "mu")}
-    if "reference_diffusivity" in gp:
-        raw_dref = gp["reference_diffusivity"]
+           "compositionField": gp.get("compositionField", "mu")}
+    if "referenceDiffusivity" in gp:
+        raw_dref = gp["referenceDiffusivity"]
         if isinstance(raw_dref, bool):
             raise CodegenError(
-                "grand_potential: reference_diffusivity {!r} must be numeric.".format(
+                "grandPotential: referenceDiffusivity {!r} must be numeric.".format(
                     raw_dref))
         try:
             dref = float(raw_dref)
         except (TypeError, ValueError) as e:
             raise CodegenError(
-                "grand_potential: reference_diffusivity {!r} must be numeric ({}).".format(
+                "grandPotential: referenceDiffusivity {!r} must be numeric ({}).".format(
                     raw_dref, e))
         if not math.isfinite(dref) or dref <= 0.0:
             raise CodegenError(
-                "grand_potential: reference_diffusivity must be finite and "
+                "grandPotential: referenceDiffusivity must be finite and "
                 "positive, got {!r}.".format(raw_dref))
-        out["reference_diffusivity"] = dref
+        out["referenceDiffusivity"] = dref
     return out
 
 
@@ -470,23 +470,23 @@ def _validate_constant_mobility(value, source_label):
     r"""Validate that a constant mobility is numeric, finite and non-negative."""
     if isinstance(value, bool):
         raise CodegenError(
-            "grand_potential: mobility {} {!r} must be numeric.".format(
+            "grandPotential: mobility {} {!r} must be numeric.".format(
                 source_label, value))
     try:
         mval = float(value)
     except (TypeError, ValueError) as e:
         raise CodegenError(
-            "grand_potential: mobility {} {!r} is not numeric ({}).".format(
+            "grandPotential: mobility {} {!r} is not numeric ({}).".format(
                 source_label, value, e))
     if not math.isfinite(mval) or mval < 0.0:
         raise CodegenError(
-            "grand_potential: the mobility must be finite and non-negative; "
+            "grandPotential: the mobility must be finite and non-negative; "
             "got {!r} (a mobility must not be negative or non-finite).".format(
                 mval))
     return mval
 
 
-def parse_grand_potential_mobility(decl, params, phi_sym):
+def parseGrandPotentialMobility(decl, params, phi_sym):
     r"""Resolve the grand-potential mobility, constant or phi-dependent.
 
     Two paths, and the declaration chooses:
@@ -525,7 +525,7 @@ def parse_grand_potential_mobility(decl, params, phi_sym):
         return {"constant": _validate_constant_mobility(
             params[decl], f"parameter {decl!r}")}
     try:
-        expr = safe_parse_expr(
+        expr = safeParseExpr(
             decl,
             locals_map={str(phi_sym): phi_sym},
             allowed_funcs=DEFAULT_ALLOWED_FUNCS,
@@ -533,13 +533,13 @@ def parse_grand_potential_mobility(decl, params, phi_sym):
         )
     except (sp.SympifyError, SyntaxError, TypeError, ValueError) as e:
         raise CodegenError(
-            "grand_potential: the mobility {!r} is neither a declared parameter "
+            "grandPotential: the mobility {!r} is neither a declared parameter "
             "nor a parsable expression ({}).".format(decl, e))
     unknown = expr.free_symbols - {phi_sym}
     bad = [u for u in unknown if str(u) not in params]
     if bad:
         raise CodegenError(
-            "grand_potential: the mobility expression mentions {} which is "
+            "grandPotential: the mobility expression mentions {} which is "
             "neither the order parameter {!r} nor a declared parameter.".format(
                 ", ".join(sorted(str(u) for u in bad)), str(phi_sym)))
     # Rationalise the literals BEFORE the arithmetic: a declared `0.5` is a
@@ -558,29 +558,29 @@ def parse_grand_potential_mobility(decl, params, phi_sym):
                for t in range(1001)]
     if any(not math.isfinite(s) for s in samples):
         raise CodegenError(
-            "grand_potential: the mobility is non-finite somewhere on phi in [0, 1].")
+            "grandPotential: the mobility is non-finite somewhere on phi in [0, 1].")
     if min(samples) < 0.0:
         raise CodegenError(
-            "grand_potential: the mobility is negative somewhere on phi in "
+            "grandPotential: the mobility is negative somewhere on phi in "
             "[0, 1] (min {:.6g}); a mobility must not be.".format(min(samples)))
     return {"expr": expr, "prime": sp.expand(sp.diff(expr, phi_sym)),
             "max": max(samples)}
 
 
-def grand_potential_mu_partials(gp, phi_sym, c_sym):
+def grandPotentialMuPartials(gp, phi_sym, c_sym):
     r"""The chain-rule partials of `mu(phi, c)`, for the variable-mobility path.
 
     The variable path's flux needs the FIRST derivatives of the recovered
     chemical potential:
 
     \verbatim
-    grad mu = mu_c grad c + mu_phi grad phi
+    grad mu = muC grad c + muPhi grad phi
     \endverbatim
 
     (The second-order partials are still derived, so the chi-splitting refusal
     below keeps covering the full pointwise chain rule; the old expanded `lap
     mu` assembly they fed is history -- audit F02, the transport is a flux now
-    -- and the emission reads only `mu_c` and `mu_phi`.)
+    -- and the emission reads only `muC` and `muPhi`.)
 
     They are derived with `chi(phi)` and `c_eq(phi)` as FUNCTIONS and only then
     substituted, so each partial comes out factored over a power of `chi` rather
@@ -589,7 +589,7 @@ def grand_potential_mu_partials(gp, phi_sym, c_sym):
     derivatives are exact and no floating-point noise survives into the generated
     code.
 
-    \param gp      The derived grand-potential dict (`build_grand_potential`).
+    \param gp      The derived grand-potential dict (`buildGrandPotential`).
     \param phi_sym The sympy symbol of the order parameter.
     \param c_sym   The sympy symbol of the composition.
     \return Dict with `chi`, `c_eq`, and `partials`: a name -> (numerator,
@@ -602,8 +602,8 @@ def grand_potential_mu_partials(gp, phi_sym, c_sym):
     a_name, b_name = names[0], names[1]
     h_a = gp["interpolation"][a_name]["h"]
     h_b = sp.expand(1 - h_a)   # the interpolation is a partition of unity
-    ca0 = sp.Rational(str(float(gp["phases"][a_name]["c_of_mu"].subs(MU, 0))))
-    cb0 = sp.Rational(str(float(gp["phases"][b_name]["c_of_mu"].subs(MU, 0))))
+    ca0 = sp.Rational(str(float(gp["phases"][a_name]["cOfMu"].subs(MU, 0))))
+    cb0 = sp.Rational(str(float(gp["phases"][b_name]["cOfMu"].subs(MU, 0))))
     chi_a = sp.Rational(str(float(gp["phases"][a_name]["chi"])))
     chi_b = sp.Rational(str(float(gp["phases"][b_name]["chi"])))
     chi = sp.expand(h_a * chi_a + h_b * chi_b)
@@ -622,11 +622,11 @@ def grand_potential_mu_partials(gp, phi_sym, c_sym):
 
     partials = {}
     for pname, expr_f in [
-            ("mu_c", sp.diff(mu_f, c_sym)),
-            ("mu_phi", sp.diff(mu_f, phi_sym)),
+            ("muC", sp.diff(mu_f, c_sym)),
+            ("muPhi", sp.diff(mu_f, phi_sym)),
             ("mu_cc", sp.diff(mu_f, c_sym, 2)),
-            ("mu_cphi", sp.diff(mu_f, c_sym, phi_sym)),
-            ("mu_phiphi", sp.diff(mu_f, phi_sym, 2))]:
+            ("muCphi", sp.diff(mu_f, c_sym, phi_sym)),
+            ("muPhiphi", sp.diff(mu_f, phi_sym, 2))]:
         num, den = sp.fraction(sp.together(expr_f))
         power = 0
         while den.has(chi_f):
@@ -634,7 +634,7 @@ def grand_potential_mu_partials(gp, phi_sym, c_sym):
             power += 1
         if den != 1:
             raise CodegenError(
-                "grand_potential: the partial {} does not split over a power of "
+                "grandPotential: the partial {} does not split over a power of "
                 "chi(phi); the variable-mobility emitter cannot write it "
                 "pointwise.".format(pname))
         partials[pname] = (sp.factor(num.subs(dsubs).subs(fsubs)), power)
@@ -650,7 +650,7 @@ def _parse_gp_barrier(barrier_str, phi_sym, params):
     \return Barrier expression with declared parameters substituted.
     \raises ValueError If the barrier references any unknown symbol.
     """
-    g_expr = safe_parse_expr(
+    g_expr = safeParseExpr(
         barrier_str,
         locals_map={str(phi_sym): phi_sym},
         allowed_funcs=DEFAULT_ALLOWED_FUNCS,
@@ -662,7 +662,7 @@ def _parse_gp_barrier(barrier_str, phi_sym, params):
     )
     if bad:
         raise ValueError(
-            "grand_potential: 'helmholtz' barrier mentions {} which is neither "
+            "grandPotential: 'helmholtz' barrier mentions {} which is neither "
             "the order parameter {!r} nor a declared parameter.".format(
                 ", ".join(bad), str(phi_sym)))
     return g_expr.subs({u: float(params[str(u)]) for u in g_expr.free_symbols
@@ -696,14 +696,14 @@ def _gp_rhs_cse_lines(gp, phi_field, g_expr, ca0_expr, cb0_expr, chi_a, chi_b,
     w_a_expr = gp["phases"][a_name]["omega"]
     w_b_expr = gp["phases"][b_name]["omega"]
 
-    phi_lines, phi_vals = cse_block(
+    phi_lines, phi_vals = cseBlock(
         [h_a_expr, h_b_expr, dh_a_expr, dg_expr],
         {phi_name: "phi"}, indent, device=device, prefix="x",
         portable=portable,
     )
-    ca0 = to_c(ca0_expr, {}, device=device, portable=portable)
-    cb0 = to_c(cb0_expr, {}, device=device, portable=portable)
-    w_lines, w_vals = cse_block(
+    ca0 = toC(ca0_expr, {}, device=device, portable=portable)
+    cb0 = toC(cb0_expr, {}, device=device, portable=portable)
+    w_lines, w_vals = cseBlock(
         [w_a_expr, w_b_expr], {str(MU): "mu"}, indent, device=device,
         prefix="xm", portable=portable,
     )
@@ -711,9 +711,9 @@ def _gp_rhs_cse_lines(gp, phi_field, g_expr, ca0_expr, cb0_expr, chi_a, chi_b,
     lines = []
     lines.extend(phi_lines)
     lines.append(f"{indent}const double h_a = {phi_vals[0]};")
-    lines.append(f"{indent}const double h_b = {phi_vals[1]};")
-    lines.append(f"{indent}const double c_eq = h_a * ({ca0}) + h_b * ({cb0});")
-    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + h_b * ({chi_b!r});")
+    lines.append(f"{indent}const double hB = {phi_vals[1]};")
+    lines.append(f"{indent}const double c_eq = h_a * ({ca0}) + hB * ({cb0});")
+    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + hB * ({chi_b!r});")
     lines.append(f"{indent}const double mu = (c - c_eq) / chi;")
     lines.append(f"{indent}const double dh_a = {phi_vals[2]};")
     lines.append(f"{indent}const double dh_b = -dh_a;   // the interpolation is a partition of unity")
@@ -744,27 +744,27 @@ def _gp_bulk_cse_lines(gp, phi_field, g_expr, ca0_expr, cb0_expr, chi_a, chi_b,
     phi_name = str(phi_field)
     h_a_expr = gp["interpolation"][a_name]["h"]
     h_b_expr = gp["interpolation"][b_name]["h"]
-    c_a_expr = gp["phases"][a_name]["c_of_mu"]
-    c_b_expr = gp["phases"][b_name]["c_of_mu"]
+    c_a_expr = gp["phases"][a_name]["cOfMu"]
+    c_b_expr = gp["phases"][b_name]["cOfMu"]
     f_a_expr = gp["phases"][a_name]["f"]
     f_b_expr = gp["phases"][b_name]["f"]
 
-    phi_lines, phi_vals = cse_block(
+    phi_lines, phi_vals = cseBlock(
         [h_a_expr, h_b_expr, g_expr],
         {phi_name: "phi"}, indent, device=device, prefix="x",
         portable=portable,
     )
-    ca0 = to_c(ca0_expr, {}, device=device, portable=portable)
-    cb0 = to_c(cb0_expr, {}, device=device, portable=portable)
-    c_lines, c_vals = cse_block(
+    ca0 = toC(ca0_expr, {}, device=device, portable=portable)
+    cb0 = toC(cb0_expr, {}, device=device, portable=portable)
+    c_lines, c_vals = cseBlock(
         [c_a_expr, c_b_expr], {str(MU): "mu"}, indent, device=device,
         prefix="xm", portable=portable,
     )
-    fa_lines, fa_vals = cse_block(
+    fa_lines, fa_vals = cseBlock(
         [f_a_expr], {"c": "c_a"}, indent, device=device, prefix="xfa",
         portable=portable,
     )
-    fb_lines, fb_vals = cse_block(
+    fb_lines, fb_vals = cseBlock(
         [f_b_expr], {"c": "c_b"}, indent, device=device, prefix="xfb",
         portable=portable,
     )
@@ -772,9 +772,9 @@ def _gp_bulk_cse_lines(gp, phi_field, g_expr, ca0_expr, cb0_expr, chi_a, chi_b,
     lines = []
     lines.extend(phi_lines)
     lines.append(f"{indent}const double h_a = {phi_vals[0]};")
-    lines.append(f"{indent}const double h_b = {phi_vals[1]};")
-    lines.append(f"{indent}const double c_eq = h_a * ({ca0}) + h_b * ({cb0});")
-    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + h_b * ({chi_b!r});")
+    lines.append(f"{indent}const double hB = {phi_vals[1]};")
+    lines.append(f"{indent}const double c_eq = h_a * ({ca0}) + hB * ({cb0});")
+    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + hB * ({chi_b!r});")
     lines.append(f"{indent}const double mu = (c - c_eq) / chi;")
     lines.extend(c_lines)
     lines.append(f"{indent}const double c_a = {c_vals[0]};")
@@ -783,7 +783,7 @@ def _gp_bulk_cse_lines(gp, phi_field, g_expr, ca0_expr, cb0_expr, chi_a, chi_b,
     lines.append(f"{indent}const double f_a = {fa_vals[0]};")
     lines.extend(fb_lines)
     lines.append(f"{indent}const double f_b = {fb_vals[0]};")
-    return lines, f"({phi_vals[2]}) + (h_a * f_a + h_b * f_b)"
+    return lines, f"({phi_vals[2]}) + (h_a * f_a + hB * f_b)"
 
 
 def _gp_mu_cse_lines(gp, phi_field, ca0_expr, cb0_expr, chi_a, chi_b,
@@ -806,20 +806,20 @@ def _gp_mu_cse_lines(gp, phi_field, ca0_expr, cb0_expr, chi_a, chi_b,
     phi_name = str(phi_field)
     h_a_expr = gp["interpolation"][a_name]["h"]
     h_b_expr = gp["interpolation"][b_name]["h"]
-    phi_lines, phi_vals = cse_block(
+    phi_lines, phi_vals = cseBlock(
         [h_a_expr, h_b_expr],
         {phi_name: "phi"}, indent, device=device, prefix="x",
         portable=portable,
     )
-    ca0 = to_c(ca0_expr, {}, device=device, portable=portable)
-    cb0 = to_c(cb0_expr, {}, device=device, portable=portable)
+    ca0 = toC(ca0_expr, {}, device=device, portable=portable)
+    cb0 = toC(cb0_expr, {}, device=device, portable=portable)
 
     lines = []
     lines.extend(phi_lines)
     lines.append(f"{indent}const double h_a = {phi_vals[0]};")
-    lines.append(f"{indent}const double h_b = {phi_vals[1]};")
-    lines.append(f"{indent}const double c_eq = h_a * ({ca0}) + h_b * ({cb0});")
-    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + h_b * ({chi_b!r});")
+    lines.append(f"{indent}const double hB = {phi_vals[1]};")
+    lines.append(f"{indent}const double c_eq = h_a * ({ca0}) + hB * ({cb0});")
+    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + hB * ({chi_b!r});")
     return lines, "(c - c_eq) / chi"
 
 
@@ -838,18 +838,18 @@ def _gp_flux_cse_lines(gp, phi_field, comp, mob, chi_a, chi_b,
     \param indent Leading whitespace for generated lines.
     \param device Emit Kokkos device math functions instead of `std::`.
     \param portable Emit `ALOUETTE_FE_MATH(...)` macros for single-source Host+GPU code.
-    \return Declaration lines binding `chi`, `mu_c`, `mu_phi`, and `mob`.
+    \return Declaration lines binding `chi`, `muC`, `muPhi`, and `mob`.
     """
     phi_sym = sp.Symbol(str(phi_field), real=True)
     c_sym = sp.Symbol(str(comp), real=True)
     csym = {str(phi_field): "phi", str(comp): "c"}
-    parts = grand_potential_mu_partials(gp, phi_sym, c_sym)
-    num_c, pow_c = parts["partials"]["mu_c"]
-    num_phi, pow_phi = parts["partials"]["mu_phi"]
+    parts = grandPotentialMuPartials(gp, phi_sym, c_sym)
+    num_c, pow_c = parts["partials"]["muC"]
+    num_phi, pow_phi = parts["partials"]["muPhi"]
     h_a_expr = gp["interpolation"][a_name]["h"]
     h_b_expr = gp["interpolation"][b_name]["h"]
 
-    cse_lines, cse_vals = cse_block(
+    cse_lines, cse_vals = cseBlock(
         [h_a_expr, h_b_expr, num_c, num_phi, mob["expr"]],
         csym, indent, device=device, prefix="x", portable=portable,
     )
@@ -864,19 +864,19 @@ def _gp_flux_cse_lines(gp, phi_field, comp, mob, chi_a, chi_b,
     lines = []
     lines.extend(cse_lines)
     lines.append(f"{indent}const double h_a = {cse_vals[0]};")
-    lines.append(f"{indent}const double h_b = {cse_vals[1]};")
-    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + h_b * ({chi_b!r});")
+    lines.append(f"{indent}const double hB = {cse_vals[1]};")
+    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + hB * ({chi_b!r});")
     if chi_max_power >= 2:
         lines.append(f"{indent}const double chi2 = chi * chi;")
     if chi_max_power >= 3:
         lines.append(f"{indent}const double chi3 = chi2 * chi;")
-    lines.append(f"{indent}const double mu_c = {ratio(cse_vals[2], pow_c)};")
-    lines.append(f"{indent}const double mu_phi = {ratio(cse_vals[3], pow_phi)};")
+    lines.append(f"{indent}const double muC = {ratio(cse_vals[2], pow_c)};")
+    lines.append(f"{indent}const double muPhi = {ratio(cse_vals[3], pow_phi)};")
     lines.append(f"{indent}const double mob = {cse_vals[4]};")
     return lines
 
 
-def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
+def renderGrandPotential(name, cname, fields, nc, ncon, gp, params,
                            stab, barrier_str, kappa, L_mob, mob,
                            state="phi-c", source=None):
     r"""Render the `.h`/`.cxx` texts for a grand-potential `Model` subclass.
@@ -892,8 +892,8 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
         chi dmu/dt = div( M grad mu ) - c_phi dphi/dt
 
     and that last term needs the FULL dphi/dt. The framework's split hands
-    `explicit_rhs` only the LOCAL part -- the Laplacian is applied separately by
-    the integrator through `linear_symbol` -- so a model cannot supply it. At
+    `explicitRhs` only the LOCAL part -- the Laplacian is applied separately by
+    the integrator through `linearSymbol` -- so a model cannot supply it. At
     equilibrium W g' - kappa lap phi = 0, so the true rate vanishes while the
     local part is -L W g' != 0, and the mu source drives mu away from
     equilibrium even AT equilibrium. Measured: an equilibrium interface
@@ -909,7 +909,7 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
     diagonal in Fourier space and the k = 0 mode is untouched: composition is
     conserved by construction, independent of dealiasing. The second term is a
     spectral operator applied to a pointwise function of phi, which is exactly
-    what `nonlinear_symbol` + `explicit_rhs` exist for.
+    what `nonlinearSymbol` + `explicitRhs` exist for.
 
     The phi equation is unchanged in form:
 
@@ -922,7 +922,7 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
     \param fields  Field names in interface order.
     \param nc      Number of non-conserved fields (phi).
     \param ncon    Number of conserved fields (c).
-    \param gp      The derived grand-potential dict from build_grand_potential.
+    \param gp      The derived grand-potential dict from buildGrandPotential.
     \param source  Optional manufactured (MMS) source map, field name to an
                    expression in x, y, z, t. The integrator adds a source RAW to
                    the spectral explicit term -- it is NOT passed through P_a --
@@ -936,7 +936,7 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
     \param kappa   Gradient coefficient of the order parameter.
     \param L_mob   Allen-Cahn mobility.
     \param mob     Atomic mobility in the transport equation: the parsed dict
-                   from `parse_grand_potential_mobility`. `{"constant": M}` is
+                   from `parseGrandPotentialMobility`. `{"constant": M}` is
                    the M3b emission, unchanged; `{"expr": ..., "prime": ...}`
                    selects the POINTWISE variable-mobility path.
     \param state   Only "phi-c" is implemented; kept explicit so the choice is
@@ -947,25 +947,25 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
     """
     if state != "phi-c":
         raise CodegenError(
-            "grand_potential: state {!r} is not implemented; only 'phi-c' "
+            "grandPotential: state {!r} is not implemented; only 'phi-c' "
             "(evolve phi and c, recover mu) is.".format(state))
 
-    comp = gp["composition_field"]
+    comp = gp["compositionField"]
     if comp not in fields:
         raise CodegenError(
-            "grand_potential: composition_field {!r} is not a declared field "
+            "grandPotential: compositionField {!r} is not a declared field "
             "{}.".format(comp, fields))
     phi_field = gp["interpolation"][next(iter(gp["interpolation"]))]["order_parameter"]
     phi_idx = fields.index(str(phi_field))
     c_idx = fields.index(comp)
     if phi_idx == c_idx:
-        raise CodegenError("grand_potential: phi and c must be different fields.")
+        raise CodegenError("grandPotential: phi and c must be different fields.")
     # Model.h fixes the layout: non-conserved fields first, then conserved. The
     # grand-potential model has one of each, so phi must precede c. Getting this
     # wrong is silent -- the counts come out right but every index is off.
     if phi_idx != 0 or c_idx != 1:
         raise CodegenError(
-            "grand_potential: the field layout must be [phi, c] (non-conserved "
+            "grandPotential: the field layout must be [phi, c] (non-conserved "
             "first, then conserved); got phi at {} and {} at {}.".format(
                 phi_idx, comp, c_idx))
     chi = gp["chi"]
@@ -975,17 +975,17 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
     smu = {str(MU): "mu"}
 
     def render(expr):
-        return to_c(expr, smu)
+        return toC(expr, smu)
 
-    c_a = render(gp["phases"][a_name]["c_of_mu"])
-    c_b = render(gp["phases"][b_name]["c_of_mu"])
+    c_a = render(gp["phases"][a_name]["cOfMu"])
+    c_b = render(gp["phases"][b_name]["cOfMu"])
     w_a = render(gp["phases"][a_name]["omega"])
     w_b = render(gp["phases"][b_name]["omega"])
     h_a = render(gp["interpolation"][a_name]["h"])
     h_b = render(gp["interpolation"][b_name]["h"])
     dh_a = render(gp["interpolation"][a_name]["dh"])
-    ca0_expr = gp["phases"][a_name]["c_of_mu"].subs(MU, 0)
-    cb0_expr = gp["phases"][b_name]["c_of_mu"].subs(MU, 0)
+    ca0_expr = gp["phases"][a_name]["cOfMu"].subs(MU, 0)
+    cb0_expr = gp["phases"][b_name]["cOfMu"].subs(MU, 0)
     chi_a = float(gp["phases"][a_name]["chi"])
     chi_b = float(gp["phases"][b_name]["chi"])
     # The reference diffusivity: M / min(chi), i.e. the LARGEST diffusivity the
@@ -997,12 +997,12 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
     # On the variable path the mobility is a function of phi, so the reference is
     # max_phi M(phi) / min(chi) -- still the largest diffusivity presented.
     m_ref = float(mob["constant"]) if "constant" in mob else float(mob["max"])
-    d_ref = float(gp.get("reference_diffusivity", m_ref / min(chi_a, chi_b)))
+    d_ref = float(gp.get("referenceDiffusivity", m_ref / min(chi_a, chi_b)))
 
     phi_sym = sp.Symbol(str(phi_field), real=True)
     g_expr = _parse_gp_barrier(barrier_str, phi_sym, params)
-    g_c = to_c(g_expr, {str(phi_field): "phi"})
-    dg_c = to_c(sp.diff(g_expr, phi_sym), {str(phi_field): "phi"})
+    g_c = toC(g_expr, {str(phi_field): "phi"})
+    dg_c = toC(sp.diff(g_expr, phi_sym), {str(phi_field): "phi"})
 
     variable_mob = "constant" not in mob
 
@@ -1018,7 +1018,7 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
     src_decl = ""
     if host_src_fn:
         src_decl = (
-            "  bool has_source() const override { return true; }\n"
+            "  bool hasSource() const override { return true; }\n"
             "  void source(int field, const SpectralGrid2D& grid, double t,\n"
             "              Field<double>& out) const override;\n"
         )
@@ -1026,21 +1026,21 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
     # ---- the pieces that differ between the two mobility paths --------------
     if variable_mob:
         needs_grad_decl = (
-            "\n  bool needs_gradients() const override { return true; }\n")
+            "\n  bool needsGradients() const override { return true; }\n")
         rhs3_decl = (
-            "  void explicit_rhs(const ConstFields& u, const FieldDerivatives& d,\n"
+            "  void explicitRhs(const ConstFields& u, const FieldDerivatives& d,\n"
             "                    const Fields& N) const override;\n")
         # The composition opts into the flux-divergence hook (audit F02): the
         # transport `div(M(phi) grad mu)` is assembled by the integrator as
-        # `sum_c i k_c FT(J_c)` from `flux_density`, AFTER the P_c multiply and
+        # `sum_c i k_c FT(J_c)` from `fluxDensity`, AFTER the P_c multiply and
         # NOT subject to P_c (D3 of docs/DESIGN_THERMAL_FLUX_TRANSPORT.md). The
         # k = 0 symbol of that sum vanishes identically, so the total
         # composition cannot move on ANY grid, whatever the aliasing in the
         # flux samples -- the structural conservation the old expanded density
         # (M lap mu + grad M . grad mu) could not have.
         flux_decl = (
-            "  bool has_flux(int field) const override;\n"
-            "  void flux_density(const ConstFields& u, const FieldDerivatives& d,\n"
+            "  bool hasFlux(int field) const override;\n"
+            "  void fluxDensity(const ConstFields& u, const FieldDerivatives& d,\n"
             "                    Fields& J) const override;\n")
         # No wavenumber is needed here (computing k2 anyway was an
         # unused-variable warning): the composition's density is the reference
@@ -1048,7 +1048,7 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
         # transport arrives as a flux divergence added by the integrator
         # WITHOUT P_c.
         nonlinear_def = (
-            f"void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,\n"
+            f"void {cname}::nonlinearSymbol(int field, const SpectralGrid2D& grid,\n"
             f"                               Field<std::complex<double>>& P) const {{\n"
             f"  // The variable-mobility operator is POINTWISE, so no symbol is applied\n"
             f"  // to it: P = 1 on BOTH fields, exactly as for a hand-written\n"
@@ -1057,7 +1057,7 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
             f"  // itself is a flux divergence, added by the integrator without P_c.\n"
             f"  (void)field;\n"
             f"  (void)grid;\n"
-            f"  Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2),\n"
+            f"  Runtime::forEach3d(P.extent(0), P.extent(1), P.extent(2),\n"
             f"                       [&](Index3D ijk) {{\n"
             f"                         P.host(ijk.i, ijk.j, ijk.k) =\n"
             f"                             std::complex<double>(1.0, 0.0);\n"
@@ -1067,9 +1067,9 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
             " *\n"
             " * The declared mobility depends on the order parameter, so the\n"
             " * transport is a FLUX DIVERGENCE: the model declares\n"
-            " * `needs_gradients()`, opts the composition into the flux hook\n"
-            " * (`has_flux`) and writes `J_c = M(phi) grad mu(phi, c)` in\n"
-            " * `flux_density`. The density is the reference split's subtraction\n"
+            " * `needsGradients()`, opts the composition into the flux hook\n"
+            " * (`hasFlux`) and writes `J_c = M(phi) grad mu(phi, c)` in\n"
+            " * `fluxDensity`. The density is the reference split's subtraction\n"
             " * half only, which is what makes the conservation structural\n"
             " * (audit F02). See the .cxx for the derivation and the history.\n")
     else:
@@ -1077,9 +1077,9 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
         rhs3_decl = ""
         flux_decl = ""
         nonlinear_def = (
-            f"void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,\n"
+            f"void {cname}::nonlinearSymbol(int field, const SpectralGrid2D& grid,\n"
             f"                               Field<std::complex<double>>& P) const {{\n"
-            f"  Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2), [&](Index3D ijk) {{\n"
+            f"  Runtime::forEach3d(P.extent(0), P.extent(1), P.extent(2), [&](Index3D ijk) {{\n"
             f"    const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);\n"
             f"    double s = 0.0;\n"
             f"    switch (field) {{\n"
@@ -1138,29 +1138,29 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
 {flux_cse_block}
     for (int b = 0; b < count * dim; ++b) J[b] = 0.0;
     for (int cc = 0; cc < dim; ++cc) {{
-      J[{c_idx} * dim + cc] = mob * (mu_c * grad[{c_idx} * dim + cc] +
-                                      mu_phi * grad[{phi_idx} * dim + cc]);
+      J[{c_idx} * dim + cc] = mob * (muC * grad[{c_idx} * dim + cc] +
+                                      muPhi * grad[{phi_idx} * dim + cc]);
     }}
   }}
 """
 
-        flux_defs = f"""bool {cname}::has_flux(int field) const {{ return field == {c_idx}; }}
+        flux_defs = f"""bool {cname}::hasFlux(int field) const {{ return field == {c_idx}; }}
 
-void {cname}::flux_density(const ConstFields& u, const FieldDerivatives& d,
+void {cname}::fluxDensity(const ConstFields& u, const FieldDerivatives& d,
                            Fields& J) const {{
   if (u.size() != static_cast<std::size_t>(Pointwise::count)) {{
     throw std::invalid_argument(
-        "{cname}::flux_density: expected " +
+        "{cname}::fluxDensity: expected " +
         std::to_string(Pointwise::count) + " field(s), got " +
         std::to_string(u.size()));
   }}
   if (d.dim < 1 || d.dim > 3) {{
     throw std::invalid_argument(
-        "{cname}::flux_density: derivative dim must be in 1..3");
+        "{cname}::fluxDensity: derivative dim must be in 1..3");
   }}
   if (J.size() != static_cast<std::size_t>(Pointwise::count * d.dim)) {{
     throw std::invalid_argument(
-        "{cname}::flux_density: expected " +
+        "{cname}::fluxDensity: expected " +
         std::to_string(Pointwise::count * d.dim) + " flux field(s), got " +
         std::to_string(J.size()));
   }}
@@ -1175,7 +1175,7 @@ void {cname}::flux_density(const ConstFields& u, const FieldDerivatives& d,
   const int Nx = u[0].get().extent(0);
   const int Ny = u[0].get().extent(1);
   const int Nz = u[0].get().extent(2);
-  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {{
+  Runtime::forEach3d(Nx, Ny, Nz, [&](Index3D ijk) {{
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;
@@ -1190,7 +1190,7 @@ void {cname}::flux_density(const ConstFields& u, const FieldDerivatives& d,
     }}
     double flux_cell[Pointwise::count * 3] = {{}};
     Pointwise::flux(u_cell, grad_cell, flux_cell, d.dim);
-    // The FULL n_fields * dim layout (Model::flux_density): write ONLY the
+    // The FULL nFields * dim layout (Model::fluxDensity): write ONLY the
     // opting composition slabs, leaving non-opting (possibly 0-size) slabs untouched.
     for (int cc = 0; cc < d.dim; ++cc) {{
       flux_c[cc]->host(i, j, k) = flux_cell[{c_idx} * d.dim + cc];
@@ -1199,32 +1199,32 @@ void {cname}::flux_density(const ConstFields& u, const FieldDerivatives& d,
 }}
 
 """
-        rhs_defs = f"""void {cname}::explicit_rhs(const ConstFields& u,
+        rhs_defs = f"""void {cname}::explicitRhs(const ConstFields& u,
                                     const Fields& N) const {{
   (void)u;
   (void)N;
   throw std::logic_error(
-      "{cname}: the framework called the derivative-free explicit_rhs, but "
-      "needs_gradients() is true");
+      "{cname}: the framework called the derivative-free explicitRhs, but "
+      "needsGradients() is true");
 }}
 
-void {cname}::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
+void {cname}::explicitRhs(const ConstFields& u, const FieldDerivatives& d,
                            const Fields& N) const {{
   if (u.size() != static_cast<std::size_t>(Pointwise::count) ||
       N.size() != static_cast<std::size_t>(Pointwise::count)) {{
     throw std::invalid_argument(
-        "{cname}::explicit_rhs: expected " +
+        "{cname}::explicitRhs: expected " +
         std::to_string(Pointwise::count) + " field(s)");
   }}
   if (d.dim < 1 || d.dim > 3) {{
     throw std::invalid_argument(
-        "{cname}::explicit_rhs: derivative dim must be in 1..3");
+        "{cname}::explicitRhs: derivative dim must be in 1..3");
   }}
   const auto& lap_c_field = d.laplacian({c_idx});
   const int Nx = u[0].get().extent(0);
   const int Ny = u[0].get().extent(1);
   const int Nz = u[0].get().extent(2);
-  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {{
+  Runtime::forEach3d(Nx, Ny, Nz, [&](Index3D ijk) {{
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;
@@ -1244,17 +1244,17 @@ void {cname}::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
 {flux_defs}"""
     else:
         pointwise_var = ""
-        rhs_defs = f"""void {cname}::explicit_rhs(const ConstFields& u, const Fields& N) const {{
+        rhs_defs = f"""void {cname}::explicitRhs(const ConstFields& u, const Fields& N) const {{
   if (u.size() != static_cast<std::size_t>(Pointwise::count) ||
       N.size() != static_cast<std::size_t>(Pointwise::count)) {{
     throw std::invalid_argument(
-        "{cname}::explicit_rhs: expected " +
+        "{cname}::explicitRhs: expected " +
         std::to_string(Pointwise::count) + " field(s)");
   }}
   const int Nx = u[0].get().extent(0);
   const int Ny = u[0].get().extent(1);
   const int Nz = u[0].get().extent(2);
-  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {{
+  Runtime::forEach3d(Nx, Ny, Nz, [&](Index3D ijk) {{
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;
@@ -1322,7 +1322,7 @@ struct Pointwise {{
             " *     density:  n_c = - Dref lap c\n"
             " *     flux:     J_c = M(phi) grad mu(phi, c)\n"
             " *\n"
-            " * with grad mu = mu_c grad c + mu_phi grad phi, pointwise from the\n"
+            " * with grad mu = muC grad c + muPhi grad phi, pointwise from the\n"
             " * framework's spectral first derivatives. The integrator assembles the\n"
             " * divergence as sum_c i k_c FT(J_c) and adds it AFTER the P_c multiply,\n"
             " * not subject to P_c (D3). The k = 0 symbol of that sum is exactly\n"
@@ -1368,7 +1368,7 @@ struct Pointwise {{
  * Field layout: index {phi_idx} is the order parameter `{phi_field}`, index {c_idx} is the
  * CONSERVED composition `{comp}`. The chemical potential `mu` is NOT a field --
  * it is recovered pointwise from (phi, c) and is available through
- * `derived_field("mu")`. See the .cxx for the equations and why.
+ * `derivedField("mu")`. See the .cxx for the equations and why.
 {var_mob_hdr} */
 #pragma once
 
@@ -1384,19 +1384,19 @@ class {cname} final : public Model {{
  public:
   {cname}() = default;
 
-  int n_nonconserved() const override {{ return {nc}; }}
-  int n_conserved() const override {{ return {ncon}; }}
+  int nNonconserved() const override {{ return {nc}; }}
+  int nConserved() const override {{ return {ncon}; }}
 {needs_grad_decl}
-  void linear_symbol(int field, const SpectralGrid2D& grid,
+  void linearSymbol(int field, const SpectralGrid2D& grid,
                      Field<std::complex<double>>& L) const override;
-  void explicit_rhs(const ConstFields& u, const Fields& N) const override;
-{rhs3_decl}{flux_decl}  void nonlinear_symbol(int field, const SpectralGrid2D& grid,
+  void explicitRhs(const ConstFields& u, const Fields& N) const override;
+{rhs3_decl}{flux_decl}  void nonlinearSymbol(int field, const SpectralGrid2D& grid,
                         Field<std::complex<double>>& P) const override;
   double stabilization(int field) const override;
-  void bulk_density(const ConstFields& u, Field<double>& out) const override;
-  double gradient_coeff(int field) const override;
-  bool conserves_mass(int field) const override;
-  bool derived_field(const std::string& name, const ConstFields& u,
+  void bulkDensity(const ConstFields& u, Field<double>& out) const override;
+  double gradientCoeff(int field) const override;
+  bool conservesMass(int field) const override;
+  bool derivedField(const std::string& name, const ConstFields& u,
                      Field<double>& out) const override;
 {src_decl}
 
@@ -1409,29 +1409,29 @@ class {cname} final : public Model {{
   // Phase index 0 is `{a_name}`, 1 is `{b_name}`.
 
   /// Number of phases this declaration defines.
-  static constexpr int n_phases() {{ return 2; }}
+  static constexpr int nPhases() {{ return 2; }}
   /// Name of a phase, for messages.
-  std::string phase_name(int phase) const;
-  /// Interpolation h_alpha(phi). h_beta = 1 - h_alpha.
+  std::string phaseName(int phase) const;
+  /// Interpolation hAlpha(phi). h_beta = 1 - hAlpha.
   double interpolation(double phi) const;
   /// Barrier g(phi), the phi-only part of `helmholtz`.
   double barrier(double phi) const;
   /// g'(phi).
-  double barrier_prime(double phi) const;
+  double barrierPrime(double phi) const;
   /// Phase composition c_p(mu).
-  double phase_composition(int phase, double mu) const;
+  double phaseComposition(int phase, double mu) const;
   /// Phase grand-potential density omega_p(mu) = f_p(c_p) - mu c_p.
-  double phase_grand_potential(int phase, double mu) const;
+  double phaseGrandPotential(int phase, double mu) const;
   /// Phase susceptibility chi_p = 1/f_p''(c_p). Constant by construction.
-  double phase_susceptibility(int phase) const;
+  double phaseSusceptibility(int phase) const;
   /// Mixture composition c(phi, mu) = sum_p h_p(phi) c_p(mu).
   double composition(double phi, double mu) const;
   /// Mixture susceptibility chi(phi) = sum_p h_p(phi) chi_p.
   double susceptibility(double phi) const;
   /// dc/dphi at fixed mu = h'(phi) (c_alpha - c_beta).
-  double composition_phi(double phi, double mu) const;
+  double compositionPhi(double phi, double mu) const;
   /// Inversion: the mu that makes c(phi, mu) = c. Closed form, no iteration.
-  double chemical_potential(double phi, double c) const;
+  double chemicalPotential(double phi, double c) const;
 
   std::string name() const override {{ return "{name}"; }}
 }};
@@ -1449,7 +1449,7 @@ class {cname} final : public Model {{
  *
  * STATE: phi (index {phi_idx}) and c (index {c_idx}). `mu` is recovered, not evolved:
  *
- *     mu(phi, c) = [c - c_eq(phi)] / chi ,   c_eq(phi) = h_a ca + h_b cb
+ *     mu(phi, c) = [c - c_eq(phi)] / chi ,   c_eq(phi) = h_a ca + hB cb
  *
 {equations_doc}
  *
@@ -1481,9 +1481,9 @@ namespace {{
 constexpr double kDref = {d_ref!r};   // M / min(chi), a reference diffusivity
 }}  // namespace
 
-void {cname}::linear_symbol(int field, const SpectralGrid2D& grid,
+void {cname}::linearSymbol(int field, const SpectralGrid2D& grid,
                             Field<std::complex<double>>& L) const {{
-  Runtime::for_each_3d(L.extent(0), L.extent(1), L.extent(2), [&](Index3D ijk) {{
+  Runtime::forEach3d(L.extent(0), L.extent(1), L.extent(2), [&](Index3D ijk) {{
     const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);
     double s = 0.0;
     switch (field) {{
@@ -1504,23 +1504,23 @@ double {cname}::stabilization(int field) const {{
   return Pointwise::stabilization[field];
 }}
 
-bool {cname}::conserves_mass(int field) const {{
+bool {cname}::conservesMass(int field) const {{
   if (field < 0 || field >= Pointwise::count) {{
-    throw std::out_of_range("{cname}::conserves_mass: field out of range");
+    throw std::out_of_range("{cname}::conservesMass: field out of range");
   }}
   return field == {c_idx};
 }}
 
-void {cname}::bulk_density(const ConstFields& u, Field<double>& out) const {{
+void {cname}::bulkDensity(const ConstFields& u, Field<double>& out) const {{
   if (u.size() != static_cast<std::size_t>(Pointwise::count)) {{
     throw std::invalid_argument(
-        "{cname}::bulk_density: expected " +
+        "{cname}::bulkDensity: expected " +
         std::to_string(Pointwise::count) + " field(s)");
   }}
   const int Nx = out.extent(0);
   const int Ny = out.extent(1);
   const int Nz = out.extent(2);
-  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {{
+  Runtime::forEach3d(Nx, Ny, Nz, [&](Index3D ijk) {{
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;
@@ -1532,30 +1532,30 @@ void {cname}::bulk_density(const ConstFields& u, Field<double>& out) const {{
   }});
 }}
 
-double {cname}::gradient_coeff(int field) const {{
+double {cname}::gradientCoeff(int field) const {{
   (void)field;
   return field == {phi_idx} ? Pointwise::kappa[{phi_idx}] : 0.0;
 }}
 
-bool {cname}::derived_field(const std::string& name, const ConstFields& u,
+bool {cname}::derivedField(const std::string& name, const ConstFields& u,
                             Field<double>& out) const {{
   if (name != "mu") {{
     return false;
   }}
   // The kernel below indexes u[{phi_idx}] and u[{c_idx}]; a shorter vector is
   // out of bounds (the 2026-11-09 audit, A04). The caller validates the count
-  // too (Model.derived_field / OutputSeries::add_derived); the generated
+  // too (Model.derivedField / OutputSeries::addDerived); the generated
   // model refuses it at entry as defence in depth.
-  if (u.size() != static_cast<std::size_t>(n_fields())) {{
+  if (u.size() != static_cast<std::size_t>(nFields())) {{
     throw std::invalid_argument(
-        "{cname}::derived_field: expected " +
-        std::to_string(n_fields()) + " field(s), got " +
+        "{cname}::derivedField: expected " +
+        std::to_string(nFields()) + " field(s), got " +
         std::to_string(u.size()));
   }}
   const int Nx = out.extent(0);
   const int Ny = out.extent(1);
   const int Nz = out.extent(2);
-  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {{
+  Runtime::forEach3d(Nx, Ny, Nz, [&](Index3D ijk) {{
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;
@@ -1581,10 +1581,10 @@ bool {cname}::derived_field(const std::string& name, const ConstFields& u,
 // and the inversion holds for UNEQUAL susceptibilities too: the recovery is
 // pointwise exact either way. It is only the OPERATOR that needs matching chi.
 
-std::string {cname}::phase_name(int phase) const {{
+std::string {cname}::phaseName(int phase) const {{
   if (phase == 0) return "{a_name}";
   if (phase == 1) return "{b_name}";
-  throw std::out_of_range("{cname}::phase_name: phase out of range");
+  throw std::out_of_range("{cname}::phaseName: phase out of range");
 }}
 
 double {cname}::interpolation(double phi) const {{
@@ -1595,34 +1595,34 @@ double {cname}::barrier(double phi) const {{
   return {g_c};
 }}
 
-double {cname}::barrier_prime(double phi) const {{
+double {cname}::barrierPrime(double phi) const {{
   return {dg_c};
 }}
 
-double {cname}::phase_composition(int phase, double mu) const {{
+double {cname}::phaseComposition(int phase, double mu) const {{
   switch (phase) {{
     case 0: return {c_a};
     case 1: return {c_b};
     default: throw std::out_of_range(
-                 "{cname}::phase_composition: phase out of range");
+                 "{cname}::phaseComposition: phase out of range");
   }}
 }}
 
-double {cname}::phase_grand_potential(int phase, double mu) const {{
+double {cname}::phaseGrandPotential(int phase, double mu) const {{
   switch (phase) {{
     case 0: return {w_a};
     case 1: return {w_b};
     default: throw std::out_of_range(
-                 "{cname}::phase_grand_potential: phase out of range");
+                 "{cname}::phaseGrandPotential: phase out of range");
   }}
 }}
 
-double {cname}::phase_susceptibility(int phase) const {{
+double {cname}::phaseSusceptibility(int phase) const {{
   switch (phase) {{
     case 0: return {chi_a!r};
     case 1: return {chi_b!r};
     default: throw std::out_of_range(
-                 "{cname}::phase_susceptibility: phase out of range");
+                 "{cname}::phaseSusceptibility: phase out of range");
   }}
 }}
 
@@ -1638,13 +1638,13 @@ double {cname}::susceptibility(double phi) const {{
   return ha * {chi_a!r} + hb * {chi_b!r};
 }}
 
-double {cname}::composition_phi(double phi, double mu) const {{
+double {cname}::compositionPhi(double phi, double mu) const {{
   const double dha = {dh_a};
   const double dhb = -dha;   // the interpolation is a partition of unity
   return dha * ({c_a}) + dhb * ({c_b});
 }}
 
-double {cname}::chemical_potential(double phi, double c) const {{
+double {cname}::chemicalPotential(double phi, double c) const {{
   const double ha = {h_a};
   const double hb = {h_b};
   const double c_eq = ha * ({ca0}) + hb * ({cb0});
@@ -1696,7 +1696,7 @@ const DeviceThermodynamics* cuda_{name}() {{
 #endif"""
 
 
-def source_expressions(fields, source):
+def sourceExpressions(fields, source):
     """Parse the per-field manufactured expressions for both emitters."""
     x, y, z, t = sp.symbols("x y z t", real=True)
     allowed = {x, y, z, t}
@@ -1705,7 +1705,7 @@ def source_expressions(fields, source):
         if fld not in source:
             continue
         try:
-            expr = safe_parse_expr(
+            expr = safeParseExpr(
                 source[fld],
                 locals_map={"x": x, "y": y, "z": z, "t": t},
                 allowed_funcs=DEFAULT_ALLOWED_FUNCS,
@@ -1735,10 +1735,10 @@ def _render_pointwise_source(fields, source, indent="  "):
     """
     if not source:
         return ""
-    sources = source_expressions(fields, source)
+    sources = sourceExpressions(fields, source)
     body_lines = []
     for a, expr in sources.items():
-        cse_lines, reduced = cse_block(
+        cse_lines, reduced = cseBlock(
             [expr], {}, indent + "    ", portable=True
         )
         if cse_lines:
@@ -1774,7 +1774,7 @@ def _render_host_source_fn(cname, source):
         "  const int Nx = out.extent(0);",
         "  const int Ny = out.extent(1);",
         "  const int Nz = out.extent(2);",
-        "  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {",
+        "  Runtime::forEach3d(Nx, Ny, Nz, [&](Index3D ijk) {",
         "    const double x = static_cast<double>(grid.ox0 + ijk.i) * grid.dx;",
         "    const double y = static_cast<double>(grid.oy0 + ijk.j) * grid.dy;",
         "    const double z = static_cast<double>(grid.oz0 + ijk.k) * grid.dz;",
@@ -1785,7 +1785,7 @@ def _render_host_source_fn(cname, source):
     return "\n".join(lines) + "\n"
 
 
-def with_physics_definition(header, spec):
+def withPhysicsDefinition(header, spec):
     r"""Attach the declaration to the class emitted by either codegen path.
 
     \param header Generated class header text.
@@ -1800,11 +1800,11 @@ def with_physics_definition(header, spec):
     if marker not in header:
         raise CodegenError("missing model-name marker for physics identity")
     return header.replace(marker, marker +
-                          '\n  std::string physics_definition() const override {\n'
+                          '\n  std::string physicsDefinition() const override {\n'
                           f'    return {literal};\n  }}')
 
 
-def render_header(name, cname, nc, ncon, has_source, spec):
+def renderHeader(name, cname, nc, ncon, has_source, spec):
     r"""Render the C++ header text (with physics definition) for one free energy.
 
     \param name Snake-case free-energy name (from the JSON).
@@ -1844,26 +1844,26 @@ class {cname} final : public Model {{
  public:
   {cname}() = default;
 
-  int n_nonconserved() const override {{ return {nc}; }}
-  int n_conserved() const override {{ return {ncon}; }}
+  int nNonconserved() const override {{ return {nc}; }}
+  int nConserved() const override {{ return {ncon}; }}
 
-  void linear_symbol(int field, const SpectralGrid2D& grid,
+  void linearSymbol(int field, const SpectralGrid2D& grid,
                      Field<std::complex<double>>& L) const override;
 
-  void explicit_rhs(const ConstFields& u, const Fields& N) const override;
+  void explicitRhs(const ConstFields& u, const Fields& N) const override;
 
-  void nonlinear_symbol(int field, const SpectralGrid2D& grid,
+  void nonlinearSymbol(int field, const SpectralGrid2D& grid,
                         Field<std::complex<double>>& P) const override;
 
   double stabilization(int field) const override;
 
-  void bulk_density(const ConstFields& u, Field<double>& out) const override;
+  void bulkDensity(const ConstFields& u, Field<double>& out) const override;
 
-  double gradient_coeff(int field) const override;
+  double gradientCoeff(int field) const override;
 
-  bool conserves_mass(int field) const override;
+  bool conservesMass(int field) const override;
 
-  bool has_source() const override {{ return {has_source}; }}
+  bool hasSource() const override {{ return {has_source}; }}
 
 {source_decl}
   std::string name() const override {{ return "{name}"; }}
@@ -1872,10 +1872,10 @@ class {cname} final : public Model {{
 }}  // namespace generated
 }}  // namespace alouette
 """
-    return with_physics_definition(h, spec)
+    return withPhysicsDefinition(h, spec)
 
 
-def emit_header(out_dir, name, cname, nc, ncon, has_source, spec):
+def emitHeader(out_dir, name, cname, nc, ncon, has_source, spec):
     r"""Generate the C++ header for one free energy.
 
     \param out_dir Directory the generated sources land in.
@@ -1887,18 +1887,18 @@ def emit_header(out_dir, name, cname, nc, ncon, has_source, spec):
     \param spec Original JSON declaration to embed in the compiled class.
     \return None (the file is written as a side effect).
     """
-    text = render_header(name, cname, nc, ncon, has_source, spec)
+    text = renderHeader(name, cname, nc, ncon, has_source, spec)
     with open(os.path.join(out_dir, f"free_energy_{name}.h"), "w") as f:
         f.write(text)
 
 
-def explicit_densities(derivs, mobilities, nc):
+def explicitDensities(derivs, mobilities, nc):
     """Apply mobility here for AC; for CH it belongs in the nonlinear symbol."""
     return [-sp.Float(mobilities[a]) * d if a < nc else d
             for a, d in enumerate(derivs)]
 
 
-def render_source(name, cname, fields, nc, ncon, bulk_expr,
+def renderSource(name, cname, fields, nc, ncon, bulk_expr,
                   derivs, kappas, mobilities, Ss, source):
     r"""Render the unified Host+GPU C++ implementation text for one free energy.
 
@@ -1926,11 +1926,11 @@ def render_source(name, cname, fields, nc, ncon, bulk_expr,
 
     # ---- single-source Pointwise thermodynamics ----------------------------
     symbols = {field: f"u[{a}]" for a, field in enumerate(fields)}
-    rhs_lines, rhs_values = cse_block(
-        explicit_densities(derivs, mobilities, nc),
+    rhs_lines, rhs_values = cseBlock(
+        explicitDensities(derivs, mobilities, nc),
         symbols, "    ", portable=True,
     )
-    bulk_lines, bulk_values = cse_block(
+    bulk_lines, bulk_values = cseBlock(
         [bulk_expr], symbols, "    ", portable=True,
     )
     rhs_lines += [f"    out[{a}] = {v};" for a, v in enumerate(rhs_values)]
@@ -1960,13 +1960,13 @@ def render_source(name, cname, fields, nc, ncon, bulk_expr,
     pw_lines += ["};", "}  // namespace"]
     pointwise_def = "\n".join(pw_lines)
 
-    # ---- linear_symbol -----------------------------------------------------
+    # ---- linearSymbol -----------------------------------------------------
     # Dimension-agnostic: the loop runs over the LOCAL extents (a 2D field has
     # extent(2) == 1) and reads wavenumbers at the GLOBAL index.
     lin = [
-        f"void {cname}::linear_symbol(int field, const SpectralGrid2D& grid,",
+        f"void {cname}::linearSymbol(int field, const SpectralGrid2D& grid,",
         "                              Field<std::complex<double>>& L) const {",
-        "  Runtime::for_each_3d(L.extent(0), L.extent(1), L.extent(2),",
+        "  Runtime::forEach3d(L.extent(0), L.extent(1), L.extent(2),",
         "                       [&](Index3D ijk) {",
         "    const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);",
         "    double s = 0.0;",
@@ -1987,11 +1987,11 @@ def render_source(name, cname, fields, nc, ncon, bulk_expr,
         "}",
     ]
 
-    # ---- nonlinear_symbol --------------------------------------------------
+    # ---- nonlinearSymbol --------------------------------------------------
     nls = [
-        f"void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,",
+        f"void {cname}::nonlinearSymbol(int field, const SpectralGrid2D& grid,",
         "                              Field<std::complex<double>>& P) const {",
-        "  Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2),",
+        "  Runtime::forEach3d(P.extent(0), P.extent(1), P.extent(2),",
         "                       [&](Index3D ijk) {",
     ]
     # k^2 is only needed by a conserved field (P_a = -M k^2); emitting it
@@ -2019,18 +2019,18 @@ def render_source(name, cname, fields, nc, ncon, bulk_expr,
 
     # ---- explicit_rhs ------------------------------------------------------
     er = [
-        f"void {cname}::explicit_rhs(const ConstFields& u,",
+        f"void {cname}::explicitRhs(const ConstFields& u,",
         "                              const Fields& N) const {",
         "  if (u.size() != static_cast<std::size_t>(Pointwise::count) ||",
         "      N.size() != static_cast<std::size_t>(Pointwise::count)) {",
         "    throw std::invalid_argument(",
-        f'        "{cname}::explicit_rhs: expected " +',
+        f'        "{cname}::explicitRhs: expected " +',
         "        std::to_string(Pointwise::count) + \" field(s)\");",
         "  }",
         "  const int Nx = u[0].get().extent(0);",
         "  const int Ny = u[0].get().extent(1);",
         "  const int Nz = u[0].get().extent(2);",
-        "  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {",
+        "  Runtime::forEach3d(Nx, Ny, Nz, [&](Index3D ijk) {",
         "    const int i = ijk.i;",
         "    const int j = ijk.j;",
         "    const int k = ijk.k;",
@@ -2059,37 +2059,37 @@ def render_source(name, cname, fields, nc, ncon, bulk_expr,
 
     # ---- gradient_coeff ----------------------------------------------------
     gc = [
-        f"double {cname}::gradient_coeff(int field) const {{",
+        f"double {cname}::gradientCoeff(int field) const {{",
         "  if (field < 0 || field >= Pointwise::count) {",
-        f'    throw std::out_of_range("{cname}::gradient_coeff: field out of range");',
+        f'    throw std::out_of_range("{cname}::gradientCoeff: field out of range");',
         "  }",
         "  return Pointwise::kappa[field];",
         "}",
     ]
 
-    # ---- conserves_mass ----------------------------------------------------
+    # ---- conservesMass ----------------------------------------------------
     cm = [
-        f"bool {cname}::conserves_mass(int field) const {{",
+        f"bool {cname}::conservesMass(int field) const {{",
         "  if (field < 0 || field >= Pointwise::count) {",
-        f'    throw std::out_of_range("{cname}::conserves_mass: field out of range");',
+        f'    throw std::out_of_range("{cname}::conservesMass: field out of range");',
         "  }",
         "  return field >= Pointwise::nc;",
         "}",
     ]
 
-    # ---- bulk_density ------------------------------------------------------
+    # ---- bulkDensity ------------------------------------------------------
     bd = [
-        f"void {cname}::bulk_density(const ConstFields& u,",
+        f"void {cname}::bulkDensity(const ConstFields& u,",
         "                          Field<double>& out) const {",
         "  if (u.size() != static_cast<std::size_t>(Pointwise::count)) {",
         "    throw std::invalid_argument(",
-        f'        "{cname}::bulk_density: expected " +',
+        f'        "{cname}::bulkDensity: expected " +',
         "        std::to_string(Pointwise::count) + \" field(s)\");",
         "  }",
         "  const int Nx = out.extent(0);",
         "  const int Ny = out.extent(1);",
         "  const int Nz = out.extent(2);",
-        "  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {",
+        "  Runtime::forEach3d(Nx, Ny, Nz, [&](Index3D ijk) {",
         "    const int i = ijk.i;",
         "    const int j = ijk.j;",
         "    const int k = ijk.k;",
@@ -2182,7 +2182,7 @@ def main():
         sys.stderr.write("ERROR: free energy declares no fields.\n")
         return 1
     try:
-        validate_field_names(fields, params)
+        validateFieldNames(fields, params)
     except CodegenError as e:
         sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
         return 1
@@ -2191,9 +2191,9 @@ def main():
     # the Model emission for them is not implemented yet, and refusing is the
     # only honest option: a generated subclass that omitted the mu equation
     # would compile and silently solve the wrong problem.
-    if "grand_potential" in spec:
+    if "grandPotential" in spec:
         try:
-            gp = build_grand_potential(spec, params, fields)
+            gp = buildGrandPotential(spec, params, fields)
             phi_field = str(gp["interpolation"][
                 next(iter(gp["interpolation"]))]["order_parameter"])
             # The mobility is part of the declaration, so `--check` validates it
@@ -2204,8 +2204,8 @@ def main():
             # dict does not carry `mobility`, so `gp.get("mobility", ...)` always
             # fell through to params["M"]. The declared value used to be
             # decorative; here it is what selects the constant or variable path.
-            mob = parse_grand_potential_mobility(
-                spec["grand_potential"].get("mobility", params.get("M", 1.0)),
+            mob = parseGrandPotentialMobility(
+                spec["grandPotential"].get("mobility", params.get("M", 1.0)),
                 params, sp.Symbol(str(phi_field), real=True))
         except (CodegenError, ValueError, KeyError, TypeError,
                 sp.SympifyError, SyntaxError) as e:
@@ -2225,7 +2225,7 @@ def main():
                 "comes from the phases).\n".format(name))
             return 1
         try:
-            grad_spec = spec.get("gradient_coeff", {})
+            grad_spec = spec.get("gradientCoeff", {})
             mob_spec = spec.get("mobility", {})
             stab_spec = spec.get("stabilization", {})
             kappa = resolve(params, grad_spec.get(phi_field,
@@ -2237,16 +2237,16 @@ def main():
             kappas_gp = [kappa if f == phi_field else 0.0 for f in fields]
             m_c = float(mob["constant"]) if "constant" in mob else float(mob["max"])
             mobilities_gp = [L_mob if f == phi_field else m_c for f in fields]
-            validate_coefficients(fields, kappas_gp, mobilities_gp, stab)
+            validateCoefficients(fields, kappas_gp, mobilities_gp, stab)
             cname = f"FreeEnergy_{name}"
             # Render BEFORE the --check branch: the emitter is where the
             # two-phase restrictions and the unsupported-node refusals live, so
             # validation and emission run the same code (A07 of the 2026-11-09
             # audit).
-            header, cpp = render_grand_potential(
+            header, cpp = renderGrandPotential(
                 name, cname, fields, nc, ncon, gp, params, stab, barrier, kappa,
                 L_mob, mob, source=spec.get("source"))
-            header = with_physics_definition(header, spec)
+            header = withPhysicsDefinition(header, spec)
         except (CodegenError, ValueError, KeyError, TypeError,
                 sp.SympifyError, SyntaxError) as e:
             sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
@@ -2267,7 +2267,7 @@ def main():
                         mob["expr"], mob["max"]))
             for pname, d in gp["phases"].items():
                 sys.stdout.write("   {}: c(mu) = {}\n".format(
-                    pname, d["c_of_mu"]))
+                    pname, d["cOfMu"]))
                 sys.stdout.write("   {}: omega(mu) = {}\n".format(
                     pname, d["omega"]))
             return 0
@@ -2291,7 +2291,7 @@ def main():
         sys.stderr.write("ERROR: free energy needs 'helmholtz' (or 'bulk').\n")
         return 1
 
-    grad = spec.get("gradient_coeff", {})
+    grad = spec.get("gradientCoeff", {})
     mob = spec.get("mobility", {})
     stab = spec.get("stabilization", {})
 
@@ -2302,8 +2302,8 @@ def main():
             kappas.append(resolve(params, grad.get(fld, params.get("kappa", 1.0))))
             mobilities.append(resolve(params, mob.get(fld, params.get("M", 1.0))))
             Ss.append(resolve(params, stab.get(fld, params.get("S", 4.0))))
-        validate_coefficients(fields, kappas, mobilities, Ss)
-        bulk_expr = safe_parse_expr(
+        validateCoefficients(fields, kappas, mobilities, Ss)
+        bulk_expr = safeParseExpr(
             bulk_str,
             locals_map=syms,
             allowed_funcs=DEFAULT_ALLOWED_FUNCS,
@@ -2339,14 +2339,14 @@ def main():
     cname = f"FreeEnergy_{name}"
     source = spec.get("source")
     # Render BEFORE the --check branch: unsupported SymPy nodes are refused
-    # inside the emitter (`to_c` through `render_source_fn` and the bulk
+    # inside the emitter (`toC` through `render_source_fn` and the bulk
     # density), so validation and emission must run the SAME code path (A07 of
     # the 2026-11-09 audit). Rendering writes nothing, so --check below only
     # skips the write.
     try:
-        header = render_header(name, cname, nc, ncon,
+        header = renderHeader(name, cname, nc, ncon,
                                "true" if source else "false", spec)
-        cpp = render_source(name, cname, fields, nc, ncon, bulk_expr, derivs,
+        cpp = renderSource(name, cname, fields, nc, ncon, bulk_expr, derivs,
                             kappas, mobilities, Ss, source)
     except (CodegenError, ValueError, KeyError, TypeError,
             sp.SympifyError, SyntaxError) as e:

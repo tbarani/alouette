@@ -33,7 +33,7 @@ constexpr int kSteps = 40;
 
 // Deterministic, decomposition-independent IC: the value at global (i, j, k)
 // depends only on the global index, so any layout fills the same field.
-double noise_at(int i, int j, int k) {
+double noiseAt(int i, int j, int k) {
   std::uint32_t h = 0x9E3779B9u;
   h ^= static_cast<std::uint32_t>(i) * 0x85EBCA6Bu;
   h ^= static_cast<std::uint32_t>(j) * 0xC2B2AE35u;
@@ -56,9 +56,9 @@ State measure(const alouette::StabilizedSemiImplicit& s) {
   const int nx = phi.extent(0);
   const int ny = phi.extent(1);
   const int nz = phi.extent(2);
-  const int x0 = s.local_x0();
-  const int y0 = s.local_y0();
-  const int z0 = s.local_z0();
+  const int x0 = s.localX0();
+  const int y0 = s.localY0();
+  const int z0 = s.localZ0();
 
   double l_sum = 0.0;
   double l_l2 = 0.0;
@@ -123,9 +123,9 @@ static int run() {
   alouette::SpectralGrid grid(kNx, kNy, kNz, kLx, kLy, kLz);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
 
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
-  const int z0 = solver.local_z0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
+  const int z0 = solver.localZ0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
   const int nz = solver.field(0).extent(2);
@@ -158,7 +158,7 @@ static int run() {
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        solver.field(0).host(i, j, k) = noise_at(x0 + i, y0 + j, z0 + k);
+        solver.field(0).host(i, j, k) = noiseAt(x0 + i, y0 + j, z0 + k);
       }
     }
   }

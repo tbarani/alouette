@@ -40,7 +40,7 @@ void check(const char* what, double got, double want, double tol) {
   }
 }
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   std::printf("  %-66s %s\n", what, ok ? "ok" : "FAIL");
   if (!ok) {
     ++failures;
@@ -79,9 +79,9 @@ double ceq(double p) { return h(p) * kCaEq + (1.0 - h(p)) * kCbEq; }
 /// chi(phi) = h chi_a + (1 - h) chi_b.
 double chi(double p) { return h(p) * kChiA + (1.0 - h(p)) * kChiB; }
 /// The constitutive inversion, spec §3.
-double mu_of(double p, double c) { return kMuEq + (c - ceq(p)) / chi(p); }
-/// c(phi, mu) = c_eq(phi) + chi(phi) (mu - mu_eq).
-double c_of(double p, double mu) { return ceq(p) + chi(p) * (mu - kMuEq); }
+double muOf(double p, double c) { return kMuEq + (c - ceq(p)) / chi(p); }
+/// c(phi, mu) = c_eq(phi) + chi(phi) (mu - muEq).
+double cOf(double p, double mu) { return ceq(p) + chi(p) * (mu - kMuEq); }
 /// omega_p(mu), spec §3 with A_p = 0.
 double omega(int phase, double mu) {
   const double d = mu - kMuEq;
@@ -91,7 +91,7 @@ double omega(int phase, double mu) {
 }
 /// dphi/dt at fixed c, with mu slaved constitutively.
 double dphidt(double p, double c) {
-  const double mu = mu_of(p, c);
+  const double mu = muOf(p, c);
   return -kLphi * (kW * gp(p) + hp(p) * (omega(0, mu) - omega(1, mu)));
 }
 }  // namespace fx
@@ -116,7 +116,7 @@ struct Mean {
   double c{0.0};
 };
 
-double global_mean(const alouette::Field<double>& f,
+double globalMean(const alouette::Field<double>& f,
                    const alouette::SpectralGrid& g) {
   double local = 0.0;
   const int nx = f.extent(0);
@@ -137,7 +137,7 @@ double global_mean(const alouette::Field<double>& f,
   return total / n;
 }
 
-double global_max_abs_diff(const alouette::Field<double>& a,
+double globalMaxAbsDiff(const alouette::Field<double>& a,
                            const alouette::Field<double>& b) {
   double local = 0.0;
   const int nx = a.extent(0);
@@ -159,8 +159,8 @@ double global_max_abs_diff(const alouette::Field<double>& a,
 template <class F, class G>
 void seed(alouette::StabilizedSemiImplicit& s, F&& phi_of, G&& c_of) {
   const alouette::SpectralGrid& g = s.grid();
-  const int x0 = s.local_x0();
-  const int y0 = s.local_y0();
+  const int x0 = s.localX0();
+  const int y0 = s.localY0();
   alouette::Field<double>& p = s.field(0);
   alouette::Field<double>& c = s.field(1);
   for (int j = 0; j < p.extent(1); ++j) {
@@ -177,11 +177,11 @@ void seed(alouette::StabilizedSemiImplicit& s, F&& phi_of, G&& c_of) {
 ///
 /// The composition's explicit term is n_c = M mu - Dref c, so mu is recoverable
 /// from a kernel evaluation without the kernel exposing mu. Dref = M/min(chi).
-double kernel_mu(alouette::generated::FreeEnergy_gp_fixture& model,
+double kernelMu(alouette::generated::FreeEnergy_gp_fixture& model,
                  const alouette::ConstFields& us, alouette::Field<double>& mu,
                  alouette::Field<double>& n0, alouette::Field<double>& n1) {
   alouette::Fields rhs{std::ref(n0), std::ref(n1)};
-  model.explicit_rhs(us, rhs);
+  model.explicitRhs(us, rhs);
   const alouette::Field<double>& c = us[1].get();
   const double dref = fx::kM0 / std::min(fx::kChiA, fx::kChiB);
   double local = 0.0;
@@ -189,7 +189,7 @@ double kernel_mu(alouette::generated::FreeEnergy_gp_fixture& model,
     for (int i = 0; i < n1.extent(0); ++i) {
       const double mu_ij = (n1.host(i, j) + dref * c.host(i, j)) / fx::kM0;
       mu.host(i, j) = mu_ij;
-      const double ref = fx::mu_of(us[0].get().host(i, j), c.host(i, j));
+      const double ref = fx::muOf(us[0].get().host(i, j), c.host(i, j));
       local = std::max(local, std::abs(mu_ij - ref));
     }
   }
@@ -200,7 +200,7 @@ double kernel_mu(alouette::generated::FreeEnergy_gp_fixture& model,
 
 /// CASE 0: the kernel's mu must equal the specification's constitutive
 /// inversion, on the UNEQUAL-chi fixture. This is the regression.
-int case_constitutive() {
+int caseConstitutive() {
   std::printf("CASE 0  constitutive consistency, unequal chi (the regression)\n");
   alouette::generated::FreeEnergy_gp_fixture model;
   alouette::Field<double> p("p", 1, 1, 1);
@@ -223,16 +223,16 @@ int case_constitutive() {
 
       // (a) the kernel's own mu.
       const double e_kernel =
-          kernel_mu(model, us, mu, n0, n1);
+          kernelMu(model, us, mu, n0, n1);
       worst_mu = std::max(worst_mu, e_kernel);
 
       // (b) the callable inversion.
       worst_callable = std::max(
-          worst_callable, std::abs(model.chemical_potential(phi, cc) -
-                                   fx::mu_of(phi, cc)));
+          worst_callable, std::abs(model.chemicalPotential(phi, cc) -
+                                   fx::muOf(phi, cc)));
 
       // (c) the forward relation c(phi, mu), and its inverse.
-      const double m = fx::mu_of(phi, cc);
+      const double m = fx::muOf(phi, cc);
       worst_c = std::max(worst_c, std::abs(model.composition(phi, m) - cc));
     }
   }
@@ -275,7 +275,7 @@ int case_constitutive() {
 
 /// CASE 1 (CP-02): homogeneous transformation against an independent RK4
 /// reference, and first-order temporal convergence.
-int case_homogeneous() {
+int caseHomogeneous() {
   std::printf("CASE 1  CP-02 homogeneous transformation at fixed composition\n");
   const double phi0 = 0.3;
   const double c0 = 0.4;
@@ -283,7 +283,7 @@ int case_homogeneous() {
 
   // The reference, integrated far more accurately than production.
   const double phi_ref = rk4(phi0, c0, tmax, 4096);
-  const double mu_ref = fx::mu_of(phi_ref, c0);
+  const double mu_ref = fx::muOf(phi_ref, c0);
   std::printf("  reference (RK4, dt/4096): phi(%.1f) = %.12f, mu = %.12f\n",
               tmax, phi_ref, mu_ref);
 
@@ -300,8 +300,8 @@ int case_homogeneous() {
     for (int n = 0; n < steps; ++n) {
       solver.step();
     }
-    const double phi_num = global_mean(solver.field(0), solver.grid());
-    const double c_num = global_mean(solver.field(1), solver.grid());
+    const double phi_num = globalMean(solver.field(0), solver.grid());
+    const double c_num = globalMean(solver.field(1), solver.grid());
     const double err = std::abs(phi_num - phi_ref);
     const double drift = std::abs(c_num - c0);
     std::printf("  dt=%-8.5f phi=%.12f  err=%.3e  |dc|=%.3e\n", dt, phi_num,
@@ -330,7 +330,7 @@ int case_homogeneous() {
   for (int n = 0; n < static_cast<int>(std::lround(tmax / (0.02 / 8.0))); ++n) {
     solver.step();
   }
-  const double phi_fine = global_mean(solver.field(0), solver.grid());
+  const double phi_fine = globalMean(solver.field(0), solver.grid());
   check("phi(t) converged vs RK4 reference", phi_fine, phi_ref, 5e-3);
   {
     report::Result r;
@@ -348,13 +348,13 @@ int case_homogeneous() {
     report::record(r);
   }
   check("mu slaved to (phi, c) at the converged state",
-        fx::mu_of(phi_fine, c0), mu_ref, 5e-3);
+        fx::muOf(phi_fine, c0), mu_ref, 5e-3);
   std::printf("\n");
   return 0;
 }
 
 /// CASE 2 (CP-03): M = 0. Composition EXACTLY constant, mu free to move.
-int case_zero_mobility() {
+int caseZeroMobility() {
   std::printf("CASE 2  CP-03 zero mobility: c frozen, mu NOT asserted constant\n");
   alouette::generated::FreeEnergy_gp_fixture_m0 model;
   alouette::SpectralGrid grid(kN, kN, kL, kL);
@@ -366,7 +366,7 @@ int case_zero_mobility() {
   seed(solver, [](double, double) { return 0.3; },
        [kx](double x, double) { return 0.4 + 0.02 * std::cos(kx * x); });
 
-  const double c0 = global_mean(solver.field(1), solver.grid());
+  const double c0 = globalMean(solver.field(1), solver.grid());
   alouette::Field<double> mu("mu", solver.field(1).extent(0),
                              solver.field(1).extent(1), 1);
   alouette::Field<double> p_before("p", mu.extent(0), mu.extent(1), 1);
@@ -375,13 +375,13 @@ int case_zero_mobility() {
     for (int i = 0; i < mu.extent(0); ++i) {
       p_before.host(i, j) = solver.field(0).host(i, j);
       mu_before.host(i, j) =
-          fx::mu_of(solver.field(0).host(i, j), solver.field(1).host(i, j));
+          fx::muOf(solver.field(0).host(i, j), solver.field(1).host(i, j));
     }
   }
   for (int n = 0; n < 20; ++n) {
     solver.step();
   }
-  const double c1 = global_mean(solver.field(1), solver.grid());
+  const double c1 = globalMean(solver.field(1), solver.grid());
   check("composition drift with M = 0 (exact)", std::abs(c1 - c0), 0.0, 1e-15);
 
   const alouette::Field<double>& c = solver.field(1);
@@ -395,7 +395,7 @@ int case_zero_mobility() {
       // mu is SLAVED to (phi, c); with c frozen it can only move because phi
       // moved. The specification is explicit that this must be allowed.
       local_mu = std::max(local_mu,
-                          std::abs(fx::mu_of(phi.host(i, j), c.host(i, j)) -
+                          std::abs(fx::muOf(phi.host(i, j), c.host(i, j)) -
                                    mu_before.host(i, j)));
     }
   }
@@ -404,8 +404,8 @@ int case_zero_mobility() {
   MPI_Allreduce(&local_p, &dphi, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
   MPI_Allreduce(&local_mu, &dmu, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
   std::printf("  phi moved by %.3e; mu moved by %.3e\n", dphi, dmu);
-  check_true("phi EVOLVED with M = 0 (the test is not vacuous)", dphi > 1e-6);
-  check_true("mu MOVED (the spec forbids asserting it constant)", dmu > 1e-6);
+  checkTrue("phi EVOLVED with M = 0 (the test is not vacuous)", dphi > 1e-6);
+  checkTrue("mu MOVED (the spec forbids asserting it constant)", dmu > 1e-6);
   {
     report::Result r;
     r.test_id = "m3.coupling.cp03";
@@ -425,7 +425,7 @@ int case_zero_mobility() {
 }
 
 /// CASE 3 (CP-04): L = 0. phi EXACTLY frozen, transport live, consistency held.
-int case_frozen_phi() {
+int caseFrozenPhi() {
   std::printf("CASE 3  CP-04 frozen order parameter (L_phi = 0)\n");
   alouette::generated::FreeEnergy_gp_fixture_l0 model;
   alouette::SpectralGrid grid(kN, kN, kL, kL);
@@ -444,7 +444,7 @@ int case_frozen_phi() {
       p0.host(i, j) = solver.field(0).host(i, j);
     }
   }
-  const double c_before = global_mean(solver.field(1), solver.grid());
+  const double c_before = globalMean(solver.field(1), solver.grid());
   alouette::Field<double> c0("c0", nx, ny, 1);
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
@@ -459,15 +459,15 @@ int case_frozen_phi() {
   // point is that there is no DYNAMICS in phi -- 5e-17 is one ulp of the field,
   // whereas a live L_phi would move it by O(1e-2) as CASE 2's phi does.
   check("phi is fixed with L_phi = 0 (to the spectral round trip)",
-        global_max_abs_diff(solver.field(0), p0), 0.0, 1e-15);
+        globalMaxAbsDiff(solver.field(0), p0), 0.0, 1e-15);
   // Compare the SHAPE of c, not its mean: the transport conserves the mean
   // exactly, so a mean check would be vacuous by construction.
-  const double shape = global_max_abs_diff(solver.field(1), c0);
+  const double shape = globalMaxAbsDiff(solver.field(1), c0);
   std::printf("  c evolved by max|dc| = %.3e (mean is conserved by design)\n",
               shape);
-  check_true("transport still evolved c (the test is not vacuous)",
+  checkTrue("transport still evolved c (the test is not vacuous)",
              shape > 1e-6);
-  const double c_after = global_mean(solver.field(1), solver.grid());
+  const double c_after = globalMean(solver.field(1), solver.grid());
   check("composition conserved through the transport",
         std::abs(c_after - c_before), 0.0, 1e-15);
 
@@ -477,9 +477,9 @@ int case_frozen_phi() {
   double worst = 0.0;
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
-      const double mu = fx::mu_of(phi.host(i, j), c.host(i, j));
+      const double mu = fx::muOf(phi.host(i, j), c.host(i, j));
       worst = std::max(worst,
-                       std::abs(fx::c_of(phi.host(i, j), mu) - c.host(i, j)));
+                       std::abs(fx::cOf(phi.host(i, j), mu) - c.host(i, j)));
     }
   }
   double w = 0.0;
@@ -511,10 +511,10 @@ int case_frozen_phi() {
  * \return 0 on success, non-zero if any check failed.
  */
 static int run() {
-  case_constitutive();
-  case_homogeneous();
-  case_zero_mobility();
-  case_frozen_phi();
+  caseConstitutive();
+  caseHomogeneous();
+  caseZeroMobility();
+  caseFrozenPhi();
   if (failures != 0) {
     std::fprintf(stderr, "FAIL: %d check(s) failed\n", failures);
     return 1;

@@ -13,5 +13,5 @@ namespace alouette {
 /** \brief Query embedded provenance without initializing MPI/Kokkos.
  * \return Versioned JSON; the Git snapshot is not a binary digest.
  */
-std::string build_info_json();
+std::string buildInfoJson();
 }  // namespace alouette

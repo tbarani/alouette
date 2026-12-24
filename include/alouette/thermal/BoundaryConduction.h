@@ -77,7 +77,7 @@ using BoundaryData = core::BoundaryData;
  * \verbatim
  *   UNITS AND THE 2D CONVENTION. Everything integrated is PER UNIT OUT-OF-PLANE
  *   DEPTH, because no thickness was supplied: cell measure is hx*hy, a boundary
- *   face measure is hx or hy. `source_integral()` and `boundary_heat_out()` are
+ *   face measure is hx or hy. `sourceIntegral()` and `boundaryHeatOut()` are
  *   therefore in W/m, not W, and the names say "per unit depth" nowhere because
  *   the convention is the type's, stated here once.
  * \endverbatim
@@ -123,7 +123,7 @@ class BoundaryConduction {
    * \brief Set the per-cell thermal conductivity (the local slab).
    *
    * Validated POSITIVE and FINITE on every cell, collectively: a rank-local bad
-   * coefficient becomes a uniform refusal through `core::collective_failure`
+   * coefficient becomes a uniform refusal through `core::collectiveFailure`
    * before the next collective (the F07 failure mode is a hang, not an
    * exception). Zero is not legal here: this is the thermal coefficient, it
    * divides into the face rule and into the boundary flux, and a zero makes the
@@ -133,7 +133,7 @@ class BoundaryConduction {
    * \throws std::invalid_argument On an extent mismatch or a bad coefficient,
    *         uniformly on every rank.
    */
-  void set_conductivity(const Field<double>& k);
+  void setConductivity(const Field<double>& k);
 
   /**
    * \brief Set the volumetric heat source (the local slab), positive into the
@@ -143,7 +143,7 @@ class BoundaryConduction {
    * \throws std::invalid_argument On an extent mismatch or a non-finite value,
    *         uniformly on every rank.
    */
-  void set_source(const Field<double>& s);
+  void setSource(const Field<double>& s);
 
   /**
    * \brief Solve the steady problem and publish the temperature.
@@ -161,7 +161,7 @@ class BoundaryConduction {
    *                 division: a legitimately tiny right-hand side must stop on
    *                 an absolute criterion.
    * \return The number of PCG iterations taken.
-   * \throws std::invalid_argument If `set_conductivity`/`set_source` have not
+   * \throws std::invalid_argument If `setConductivity`/`setSource` have not
    *         been called, on a non-positive `max_iter`, or on a negative or
    *         non-finite tolerance.
    * \throws std::runtime_error If the iteration cap is exhausted, or the result
@@ -177,7 +177,7 @@ class BoundaryConduction {
    * \brief The local slab of the global field, for the caller's own stencils.
    * \return The first GLOBAL row index of `temperature()`'s row 0.
    */
-  int local_y0() const { return grid_.local_y0(); }
+  int localY0() const { return grid_.localY0(); }
   /// The grid this solver is distributed over.
   /// \return The grid the solver was constructed with.
   const core::BoundaryGrid& grid() const { return grid_; }
@@ -198,22 +198,22 @@ class BoundaryConduction {
   double residual() const { return residual_; }
   /// `||rhs||_V` of the last accepted solve, same norm and units.
   /// \return `||rhs||_V`, zero before an accepted solve.
-  double rhs_norm() const { return rhs_norm_; }
+  double rhsNorm() const { return rhs_norm_; }
   /// The frozen preconditioner scale `k0` (0 until the first solve).
   /// \return `k0`, zero before the first solve.
-  double reference_conductivity() const { return k0_; }
+  double referenceConductivity() const { return k0_; }
   /// Conductivity extrema over the GLOBAL field, reduced and reported: `min`.
   /// \return The global minimum of `k`, zero before a conductivity is set.
-  double k_min() const { return k_min_; }
+  double kMin() const { return k_min_; }
   /// Conductivity extrema over the GLOBAL field, reduced and reported: `max`.
   /// \return The global maximum of `k`, zero before a conductivity is set.
-  double k_max() const { return k_max_; }
+  double kMax() const { return k_max_; }
 
   /**
    * \brief Integrated heat source over the whole box (per unit depth).
    * \return `sum_cells S * hx * hy`, in W/m.
    */
-  double source_integral() const;
+  double sourceIntegral() const;
 
   /**
    * \brief Heat flowing OUT of the domain through one face (per unit depth).
@@ -238,7 +238,7 @@ class BoundaryConduction {
    *
    * The `k` here is the CELL's own conductivity and the distance is the half
    * cell: the same resistance the boundary row used, so the sum over the four
-   * faces balances `source_integral()` as a discrete identity. Insulated faces
+   * faces balances `sourceIntegral()` as a discrete identity. Insulated faces
    * report exactly 0.
    *
    * \param face Which face: 0 bottom (y_min), 1 top (y_max), 2 left (x_min),
@@ -247,7 +247,7 @@ class BoundaryConduction {
    * \throws std::invalid_argument On an unknown face index, or before an
    *         accepted solve.
    */
-  double boundary_heat_out(int face) const;
+  double boundaryHeatOut(int face) const;
 
   /**
    * \brief Apply the homogeneous operator to a local-slab field.
@@ -261,7 +261,7 @@ class BoundaryConduction {
    * \param out   Local slab `(nx, local_ny)`; must not alias `u`.
    * \throws std::invalid_argument On an extent mismatch or an unset conductivity.
    */
-  void apply_operator(const Field<double>& u, Field<double>& out) const;
+  void applyOperator(const Field<double>& u, Field<double>& out) const;
 
  private:
   struct Impl;

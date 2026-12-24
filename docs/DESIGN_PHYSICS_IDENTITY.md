@@ -13,9 +13,9 @@ Both generator paths embed the declaration in the actual generated class, so
 direct C++ construction and registry construction have the same identity. Nothing
 re-reads a source-tree declaration to determine what an existing binary contains.
 
-`canonical_physics_definition` parses JSON, sorts object keys, preserves array
+`canonicalPhysicsDefinition` parses JSON, sorts object keys, preserves array
 order, normalizes numbers to finite binary64 (including signed zero), and removes
-**only top-level** `grid`, `initial_condition`, `notes`, and `description`. Every
+**only top-level** `grid`, `initialCondition`, `notes`, and `description`. Every
 other key is retained, including source terms, field layout, stabilization,
 reference splits, and unknown keys. Nested annotations are retained conservatively.
 This is declaration identity, not symbolic algebraic equivalence: changes to an
@@ -40,15 +40,15 @@ generator implementation revisions.
   and refuses mismatched physics before returning the model. It is local,
   like model construction generally; SPMD callers must coordinate any rank-local
   construction failures before constructing solvers.
-- `model.physics_definition()` (canonical JSON in Python) and
-  `model.physics_fingerprint()` expose the resolved compiled definition.
+- `model.physicsDefinition()` (canonical JSON in Python) and
+  `model.physicsFingerprint()` expose the resolved compiled definition.
 
 ## Checkpoint policy
 
 New checkpoints use HDF5 **format 4**, retaining existing geometry/time/field
 metadata and adding `physics_definition`. Built-in models always supply and
 expect the canonical definition. A differing or missing definition is refused
-inside `read_checkpoint`, before reading datasets or mutating fields/clock. An
+inside `readCheckpoint`, before reading datasets or mutating fields/clock. An
 identity mismatch on just one rank is coordinated before collective dataset I/O.
 
 HDF5 formats 2 and 3 remain readable by the low-level API with an explicit empty
@@ -62,7 +62,7 @@ format 4.
 
 The first two slices left handwritten models with an empty identity. The third
 slice below closes that gap for ThermalPhaseField and FissionGas.
-Custom models which do not override `physics_definition()` still explicitly record
+Custom models which do not override `physicsDefinition()` still explicitly record
 unverified physics; they retain only name/shape physical checks.
 
 ## Handwritten-model identity (third slice)
@@ -133,7 +133,7 @@ a reconstruction of past low-level `advance(h,t)` calls or an adaptive schedule.
 Real-space checkpoints may cross MPI decompositions and c2c/r2c representations;
 FFT representation is deliberately not an identity restriction.
 
-Default `load_checkpoint(path)` requires the stored scheme, filter, orders,
+Default `loadCheckpoint(path)` requires the stored scheme, filter, orders,
 corrector count, dt and substeps to match. ABM histories remain **omitted**, so
 even matching ABM checkpoints refuse by default. This prevents a history-reset
 restart being mistaken for exact multistep continuation.
@@ -144,14 +144,14 @@ and `timestep_changed`, `history_reset` and `integration_unverified` flags:
 ```cpp
 alouette::CheckpointRestartOptions options;
 options.allow_history_reset = true;  // ABM: consciously restart from AB1
-const auto report = solver.load_checkpoint(path, options);
+const auto report = solver.loadCheckpoint(path, options);
 ```
 
 Python exposes the same independent permissions as keyword-only arguments and
 returns a dict of flags and `stored_*` numerical settings:
 
 ```python
-report = solver.load_checkpoint(path, allow_history_reset=True)
+report = solver.loadCheckpoint(path, allow_history_reset=True)
 ```
 
 - `allow_timestep_change`: permit differing dt/substeps and **keep the caller's

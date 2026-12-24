@@ -83,7 +83,7 @@ static_assert(kFiveLayerWidths[0] + kFiveLayerWidths[1] +
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every numeric check in this test goes through gold::check_abs (computed AND
+ * Every numeric check in this test goes through gold::checkAbs (computed AND
  * reference printed); this helper carries only the conditions that have no
  * reference value, e.g. "the solve converged".
  *
@@ -109,7 +109,7 @@ static int check(bool ok, const char* what) {
  * \param f The field (this rank's local slab).
  * \return The arithmetic mean of the slab's entries.
  */
-static double mean_of(const alouette::Field<double>& f) {
+static double meanOf(const alouette::Field<double>& f) {
   double sum = 0.0;
   const int nz = f.extent(2);
   for (int k = 0; k < nz; ++k) {
@@ -136,7 +136,7 @@ static double mean_of(const alouette::Field<double>& f) {
  * \param lam_inside  Conductivity of the inclusion (the disk).
  * \param lam_outside Conductivity of the matrix.
  */
-static void fill_disk(alouette::Field<double>& f, double lam_inside,
+static void fillDisk(alouette::Field<double>& f, double lam_inside,
                       double lam_outside) {
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -156,7 +156,7 @@ static void fill_disk(alouette::Field<double>& f, double lam_inside,
  *
  * \param f The voxel conductivity field (kNx x kNy).
  */
-static void fill_five_layer(alouette::Field<double>& f) {
+static void fillFiveLayer(alouette::Field<double>& f) {
   int x0 = 0;
   for (int layer = 0; layer < kFiveLayerCount; ++layer) {
     const int x1 = x0 + kFiveLayerWidths[layer];
@@ -182,11 +182,11 @@ static void fill_five_layer(alouette::Field<double>& f) {
  * `gradient(a).host(i,j) += A sin(2 pi i / Nx) cos(2 pi j / Ny)` with
  * A = kNoiseAmplitude. Zero mean and periodic, so it moves the iterate OFF
  * the answer without perturbing the k = 0 bookkeeping measured here. Call
- * AFTER set_applied_gradient, which resets the iterate to eps = E.
+ * AFTER setAppliedGradient, which resets the iterate to eps = E.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+static void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -203,7 +203,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
 /**
  * \brief Apply a unit load, perturb the iterate, and solve to tolerance.
  *
- * Order matters: set_applied_gradient resets eps to E and clears the Anderson
+ * Order matters: setAppliedGradient resets eps to E and clears the Anderson
  * history, so the noise must follow it.
  *
  * \param cell  The solver (constructed; the load column is written in place).
@@ -211,10 +211,10 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * \param label Case label for the printed line and failure messages.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
+static int loadSolveNoisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E, const char* label) {
-  cell.set_applied_gradient(E);
-  perturb_iterate(cell);
+  cell.setAppliedGradient(E);
+  perturbIterate(cell);
   const bool converged = cell.solve(kMaxIter, kEtaTol);
   std::printf("   %-14s iterations=%-6d eta=%.3e converged=%s\n", label,
               cell.iterations(), cell.residual(), converged ? "yes" : "no");
@@ -238,13 +238,13 @@ static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell
  * \param reference The applied load component E_axis (1.0 or 0.0).
  * \return 0 if the check passed, 1 otherwise.
  */
-static int check_mean(const char* name,
+static int checkMean(const char* name,
                       const alouette::homogenization::thermal::ThermalCell& cell, int axis,
                       double reference) {
-  const double m = mean_of(cell.gradient(axis));
+  const double m = meanOf(cell.gradient(axis));
   std::printf("   mean <eps_%d> = %.17g  (E_%d = %.17g)\n", axis, m, axis,
               reference);
-  return gold::check_abs(name, m, reference, kMeanGradientTol);
+  return gold::checkAbs(name, m, reference, kMeanGradientTol);
 }
 
 /**
@@ -265,37 +265,37 @@ static int run() {
   // ------------- fixtures 1 and 2: Willot's disk inclusion ----------------
   {
     alouette::Field<double> lambda("lambda_disk", kNx, kNy);
-    fill_disk(lambda, kLam2, kLam1);
+    fillDisk(lambda, kLam2, kLam1);
 
-    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                         lambda);
 
     // Load E = e_x: <eps_0> = 1, <eps_1> = 0.
-    failures += load_solve_noisy(cell, {1.0, 0.0, 0.0}, "disk E=e_x");
-    failures += check_mean("disk_ex.mean_eps_x", cell, 0, 1.0);
-    failures += check_mean("disk_ex.mean_eps_y", cell, 1, 0.0);
+    failures += loadSolveNoisy(cell, {1.0, 0.0, 0.0}, "disk E=e_x");
+    failures += checkMean("disk_ex.mean_eps_x", cell, 0, 1.0);
+    failures += checkMean("disk_ex.mean_eps_y", cell, 1, 0.0);
 
     // Load E = e_y: <eps_0> = 0, <eps_1> = 1. Same cell, so the reset inside
-    // set_applied_gradient is exercised between the two loads.
-    failures += load_solve_noisy(cell, {0.0, 1.0, 0.0}, "disk E=e_y");
-    failures += check_mean("disk_ey.mean_eps_x", cell, 0, 0.0);
-    failures += check_mean("disk_ey.mean_eps_y", cell, 1, 1.0);
+    // setAppliedGradient is exercised between the two loads.
+    failures += loadSolveNoisy(cell, {0.0, 1.0, 0.0}, "disk E=e_y");
+    failures += checkMean("disk_ey.mean_eps_x", cell, 0, 0.0);
+    failures += checkMean("disk_ey.mean_eps_y", cell, 1, 1.0);
   }
 
   // ------------- fixture 3: the five-layer sharp-contrast laminate --------
   {
     alouette::Field<double> lambda("lambda_5layer", kNx, kNy);
-    fill_five_layer(lambda);
+    fillFiveLayer(lambda);
 
-    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                         lambda);
 
     // Load E = e_x (layer-normal): the converged eps is NOT E pointwise here,
     // so this case proves the mean check measures the solver's k = 0
     // bookkeeping and not a trivially uniform field.
-    failures += load_solve_noisy(cell, {1.0, 0.0, 0.0}, "lam5 E=e_x");
-    failures += check_mean("lam5_ex.mean_eps_x", cell, 0, 1.0);
-    failures += check_mean("lam5_ex.mean_eps_y", cell, 1, 0.0);
+    failures += loadSolveNoisy(cell, {1.0, 0.0, 0.0}, "lam5 E=e_x");
+    failures += checkMean("lam5_ex.mean_eps_x", cell, 0, 1.0);
+    failures += checkMean("lam5_ex.mean_eps_y", cell, 1, 0.0);
   }
 
   if (failures != 0) {

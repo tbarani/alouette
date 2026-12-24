@@ -35,7 +35,7 @@ class IsotropicLaw : public LocalLaw {
   IsotropicLaw(const Field<double>& lambda_voxels, const Field<double>& mu_voxels,
                ExecutionKind execution = ExecutionKind::Host);
 
-  bool supports_execution(ExecutionKind execution) const noexcept override;
+  bool supportsExecution(ExecutionKind execution) const noexcept override;
 
   /**
    * \brief Pointwise sigma = C(x) : eps over the local slab.
@@ -55,7 +55,7 @@ class IsotropicLaw : public LocalLaw {
    *
    * \return Always true (Host and CUDA).
    */
-  bool supports_tangent() const override;
+  bool supportsTangent() const override;
 
   /**
    * \brief Pointwise `sigma = C(x) : eps` AND the exact per-voxel tangent
@@ -78,7 +78,7 @@ class IsotropicLaw : public LocalLaw {
    * \throws std::runtime_error On the first non-finite strain value (the
    *         seam's loud refusal, raised by stress()).
    */
-  void stress_and_tangent(const std::vector<Field<double>>& strain,
+  void stressAndTangent(const std::vector<Field<double>>& strain,
                           std::vector<Field<double>>& sigma,
                           std::vector<Field<double>>& tangent) override;
 

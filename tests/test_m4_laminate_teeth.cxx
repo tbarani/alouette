@@ -76,7 +76,7 @@ static_assert(kN1 + kN2 == kNx, "the layers must tile the x extent exactly");
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every numeric check in this test goes through gold::check / check_le
+ * Every numeric check in this test goes through gold::check / checkLe
  * (computed AND reference printed); this helper carries only the conditions
  * that have no reference value, e.g. "the solve converged".
  *
@@ -99,7 +99,7 @@ static int check(bool ok, const char* what) {
  * \param lam1 Conductivity of the first layer.
  * \param lam2 Conductivity of the second layer.
  */
-static void fill_two_layer(alouette::Field<double>& f, double lam1,
+static void fillTwoLayer(alouette::Field<double>& f, double lam1,
                            double lam2) {
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -119,7 +119,7 @@ static void fill_two_layer(alouette::Field<double>& f, double lam1,
  * \param lambda The voxel conductivity field.
  * \return `N / Sum(1 / lambda_voxel)` over all cells of the field.
  */
-static double harmonic_mean(const alouette::Field<double>& lambda) {
+static double harmonicMean(const alouette::Field<double>& lambda) {
   double inv_sum = 0.0;
   for (int j = 0; j < lambda.extent(1); ++j) {
     for (int i = 0; i < lambda.extent(0); ++i) {
@@ -157,7 +157,7 @@ static double harmonic_mean(const alouette::Field<double>& lambda) {
  * \param n2   Voxels spanned by the second layer.
  * \return The predicted series effective conductivity.
  */
-static double arithmetic_face_series_prediction(double lam1, double lam2,
+static double arithmeticFaceSeriesPrediction(double lam1, double lam2,
                                                 int n1, int n2) {
   const double g_arith = 0.5 * (lam1 + lam2);
   const double n_bonds = static_cast<double>(n1 + n2);
@@ -173,11 +173,11 @@ static double arithmetic_face_series_prediction(double lam1, double lam2,
  * `gradient(a).host(i,j) += A sin(2 pi i / Nx) cos(2 pi j / Ny)` with
  * A = kNoiseAmplitude. Zero mean and periodic, so it moves the iterate OFF
  * the answer without confounding the k = 0 bookkeeping. Call AFTER
- * set_applied_gradient, which resets the iterate to eps = E.
+ * setAppliedGradient, which resets the iterate to eps = E.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+static void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -194,7 +194,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
 /**
  * \brief Apply a unit load, perturb the iterate, and solve to tolerance.
  *
- * Order matters: set_applied_gradient resets eps to E and clears the
+ * Order matters: setAppliedGradient resets eps to E and clears the
  * Anderson history, so the noise must follow it. The noisy start is what
  * forces the iteration to FIND the fixed point instead of sitting on it.
  *
@@ -204,10 +204,10 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * \param label Case label for the printed line and failure messages.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
+static int loadSolveNoisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E, const char* label) {
-  cell.set_applied_gradient(E);
-  perturb_iterate(cell);
+  cell.setAppliedGradient(E);
+  perturbIterate(cell);
   const bool converged = cell.solve(kMaxIter, kEtaTol);
   std::printf("   %-22s iterations=%-5d eta=%.3e converged=%s\n", label,
               cell.iterations(), cell.residual(), converged ? "yes" : "no");
@@ -231,15 +231,15 @@ static int run() {
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
 
   alouette::Field<double> lambda("lambda_teeth", kNx, kNy);
-  fill_two_layer(lambda, kLam1, kLam2);
+  fillTwoLayer(lambda, kLam1, kLam2);
 
   // Both references are recomputed from the fixture, independently of the
   // solver: the harmonic mean from the voxel array (the shipped rule's
   // exact answer), the arithmetic-rule value from the 1D bond-network
   // closed form (the negative control's exact answer).
-  const double ref_harmonic = harmonic_mean(lambda);
+  const double ref_harmonic = harmonicMean(lambda);
   const double ref_arith =
-      arithmetic_face_series_prediction(kLam1, kLam2, kN1, kN2);
+      arithmeticFaceSeriesPrediction(kLam1, kLam2, kN1, kN2);
   const double ref_gap = std::abs(ref_arith - ref_harmonic) / ref_harmonic;
 
   std::printf("\n-- two-layer laminate, lam1=%g lam2=%g (contrast %g), "
@@ -251,27 +251,27 @@ static int run() {
 
   // Leg 3: the fixture must separate the two rules by more than the
   // pre-registered floor, or the negative control could not be told apart
-  // from solve noise. check_le(name, computed, limit) asserts
+  // from solve noise. checkLe(name, computed, limit) asserts
   // computed <= limit, so this reads: the floor must not exceed the gap.
   failures +=
-      gold::check_le("teeth.floor_le_ref_gap", kRuleSeparationFloor, ref_gap);
+      gold::checkLe("teeth.floor_le_ref_gap", kRuleSeparationFloor, ref_gap);
 
   // ---------------- build 1: POSITIVE control (harmonic faces) ------------
   // The two builds differ in exactly one constructor argument (FaceRule).
   alouette::homogenization::thermal::ThermalCell cell_harm(
-      grid, alouette::Runtime::mpi_comm(), lambda,
+      grid, alouette::Runtime::mpiComm(), lambda,
       alouette::homogenization::thermal::GreenOperatorKind::WillotFD,
       alouette::homogenization::thermal::FaceRule::HarmonicMean);
-  failures += load_solve_noisy(cell_harm, {1.0, 0.0, 0.0}, "harmonic faces");
+  failures += loadSolveNoisy(cell_harm, {1.0, 0.0, 0.0}, "harmonic faces");
   failures += gold::check("teeth.harmonic_lamxx", cell_harm.effective(0, 0),
                           ref_harmonic, kRelTol);
 
   // ---------------- build 2: THE TEETH (arithmetic faces) -----------------
   alouette::homogenization::thermal::ThermalCell cell_arith(
-      grid, alouette::Runtime::mpi_comm(), lambda,
+      grid, alouette::Runtime::mpiComm(), lambda,
       alouette::homogenization::thermal::GreenOperatorKind::WillotFD,
       alouette::homogenization::thermal::FaceRule::ArithmeticMean);
-  failures += load_solve_noisy(cell_arith, {1.0, 0.0, 0.0}, "arithmetic faces");
+  failures += loadSolveNoisy(cell_arith, {1.0, 0.0, 0.0}, "arithmetic faces");
   const double computed_arith = cell_arith.effective(0, 0);
   failures +=
       gold::check("teeth.arithmetic_lamxx", computed_arith, ref_arith, kRelTol);
@@ -284,7 +284,7 @@ static int run() {
   std::printf("   arithmetic build vs the harmonic reference: miss=%.6e "
               "(floor=%.1e)\n",
               computed_miss, kRuleSeparationFloor);
-  failures += gold::check_le("teeth.floor_le_computed_miss",
+  failures += gold::checkLe("teeth.floor_le_computed_miss",
                              kRuleSeparationFloor, computed_miss);
 
   if (failures != 0) {

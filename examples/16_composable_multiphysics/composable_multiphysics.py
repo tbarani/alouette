@@ -26,7 +26,7 @@ KCOND0 = 1.0
 KCOND1 = 10.0
 
 
-def tanh_circle_field(nx, ny, lx, ly, radius, width, inside, outside):
+def tanhCircleField(nx, ny, lx, ly, radius, width, inside, outside):
     """Build a global 2D tanh-circle array of shape (1, ny, nx).
 
     \\param nx      Global cell count along x.
@@ -57,34 +57,34 @@ def _run_body(steps):
     """
     grid = alouette.Grid(nx=KNX, ny=KNY, lx=KLX, ly=KLY)
     state = alouette.FieldState(grid)
-    state.add_field("phi", with_history=True)
-    state.set_field_local(
+    state.addField("phi", with_history=True)
+    state.setFieldLocal(
         "phi",
-        tanh_circle_field(
+        tanhCircleField(
             KNX, KNY, KLX, KLY, KRADIUS, KWIDTH, KPHI1, KPHI0
         ),
     )
 
     evolution = alouette.SpectralEvolutionProblem("ch", grid)
-    evolution.set_model(alouette.Model("spinodal_ch"), ["phi"])
+    evolution.setModel(alouette.Model("spinodal_ch"), ["phi"])
     integrator_params = alouette.Parameters()
-    integrator_params.set_str("fft", "r2c")
-    evolution.set_time_integrator(
+    integrator_params.setStr("fft", "r2c")
+    evolution.setTimeIntegrator(
         "StabilizedSemiImplicit", integrator_params
     )
 
     homogenization = alouette.HomogenizationProblem(
         "thermal_hom", grid, alouette.HomogenizationKind.Thermal
     )
-    homogenization.set_phase_field("phi", KPHI0, KPHI1)
-    homogenization.set_scalar_map(
+    homogenization.setPhaseField("phi", KPHI0, KPHI1)
+    homogenization.setScalarMap(
         alouette.ScalarMap.HInterpolation, KCOND0, KCOND1
     )
-    homogenization.set_cadence(KHOM_EVERY)
+    homogenization.setCadence(KHOM_EVERY)
 
     coupling = alouette.StaggeredCoupling()
-    coupling.add_problem(evolution)
-    coupling.add_problem(homogenization)
+    coupling.addProblem(evolution)
+    coupling.addProblem(homogenization)
     coupling.initialize(state)
 
     t = 0.0
@@ -93,7 +93,7 @@ def _run_body(steps):
         t += KDT
 
     final_lyapunov = evolution.lyapunov()
-    k_eff = homogenization.last_effective_tensor()
+    k_eff = homogenization.lastEffectiveTensor()
     if alouette.rank() == 0:
         print(
             f"composable_multiphysics.py: {KNX}x{KNY}, steps={steps}, "

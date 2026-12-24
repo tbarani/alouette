@@ -7,7 +7,7 @@
  *        `double_well_ch`; the mode-3 amplitude is an alias, not roundoff.
  * \author Tommaso Barani
  *
- * WHAT THIS PINS. `StabilizedSemiImplicit::apply_dealias` zeroes every stored
+ * WHAT THIS PINS. `StabilizedSemiImplicit::applyDealias` zeroes every stored
  * mode with 3|m| > N (Orszag's 2/3 rule). That rule is EXACT for a quadratic
  * product: two retained modes reach at most 2N/3, and the alias of that sits
  * at N/3, outside the retained band. It is NOT exact Galerkin truncation for
@@ -127,8 +127,8 @@ int main(int argc, char** argv) {
     // points has coefficient N^2/2).
     alouette::Field<std::complex<double>> phi_hat("phi_hat", kN, kN);
     const std::unique_ptr<alouette::FftBackend> fft =
-        alouette::make_heffte_backend_2d_c2c(kN, kN,
-                                             alouette::Runtime::mpi_comm());
+        alouette::makeHeffteBackend2dC2c(kN, kN,
+                                             alouette::Runtime::mpiComm());
     fft->forward(solver.field(0).data(), phi_hat.data());
     const std::complex<double> coefficient = phi_hat.host(kAliasMode, 0);
     const double amplitude =

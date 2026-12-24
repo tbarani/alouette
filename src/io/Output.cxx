@@ -30,12 +30,12 @@ namespace {
 
 // The house's opaque-communicator convention: `nullptr` means a single-rank
 // run on MPI_COMM_WORLD. Keeps mpi.h out of the public headers.
-MPI_Comm as_comm(void* mpi_comm) {
-  return core::to_mpi_comm(mpi_comm);
+MPI_Comm asComm(void* mpi_comm) {
+  return core::toMpiComm(mpi_comm);
 }
 
 // Zero-padded frame index so lexicographic order == chronological order.
-std::string frame_stem(const std::string& label, int frame) {
+std::string frameStem(const std::string& label, int frame) {
   char buf[32];
   std::snprintf(buf, sizeof(buf), "_%06d", frame);
   return label + buf;
@@ -43,7 +43,7 @@ std::string frame_stem(const std::string& label, int frame) {
 
 }  // namespace
 
-OutputFormat parse_output_format(const std::string& text, const char* option) {
+OutputFormat parseOutputFormat(const std::string& text, const char* option) {
   if (text == "ascii") return OutputFormat::VtiAscii;
   if (text == "binary") return OutputFormat::VtiBinary;
   if (text == "hdf5") return OutputFormat::Hdf5Xdmf;
@@ -51,7 +51,7 @@ OutputFormat parse_output_format(const std::string& text, const char* option) {
                               text + "' (expected ascii, binary, or hdf5)");
 }
 
-std::string output_format_name(OutputFormat format) {
+std::string outputFormatName(OutputFormat format) {
   switch (format) {
     case OutputFormat::VtiAscii:
       return "ascii";
@@ -64,7 +64,7 @@ std::string output_format_name(OutputFormat format) {
                               std::to_string(static_cast<int>(format)));
 }
 
-OutputGrid output_grid(const SpectralGrid2D& grid) {
+OutputGrid outputGrid(const SpectralGrid2D& grid) {
   OutputGrid g;
   g.global_nx = grid.Nx;
   g.global_ny = grid.Ny;
@@ -81,7 +81,7 @@ OutputGrid output_grid(const SpectralGrid2D& grid) {
   return g;
 }
 
-OutputGrid output_grid(const core::BoundaryGrid& grid) {
+OutputGrid outputGrid(const core::BoundaryGrid& grid) {
   OutputGrid g;
   g.global_nx = grid.nx();
   g.global_ny = grid.ny();
@@ -91,11 +91,11 @@ OutputGrid output_grid(const core::BoundaryGrid& grid) {
   g.lz = 1.0;
   // Cell-centred samples: the .vti point at global index (i, j) is the centre
   // of cell (i, j), half a cell inside the faces.
-  g.origin_x = grid.x_origin() + 0.5 * grid.hx();
-  g.origin_y = grid.y_origin() + 0.5 * grid.hy();
+  g.origin_x = grid.xOrigin() + 0.5 * grid.hx();
+  g.origin_y = grid.yOrigin() + 0.5 * grid.hy();
   g.origin_z = 0.0;
   g.local_x0 = 0;
-  g.local_y0 = grid.local_y0();
+  g.local_y0 = grid.localY0();
   g.local_z0 = 0;
   return g;
 }
@@ -130,7 +130,7 @@ OutputSeries::OutputSeries(std::string directory, std::string label,
     throw std::invalid_argument("OutputSeries: directory must not be empty");
   }
 
-  MPI_Comm comm = as_comm(mpi_comm_);
+  MPI_Comm comm = asComm(mpi_comm_);
   MPI_Comm_rank(comm, &rank_);
   MPI_Comm_size(comm, &np_);
 
@@ -146,8 +146,8 @@ OutputSeries::OutputSeries(std::string directory, std::string label,
     }
   }
   const std::string failure =
-      core::collective_failure(local_ok, local_message,
-                               core::from_mpi_comm(comm));
+      core::collectiveFailure(local_ok, local_message,
+                               core::fromMpiComm(comm));
   if (!failure.empty()) {
     throw std::runtime_error(failure);
   }
@@ -158,16 +158,16 @@ OutputSeries::OutputSeries(std::string directory, std::string label,
   if (rank_ == 0) {
     try {
       if (format_ == OutputFormat::Hdf5Xdmf) {
-        xdmf_ = std::make_unique<XdmfWriter>(collector_path(), grid_, append_,
+        xdmf_ = std::make_unique<XdmfWriter>(collectorPath(), grid_, append_,
                                              restart_time_);
         if (append_) {
-          frame_ = xdmf_->next_frame_index();
+          frame_ = xdmf_->nextFrameIndex();
         }
       } else {
-        pvd_ = std::make_unique<PvdWriter>(collector_path(), append_,
+        pvd_ = std::make_unique<PvdWriter>(collectorPath(), append_,
                                            restart_time_);
         if (append_) {
-          frame_ = pvd_->next_frame_index();
+          frame_ = pvd_->nextFrameIndex();
         }
       }
     } catch (const std::exception& e) {
@@ -176,8 +176,8 @@ OutputSeries::OutputSeries(std::string directory, std::string label,
     }
   }
   const std::string collector_failure =
-      core::collective_failure(collector_ok, collector_message,
-                               core::from_mpi_comm(comm));
+      core::collectiveFailure(collector_ok, collector_message,
+                               core::fromMpiComm(comm));
   if (!collector_failure.empty()) {
     throw std::runtime_error(collector_failure);
   }
@@ -229,13 +229,13 @@ OutputSeries& OutputSeries::add(const std::string& name,
   return *this;
 }
 
-std::size_t OutputSeries::staging_bytes() const noexcept {
+std::size_t OutputSeries::stagingBytes() const noexcept {
   std::size_t bytes = 0;
   for (const auto& entry : staged_) bytes += entry.host->size() * sizeof(double);
   return bytes;
 }
 
-ConstFields OutputSeries::host_inputs(const ConstFields& inputs, bool refresh) const {
+ConstFields OutputSeries::hostInputs(const ConstFields& inputs, bool refresh) const {
   ConstFields views;
   views.reserve(inputs.size());
   for (const auto& ref : inputs) {
@@ -247,7 +247,7 @@ ConstFields OutputSeries::host_inputs(const ConstFields& inputs, bool refresh) c
     bool found = false;
     for (const auto& entry : staged_) {
       if (entry.source != &field) continue;
-      if (refresh) entry.host->copy_from(field);
+      if (refresh) entry.host->copyFrom(field);
       views.emplace_back(*entry.host);
       found = true;
       break;
@@ -257,34 +257,34 @@ ConstFields OutputSeries::host_inputs(const ConstFields& inputs, bool refresh) c
   return views;
 }
 
-OutputSeries& OutputSeries::add_derived(const std::string& name, const ConstFields& inputs,
+OutputSeries& OutputSeries::addDerived(const std::string& name, const ConstFields& inputs,
                                         StagedFieldProvider provider) {
-  if (!provider) throw std::invalid_argument("OutputSeries::add_derived: provider must not be empty");
-  return add_derived(name, [views = host_inputs(inputs, false), provider = std::move(provider)]
+  if (!provider) throw std::invalid_argument("OutputSeries::addDerived: provider must not be empty");
+  return addDerived(name, [views = hostInputs(inputs, false), provider = std::move(provider)]
                      (Field<double>& out) { return provider(views, out); });
 }
 
-OutputSeries& OutputSeries::add_derived(const std::string& name,
+OutputSeries& OutputSeries::addDerived(const std::string& name,
                                         FieldProvider provider) {
   if (name.empty()) {
     throw std::invalid_argument(
-        "OutputSeries::add_derived: field name must not be empty");
+        "OutputSeries::addDerived: field name must not be empty");
   }
   if (!provider) {
     throw std::invalid_argument(
-        "OutputSeries::add_derived: provider must not be empty");
+        "OutputSeries::addDerived: provider must not be empty");
   }
   if (fields_.empty()) {
     // The extents come from an ordinary field: every frame must have the same
     // shape, and a computed field cannot be asked what shape it wants without
     // being handed a buffer of some shape to write into.
     throw std::invalid_argument(
-        "OutputSeries::add_derived: register at least one ordinary field with "
+        "OutputSeries::addDerived: register at least one ordinary field with "
         "add() first, so the frame's extents are known");
   }
   for (const NamedField& f : fields_) {
     if (f.name == name) {
-      throw std::invalid_argument("OutputSeries::add_derived: duplicate field "
+      throw std::invalid_argument("OutputSeries::addDerived: duplicate field "
                                   "name '" + name + "'");
     }
   }
@@ -299,26 +299,26 @@ OutputSeries& OutputSeries::add_derived(const std::string& name,
   return *this;
 }
 
-OutputSeries& OutputSeries::add_derived(const std::string& name,
+OutputSeries& OutputSeries::addDerived(const std::string& name,
                                         const Model& model,
                                         const ConstFields& u) {
   if (name.empty()) {
     throw std::invalid_argument(
-        "OutputSeries::add_derived: field name must not be empty");
+        "OutputSeries::addDerived: field name must not be empty");
   }
   if (fields_.empty()) {
     throw std::invalid_argument(
-        "OutputSeries::add_derived: register at least one ordinary field with "
+        "OutputSeries::addDerived: register at least one ordinary field with "
         "add() first, so the frame's extents are known");
   }
   // The 2026-11-09 audit, A04: the model indexes `u` by its OWN field count.
   // Handing it a shorter vector is undefined behaviour (measured: a GP model
   // with a one-field vector read past the end and segfaulted), so the count
   // is compared HERE, before the probe below calls into the model.
-  if (static_cast<int>(u.size()) != model.n_fields()) {
+  if (static_cast<int>(u.size()) != model.nFields()) {
     throw std::invalid_argument(
-        "OutputSeries::add_derived: the model '" + model.name() +
-        "' declares " + std::to_string(model.n_fields()) +
+        "OutputSeries::addDerived: the model '" + model.name() +
+        "' declares " + std::to_string(model.nFields()) +
         " field(s) but the supplied vector carries " +
         std::to_string(u.size()) + " field(s)");
   }
@@ -336,7 +336,7 @@ OutputSeries& OutputSeries::add_derived(const std::string& name,
     if (f.extent(0) != like.extent(0) || f.extent(1) != like.extent(1) ||
         f.extent(2) != like.extent(2)) {
       throw std::invalid_argument(
-          "OutputSeries::add_derived: field " + std::to_string(a) +
+          "OutputSeries::addDerived: field " + std::to_string(a) +
           " has local shape (" + std::to_string(f.extent(0)) + ", " +
           std::to_string(f.extent(1)) + ", " + std::to_string(f.extent(2)) +
           ") but the frame's shape is (" + std::to_string(like.extent(0)) +
@@ -345,44 +345,44 @@ OutputSeries& OutputSeries::add_derived(const std::string& name,
     }
   }
   Field<double> probe("probe", like.extent(0), like.extent(1), like.extent(2));
-  auto views = host_inputs(u, true);
-  if (!model.derived_field(name, views, probe)) {
+  auto views = hostInputs(u, true);
+  if (!model.derivedField(name, views, probe)) {
     throw std::invalid_argument(
-        "OutputSeries::add_derived: the model '" + model.name() +
+        "OutputSeries::addDerived: the model '" + model.name() +
         "' does not provide the derived field '" + name + "'");
   }
-  return add_derived(name, [&model, views = std::move(views), name](Field<double>& out) {
-    return model.derived_field(name, views, out);
+  return addDerived(name, [&model, views = std::move(views), name](Field<double>& out) {
+    return model.derivedField(name, views, out);
   });
 }
 
-std::string OutputSeries::collector_path() const {
+std::string OutputSeries::collectorPath() const {
   return directory_ + "/" + label_ +
          (format_ == OutputFormat::Hdf5Xdmf ? ".xmf" : ".pvd");
 }
 
-std::string OutputSeries::frame_path(int frame) const {
+std::string OutputSeries::framePath(int frame) const {
   if (format_ == OutputFormat::Hdf5Xdmf) {
-    return directory_ + "/" + frame_stem(label_, frame) + ".h5";
+    return directory_ + "/" + frameStem(label_, frame) + ".h5";
   }
-  return directory_ + "/" + frame_stem(label_, frame) +
+  return directory_ + "/" + frameStem(label_, frame) +
          (np_ == 1 ? ".vti" : ".pvti");
 }
 
 void OutputSeries::write() { write(static_cast<double>(frame_)); }
 
 void OutputSeries::write(double time) {
-  MPI_Comm comm = as_comm(mpi_comm_);
+  MPI_Comm comm = asComm(mpi_comm_);
   auto stage = [&] {
     if (fields_.empty()) {
       throw std::runtime_error(
           "OutputSeries::write: no fields registered; call add() first");
     }
-    for (const auto& entry : staged_) entry.host->copy_from(*entry.source);
+    for (const auto& entry : staged_) entry.host->copyFrom(*entry.source);
   };
   // Sanctioned opaque boundary: refuse a local staging error before halo exchange.
   if (np_ > 1)
-    core::collective_guard(core::from_mpi_comm(comm), "snapshot staging", stage);
+    core::collectiveGuard(core::fromMpiComm(comm), "snapshot staging", stage);
   else stage();
   // Refresh every computed field FIRST. This is the whole reason the series
   // owns these buffers: a caller-owned one can go stale between writes, and a
@@ -418,18 +418,18 @@ void OutputSeries::write(double time) {
                       "' threw: " + error.what();
     }
     const std::string failure =
-        core::collective_failure(local_ok, local_message,
-                                 core::from_mpi_comm(comm));
+        core::collectiveFailure(local_ok, local_message,
+                                 core::fromMpiComm(comm));
     if (!failure.empty()) {
       throw std::runtime_error(failure);
     }
   }
 
-  const std::string stem = frame_stem(label_, frame_);
+  const std::string stem = frameStem(label_, frame_);
 
   if (format_ == OutputFormat::Hdf5Xdmf) {
     const std::string h5_name = stem + ".h5";
-    write_hdf5_snapshot(directory_ + "/" + h5_name, grid_, mpi_comm_, fields_);
+    writeHdf5Snapshot(directory_ + "/" + h5_name, grid_, mpi_comm_, fields_);
     if (rank_ == 0) {
       std::vector<std::string> names;
       names.reserve(fields_.size());
@@ -443,13 +443,13 @@ void OutputSeries::write(double time) {
                                 ? VtiEncoding::Binary
                                 : VtiEncoding::Ascii;
     if (np_ == 1) {
-      write_vti_slab_arrays(directory_ + "/" + stem + ".vti", fields_,
+      writeVtiSlabArrays(directory_ + "/" + stem + ".vti", fields_,
                             grid_.global_nx, grid_.global_ny, grid_.global_nz,
                             grid_.local_x0, grid_.local_y0, grid_.local_z0,
                             grid_.origin_x, grid_.origin_y, grid_.origin_z,
                             grid_.dx(), grid_.dy(), grid_.dz(), enc);
     } else {
-      write_pvti_mosaic(directory_ + "/" + stem + ".pvti", stem, fields_,
+      writePvtiMosaic(directory_ + "/" + stem + ".pvti", stem, fields_,
                         grid_.global_nx, grid_.global_ny, grid_.global_nz,
                         grid_.local_x0, grid_.local_y0, grid_.local_z0,
                         grid_.origin_x, grid_.origin_y, grid_.origin_z,

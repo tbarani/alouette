@@ -30,7 +30,7 @@ void require(bool condition, const std::string& msg) {
   }
 }
 
-void require_close(double a, double b, double tol, const std::string& msg) {
+void requireClose(double a, double b, double tol, const std::string& msg) {
   if (!(std::fabs(a - b) <= tol)) {
     throw std::runtime_error("test_composed_model mismatch in " + msg +
                              ": got " + std::to_string(a) + ", expected " +
@@ -38,25 +38,25 @@ void require_close(double a, double b, double tol, const std::string& msg) {
   }
 }
 
-void test_material_law() {
+void testMaterialLaw() {
   alouette::MoelansCubic h3;
-  require_close(h3.eval(0.5), 0.5, 1e-15, "h3(0.5)");
-  require_close(h3.deriv(0.0), 0.0, 1e-15, "h3'(0)");
-  require_close(h3.deriv(1.0), 0.0, 1e-15, "h3'(1)");
+  requireClose(h3.eval(0.5), 0.5, 1e-15, "h3(0.5)");
+  requireClose(h3.deriv(0.0), 0.0, 1e-15, "h3'(0)");
+  requireClose(h3.deriv(1.0), 0.0, 1e-15, "h3'(1)");
 
   alouette::MoelansQuintic h5;
-  require_close(h5.eval(0.5), 0.5, 1e-15, "h5(0.5)");
-  require_close(h5.deriv(0.5), 1.875, 1e-15, "h5'(0.5)");
+  requireClose(h5.eval(0.5), 0.5, 1e-15, "h5(0.5)");
+  requireClose(h5.deriv(0.5), 1.875, 1e-15, "h5'(0.5)");
 
   alouette::DoubleWell dw{2.0};
-  require_close(dw.eval(0.5), 2.0 * 0.0625, 1e-15, "DoubleWell(0.5)");
-  require_close(dw.deriv(0.5), 0.0, 1e-15, "DoubleWell'(0.5)");
+  requireClose(dw.eval(0.5), 2.0 * 0.0625, 1e-15, "DoubleWell(0.5)");
+  requireClose(dw.deriv(0.5), 0.0, 1e-15, "DoubleWell'(0.5)");
 
   alouette::ParabolicPhase ph{0.3, 0.5, 0.1};
   const double mu = 0.2;
-  require_close(ph.c_of_mu(mu), 0.3 + 0.5 * 0.2, 1e-15, "ParabolicPhase c_of_mu");
-  require_close(ph.omega_of_mu(mu), 0.1 - 0.3 * 0.2 - 0.5 * 0.5 * 0.04, 1e-15,
-                "ParabolicPhase omega_of_mu");
+  requireClose(ph.cOfMu(mu), 0.3 + 0.5 * 0.2, 1e-15, "ParabolicPhase cOfMu");
+  requireClose(ph.omegaOfMu(mu), 0.1 - 0.3 * 0.2 - 0.5 * 0.5 * 0.04, 1e-15,
+                "ParabolicPhase omegaOfMu");
 
   alouette::Field<double> phi("phi", 8, 4, 1);
   alouette::Field<double> out("out", 8, 4, 1);
@@ -69,32 +69,32 @@ void test_material_law() {
   prop.rule = alouette::MixtureRule::MoelansCubic;
   prop.val_a = 0.5;
   prop.val_b = 2.5;
-  alouette::evaluate_property(alouette::PropertyLaw(prop), phi, out);
-  require_close(out.host(0, 0), 0.5, 1e-15, "InterpolatedProperty at 0");
-  require_close(out.host(7, 0), 2.5, 1e-15, "InterpolatedProperty at 1");
+  alouette::evaluateProperty(alouette::PropertyLaw(prop), phi, out);
+  requireClose(out.host(0, 0), 0.5, 1e-15, "InterpolatedProperty at 0");
+  requireClose(out.host(7, 0), 2.5, 1e-15, "InterpolatedProperty at 1");
 }
 
-void test_thermal_phase_field_parity(bool three_d) {
+void testThermalPhaseFieldParity(bool three_d) {
   const alouette::ThermalPhaseFieldParams tp{2.0, 0.5, 0.4, 1.2, 1.5,
                                              1.8, 0.03, 1.3, 0.2};
   alouette::ThermalPhaseField ref(tp);
 
   alouette::ComposedModel comp("composed_tpf");
-  comp.add_field("phi", false, tp.stabilization, tp.kappa);
-  comp.add_field("H", true, 0.0, 0.0);
-  comp.add_term(std::make_unique<alouette::AllenCahnTerm>(
+  comp.addField("phi", false, tp.stabilization, tp.kappa);
+  comp.addField("H", true, 0.0, 0.0);
+  comp.addTerm(std::make_unique<alouette::AllenCahnTerm>(
       "phi", tp.L_phi, tp.kappa, tp.W, alouette::DoubleWellKind::ZeroOne));
-  comp.add_term(std::make_unique<alouette::LatentHeatSourceTerm>(
+  comp.addTerm(std::make_unique<alouette::LatentHeatSourceTerm>(
       "phi", "H", tp.cp, tp.latent, tp.melting, tp.L_phi,
       alouette::InterpKind::Cubic));
-  comp.add_term(std::make_unique<alouette::FluxTransportTerm>(
+  comp.addTerm(std::make_unique<alouette::FluxTransportTerm>(
       "H", "phi", tp.alpha_alpha, tp.alpha_beta, alouette::InterpKind::Cubic,
       tp.cp, tp.latent));
   comp.finalize();
 
-  require(comp.field_name(0) == "phi" && comp.field_name(1) == "H",
+  require(comp.fieldName(0) == "phi" && comp.fieldName(1) == "H",
           "semantic field names");
-  require(!alouette::physics_fingerprint(comp.physics_definition()).empty(),
+  require(!alouette::physicsFingerprint(comp.physicsDefinition()).empty(),
           "canonical physics definition");
 
   const int nx = 16;
@@ -130,10 +130,10 @@ void test_thermal_phase_field_parity(bool three_d) {
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        require_close(s_cmp.field(0).host(i, j, k),
+        requireClose(s_cmp.field(0).host(i, j, k),
                       s_ref.field(0).host(i, j, k), 1e-12,
                       three_d ? "3D phi parity" : "2D phi parity");
-        require_close(s_cmp.field(1).host(i, j, k),
+        requireClose(s_cmp.field(1).host(i, j, k),
                       s_ref.field(1).host(i, j, k), 1e-12,
                       three_d ? "3D H parity" : "2D H parity");
       }
@@ -141,16 +141,16 @@ void test_thermal_phase_field_parity(bool three_d) {
   }
 }
 
-void test_grand_potential_unequal_chi_441() {
+void testGrandPotentialUnequalChi441() {
   // 441-state non-uniform (phi, c) check with unequal susceptibilities.
   const double chi_a = 0.8;
   const double chi_b = 1.2;
   const double ca = 0.7;
   const double cb = 0.2;
   alouette::ComposedModel gp("composed_gp_unequal");
-  gp.add_field("phi", false, 0.0, 0.02);
-  gp.add_field("c", true, 0.0, 0.0);
-  gp.add_term(std::make_unique<alouette::GrandPotentialTerm>(
+  gp.addField("phi", false, 0.0, 0.02);
+  gp.addField("c", true, 0.0, 0.0);
+  gp.addTerm(std::make_unique<alouette::GrandPotentialTerm>(
       "phi", "c",
       std::vector<alouette::ParabolicPhaseSpec>{{chi_a, ca, 0.0},
                                                 {chi_b, cb, 0.3}},
@@ -169,7 +169,7 @@ void test_grand_potential_unequal_chi_441() {
     }
   }
   const alouette::ConstFields u{std::cref(phi), std::cref(c)};
-  require(gp.derived_field("mu", u, mu), "derived mu");
+  require(gp.derivedField("mu", u, mu), "derived mu");
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
       const double ph = phi.host(i, j);
@@ -177,22 +177,22 @@ void test_grand_potential_unequal_chi_441() {
       const double expected_mu =
           (c.host(i, j) - (h * ca + (1.0 - h) * cb)) /
           (h * chi_a + (1.0 - h) * chi_b);
-      require_close(mu.host(i, j), expected_mu, 1e-13, "441-state mu");
+      requireClose(mu.host(i, j), expected_mu, 1e-13, "441-state mu");
     }
   }
 }
 
-void test_selective_allocation_and_frozen_field() {
+void testSelectiveAllocationAndFrozenField() {
   alouette::ComposedModel comp("selective_frozen");
-  comp.add_field("phi", false, 0.0, 0.02, /*frozen=*/true);
-  comp.add_field("H", true, 0.0, 0.0, /*frozen=*/false);
-  comp.add_term(std::make_unique<alouette::FluxTransportTerm>(
+  comp.addField("phi", false, 0.0, 0.02, /*frozen=*/true);
+  comp.addField("H", true, 0.0, 0.0, /*frozen=*/false);
+  comp.addTerm(std::make_unique<alouette::FluxTransportTerm>(
       "H", "phi", 2.0, 0.5, alouette::InterpKind::Cubic, 1.0, 0.0));
   comp.finalize();
 
   alouette::SpectralGrid grid(16, 16, 1.0, 1.0);
   alouette::StabilizedSemiImplicit solver(grid, comp, 1e-3);
-  const auto report = solver.workload_report();
+  const auto report = solver.workloadReport();
   const std::size_t real = 16 * 16;
   // Only H allocates flux slabs (dim=2).
   require(report.flux_bytes == 2 * real * sizeof(double),
@@ -207,7 +207,7 @@ void test_selective_allocation_and_frozen_field() {
   const double frozen_before = solver.field(0).host(4, 3);
   const double h_before = solver.field(1).host(0, 0);
   solver.step();
-  require_close(solver.field(0).host(4, 3), frozen_before, 0.0,
+  requireClose(solver.field(0).host(4, 3), frozen_before, 0.0,
                 "frozen field unchanged");
   require(std::fabs(solver.field(1).host(0, 0) - h_before) > 1e-9,
           "evolving H updates");
@@ -225,11 +225,11 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;
   try {
-    test_material_law();
-    test_thermal_phase_field_parity(false);
-    test_thermal_phase_field_parity(true);
-    test_grand_potential_unequal_chi_441();
-    test_selective_allocation_and_frozen_field();
+    testMaterialLaw();
+    testThermalPhaseFieldParity(false);
+    testThermalPhaseFieldParity(true);
+    testGrandPotentialUnequalChi441();
+    testSelectiveAllocationAndFrozenField();
     std::printf("PASS: test_composed_model\n");
   } catch (const std::exception& e) {
     std::fprintf(stderr, "FAIL: %s\n", e.what());

@@ -61,7 +61,7 @@ void require(bool condition, const std::string& message) {
   }
 }
 
-std::string drain_fd(int fd) {
+std::string drainFd(int fd) {
   std::string out;
   char buf[4096];
   for (;;) {
@@ -80,7 +80,7 @@ std::string drain_fd(int fd) {
   return out;
 }
 
-ProcessResult run_cli(const std::string& exe,
+ProcessResult runCli(const std::string& exe,
                       const std::vector<std::string>& args) {
   int stdout_pipe[2]{-1, -1};
   int stderr_pipe[2]{-1, -1};
@@ -123,8 +123,8 @@ ProcessResult run_cli(const std::string& exe,
   }
 
   ProcessResult res;
-  res.stdout_text = drain_fd(stdout_pipe[0]);
-  res.stderr_text = drain_fd(stderr_pipe[0]);
+  res.stdout_text = drainFd(stdout_pipe[0]);
+  res.stderr_text = drainFd(stderr_pipe[0]);
 
   int status = 0;
   require(::waitpid(pid, &status, 0) == pid, "waitpid failed");
@@ -136,7 +136,7 @@ ProcessResult run_cli(const std::string& exe,
   return res;
 }
 
-void write_text(const fs::path& path, const std::string& content) {
+void writeText(const fs::path& path, const std::string& content) {
   std::ofstream out(path, std::ios::out | std::ios::trunc);
   require(out.is_open(), "failed to write " + path.string());
   out << content;
@@ -144,7 +144,7 @@ void write_text(const fs::path& path, const std::string& content) {
   require(!out.fail(), "stream error writing " + path.string());
 }
 
-nlohmann::json read_json(const fs::path& path) {
+nlohmann::json readJson(const fs::path& path) {
   std::ifstream in(path);
   require(in.is_open(), "failed to open " + path.string());
   nlohmann::json j;
@@ -152,7 +152,7 @@ nlohmann::json read_json(const fs::path& path) {
   return j;
 }
 
-std::size_t count_lines(const fs::path& path) {
+std::size_t countLines(const fs::path& path) {
   std::ifstream in(path);
   require(in.is_open(), "failed to open " + path.string());
   std::size_t count = 0;
@@ -165,7 +165,7 @@ std::size_t count_lines(const fs::path& path) {
   return count;
 }
 
-std::string resolve_cli_path(int argc, char** argv) {
+std::string resolveCliPath(int argc, char** argv) {
   if (argc >= 2 && argv[1] != nullptr && argv[1][0] != '\0') {
     return std::string(argv[1]);
   }
@@ -178,8 +178,8 @@ std::string resolve_cli_path(int argc, char** argv) {
 #endif
 }
 
-void test_physics_discovery(const std::string& exe) {
-  const auto list_res = run_cli(exe, {"--list-physics"});
+void testPhysicsDiscovery(const std::string& exe) {
+  const auto list_res = runCli(exe, {"--list-physics"});
   require(list_res.exit_code == 0,
           "--list-physics failed: " + list_res.stderr_text);
   for (const char* expected :
@@ -188,19 +188,19 @@ void test_physics_discovery(const std::string& exe) {
             std::string("--list-physics output missing '") + expected + "'");
   }
 
-  const auto desc_res = run_cli(exe, {"--describe", "spinodal_ch"});
+  const auto desc_res = runCli(exe, {"--describe", "spinodal_ch"});
   require(desc_res.exit_code == 0,
           "--describe spinodal_ch failed: " + desc_res.stderr_text);
   const auto desc = nlohmann::json::parse(desc_res.stdout_text);
   require(desc.at("name").get<std::string>() == "spinodal_ch",
           "--describe spinodal_ch wrong name");
-  require(desc.at("n_fields").get<int>() == 1,
+  require(desc.at("nFields").get<int>() == 1,
           "--describe spinodal_ch expected 1 field");
   require(desc.at("fields").is_array() && desc.at("fields").size() == 1,
           "--describe spinodal_ch expected fields array of length 1");
 }
 
-void test_spinodal_ch_and_restart(const std::string& exe, const fs::path& tmp) {
+void testSpinodalChAndRestart(const std::string& exe, const fs::path& tmp) {
   const fs::path cfg = tmp / "spinodal.json";
   const fs::path dry_out = tmp / "spinodal_dry_out";
   const fs::path out1 = tmp / "spinodal_out1";
@@ -221,7 +221,7 @@ void test_spinodal_ch_and_restart(const std::string& exe, const fs::path& tmp) {
       {"fields",
        {{"u0",
          {{"history", true},
-          {"initial_condition",
+          {"initialCondition",
            {{"kind", "noise"},
             {"mean", 0.0},
             {"amplitude", 0.05},
@@ -236,11 +236,11 @@ void test_spinodal_ch_and_restart(const std::string& exe, const fs::path& tmp) {
        {{"dir", out1.string()},
         {"csv", {{"every", 1}, {"path", csv.string()}}},
         {"checkpoint", {{"every", 1}, {"path", ckpt.string()}}}}}};
-  write_text(cfg, spec.dump(2));
+  writeText(cfg, spec.dump(2));
 
   // Dry-run must validate without creating output directory.
   const auto dry_res =
-      run_cli(exe, {"run", cfg.string(), "--dry-run", "--out", dry_out.string()});
+      runCli(exe, {"run", cfg.string(), "--dry-run", "--out", dry_out.string()});
   require(dry_res.exit_code == 0,
           "spinodal --dry-run failed: " + dry_res.stderr_text);
   require(!fs::exists(dry_out),
@@ -248,26 +248,26 @@ void test_spinodal_ch_and_restart(const std::string& exe, const fs::path& tmp) {
 
   // Actual run overriding coupling.steps via --set.
   const auto run_res =
-      run_cli(exe, {"run", cfg.string(), "--set", "coupling.steps=4"});
+      runCli(exe, {"run", cfg.string(), "--set", "coupling.steps=4"});
   require(run_res.exit_code == 0,
           "spinodal run failed: " + run_res.stderr_text);
-  const auto manifest1 = read_json(out1 / "run_manifest.json");
+  const auto manifest1 = readJson(out1 / "runManifest.json");
   require(manifest1.at("status").get<std::string>() == "completed",
           "spinodal manifest status != completed");
   require(manifest1.at("coupling").at("completed_steps").get<long>() == 4,
           "spinodal --set coupling.steps=4 did not apply");
   require(fs::exists(csv), "spinodal diagnostics.csv missing");
-  require(count_lines(csv) == 5,
+  require(countLines(csv) == 5,
           "spinodal diagnostics.csv expected header + 4 rows");
   require(fs::exists(ckpt), "spinodal checkpoint.h5 missing");
 
   // Restart continuation for 2 more steps.
   const auto restart_res =
-      run_cli(exe, {"run", "--config", cfg.string(), "--restart", ckpt.string(),
+      runCli(exe, {"run", "--config", cfg.string(), "--restart", ckpt.string(),
                     "--steps", "2", "--out", out2.string()});
   require(restart_res.exit_code == 0,
           "spinodal restart failed: " + restart_res.stderr_text);
-  const auto manifest2 = read_json(out2 / "run_manifest.json");
+  const auto manifest2 = readJson(out2 / "runManifest.json");
   require(manifest2.at("status").get<std::string>() == "completed",
           "restart manifest status != completed");
   require(manifest2.at("coupling").at("completed_steps").get<long>() == 2,
@@ -278,7 +278,7 @@ void test_spinodal_ch_and_restart(const std::string& exe, const fs::path& tmp) {
           "restart did not advance time past checkpoint time");
 }
 
-void test_thermal_phase_field(const std::string& exe, const fs::path& tmp) {
+void testThermalPhaseField(const std::string& exe, const fs::path& tmp) {
   const fs::path cfg = tmp / "thermal_pf.json";
   const fs::path out_dir = tmp / "thermal_pf_out";
 
@@ -293,7 +293,7 @@ void test_thermal_phase_field(const std::string& exe, const fs::path& tmp) {
         {"ly", 16.0}}},
       {"fields",
        {{"phi",
-         {{"initial_condition",
+         {{"initialCondition",
            {{"kind", "tanh_circle"},
             {"center", {8.0, 8.0}},
             {"radius", 3.0},
@@ -301,31 +301,31 @@ void test_thermal_phase_field(const std::string& exe, const fs::path& tmp) {
             {"inside", 1.0},
             {"outside", 0.0}}}}},
         {"H",
-         {{"initial_condition",
+         {{"initialCondition",
            {{"kind", "expr"},
             {"formula", "1.0 + 0.1 * sin(2 * 3.141592653589793 * x / Lx)"}}}}}}},
       {"problems",
        {{{"kind", "spectral_evolution"},
          {"name", "thermal_pf"},
          {"model", "thermal_phase_field"},
-         {"model_params", {{"alpha_alpha", 1.0}, {"alpha_beta", 0.5}}},
+         {"model_params", {{"alphaAlpha", 1.0}, {"alphaBeta", 0.5}}},
          {"fields", {"phi", "H"}},
          {"scheme", "StabilizedSemiImplicit"}}}},
       {"coupling", {{"scheme", "staggered"}, {"dt", 1e-3}, {"steps", 2}}},
       {"outputs", {{"dir", out_dir.string()}}}};
-  write_text(cfg, spec.dump(2));
+  writeText(cfg, spec.dump(2));
 
-  const auto res = run_cli(exe, {"run", cfg.string()});
+  const auto res = runCli(exe, {"run", cfg.string()});
   require(res.exit_code == 0,
           "thermal_phase_field run failed: " + res.stderr_text);
-  const auto manifest = read_json(out_dir / "run_manifest.json");
+  const auto manifest = readJson(out_dir / "runManifest.json");
   require(manifest.at("status").get<std::string>() == "completed",
           "thermal_phase_field manifest status != completed");
   require(manifest.at("coupling").at("completed_steps").get<long>() == 2,
           "thermal_phase_field completed_steps != 2");
 }
 
-void test_boundary_staggered(const std::string& exe, const fs::path& tmp) {
+void testBoundaryStaggered(const std::string& exe, const fs::path& tmp) {
   const fs::path cfg = tmp / "boundary_coupled.json";
   const fs::path out_dir = tmp / "boundary_out";
 
@@ -338,8 +338,8 @@ void test_boundary_staggered(const std::string& exe, const fs::path& tmp) {
         {"lx", 1.0},
         {"ly", 1.0}}},
       {"fields",
-       {{"c", {{"initial_condition", {{"kind", "uniform"}, {"value", 0.5}}}}},
-        {"T", {{"initial_condition", {{"kind", "uniform"}, {"value", 300.0}}}}}}},
+       {{"c", {{"initialCondition", {{"kind", "uniform"}, {"value", 0.5}}}}},
+        {"T", {{"initialCondition", {{"kind", "uniform"}, {"value", 300.0}}}}}}},
       {"problems",
        {{{"kind", "boundary_evolution"},
          {"name", "diffusion"},
@@ -355,12 +355,12 @@ void test_boundary_staggered(const std::string& exe, const fs::path& tmp) {
          {"bcs", {{"x", {300.0, 400.0}}, {"y", "insulated"}}}}}},
       {"coupling", {{"scheme", "staggered"}, {"dt", 0.05}, {"steps", 2}}},
       {"outputs", {{"dir", out_dir.string()}}}};
-  write_text(cfg, spec.dump(2));
+  writeText(cfg, spec.dump(2));
 
-  const auto res = run_cli(exe, {"run", cfg.string()});
+  const auto res = runCli(exe, {"run", cfg.string()});
   require(res.exit_code == 0,
           "boundary staggered run failed: " + res.stderr_text);
-  const auto manifest = read_json(out_dir / "run_manifest.json");
+  const auto manifest = readJson(out_dir / "runManifest.json");
   require(manifest.at("status").get<std::string>() == "completed",
           "boundary manifest status != completed");
   require(manifest.at("problems").size() == 2,
@@ -369,7 +369,7 @@ void test_boundary_staggered(const std::string& exe, const fs::path& tmp) {
           "boundary manifest missing steady_conduction metrics");
 }
 
-void test_spectral_plus_homogenization(const std::string& exe,
+void testSpectralPlusHomogenization(const std::string& exe,
                                        const fs::path& tmp) {
   const fs::path cfg = tmp / "pf_hom.json";
   const fs::path out_dir = tmp / "pf_hom_out";
@@ -385,7 +385,7 @@ void test_spectral_plus_homogenization(const std::string& exe,
         {"ly", 16.0}}},
       {"fields",
        {{"u0",
-         {{"initial_condition",
+         {{"initialCondition",
            {{"kind", "tanh_circle"},
             {"center", {8.0, 8.0}},
             {"radius", 4.0},
@@ -399,21 +399,21 @@ void test_spectral_plus_homogenization(const std::string& exe,
          {"scheme", "StabilizedSemiImplicit"}},
         {{"kind", "homogenization"},
          {"name", "hom"},
-         {"homogenization_kind", "thermal"},
-         {"phase_field", "u0"},
+         {"homogenizationKind", "thermal"},
+         {"phaseField", "u0"},
          {"phi0", -1.0},
          {"phi1", 1.0},
-         {"scalar_map",
+         {"scalarMap",
           {{"kind", "h_interpolation"}, {"prop0", 1.0}, {"prop1", 4.0}}},
          {"cadence", 1}}}},
       {"coupling", {{"scheme", "staggered"}, {"dt", 1e-3}, {"steps", 2}}},
       {"outputs", {{"dir", out_dir.string()}}}};
-  write_text(cfg, spec.dump(2));
+  writeText(cfg, spec.dump(2));
 
-  const auto res = run_cli(exe, {"run", cfg.string()});
+  const auto res = runCli(exe, {"run", cfg.string()});
   require(res.exit_code == 0,
           "pf + homogenization run failed: " + res.stderr_text);
-  const auto manifest = read_json(out_dir / "run_manifest.json");
+  const auto manifest = readJson(out_dir / "runManifest.json");
   require(manifest.at("status").get<std::string>() == "completed",
           "pf + homogenization status != completed");
   const auto& hom_metrics = manifest.at("final_metrics").at("hom");
@@ -422,10 +422,10 @@ void test_spectral_plus_homogenization(const std::string& exe,
           "homogenization k_eff_xx outside phase bounds (1, 4)");
 }
 
-void test_error_refusals(const std::string& exe, const fs::path& tmp) {
+void testErrorRefusals(const std::string& exe, const fs::path& tmp) {
   // 1. Missing config file -> exit 2.
   const auto missing_res =
-      run_cli(exe, {"run", (tmp / "does_not_exist.json").string()});
+      runCli(exe, {"run", (tmp / "does_not_exist.json").string()});
   require(missing_res.exit_code == 2,
           "missing config expected exit 2, got " +
               std::to_string(missing_res.exit_code));
@@ -442,16 +442,16 @@ void test_error_refusals(const std::string& exe, const fs::path& tmp) {
         {"lx", 8.0},
         {"ly", 8.0}}},
       {"fields",
-       {{"u0", {{"initial_condition", {{"kind", "uniform"}, {"value", 0.5}}}}}}},
+       {{"u0", {{"initialCondition", {{"kind", "uniform"}, {"value", 0.5}}}}}}},
       {"problems",
        {{{"kind", "spectral_evolution"},
          {"name", "ch"},
          {"model", "spinodal_ch"}}}},
       {"coupling", {{"scheme", "staggered"}, {"dt", 1e-3}, {"steps", 1}}}};
-  write_text(base_cfg, base_spec.dump(2));
+  writeText(base_cfg, base_spec.dump(2));
 
   const auto bad_set_res =
-      run_cli(exe, {"run", base_cfg.string(), "--set", "nonexistent.key=1"});
+      runCli(exe, {"run", base_cfg.string(), "--set", "nonexistent.key=1"});
   require(bad_set_res.exit_code == 2,
           "unknown --set path expected exit 2, got " +
               std::to_string(bad_set_res.exit_code));
@@ -468,17 +468,17 @@ void test_error_refusals(const std::string& exe, const fs::path& tmp) {
         {"lx", 8.0},
         {"ly", 8.0}}},
       {"fields",
-       {{"phi", {{"initial_condition", {{"kind", "uniform"}, {"value", 0.5}}}}}}},
+       {{"phi", {{"initialCondition", {{"kind", "uniform"}, {"value", 0.5}}}}}}},
       {"problems",
        {{{"kind", "spectral_evolution"},
          {"name", "jit_prob"},
          {"model",
           {{"jit_spec",
-            {{"schema_version", 2}, {"name", "dummy_jit_model"}}}}}}}},
+            {{"schemaVersion", 2}, {"name", "dummy_jit_model"}}}}}}}},
       {"coupling", {{"scheme", "staggered"}, {"dt", 1e-3}, {"steps", 1}}}};
-  write_text(jit_cfg, jit_spec.dump(2));
+  writeText(jit_cfg, jit_spec.dump(2));
 
-  const auto no_jit_res = run_cli(exe, {"run", jit_cfg.string()});
+  const auto no_jit_res = runCli(exe, {"run", jit_cfg.string()});
   require(no_jit_res.exit_code == 2,
           "jit_spec without --jit expected exit 2, got " +
               std::to_string(no_jit_res.exit_code));
@@ -494,19 +494,19 @@ void test_error_refusals(const std::string& exe, const fs::path& tmp) {
  */
 int main(int argc, char** argv) {
   try {
-    const std::string exe = resolve_cli_path(argc, argv);
+    const std::string exe = resolveCliPath(argc, argv);
     const auto stamp =
         std::chrono::steady_clock::now().time_since_epoch().count();
     const TempDirGuard tmp(fs::temp_directory_path() /
                            ("alouette_test_run_cli_" + std::to_string(stamp) +
                             "_" + std::to_string(::getpid())));
 
-    test_physics_discovery(exe);
-    test_spinodal_ch_and_restart(exe, tmp.path);
-    test_thermal_phase_field(exe, tmp.path);
-    test_boundary_staggered(exe, tmp.path);
-    test_spectral_plus_homogenization(exe, tmp.path);
-    test_error_refusals(exe, tmp.path);
+    testPhysicsDiscovery(exe);
+    testSpinodalChAndRestart(exe, tmp.path);
+    testThermalPhaseField(exe, tmp.path);
+    testBoundaryStaggered(exe, tmp.path);
+    testSpectralPlusHomogenization(exe, tmp.path);
+    testErrorRefusals(exe, tmp.path);
 
     std::cout << "PASS test_run_cli\n";
     return 0;

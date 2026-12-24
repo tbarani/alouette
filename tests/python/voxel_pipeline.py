@@ -15,7 +15,7 @@ is the amendment that puts the voxel path into the Python surface (D9-D12)
 and pre-registers exactly the two checks this file implements:
 
   - `voxel.python_binding`: np=1, the shapes/dtypes of `ids`/`values`/
-    `to_lambda`, the OWNED-COPY semantics (D10: mutating a returned array
+    `toLambda`, the OWNED-COPY semantics (D10: mutating a returned array
     must not change the structure), the `PhaseMap` line-index semantics, every
     refusal through the binding, and the LAMINATE pipeline -> the SAME pinned
     series/parallel analytic values at the SAME 1e-8 margin as
@@ -68,7 +68,7 @@ SPMD (design section 10, docs/DESIGN_M8_PYTHON.md section 4.6): every rank
 runs the SAME flow. `solve()` is COLLECTIVE and is called unconditionally on
 all ranks; only the printing, the fixture AUTHORING DIRECTORIES (one per rank,
 `voxel_py/<mode>/np<np>_rank<r>/`, so no two processes race on a file) and the
-rank-0 anchor JSON write are rank-checked. `read_structure`/`to_lambda` are
+rank-0 anchor JSON write are rank-checked. `readStructure`/`toLambda` are
 serial and replicated. No mpi4py: a rank that fails exits 1 at the end of
 main() and mpirun propagates the job's non-zero status; every rank still calls
 `finalize()` (it is collective), so no rank is torn down early.
@@ -130,7 +130,7 @@ RANK_TOL = 1e-12
 
 # Amplitude of the deterministic noisy initial condition (the m4 checks'
 # value): large enough that a clean start cannot be mistaken for a converged
-# solve. Written AFTER set_applied_gradient, which resets eps to E.
+# solve. Written AFTER setAppliedGradient, which resets eps to E.
 NOISE_AMPLITUDE = 0.3
 TWO_PI = 6.283185307179586
 
@@ -218,7 +218,7 @@ def check(ok, label, detail=None):
     return bool(ok)
 
 
-def check_eq(label, computed, reference):
+def checkEq(label, computed, reference):
     """Exact comparison (ints, strings, tuples, exact doubles), printed.
 
     :param label: One-line description of what was checked.
@@ -232,7 +232,7 @@ def check_eq(label, computed, reference):
     return _record(ok, label)
 
 
-def check_rel(label, computed, reference, tol, scale=None):
+def checkRel(label, computed, reference, tol, scale=None):
     """Relative comparison, printed as computed vs reference vs rel.
 
     :param label: One-line description of what was checked.
@@ -263,7 +263,7 @@ def normalized(message):
     return "".join(str(message).split())
 
 
-def expect_raises(exc_type, fn, label, msg_all=(), normalize=False,
+def expectRaises(exc_type, fn, label, msg_all=(), normalize=False,
                   exc_types=None):
     """PASS when fn() raises `exc_type` whose message contains `msg_all`.
 
@@ -330,7 +330,7 @@ def finish(check_label):
 # ---------------------------------------------------------------------------
 
 
-def vtk_header(title, nx, ny, nz, dx, dy, dz, scalar_name, dtype):
+def vtkHeader(title, nx, ny, nz, dx, dy, dz, scalar_name, dtype):
     """The header of a Merope/VTK-legacy structured-points file.
 
     nx/ny/nz are VOXEL counts. DIMENSIONS are NODE counts: voxels + 1 per
@@ -368,7 +368,7 @@ def vtk_header(title, nx, ny, nz, dx, dy, dz, scalar_name, dtype):
             nx * ny * nz, scalar_name, dtype)
 
 
-def structure_bytes(title, payload, nx, ny, nz, dx, dy, dz, scalar_name,
+def structureBytes(title, payload, nx, ny, nz, dx, dy, dz, scalar_name,
                     dtype, big_endian_dtype):
     """Author `<header><payload>` as a big-endian BINARY VTK-legacy file.
 
@@ -385,12 +385,12 @@ def structure_bytes(title, payload, nx, ny, nz, dx, dy, dz, scalar_name,
     :param big_endian_dtype: ">u2" (unsigned_short) or ">f8" (double).
     :return: The complete file bytes.
     """
-    header = vtk_header(title, nx, ny, nz, dx, dy, dz, scalar_name, dtype)
+    header = vtkHeader(title, nx, ny, nz, dx, dy, dz, scalar_name, dtype)
     body = np.ascontiguousarray(payload, dtype=big_endian_dtype).tobytes()
     return header.encode("ascii") + body
 
 
-def write_fixture(path, data):
+def writeFixture(path, data):
     """Write fixture bytes, creating the parent directory.
 
     :param path: The file to write.
@@ -400,7 +400,7 @@ def write_fixture(path, data):
     path.write_bytes(data)
 
 
-def write_coeffs(path, lambdas):
+def writeCoeffs(path, lambdas):
     """Write a Merope Coeffs.txt: line i (0-based) = phase i (2.6).
 
     :param path: The file to write.
@@ -411,7 +411,7 @@ def write_coeffs(path, lambdas):
     path.write_text(lines, encoding="ascii")
 
 
-def laminate_ids():
+def laminateIds():
     """The 64 x 64 2D laminate as ids: 1 for i < 32, 2 for i >= 32.
 
     Both ids are non-palindromic (a byte swap maps 1 -> 256 and 2 -> 512), so
@@ -426,7 +426,7 @@ def laminate_ids():
     return ids
 
 
-def small_ids(unmapped=False):
+def smallIds(unmapped=False):
     """The 6 x 5 x 4 small fixture: ids 1..3 varying along every axis.
 
     id = 1 + ((x + 2y + 5z) mod 3); all three ids are non-palindromic. With
@@ -445,7 +445,7 @@ def small_ids(unmapped=False):
     return ids
 
 
-def real_values():
+def realValues():
     """The 5 x 4 x 3 real fixture: v = 1 + x + 2y + 4z (exact in float64).
 
     Varies along every axis and is positive, so it is a valid conductivity
@@ -458,7 +458,7 @@ def real_values():
     return (1 + x + 2 * y + 4 * z).astype(np.float64)
 
 
-def author_contract_fixtures(directory):
+def authorContractFixtures(directory):
     """Author every fixture the contract check reads, under `directory`.
 
     :param directory: This rank's fixture directory.
@@ -467,52 +467,52 @@ def author_contract_fixtures(directory):
     """
     paths = {}
     paths["laminate"] = directory / "laminate_2d.vtk"
-    write_fixture(paths["laminate"], structure_bytes(
+    writeFixture(paths["laminate"], structureBytes(
         "alouette voxel.python_binding: 50/50 two-layer laminate",
-        laminate_ids(), NX, NY, NZ, SPACING, SPACING, SPACING, "MaterialId",
+        laminateIds(), NX, NY, NZ, SPACING, SPACING, SPACING, "MaterialId",
         "unsigned_short", ">u2"))
     paths["small"] = directory / "small_3d.vtk"
-    write_fixture(paths["small"], structure_bytes(
+    writeFixture(paths["small"], structureBytes(
         "alouette voxel.python_binding: ids varying along all axes",
-        small_ids(), SMALL_NX, SMALL_NY, SMALL_NZ, SMALL_DX, SMALL_DY,
+        smallIds(), SMALL_NX, SMALL_NY, SMALL_NZ, SMALL_DX, SMALL_DY,
         SMALL_DZ, "MaterialId", "unsigned_short", ">u2"))
     paths["unmapped"] = directory / "small_unmapped.vtk"
-    write_fixture(paths["unmapped"], structure_bytes(
+    writeFixture(paths["unmapped"], structureBytes(
         "alouette voxel.python_binding: one unmapped id",
-        small_ids(unmapped=True), SMALL_NX, SMALL_NY, SMALL_NZ, SMALL_DX,
+        smallIds(unmapped=True), SMALL_NX, SMALL_NY, SMALL_NZ, SMALL_DX,
         SMALL_DY, SMALL_DZ, "MaterialId", "unsigned_short", ">u2"))
     paths["real"] = directory / "real_baked.vtk"
-    write_fixture(paths["real"], structure_bytes(
+    writeFixture(paths["real"], structureBytes(
         "alouette voxel.python_binding: baked coefficients (Pure(real))",
-        real_values(), REAL_NX, REAL_NY, REAL_NZ, REAL_DX, REAL_DY, REAL_DZ,
+        realValues(), REAL_NX, REAL_NY, REAL_NZ, REAL_DX, REAL_DY, REAL_DZ,
         "Lambda", "double", ">f8"))
     paths["coeffs"] = {}
     for lam2 in LAM2_VALUES:
         name = "laminate_coeffs_x{0:g}.txt".format(lam2)
         paths["coeffs"][lam2] = directory / name
-        write_coeffs(paths["coeffs"][lam2], (11.0, LAM1, lam2))
+        writeCoeffs(paths["coeffs"][lam2], (11.0, LAM1, lam2))
     paths["small_coeffs"] = directory / "small_coeffs.txt"
-    write_coeffs(paths["small_coeffs"], (50.0, 1.0, 10.0, 0.5))
+    writeCoeffs(paths["small_coeffs"], (50.0, 1.0, 10.0, 0.5))
     paths["partial_coeffs"] = directory / "small_coeffs_partial.txt"
-    write_coeffs(paths["partial_coeffs"], (50.0, 1.0, 10.0))
+    writeCoeffs(paths["partial_coeffs"], (50.0, 1.0, 10.0))
     return paths
 
 
-def author_rank_fixtures(directory):
+def authorRankFixtures(directory):
     """Author the laminate + Coeffs.txt pair the rank-invariance modes use.
 
     :param directory: This rank's fixture directory.
     :return: (structure path, {lam2: coeffs path}).
     """
     structure = directory / "laminate_2d.vtk"
-    write_fixture(structure, structure_bytes(
+    writeFixture(structure, structureBytes(
         "alouette voxel.python_rank_invariance: 50/50 two-layer laminate",
-        laminate_ids(), NX, NY, NZ, SPACING, SPACING, SPACING, "MaterialId",
+        laminateIds(), NX, NY, NZ, SPACING, SPACING, SPACING, "MaterialId",
         "unsigned_short", ">u2"))
     coeffs = {}
     for lam2 in LAM2_VALUES:
         coeffs[lam2] = directory / "laminate_coeffs_x{0:g}.txt".format(lam2)
-        write_coeffs(coeffs[lam2], (11.0, LAM1, lam2))
+        writeCoeffs(coeffs[lam2], (11.0, LAM1, lam2))
     return structure, coeffs
 
 
@@ -521,7 +521,7 @@ def author_rank_fixtures(directory):
 # ---------------------------------------------------------------------------
 
 
-def fixture_dir(mode):
+def fixtureDir(mode):
     """This rank's fixture directory under CWD (ctest CWD = build/tests).
 
     Both the rank AND np are in the path. The rank is what keeps the fixture
@@ -540,7 +540,7 @@ def fixture_dir(mode):
     return directory
 
 
-def local_y0(ny_global):
+def localY0(ny_global):
     """This rank's first owned global row under the house 2D split.
 
     The single-axis convention the m4 checks pin: a 2D structure splits y into
@@ -576,7 +576,7 @@ def perturbation(shape, nx, ny_global, y0):
     return np.ascontiguousarray(np.broadcast_to(slab, shape))
 
 
-def perturb_and_verify(cell, load_axis, d, nx, ny_global, y0, label):
+def perturbAndVerify(cell, load_axis, d, nx, ny_global, y0, label):
     """Write the noise through the LIVE views and prove the write landed.
 
     The proof is the D10 mechanism: `gradient(a)` must be a live local-slab
@@ -615,9 +615,9 @@ def perturb_and_verify(cell, load_axis, d, nx, ny_global, y0, label):
     return ok
 
 
-def load_noise_solve(cell, axis, d, nx, ny_global, y0, max_iter, eta_tol,
+def loadNoiseSolve(cell, axis, d, nx, ny_global, y0, max_iter, eta_tol,
                      label, expect_converged):
-    """set_applied_gradient -> noise -> solve, with the check's controls.
+    """setAppliedGradient -> noise -> solve, with the check's controls.
 
     :param cell: The ThermalCell.
     :param axis: The load axis (0 = series, 1 = parallel).
@@ -634,8 +634,8 @@ def load_noise_solve(cell, axis, d, nx, ny_global, y0, max_iter, eta_tol,
         check instead).
     :return: True when this leg's own checks passed.
     """
-    cell.set_applied_gradient(axis)
-    ok = perturb_and_verify(cell, axis, d, nx, ny_global, y0, label)
+    cell.setAppliedGradient(axis)
+    ok = perturbAndVerify(cell, axis, d, nx, ny_global, y0, label)
     # Keywords, the design note's own calling form (section 10).
     converged = bool(cell.solve(max_iter=max_iter, eta_tol=eta_tol))
     say("  {0}: iterations={1} residual={2:.6e} converged={3}".format(
@@ -655,7 +655,7 @@ def load_noise_solve(cell, axis, d, nx, ny_global, y0, max_iter, eta_tol,
     return ok
 
 
-def effective_matrix(cell):
+def effectiveMatrix(cell):
     """The 3x3 effective-conductivity storage, queried entry by entry.
 
     The binding exposes `effective(i, j)`; the full matrix is read so a
@@ -668,7 +668,7 @@ def effective_matrix(cell):
     return [[float(cell.effective(i, j)) for j in range(3)] for i in range(3)]
 
 
-def matrix_scale(cases):
+def matrixScale(cases):
     """The m4 magnitude scale: max(1, max|reference|) over every entry.
 
     :param cases: The anchor's `cases` list.
@@ -687,7 +687,7 @@ def matrix_scale(cases):
 # ---------------------------------------------------------------------------
 
 
-def run_contract():
+def runContract():
     """The `voxel.python_binding` check body (sets the summary label)."""
     global _check_label
     _check_label = "voxel.python_binding"
@@ -698,20 +698,20 @@ def run_contract():
         check(False, "np={0} must divide the 64x64 fixture's y extent".format(
             _np))
         return
-    directory = fixture_dir("contract")
-    paths = author_contract_fixtures(directory)
+    directory = fixtureDir("contract")
+    paths = authorContractFixtures(directory)
     say("  authored fixtures under {0}".format(directory))
 
-    # ---- 1. read_structure: the 2D laminate -------------------------------
-    s = alouette.read_structure(str(paths["laminate"]))
-    check_eq("laminate voxel dims (nx, ny, nz)",
+    # ---- 1. readStructure: the 2D laminate -------------------------------
+    s = alouette.readStructure(str(paths["laminate"]))
+    checkEq("laminate voxel dims (nx, ny, nz)",
              (s.nx, s.ny, s.nz), (NX, NY, NZ))
-    check_eq("laminate SPACING (dx, dy, dz) parses exactly",
+    checkEq("laminate SPACING (dx, dy, dz) parses exactly",
              (s.dx, s.dy, s.dz), (SPACING, SPACING, 1.0))
-    check_eq("laminate scalar_name is carried (D5)", s.scalar_name,
+    checkEq("laminate scalar_name is carried (D5)", s.scalar_name,
              "MaterialId")
     check(s.integral is True, "laminate unsigned_short SCALARS -> integral")
-    authored = laminate_ids()
+    authored = laminateIds()
     ids = s.ids
     check(ids.shape == (NZ, NY, NX) and ids.dtype == np.dtype(np.uint16)
           and ids.flags["C_CONTIGUOUS"],
@@ -725,13 +725,13 @@ def run_contract():
           "id1={0}, id2={1}".format(int((ids == 1).sum()),
                                     int((ids == 2).sum())))
 
-    # ---- 2. read_structure: the 3D fixture (axis order + byte swap) -------
-    s3 = alouette.read_structure(str(paths["small"]))
-    check_eq("small voxel dims (nx, ny, nz)", (s3.nx, s3.ny, s3.nz),
+    # ---- 2. readStructure: the 3D fixture (axis order + byte swap) -------
+    s3 = alouette.readStructure(str(paths["small"]))
+    checkEq("small voxel dims (nx, ny, nz)", (s3.nx, s3.ny, s3.nz),
              (SMALL_NX, SMALL_NY, SMALL_NZ))
-    check_eq("small SPACING parses exactly", (s3.dx, s3.dy, s3.dz),
+    checkEq("small SPACING parses exactly", (s3.dx, s3.dy, s3.dz),
              (SMALL_DX, SMALL_DY, SMALL_DZ))
-    small = small_ids()
+    small = smallIds()
     check(s3.ids.shape == (SMALL_NZ, SMALL_NY, SMALL_NX)
           and s3.ids.dtype == np.dtype(np.uint16),
           "small ids is a (Nz, Ny, Nx) uint16 array -- the axis order proof",
@@ -740,34 +740,34 @@ def run_contract():
           "the full 3D id array equals the authored pattern (all axes vary; "
           "non-palindromic ids)")
 
-    # ---- 3. PhaseMap: from_coeffs line-index semantics --------------------
-    pm = alouette.PhaseMap.from_coeffs(str(paths["small_coeffs"]))
-    check_eq("from_coeffs defines one phase per line", len(pm), 4)
-    check_eq("line 0 -> phase 0 (at(0))", pm.at(0), 50.0)
-    check_eq("line 1 -> phase 1 (at(1))", pm.at(1), 1.0)
-    check_eq("line 2 -> phase 2 (at(2))", pm.at(2), 10.0)
-    check_eq("line 3 -> phase 3 (at(3))", pm.at(3), 0.5)
+    # ---- 3. PhaseMap: fromCoeffs line-index semantics --------------------
+    pm = alouette.PhaseMap.fromCoeffs(str(paths["small_coeffs"]))
+    checkEq("fromCoeffs defines one phase per line", len(pm), 4)
+    checkEq("line 0 -> phase 0 (at(0))", pm.at(0), 50.0)
+    checkEq("line 1 -> phase 1 (at(1))", pm.at(1), 1.0)
+    checkEq("line 2 -> phase 2 (at(2))", pm.at(2), 10.0)
+    checkEq("line 3 -> phase 3 (at(3))", pm.at(3), 0.5)
     check(pm.covers(3) is True and pm.covers(7) is False,
           "covers() reports exactly the mapped ids")
 
-    # ---- 4. to_lambda: integral through the map ---------------------------
-    lam = s3.to_lambda(pm)
+    # ---- 4. toLambda: integral through the map ---------------------------
+    lam = s3.toLambda(pm)
     check(lam.shape == (SMALL_NZ, SMALL_NY, SMALL_NX)
           and lam.dtype == np.dtype(np.float64)
           and lam.flags["C_CONTIGUOUS"],
-          "to_lambda() on the small structure is a C-contiguous "
+          "toLambda() on the small structure is a C-contiguous "
           "(Nz, Ny, Nx) float64 array",
           "shape {0}, dtype {1}".format(lam.shape, lam.dtype))
     expected = np.where(small == 1, 1.0, np.where(small == 2, 10.0, 0.5))
     check(np.array_equal(lam, expected),
-          "to_lambda() places each phase's value on every voxel of that id",
+          "toLambda() places each phase's value on every voxel of that id",
           "differing voxels: {0}".format(
               int((lam != expected).sum())))
     check(float(lam.max()) == 10.0 and float(lam.min()) == 0.5,
           "no line-0 value (50.0) leaks onto the grid: max=10.0, min=0.5",
           "max={0!r}, min={1!r}".format(float(lam.max()), float(lam.min())))
 
-    # ---- 5. the unmapped id refuses THROUGH to_lambda (D2) ----------------
+    # ---- 5. the unmapped id refuses THROUGH toLambda (D2) ----------------
     # Design section 10's inline API comment says "unmapped id -> ValueError";
     # the reader throws std::out_of_range, whose M8 mapping (docs/
     # DESIGN_M8_PYTHON.md sec 4.5) is IndexError, and the landed binding says
@@ -775,32 +775,32 @@ def run_contract():
     # itself naming the id -- never a silent default -- so both classes are
     # accepted; the class is the M8 mapping's business, and section 10's
     # parenthetical is the text to reconcile (reported, not checked).
-    pm_partial = alouette.PhaseMap.from_coeffs(str(paths["partial_coeffs"]))
-    s_unmapped = alouette.read_structure(str(paths["unmapped"]))
-    expect_raises(ValueError,
-                  lambda: s_unmapped.to_lambda(pm_partial),
-                  "to_lambda refuses the unmapped id 7, naming it",
+    pm_partial = alouette.PhaseMap.fromCoeffs(str(paths["partial_coeffs"]))
+    s_unmapped = alouette.readStructure(str(paths["unmapped"]))
+    expectRaises(ValueError,
+                  lambda: s_unmapped.toLambda(pm_partial),
+                  "toLambda refuses the unmapped id 7, naming it",
                   msg_all=("7",), exc_types=(ValueError, IndexError))
-    expect_raises(ValueError, lambda: pm_partial.at(7),
+    expectRaises(ValueError, lambda: pm_partial.at(7),
                   "PhaseMap.at(7) refuses an unmapped id",
                   msg_all=("7",), exc_types=(ValueError, IndexError))
     pm_partial.define(3, 15.0)
-    check_eq("define(3, 15.0) grows the map", len(pm_partial), 4)
-    check_eq("at(3) after define", pm_partial.at(3), 15.0)
-    completed = s3.to_lambda(pm_partial)
+    checkEq("define(3, 15.0) grows the map", len(pm_partial), 4)
+    checkEq("at(3) after define", pm_partial.at(3), 15.0)
+    completed = s3.toLambda(pm_partial)
     expected_completed = np.where(small == 1, 1.0,
                                   np.where(small == 2, 10.0, 15.0))
     check(np.array_equal(completed, expected_completed),
           "the define()-completed map fills the structure correctly")
 
     # ---- 6. the real-valued structure (D4/D5: dtype selects the path) -----
-    s_real = alouette.read_structure(str(paths["real"]))
-    check_eq("real voxel dims (nx, ny, nz)", (s_real.nx, s_real.ny, s_real.nz),
+    s_real = alouette.readStructure(str(paths["real"]))
+    checkEq("real voxel dims (nx, ny, nz)", (s_real.nx, s_real.ny, s_real.nz),
              (REAL_NX, REAL_NY, REAL_NZ))
-    check_eq("real SPACING parses exactly", (s_real.dx, s_real.dy,
+    checkEq("real SPACING parses exactly", (s_real.dx, s_real.dy,
                                              s_real.dz),
              (REAL_DX, REAL_DY, REAL_DZ))
-    check_eq("real scalar_name is carried, never interpreted (D5)",
+    checkEq("real scalar_name is carried, never interpreted (D5)",
              s_real.scalar_name, "Lambda")
     check(s_real.integral is False,
           "double SCALARS -> not integral (the dtype, not the name)")
@@ -809,61 +809,61 @@ def run_contract():
           and values.dtype == np.dtype(np.float64),
           "values is a (Nz, Ny, Nx) float64 array",
           "shape {0}, dtype {1}".format(values.shape, values.dtype))
-    check(np.array_equal(values, real_values()),
+    check(np.array_equal(values, realValues()),
           "the full real payload is bit-preserving (double SCALARS)")
-    lam_real = s_real.to_lambda()
+    lam_real = s_real.toLambda()
     check(lam_real.shape == (REAL_NZ, REAL_NY, REAL_NX)
           and lam_real.dtype == np.dtype(np.float64),
-          "to_lambda() on a real structure is a (Nz, Ny, Nx) float64 array")
-    check(np.array_equal(lam_real, real_values()),
-          "to_lambda() (map-free) fills 1:1")
+          "toLambda() on a real structure is a (Nz, Ny, Nx) float64 array")
+    check(np.array_equal(lam_real, realValues()),
+          "toLambda() (map-free) fills 1:1")
 
     # ---- 7. the integral-without-map and real-with-map refusals -----------
-    expect_raises(ValueError, lambda: s.to_lambda(),
-                  "to_lambda() on an integral structure is refused")
-    expect_raises(ValueError, lambda: s_real.to_lambda(pm),
-                  "to_lambda(pm) on a real-valued structure is refused")
+    expectRaises(ValueError, lambda: s.toLambda(),
+                  "toLambda() on an integral structure is refused")
+    expectRaises(ValueError, lambda: s_real.toLambda(pm),
+                  "toLambda(pm) on a real-valued structure is refused")
 
     # ---- 8. OWNED-COPY semantics (D10) ------------------------------------
     # Mutate every array the binding handed out; the STRUCTURE must be
-    # unchanged, which a later to_lambda() re-reads. A view would poison the
+    # unchanged, which a later toLambda() re-reads. A view would poison the
     # structure here and the re-read would differ.
-    before_ids_lam = s3.to_lambda(pm)
+    before_ids_lam = s3.toLambda(pm)
     ids_copy = s3.ids
     ids_copy[...] = 30000
-    check(np.array_equal(s3.to_lambda(pm), before_ids_lam),
+    check(np.array_equal(s3.toLambda(pm), before_ids_lam),
           "mutating the returned ids array leaves the structure unchanged")
     check(np.array_equal(s3.ids, small),
           "a fresh ids read still yields the authored payload")
-    before_real_lam = s_real.to_lambda()
+    before_real_lam = s_real.toLambda()
     values_copy = s_real.values
     values_copy[...] = -1.0
-    check(np.array_equal(s_real.to_lambda(), before_real_lam),
+    check(np.array_equal(s_real.toLambda(), before_real_lam),
           "mutating the returned values array leaves the structure unchanged")
-    check(np.array_equal(s_real.values, real_values()),
+    check(np.array_equal(s_real.values, realValues()),
           "a fresh values read still yields the authored payload")
-    owned = s3.to_lambda(pm)
+    owned = s3.toLambda(pm)
     owned[...] = -5.0
-    check(np.array_equal(s3.to_lambda(pm), before_ids_lam),
-          "mutating a previous to_lambda() output does not change the "
+    check(np.array_equal(s3.toLambda(pm), before_ids_lam),
+          "mutating a previous toLambda() output does not change the "
           "structure")
 
     # ---- 9. ThermalCell refusals ------------------------------------------
     grid = alouette.Grid(nx=NX, ny=NY, lx=float(NX), ly=float(NY))
-    pm_lam = alouette.PhaseMap.from_coeffs(
+    pm_lam = alouette.PhaseMap.fromCoeffs(
         str(paths["coeffs"][LAM2_VALUES[0]]))
-    lam_lam = s.to_lambda(pm_lam)
-    expect_raises(ValueError,
+    lam_lam = s.toLambda(pm_lam)
+    expectRaises(ValueError,
                   lambda: alouette.ThermalCell(grid, lam_lam, kind="bogus"),
                   "kind='bogus' is refused, listing the accepted values",
                   msg_all=("willot_fd", "classical"))
-    expect_raises(ValueError,
+    expectRaises(ValueError,
                   lambda: alouette.ThermalCell(grid, lam_lam,
                                                face_rule="bogus"),
                   "face_rule='bogus' is refused, listing the accepted values",
                   msg_all=("harmonic", "arithmetic"))
     wrong = np.zeros((NZ, NY, NX // 2), dtype=np.float64)
-    expect_raises(ValueError,
+    expectRaises(ValueError,
                   lambda: alouette.ThermalCell(grid, wrong),
                   "a global array of the wrong shape is refused, naming both "
                   "shapes",
@@ -876,14 +876,14 @@ def run_contract():
     # bad voxel of the first failing rank. At np=1 the global (0,0,0) voxel
     # is local (0,0,0).
     negative = np.full((NZ, NY, NX), -2.0, dtype=np.float64)
-    expect_raises(ValueError,
+    expectRaises(ValueError,
                   lambda: alouette.ThermalCell(grid, negative,
                                                lambda_ref=2.0),
                   "a uniform lambda = -2 is refused even with lambda_ref=2",
                   msg_all=("lambda_voxels(0, 0, 0)",
                            "not positive and finite"))
     zero_lam = np.zeros((NZ, NY, NX), dtype=np.float64)
-    expect_raises(ValueError,
+    expectRaises(ValueError,
                   lambda: alouette.ThermalCell(grid, zero_lam,
                                                lambda_ref=2.0),
                   "a uniform lambda = 0 is refused",
@@ -891,68 +891,68 @@ def run_contract():
                            "not positive and finite"))
     nan_lam = np.full((NZ, NY, NX), 2.0, dtype=np.float64)
     nan_lam[0, 0, 0] = np.nan
-    expect_raises(ValueError,
+    expectRaises(ValueError,
                   lambda: alouette.ThermalCell(grid, nan_lam,
                                                lambda_ref=2.0),
                   "a single NaN lambda voxel is refused",
                   msg_all=("lambda_voxels(0, 0, 0)",
                            "not positive and finite"))
-    check_np_extent_refusal()
+    checkNpExtentRefusal()
 
     # ---- 10. the laminate pipeline: both directions, both contrasts -------
     # nz = 1 -> d = 2 (the bound surface of design section 10 does not list
     # cell.d(); the fixture's own dimensionality stands in).
     d = 2
-    y0 = local_y0(NY)
+    y0 = localY0(NY)
     for lam2 in LAM2_VALUES:
-        pm = alouette.PhaseMap.from_coeffs(str(paths["coeffs"][lam2]))
-        lam = s.to_lambda(pm)
+        pm = alouette.PhaseMap.fromCoeffs(str(paths["coeffs"][lam2]))
+        lam = s.toLambda(pm)
         check(np.array_equal(
                   lam, np.where(authored == 1, LAM1, lam2)),
-              "to_lambda (lam2={0:g}) places the full laminate".format(lam2))
+              "toLambda (lam2={0:g}) places the full laminate".format(lam2))
         ref_series = 2.0 * LAM1 * lam2 / (LAM1 + lam2)
         ref_parallel = 0.5 * (LAM1 + lam2)
         cell = alouette.ThermalCell(
             grid, lam, kind="willot_fd", face_rule="harmonic",
             lambda_ref=None, use_anderson=True)
         # A bad axis is an INDEX-shaped refusal: IndexError, the M8
-        # set_field field-index precedent (P1's binding follows it; the
+        # setField field-index precedent (P1's binding follows it; the
         # value-shaped refusals -- enums, shapes -- are ValueError).
-        expect_raises(IndexError, lambda: cell.set_applied_gradient(3),
-                      "set_applied_gradient(3) is refused (axis out of "
+        expectRaises(IndexError, lambda: cell.setAppliedGradient(3),
+                      "setAppliedGradient(3) is refused (axis out of "
                       "range)")
         for name, axis in (("series", 0), ("parallel", 1)):
             label = "lam2={0:g} {1}".format(lam2, name)
-            load_noise_solve(cell, axis, d, NX, NY, y0, CONTRACT_MAX_ITER,
+            loadNoiseSolve(cell, axis, d, NX, NY, y0, CONTRACT_MAX_ITER,
                              CONTRACT_ETA_TOL, label, expect_converged=True)
             reference = ref_series if axis == 0 else ref_parallel
-            check_rel(label + " lambda*[{0}][{0}]".format(axis),
+            checkRel(label + " lambda*[{0}][{0}]".format(axis),
                       float(cell.effective(axis, axis)), reference,
                       LAMINATE_REL_TOL)
-    # Verify set_gradient honours non-contiguous / Fortran-order arrays rather
+    # Verify setGradient honours non-contiguous / Fortran-order arrays rather
     # than memcpying raw unstrided bytes.
     local_shape = (NZ, NY // _np, NX)
     c_ref = np.arange(int(np.prod(local_shape)),
                       dtype=np.float64).reshape(local_shape)
     f_arr = np.asfortranarray(c_ref)
     check(not f_arr.flags["C_CONTIGUOUS"] and f_arr.flags["F_CONTIGUOUS"],
-          "set_gradient Fortran-order probe is F-contiguous, not C-contiguous")
-    cell.set_gradient(0, f_arr)
-    check(np.array_equal(cell.gradient_snapshot(0), f_arr),
-          "set_gradient copies Fortran-order array values accurately")
+          "setGradient Fortran-order probe is F-contiguous, not C-contiguous")
+    cell.setGradient(0, f_arr)
+    check(np.array_equal(cell.gradientSnapshot(0), f_arr),
+          "setGradient copies Fortran-order array values accurately")
     nc_base = np.zeros((NZ, NY // _np, NX + 1), dtype=np.float64)
     nc_arr = nc_base[:, :, :NX]
     nc_arr[...] = c_ref + 0.5
     check(not nc_arr.flags["C_CONTIGUOUS"] and not nc_arr.flags["F_CONTIGUOUS"],
-          "set_gradient strided probe is non-contiguous")
-    cell.set_gradient(1, nc_arr)
-    check(np.array_equal(cell.gradient_snapshot(1), nc_arr),
-          "set_gradient copies strided non-contiguous array values accurately")
+          "setGradient strided probe is non-contiguous")
+    cell.setGradient(1, nc_arr)
+    check(np.array_equal(cell.gradientSnapshot(1), nc_arr),
+          "setGradient copies strided non-contiguous array values accurately")
     # The summary (finish) runs in main, AFTER the final collective
     # finalize(), so its verdict covers every check including that one.
 
 
-def check_np_extent_refusal():
+def checkNpExtentRefusal():
     """The np-does-not-divide-the-split-extent refusal (D9).
 
     Under mpirun the binding must refuse np that does not divide the split
@@ -968,7 +968,7 @@ def check_np_extent_refusal():
     grid = alouette.Grid(nx=ODD_NX, ny=ODD_NY, lx=float(ODD_NX),
                          ly=float(ODD_NY))
     lam = np.ones((NZ, ODD_NY, ODD_NX), dtype=np.float64)
-    expect_raises(ValueError, lambda: alouette.ThermalCell(grid, lam),
+    expectRaises(ValueError, lambda: alouette.ThermalCell(grid, lam),
                   "np={0} not dividing the split extent {1} is refused "
                   "loudly".format(_np, ODD_NY),
                   msg_all=(str(_np), str(ODD_NY), "divide"))
@@ -979,7 +979,7 @@ def check_np_extent_refusal():
 # ---------------------------------------------------------------------------
 
 
-def recipe_dict():
+def recipeDict():
     """The rank-invariance recipe, as stored in (and checked against) the JSON.
 
     :return: The recipe dict.
@@ -998,13 +998,13 @@ def recipe_dict():
     }
 
 
-def run_rank_pipeline():
-    """The full per-rank pipeline: author, read, to_lambda, solve (all ranks).
+def runRankPipeline():
+    """The full per-rank pipeline: author, read, toLambda, solve (all ranks).
 
     Every rank authors its own fixture copy (no file races), reads it,
     builds the global lambda array through the map -- the SAME global array
     on every rank, which the ThermalCell constructor slices internally (the
-    set_field precedent, D9) -- and runs the four solves (2 contrasts x 2
+    setField precedent, D9) -- and runs the four solves (2 contrasts x 2
     loads) with the plain scheme and the fixed iteration count.
 
     :return: (cases, scale) where `cases` is a list of dicts in the order
@@ -1012,34 +1012,34 @@ def run_rank_pipeline():
         rank's cases are the same values.
     """
     d = 2
-    y0 = local_y0(NY)
-    directory = fixture_dir("rank_invariance")
-    structure_path, coeffs_paths = author_rank_fixtures(directory)
-    s = alouette.read_structure(str(structure_path))
+    y0 = localY0(NY)
+    directory = fixtureDir("rank_invariance")
+    structure_path, coeffs_paths = authorRankFixtures(directory)
+    s = alouette.readStructure(str(structure_path))
     grid = alouette.Grid(nx=s.nx, ny=s.ny, lx=float(s.nx) * s.dx,
                          ly=float(s.ny) * s.dy)
     cases = []
     for lam2 in LAM2_VALUES:
-        pm = alouette.PhaseMap.from_coeffs(str(coeffs_paths[lam2]))
-        lam = s.to_lambda(pm)
+        pm = alouette.PhaseMap.fromCoeffs(str(coeffs_paths[lam2]))
+        lam = s.toLambda(pm)
         cell = alouette.ThermalCell(
             grid, lam, kind="willot_fd", face_rule="harmonic",
             lambda_ref=None, use_anderson=False)
         for name, axis in (("series", 0), ("parallel", 1)):
             label = "rank_invariance lam2={0:g} {1}".format(lam2, name)
-            load_noise_solve(cell, axis, d, NX, NY, y0, RANK_MAX_ITER,
+            loadNoiseSolve(cell, axis, d, NX, NY, y0, RANK_MAX_ITER,
                              RANK_ETA_TOL, label, expect_converged=False)
             cases.append({
                 "lam2": lam2,
                 "load": name,
                 "load_axis": axis,
                 "iterations": int(cell.iterations()),
-                "effective": effective_matrix(cell),
+                "effective": effectiveMatrix(cell),
             })
     return cases
 
 
-def run_anchor(json_path):
+def runAnchor(json_path):
     """The np=1 anchor: run the pipeline, write the lambda* JSON.
 
     :param json_path: Where rank 0 writes the anchor JSON.
@@ -1050,12 +1050,12 @@ def run_anchor(json_path):
     if _np != 1:
         check(False, "--anchor must run at np=1 (it is the anchor)")
         return
-    cases = run_rank_pipeline()
+    cases = runRankPipeline()
     payload = {
         "check": "voxel.python_rank_invariance",
         "version": 1,
         "np": _np,
-        "recipe": recipe_dict(),
+        "recipe": recipeDict(),
         "tolerance": RANK_TOL,
         "cases": cases,
     }
@@ -1065,14 +1065,14 @@ def run_anchor(json_path):
         path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n",
                         encoding="ascii")
         say("  wrote {0} ({1} cases, scale={2!r})".format(
-            path, len(cases), matrix_scale(cases)))
+            path, len(cases), matrixScale(cases)))
         for case in cases:
             say("    lam2={0:g} {1}: lambda*[{2}][{2}]={3!r}".format(
                 case["lam2"], case["load"], case["load_axis"],
                 case["effective"][case["load_axis"]][case["load_axis"]]))
 
 
-def run_compare(json_path):
+def runCompare(json_path):
     """The np>1 comparison: reload the anchor, re-run, compare lambda*.
 
     :param json_path: The anchor JSON written by the np=1 setup entry.
@@ -1089,29 +1089,29 @@ def run_compare(json_path):
         return
     anchor = json.loads(path.read_text(encoding="ascii"))
     recipe_ok = True
-    for key, value in recipe_dict().items():
+    for key, value in recipeDict().items():
         stored = anchor.get("recipe", {}).get(key)
-        recipe_ok &= check_eq("anchor recipe[{0}]".format(key), stored, value)
-    cases = run_rank_pipeline()
+        recipe_ok &= checkEq("anchor recipe[{0}]".format(key), stored, value)
+    cases = runRankPipeline()
     if not recipe_ok or len(anchor.get("cases", [])) != len(cases):
         check(False, "the anchor matches this run's recipe and case count",
               "anchor cases: {0}, this run: {1}".format(
                   len(anchor.get("cases", [])), len(cases)))
         return
-    scale = matrix_scale(anchor["cases"])
+    scale = matrixScale(anchor["cases"])
     say("  lambda* vs the np=1 anchor: |d| <= {0:g} * scale with "
         "scale={1!r} (max(1, max|anchor|)); the MPI_Allreduce summation "
         "order is the one documented non-bit comparison".format(
             RANK_TOL, scale))
     for index, (got_case, want_case) in enumerate(zip(cases,
                                                       anchor["cases"])):
-        check_eq("case {0} lam2".format(index), got_case["lam2"],
+        checkEq("case {0} lam2".format(index), got_case["lam2"],
                  want_case["lam2"])
-        check_eq("case {0} load".format(index), got_case["load"],
+        checkEq("case {0} load".format(index), got_case["load"],
                  want_case["load"])
         for i in range(3):
             for j in range(3):
-                check_rel(
+                checkRel(
                     "np={0} lam2={1:g} {2} lambda*[{3}][{4}]".format(
                         _np, got_case["lam2"], got_case["load"], i, j),
                     got_case["effective"][i][j],
@@ -1152,11 +1152,11 @@ def main(argv):
     _rank = alouette.rank()
     _np = alouette.size()
     if args.mode == "contract":
-        run_contract()
+        runContract()
     elif args.mode == "anchor":
-        run_anchor(args.json)
+        runAnchor(args.json)
     else:
-        run_compare(args.json)
+        runCompare(args.json)
 
     # The mode's objects are gone with its frame; finalize is COLLECTIVE and
     # must run on every rank, so it is not rank-checked. The summary runs after

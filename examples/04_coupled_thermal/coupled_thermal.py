@@ -40,7 +40,7 @@ EVOLVED_FIELDS = ["phi", "H"]
 VTI_FIELDS = ["phi", "H", "T", "alpha"]
 
 
-def interpolation_h(phi):
+def interpolationH(phi):
     """Moelans' two-phase interpolation `h(phi) = phi^2 (3 - 2 phi)`.
 
     \\param phi Order-parameter array.
@@ -55,9 +55,9 @@ def _refresh_derived(model, state):
     \\param model `ThermalPhaseField` model providing `T` and `alpha`.
     \\param state FieldState holding `phi`, `H`, `T`, and `alpha`.
     """
-    state.set_field_local("T", model.derived_field("T", state, EVOLVED_FIELDS))
-    state.set_field_local(
-        "alpha", model.derived_field("alpha", state, EVOLVED_FIELDS)
+    state.setFieldLocal("T", model.derivedField("T", state, EVOLVED_FIELDS))
+    state.setFieldLocal(
+        "alpha", model.derivedField("alpha", state, EVOLVED_FIELDS)
     )
 
 
@@ -69,7 +69,7 @@ def _global_mean(state, name, grid):
     \\param grid  Global Grid defining total cell count.
     \\return Global mean identical on every rank.
     """
-    local_sum = float(np.sum(state.field_snapshot(name)))
+    local_sum = float(np.sum(state.fieldSnapshot(name)))
     if alouette.size() == 1:
         total_sum = local_sum
     else:
@@ -86,7 +86,7 @@ def _global_min_max(state, name):
     \\param name  Field name to reduce.
     \\return Tuple `(global_min, global_max)` identical on every rank.
     """
-    slab = state.field_snapshot(name)
+    slab = state.fieldSnapshot(name)
     local_min = float(np.min(slab)) if slab.size > 0 else float("inf")
     local_max = float(np.max(slab)) if slab.size > 0 else float("-inf")
     if alouette.size() == 1:
@@ -118,32 +118,32 @@ def _run_body(steps, undercooling):
     # ---- 2. grid and decomposition-matched FieldState ----------------------
     grid = alouette.Grid(nx=N, ny=N, lx=L, ly=L)
     state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    state.add_field("phi", with_history=True)
-    state.add_field("H", with_history=True)
-    state.add_field("T", with_history=False)
-    state.add_field("alpha", with_history=False)
+    state.addField("phi", with_history=True)
+    state.addField("H", with_history=True)
+    state.addField("T", with_history=False)
+    state.addField("alpha", with_history=False)
 
     # ---- 3. initial state --------------------------------------------------
     width = math.sqrt(2.0 * KAPPA / W)
     phi_ic = alouette.TanhCircleCoefficient(
         0.5 * L, 0.5 * L, SEED_RADIUS, width, 1.0, 0.0
     )
-    state.initialize_field("phi", phi_ic)
-    phi0 = state.field_snapshot("phi")
-    state.set_field_local("H", CP * t0 - LATENT * interpolation_h(phi0))
-    state.copy_current_to_previous("H")
+    state.initializeField("phi", phi_ic)
+    phi0 = state.fieldSnapshot("phi")
+    state.setFieldLocal("H", CP * t0 - LATENT * interpolationH(phi0))
+    state.copyCurrentToPrevious("H")
     _refresh_derived(model, state)
 
     # ---- 4. SpectralEvolutionProblem ---------------------------------------
     problem = alouette.SpectralEvolutionProblem("coupled_thermal", grid)
-    problem.set_model(model, EVOLVED_FIELDS)
+    problem.setModel(model, EVOLVED_FIELDS)
     if problem.writes() != EVOLVED_FIELDS:
         raise RuntimeError(
             "coupled_thermal: SpectralEvolutionProblem.writes() mismatch"
         )
     integrator_params = alouette.Parameters()
-    integrator_params.set_str("fft", "r2c")
-    problem.set_time_integrator("StabilizedSemiImplicit", integrator_params)
+    integrator_params.setStr("fft", "r2c")
+    problem.setTimeIntegrator("StabilizedSemiImplicit", integrator_params)
 
     # ---- 5. post-processing ------------------------------------------------
     vti_pp = alouette.VtiPostProcessing(OUT_DIR, LABEL, VTI_FIELDS, every=1)

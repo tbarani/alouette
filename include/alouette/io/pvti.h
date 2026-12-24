@@ -52,7 +52,7 @@ struct PvtiPiece {
  *         piece or array list is empty.
  * \throws std::runtime_error If the file cannot be opened.
  */
-void write_pvti_2d(const std::string& path,
+void writePvti2d(const std::string& path,
                    const std::vector<std::string>& array_names, int global_nx,
                    int global_ny, double origin_x, double origin_y, double dx,
                    double dy, const std::vector<PvtiPiece>& pieces);
@@ -60,7 +60,7 @@ void write_pvti_2d(const std::string& path,
 /**
  * \brief The 3D form of the collector.
  *
- * Same contract as write_pvti_2d, for a grid with a genuine z extent.
+ * Same contract as writePvti2d, for a grid with a genuine z extent.
  *
  * \param path        Destination .pvti file.
  * \param array_names Arrays provided by every piece, in order.
@@ -79,7 +79,7 @@ void write_pvti_2d(const std::string& path,
  *         piece or array list is empty.
  * \throws std::runtime_error If the file cannot be opened.
  */
-void write_pvti_3d(const std::string& path,
+void writePvti3d(const std::string& path,
                    const std::vector<std::string>& array_names, int global_nx,
                    int global_ny, int global_nz, double origin_x,
                    double origin_y, double origin_z, double dx, double dy,
@@ -128,7 +128,7 @@ void write_pvti_3d(const std::string& path,
  * \throws std::runtime_error If the box or halo exchange fails, or a piece
  *         cannot be written.
  */
-void write_pvti_mosaic(const std::string& pvti_path,
+void writePvtiMosaic(const std::string& pvti_path,
                        const std::string& piece_prefix,
                        const std::vector<NamedField>& fields, int global_nx,
                        int global_ny, int global_nz, int slab_x0, int slab_y0,

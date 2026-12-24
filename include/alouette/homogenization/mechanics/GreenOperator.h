@@ -57,7 +57,7 @@ class GreenOperator {
    * \param lambda0     The reference first Lamé coefficient (C0 isotropic).
    * \param mu0         The reference shear modulus.
    * \param half_axis   Which axis carries the Hermitian half spectrum
-   *                    (`FftBackend::half_axis()`: -1 for the full c2c
+   *                    (`FftBackend::halfAxis()`: -1 for the full c2c
    *                    spectrum, 0 for the r2c half along x). It selects
    *                    the residual-monitor L2 sum's mode weights only.
    * \throws std::invalid_argument On non-positive local extents, on d not
@@ -121,7 +121,7 @@ class GreenOperator {
    * \param eps_corr_hat  OUT: the 6 correction spectral fields
    *                      (overwritten).
    */
-  void apply_operator(
+  void applyOperator(
       const std::vector<Field<std::complex<double>>>& tau_hat,
       std::vector<Field<std::complex<double>>>& eps_corr_hat) const;
 
@@ -129,7 +129,7 @@ class GreenOperator {
    * \brief Evaluate the per-mode 6x6 strain Green symbol at a global wave
    *        number (read-only; the Newton driver's input, note D13).
    *
-   * The SAME symbol table apply_operator uses (kind-dependent: WillotHEX1
+   * The SAME symbol table applyOperator uses (kind-dependent: WillotHEX1
    * or the Continuum control), so the Newton system the caller assembles
    * is consistent with the operator that defines the fixed point. The
    * caller builds (I + G_hat(k) (K - C0)) delta = -F_hat per mode itself.
@@ -153,7 +153,7 @@ class GreenOperator {
    *        anti-plane loads converge vacuously — found by the
    *        m5.antiplane_reduction check, 2026-10-17), j over the axes.
    *        THE SYMBOLS ARE ALWAYS THE
-   *        HEX1 BACKWARD PHYSICAL SYMBOLS (willot_kstar), INDEPENDENT OF
+   *        HEX1 BACKWARD PHYSICAL SYMBOLS (willotKstar), INDEPENDENT OF
    *        THE OPERATOR KIND -- exactly as M4 fills its sym_res_
    *        unconditionally: the monitor judges the DISCRETE equilibrium,
    *        so the Continuum control's pathology shows up as a residual
@@ -167,7 +167,7 @@ class GreenOperator {
    * normalisation by the mean stress (Parseval under the unnormalised
    * forward transform, as in M4).
    *
-   * HERMITIAN WEIGHTS (docs/DESIGN_R2C.md A4): when `half_axis()` is 0 the
+   * HERMITIAN WEIGHTS (docs/DESIGN_R2C.md A4): when `halfAxis()` is 0 the
    * spectrum is the Hermitian half along x, so the full-spectrum sum is the
    * stored sum with weight 1 on the self-conjugate modes (`gx = 0`, and
    * `gx = Nx/2` for even `Nx`) and weight 2 on every other stored mode. The
@@ -179,7 +179,7 @@ class GreenOperator {
    * \param tau_hat  The 6 polarisation spectral fields.
    * \return The local sum of |r_hat|^2 (needs MPI_Allreduce).
    */
-  double residual_norm2_local(
+  double residualNorm2Local(
       const std::vector<Field<std::complex<double>>>& eps_hat,
       const std::vector<Field<std::complex<double>>>& tau_hat) const;
 
@@ -188,7 +188,7 @@ class GreenOperator {
   double lambda0_;
   double mu0_;
   int d_;
-  /// The Hermitian half-spectrum axis from `FftBackend::half_axis()`
+  /// The Hermitian half-spectrum axis from `FftBackend::halfAxis()`
   /// (-1 c2c, 0 r2c along x); selects the residual sum's mode weights.
   int half_axis_;
   // The local SPECTRAL buffer shape (the backend's outbox) and the grid (its

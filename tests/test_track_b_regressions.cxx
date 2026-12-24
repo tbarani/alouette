@@ -55,7 +55,7 @@ void require(bool ok, const std::string& msg) {
 }
 
 #ifdef ALOUETTE_HAVE_GPU
-void require_mpi(bool ok, const std::string& msg, MPI_Comm comm) {
+void requireMpi(bool ok, const std::string& msg, MPI_Comm comm) {
   int local = ok ? 0 : 1;
   int failed = 0;
   MPI_Allreduce(&local, &failed, 1, MPI_INT, MPI_MAX, comm);
@@ -65,7 +65,7 @@ void require_mpi(bool ok, const std::string& msg, MPI_Comm comm) {
 }
 
 template <class Ex, class Fn>
-void require_throws_serial(Fn&& fn, const std::string& msg) {
+void requireThrowsSerial(Fn&& fn, const std::string& msg) {
   bool caught = false;
   try {
     fn();
@@ -76,27 +76,27 @@ void require_throws_serial(Fn&& fn, const std::string& msg) {
 }
 #endif
 
-void run_serial() {
+void runSerial() {
   std::cout << "PASS track_b.serial\n";
 }
 
 #ifdef ALOUETTE_HAVE_GPU
-void test_field_fft_polymorphic_delete() {
+void testFieldFftPolymorphicDelete() {
   using namespace alouette;
   std::unique_ptr<FieldFft> fft = std::make_unique<CudaFft>(
-      FftKind::R2C, std::array<int, 3>{8, 8, 1}, Runtime::mpi_comm());
+      FftKind::R2C, std::array<int, 3>{8, 8, 1}, Runtime::mpiComm());
   require(fft->execution() == ExecutionKind::Device,
           "CudaFft must have ExecutionKind::Device");
   require(fft->residency() == FieldResidency::Device,
           "CudaFft must have FieldResidency::Device");
-  const auto rshape = fft->real_shape();
-  const auto sshape = fft->spectral_shape();
+  const auto rshape = fft->realShape();
+  const auto sshape = fft->spectralShape();
   Field<double> r("r_poly", rshape[0], rshape[1], rshape[2],
                   FieldResidency::Device);
   Field<std::complex<double>> s("s_poly", sshape[0], sshape[1], sshape[2],
                                 FieldResidency::Device);
   {
-    auto lease = r.overwrite_host();
+    auto lease = r.overwriteHost();
     for (std::size_t i = 0; i < r.size(); ++i) {
       lease.values()[i] = 0.25 + 0.01 * static_cast<double>(i);
     }
@@ -105,25 +105,25 @@ void test_field_fft_polymorphic_delete() {
   fft->forward(r, s);
   fft->inverse(s, r);
   {
-    auto read = r.read_host();
+    auto read = r.readHost();
     require(std::abs(read.values()[0] - 0.25) < 1e-13,
             "CudaFft roundtrip mismatch before polymorphic deletion");
   }
   fft.reset();
 }
 
-void test_device_step_copy_and_abm_undealiased() {
+void testDeviceStepCopyAndAbmUndealiased() {
   using namespace alouette;
   {
     const SpectralGrid grid(8, 8, 1, 4.0, 4.0, 1.0);
-    const auto model = generated::make_model("spinodal_ch");
+    const auto model = generated::makeModel("spinodal_ch");
     require(static_cast<bool>(model), "spinodal_ch model unavailable");
-    auto hooks = detail::device_thermodynamics(*model);
-    FieldFft plan(FftKind::R2C, {8, 8, 1}, Runtime::mpi_comm(),
+    auto hooks = detail::deviceThermodynamics(*model);
+    FieldFft plan(FftKind::R2C, {8, 8, 1}, Runtime::mpiComm(),
                   ExecutionKind::Device);
     detail::DeviceStep step(grid, std::move(hooks), FftKind::R2C,
                             std::move(plan));
-    const auto [sx, sy, sz] = step.fft.spectral_shape();
+    const auto [sx, sy, sz] = step.fft.spectralShape();
     Field<std::complex<double>> src("spec_src", sx, sy, sz,
                                     FieldResidency::Device);
     Field<std::complex<double>> dst("spec_dst", sx, sy, sz,
@@ -131,7 +131,7 @@ void test_device_step_copy_and_abm_undealiased() {
 
     std::vector<std::complex<double>> expected(src.size());
     {
-      auto lease = src.overwrite_host();
+      auto lease = src.overwriteHost();
       for (std::size_t i = 0; i < src.size(); ++i) {
         expected[i] = std::complex<double>(1.5 + 0.1 * static_cast<double>(i),
                                            -0.75 + 0.05 * static_cast<double>(i));
@@ -142,47 +142,47 @@ void test_device_step_copy_and_abm_undealiased() {
 
     const auto check_matches_expected = [&](const Field<std::complex<double>>& f,
                                             const char* label) {
-      auto r = f.read_host();
+      auto r = f.readHost();
       for (std::size_t i = 0; i < expected.size(); ++i) {
         require(r.values()[i] == expected[i], label);
       }
     };
 
-    step.copy_spectrum(src, dst);
-    check_matches_expected(dst, "DeviceStep::copy_spectrum mismatch");
+    step.copySpectrum(src, dst);
+    check_matches_expected(dst, "DeviceStep::copySpectrum mismatch");
 
-    step.copy_spectrum(src, src);
-    check_matches_expected(src, "DeviceStep::copy_spectrum aliasing mismatch");
+    step.copySpectrum(src, src);
+    check_matches_expected(src, "DeviceStep::copySpectrum aliasing mismatch");
 
     {
-      auto lease = dst.overwrite_host();
+      auto lease = dst.overwriteHost();
       std::fill(lease.values().begin(), lease.values().end(),
                 std::complex<double>{0.0, 0.0});
       lease.commit();
     }
-    step.copy_filtered(src, dst, false);
-    check_matches_expected(dst, "DeviceStep::copy_filtered(false) mismatch");
+    step.copyFiltered(src, dst, false);
+    check_matches_expected(dst, "DeviceStep::copyFiltered(false) mismatch");
 
-    step.copy_filtered(src, src, false);
+    step.copyFiltered(src, src, false);
     check_matches_expected(
-        src, "DeviceStep::copy_filtered(false) aliasing mismatch");
+        src, "DeviceStep::copyFiltered(false) aliasing mismatch");
   }
 
   {
     const SpectralGrid grid(12, 10, 1, 6.0, 5.0, 1.0);
-    const auto model = generated::make_model("spinodal_ch");
+    const auto model = generated::makeModel("spinodal_ch");
     AdamsBashforthMoulton host(grid, *model, 0.015, nullptr, FftKind::R2C,
                                ExecutionKind::Host);
     AdamsBashforthMoulton dev(grid, *model, 0.015, nullptr, FftKind::R2C,
                               ExecutionKind::Device);
     for (auto* solver : {&host, &dev}) {
-      solver->set_dealiasing(false);
-      solver->set_predictor_order(3);
-      solver->set_corrector_order(3);
-      solver->set_corrector_steps(1);
+      solver->setDealiasing(false);
+      solver->setPredictorOrder(3);
+      solver->setCorrectorOrder(3);
+      solver->setCorrectorSteps(1);
     }
 
-    const auto [nx, ny, nz] = host.local_shape();
+    const auto [nx, ny, nz] = host.localShape();
     Field<double> ic("abm_ic", nx, ny, nz);
     for (int k = 0; k < nz; ++k) {
       for (int j = 0; j < ny; ++j) {
@@ -194,14 +194,14 @@ void test_device_step_copy_and_abm_undealiased() {
         }
       }
     }
-    host.field(0).copy_from(ic);
-    dev.field(0).copy_from(ic);
+    host.field(0).copyFrom(ic);
+    dev.field(0).copyFrom(ic);
 
-    const auto before = field_transfers();
+    const auto before = fieldTransfers();
     for (int s = 0; s < 4; ++s) {
       dev.step();
     }
-    const auto after = field_transfers();
+    const auto after = fieldTransfers();
     require(after.device_to_host_bytes == before.device_to_host_bytes &&
                 after.host_to_device_bytes == before.host_to_device_bytes,
             "Device ABM undealiased multi-step performed host/device transfers");
@@ -209,11 +209,11 @@ void test_device_step_copy_and_abm_undealiased() {
     for (int s = 0; s < 4; ++s) {
       host.step();
     }
-    const auto dev_read = dev.field(0).read_host();
+    const auto dev_read = dev.field(0).readHost();
     double max_abs_diff = 0.0;
     for (std::size_t i = 0; i < host.field(0).size(); ++i) {
       const double d =
-          std::abs(host.field(0).host_data()[i] - dev_read.values()[i]);
+          std::abs(host.field(0).hostData()[i] - dev_read.values()[i]);
       require(std::isfinite(d), "Device ABM undealiased produced non-finite");
       max_abs_diff = std::max(max_abs_diff, d);
     }
@@ -223,18 +223,18 @@ void test_device_step_copy_and_abm_undealiased() {
   }
 }
 
-void test_device_physical_rows_serial() {
+void testDevicePhysicalRowsSerial() {
   using namespace alouette;
-  const core::BoundaryGrid grid(8, 6, 1.0, 1.0, Runtime::mpi_comm());
+  const core::BoundaryGrid grid(8, 6, 1.0, 1.0, Runtime::mpiComm());
   detail::DevicePhysicalRows rows(grid, /*capacity=*/1);
   const auto nx = static_cast<std::size_t>(grid.nx());
-  const auto n = nx * static_cast<std::size_t>(grid.local_ny());
+  const auto n = nx * static_cast<std::size_t>(grid.localNy());
   detail::RealView<detail::DeviceExec> slab("dpr_slab", n);
   detail::RealView<detail::DeviceExec> halo("dpr_halo", 2 * nx);
   Kokkos::deep_copy(slab, 3.5);
   Kokkos::deep_copy(halo, 7.25);
 
-  require_throws_serial<std::logic_error>(
+  requireThrowsSerial<std::logic_error>(
       [&] { rows.exchange({{slab, 0, halo}, {slab, 0, halo}}); },
       "DevicePhysicalRows must refuse count > capacity");
 
@@ -247,15 +247,15 @@ void test_device_physical_rows_serial() {
   }
 }
 
-void test_field_real_transform_teardown_serial() {
+void testFieldRealTransformTeardownSerial() {
   using namespace alouette;
-  const core::BoundaryGrid grid(16, 12, 1.0, 1.0, Runtime::mpi_comm());
-  Field<double> rhs("frt_rhs", grid.nx(), grid.local_ny(), 1,
+  const core::BoundaryGrid grid(16, 12, 1.0, 1.0, Runtime::mpiComm());
+  Field<double> rhs("frt_rhs", grid.nx(), grid.localNy(), 1,
                     FieldResidency::Device);
-  Field<double> out("frt_out", grid.nx(), grid.local_ny(), 1,
+  Field<double> out("frt_out", grid.nx(), grid.localNy(), 1,
                     FieldResidency::Device);
   {
-    auto lease = rhs.overwrite_host();
+    auto lease = rhs.overwriteHost();
     for (std::size_t i = 0; i < rhs.size(); ++i) {
       lease.values()[i] = 1.0 + 0.05 * static_cast<double>(i);
     }
@@ -265,22 +265,22 @@ void test_field_real_transform_teardown_serial() {
     detail::FieldRealTransform xform(grid, fft::RealBasis::CosineII,
                                      fft::RealBasis::CosineII,
                                      ExecutionKind::Device);
-    xform.apply_inverse_unchecked(rhs, out, 1.0, 0.25);
+    xform.applyInverseUnchecked(rhs, out, 1.0, 0.25);
   }
-  auto read = out.read_host();
+  auto read = out.readHost();
   for (double v : read.values()) {
     require(std::isfinite(v),
-            "FieldRealTransform apply_inverse_unchecked produced non-finite");
+            "FieldRealTransform applyInverseUnchecked produced non-finite");
   }
 }
 
-void test_run_manifest_device_fields() {
+void testRunManifestDeviceFields() {
   using namespace alouette;
   const SpectralGrid grid(8, 8, 1, 4.0, 4.0, 1.0);
-  const auto model = generated::make_model("spinodal_ch");
-  StabilizedSemiImplicit solver(grid, *model, 0.01, Runtime::mpi_comm(),
+  const auto model = generated::makeModel("spinodal_ch");
+  StabilizedSemiImplicit solver(grid, *model, 0.01, Runtime::mpiComm(),
                                 FftKind::R2C, ExecutionKind::Device);
-  const auto manifest = nlohmann::json::parse(build_run_manifest(solver));
+  const auto manifest = nlohmann::json::parse(buildRunManifest(solver));
   const auto& ranks = manifest.at("runtime").at("ranks");
   require(ranks.is_array() && !ranks.empty(),
           "RunManifest missing runtime.ranks array");
@@ -303,17 +303,17 @@ void test_run_manifest_device_fields() {
 #endif
 }
 
-void run_gpu_serial() {
-  test_field_fft_polymorphic_delete();
-  test_device_step_copy_and_abm_undealiased();
-  test_device_physical_rows_serial();
-  test_field_real_transform_teardown_serial();
-  test_run_manifest_device_fields();
+void runGpuSerial() {
+  testFieldFftPolymorphicDelete();
+  testDeviceStepCopyAndAbmUndealiased();
+  testDevicePhysicalRowsSerial();
+  testFieldRealTransformTeardownSerial();
+  testRunManifestDeviceFields();
   std::cout << "PASS track_b.gpu_serial\n";
 }
 
 template <class Fn>
-auto try_aware_collective(Fn&& make_aware, MPI_Comm comm, const char* label)
+auto tryAwareCollective(Fn&& make_aware, MPI_Comm comm, const char* label)
     -> decltype(make_aware()) {
   decltype(make_aware()) object;
   bool local_threw = false;
@@ -329,22 +329,22 @@ auto try_aware_collective(Fn&& make_aware, MPI_Comm comm, const char* label)
   int local_flag = local_threw ? 1 : 0;
   MPI_Allreduce(&local_flag, &threw_min, 1, MPI_INT, MPI_MIN, comm);
   MPI_Allreduce(&local_flag, &threw_max, 1, MPI_INT, MPI_MAX, comm);
-  require_mpi(threw_min == threw_max,
+  requireMpi(threw_min == threw_max,
               std::string("ranks disagreed on ") + label + "(Aware) support",
               comm);
   if (local_threw) {
-    require_mpi(message.find("GPU-aware MPI") != std::string::npos,
+    requireMpi(message.find("GPU-aware MPI") != std::string::npos,
                 std::string("unexpected ") + label + "(Aware) refusal message",
                 comm);
   }
   return object;
 }
 
-void test_device_physical_rows_mpi(MPI_Comm comm, void* opaque_comm) {
+void testDevicePhysicalRowsMpi(MPI_Comm comm, void* opaque_comm) {
   using namespace alouette;
   const core::BoundaryGrid grid(8, 6, 1.0, 1.0, opaque_comm);
   const int nx = grid.nx();
-  const int ny = grid.local_ny();
+  const int ny = grid.localNy();
   const std::size_t n = static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny);
   detail::RealView<detail::DeviceExec> slab0("mpi_slab0", n);
   detail::RealView<detail::DeviceExec> slab1("mpi_slab1", n);
@@ -352,7 +352,7 @@ void test_device_physical_rows_mpi(MPI_Comm comm, void* opaque_comm) {
     auto h0 = Kokkos::create_mirror_view(slab0);
     auto h1 = Kokkos::create_mirror_view(slab1);
     for (int j = 0; j < ny; ++j) {
-      const int gj = grid.local_y0() + j;
+      const int gj = grid.localY0() + j;
       for (int i = 0; i < nx; ++i) {
         const std::size_t idx = static_cast<std::size_t>(j) * nx + i;
         h0(idx) = 1.0 + 0.01 * i + 0.1 * gj;
@@ -370,7 +370,7 @@ void test_device_physical_rows_mpi(MPI_Comm comm, void* opaque_comm) {
   staged.exchange({{slab0, 0, halo0_s}, {slab1, 0, halo1_s}});
   staged.exchange({{slab0, 0, halo_single_s}});
 
-  auto aware = try_aware_collective(
+  auto aware = tryAwareCollective(
       [&] {
         return std::make_unique<detail::DevicePhysicalRows>(
             grid, 2, DeviceTransport::Aware);
@@ -400,7 +400,7 @@ void test_device_physical_rows_mpi(MPI_Comm comm, void* opaque_comm) {
         break;
       }
     }
-    require_mpi(same, label, comm);
+    requireMpi(same, label, comm);
   };
   check_equal(halo0_a, halo0_s,
               "DevicePhysicalRows Aware vs Staged mismatch on component 0");
@@ -410,17 +410,17 @@ void test_device_physical_rows_mpi(MPI_Comm comm, void* opaque_comm) {
               "DevicePhysicalRows Aware vs Staged mismatch on single component");
 }
 
-void test_field_real_transform_mpi(MPI_Comm comm, void* opaque_comm) {
+void testFieldRealTransformMpi(MPI_Comm comm, void* opaque_comm) {
   using namespace alouette;
   const core::BoundaryGrid grid(12, 8, 1.0, 1.0, opaque_comm);
-  Field<double> rhs("frt_mpi_rhs", grid.nx(), grid.local_ny(), 1,
+  Field<double> rhs("frt_mpi_rhs", grid.nx(), grid.localNy(), 1,
                     FieldResidency::Device);
-  Field<double> out_staged("frt_mpi_out_s", grid.nx(), grid.local_ny(), 1,
+  Field<double> out_staged("frt_mpi_out_s", grid.nx(), grid.localNy(), 1,
                            FieldResidency::Device);
   {
-    auto lease = rhs.overwrite_host();
-    for (int j = 0; j < grid.local_ny(); ++j) {
-      const int gj = grid.local_y0() + j;
+    auto lease = rhs.overwriteHost();
+    for (int j = 0; j < grid.localNy(); ++j) {
+      const int gj = grid.localY0() + j;
       for (int i = 0; i < grid.nx(); ++i) {
         const std::size_t idx =
             static_cast<std::size_t>(j) * grid.nx() + static_cast<std::size_t>(i);
@@ -436,10 +436,10 @@ void test_field_real_transform_mpi(MPI_Comm comm, void* opaque_comm) {
                                       fft::RealBasis::SineII,
                                       ExecutionKind::Device,
                                       DeviceTransport::Staged);
-    staged.apply_inverse_unchecked(rhs, out_staged, 1.5, 0.25);
+    staged.applyInverseUnchecked(rhs, out_staged, 1.5, 0.25);
   }
 
-  auto aware = try_aware_collective(
+  auto aware = tryAwareCollective(
       [&] {
         return std::make_unique<detail::FieldRealTransform>(
             grid, fft::RealBasis::CosineII, fft::RealBasis::SineII,
@@ -448,13 +448,13 @@ void test_field_real_transform_mpi(MPI_Comm comm, void* opaque_comm) {
       comm, "FieldRealTransform");
   if (!aware) return;
 
-  Field<double> out_aware("frt_mpi_out_a", grid.nx(), grid.local_ny(), 1,
+  Field<double> out_aware("frt_mpi_out_a", grid.nx(), grid.localNy(), 1,
                           FieldResidency::Device);
-  aware->apply_inverse_unchecked(rhs, out_aware, 1.5, 0.25);
+  aware->applyInverseUnchecked(rhs, out_aware, 1.5, 0.25);
   aware.reset();
 
-  auto rs = out_staged.read_host();
-  auto ra = out_aware.read_host();
+  auto rs = out_staged.readHost();
+  auto ra = out_aware.readHost();
   bool exact = true;
   for (std::size_t i = 0; i < out_staged.size(); ++i) {
     if (!std::isfinite(ra.values()[i]) || ra.values()[i] != rs.values()[i]) {
@@ -462,17 +462,17 @@ void test_field_real_transform_mpi(MPI_Comm comm, void* opaque_comm) {
       break;
     }
   }
-  require_mpi(exact, "FieldRealTransform Aware vs Staged mismatch on np=2",
+  requireMpi(exact, "FieldRealTransform Aware vs Staged mismatch on np=2",
               comm);
 }
 
-void run_gpu_mpi(int rank, int np) {
+void runGpuMpi(int rank, int np) {
   MPI_Comm comm = MPI_COMM_WORLD;
   require(np == 2, "track_b.gpu_mpi_np2 requires np == 2");
-  void* opaque_comm = alouette::Runtime::mpi_comm();
+  void* opaque_comm = alouette::Runtime::mpiComm();
 
-  test_device_physical_rows_mpi(comm, opaque_comm);
-  test_field_real_transform_mpi(comm, opaque_comm);
+  testDevicePhysicalRowsMpi(comm, opaque_comm);
+  testFieldRealTransformMpi(comm, opaque_comm);
 
   if (rank == 0) {
     std::cout << "PASS track_b.gpu_mpi_np2\n";
@@ -499,7 +499,7 @@ int main(int argc, char** argv) {
   try {
 #ifdef ALOUETTE_HAVE_GPU
     if (is_gpu_mode) {
-      alouette::Runtime::configure_device(alouette::Runtime::mpi_comm(), true);
+      alouette::Runtime::configureDevice(alouette::Runtime::mpiComm(), true);
     }
 #endif
     alouette::Runtime::init(argc, argv);
@@ -508,16 +508,16 @@ int main(int argc, char** argv) {
     MPI_Comm_size(MPI_COMM_WORLD, &np);
 
     if (mode == "serial") {
-      run_serial();
+      runSerial();
     } else if (mode == "gpu_serial") {
 #ifdef ALOUETTE_HAVE_GPU
-      run_gpu_serial();
+      runGpuSerial();
 #else
       throw std::runtime_error("gpu_serial requires ALOUETTE_WITH_GPU=ON");
 #endif
     } else if (mode == "gpu_mpi") {
 #ifdef ALOUETTE_HAVE_GPU
-      run_gpu_mpi(rank, np);
+      runGpuMpi(rank, np);
 #else
       throw std::runtime_error("gpu_mpi requires ALOUETTE_WITH_GPU=ON");
 #endif

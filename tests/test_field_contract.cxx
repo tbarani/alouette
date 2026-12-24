@@ -26,7 +26,7 @@ void check(bool ok, const char* what) {
 
 // Runs `fn` and returns the exception message, or "" if it did not throw.
 template <class F>
-std::string message_of(F&& fn) {
+std::string messageOf(F&& fn) {
   try {
     fn();
   } catch (const std::exception& e) {
@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
     alouette::Field<double> f("three_d", 8, 4, 3);
     check(f.extent(2) == 3, "3D field: Nz == 3");
 
-    const std::string msg = message_of([&] { f.host(1, 1); });
+    const std::string msg = messageOf([&] { f.host(1, 1); });
     check(!msg.empty(), "3D field: host(i, j) THROWS instead of using k = 0");
     check(msg.find("k = 0") != std::string::npos,
           "3D field: the message names the k = 0 plane");
@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
 
     // The const overload must be guarded too.
     const alouette::Field<double>& cf = f;
-    check(!message_of([&] { cf.host(1, 1); }).empty(),
+    check(!messageOf([&] { cf.host(1, 1); }).empty(),
           "3D field: the const host(i, j) overload is guarded as well");
 
     // And the 3-argument form must still work, on every plane.
@@ -93,39 +93,39 @@ int main(int argc, char** argv) {
           "host build: complex field accessor works (guard does not fire)");
   }
 
-  // ---- host_data(): the guarded raw pointer for host-side consumers -------
+  // ---- hostData(): the guarded raw pointer for host-side consumers -------
   // The M8 Python binding needs a raw pointer to expose this rank's slab as a
   // zero-copy numpy view. `data()` is UNGUARDED, so on a device build (M7) it
-  // would hand Python a device pointer; host_data() applies the same refusal
+  // would hand Python a device pointer; hostData() applies the same refusal
   // host() does, turning the binding's device-build failure mode into a clear
   // error. On this CPU build the guard never fires, so the pointer is the
   // storage itself and writes through it must be visible to host(i, j, k).
   {
     alouette::Field<double> f("host_data_2d", 8, 4);
-    check(&f.host(0, 0) == f.host_data(),
-          "2D field: host_data() returns the base pointer");
+    check(&f.host(0, 0) == f.hostData(),
+          "2D field: hostData() returns the base pointer");
 
     // The documented layout is offset = i + Nx*(j + Ny*k); element (2, 3).
-    f.host_data()[2 + 8 * 3] = -7.25;
+    f.hostData()[2 + 8 * 3] = -7.25;
     check(f.host(2, 3) == -7.25,
-          "2D field: host_data() allows writing into the field");
+          "2D field: hostData() allows writing into the field");
 
     const alouette::Field<double>& cf = f;
-    check(cf.host_data() == cf.data(),
-          "2D field: const host_data() matches data()");
+    check(cf.hostData() == cf.data(),
+          "2D field: const hostData() matches data()");
   }
 
   {
     alouette::Field<double> f("host_data_3d", 8, 4, 3);
-    check(&f.host(0, 0, 0) == f.host_data(),
-          "3D field: host_data() matches host(0, 0, 0) base");
+    check(&f.host(0, 0, 0) == f.hostData(),
+          "3D field: hostData() matches host(0, 0, 0) base");
 
     // Same layout with k included: (2, 1, 2) and (5, 3, 0).
-    double* p = f.host_data();
+    double* p = f.hostData();
     p[2 + 8 * (1 + 4 * 2)] = 3.25;
     p[5 + 8 * (3 + 4 * 0)] = -1.125;
     check(f.host(2, 1, 2) == 3.25 && f.host(5, 3, 0) == -1.125,
-          "3D field: host_data() writes propagate to host(i,j,k)");
+          "3D field: hostData() writes propagate to host(i,j,k)");
   }
 
   alouette::Runtime::finalize();

@@ -15,7 +15,7 @@ namespace alouette::fft {
  * \brief Return the process-wide mutex guarding FFTW planner calls.
  * \return Reference to the singleton planner mutex.
  */
-inline std::mutex& fftw_planner_mutex() {
+inline std::mutex& fftwPlannerMutex() {
   static std::mutex mutex;
   return mutex;
 }

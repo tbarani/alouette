@@ -74,7 +74,7 @@ struct FusedMix {
 };
 
 template <class Exec>
-void fused_gram_impl(int d, int k, std::size_t cells,
+void fusedGramImpl(int d, int k, std::size_t cells,
                      const std::vector<std::vector<Field<double>>>& hist_f,
                      const std::vector<int>& slots, std::vector<double>& packed) {
   FusedGram op{k * (k + 1) / 2, k, cells, {}};
@@ -96,7 +96,7 @@ void fused_gram_impl(int d, int k, std::size_t cells,
 }
 
 template <class Exec>
-void fused_mix_impl(int d, int k, std::size_t cells,
+void fusedMixImpl(int d, int k, std::size_t cells,
                     const std::vector<std::vector<Field<double>>>& hist_g,
                     const std::vector<int>& slots, const std::vector<double>& sol,
                     const std::vector<Field<double>*>& iterate) {
@@ -110,7 +110,7 @@ void fused_mix_impl(int d, int k, std::size_t cells,
   }
   const Exec exec;
   Kokkos::parallel_for("Anderson mix", detail::RangePolicy<Exec>(exec, 0, cells * d), op);
-  for (auto* f : iterate) detail::FieldAccess::mark_written<Exec>(*f);
+  for (auto* f : iterate) detail::FieldAccess::markWritten<Exec>(*f);
 }
 
 /**
@@ -133,7 +133,7 @@ void fused_mix_impl(int d, int k, std::size_t cells,
  * \param n System dimension (rows and columns of `a`).
  * \return false on an exactly-singular pivot column, true otherwise.
  */
-bool solve_in_place(std::vector<double>& a, std::vector<double>& b, int n) {
+bool solveInPlace(std::vector<double>& a, std::vector<double>& b, int n) {
   const std::size_t n_size = static_cast<std::size_t>(n);
   const auto at = [n_size](int i, int j) {
     return static_cast<std::size_t>(i) * n_size + static_cast<std::size_t>(j);
@@ -195,17 +195,17 @@ bool solve_in_place(std::vector<double>& a, std::vector<double>& b, int n) {
  * \param v Per-axis fields (this rank's slabs); not modified.
  * \return The local (this-rank) squared norm.
  */
-void copy_fields(const std::vector<Field<double>*>& src,
+void copyFields(const std::vector<Field<double>*>& src,
                  const std::vector<Field<double>*>& dst) {
   for (std::size_t ax = 0; ax < src.size(); ++ax) {
-    dst[ax]->copy_from(*src[ax]);
+    dst[ax]->copyFrom(*src[ax]);
   }
 }
 
-void copy_into_history(const std::vector<Field<double>*>& src,
+void copyIntoHistory(const std::vector<Field<double>*>& src,
                        std::vector<Field<double>>& dst) {
   for (std::size_t ax = 0; ax < src.size(); ++ax) {
-    dst[ax].copy_from(*src[ax]);
+    dst[ax].copyFrom(*src[ax]);
   }
 }
 
@@ -227,7 +227,7 @@ void copy_into_history(const std::vector<Field<double>*>& src,
  * \param what Operand name, used in the exception message.
  * \throws std::invalid_argument On a field-count or slab-extent mismatch.
  */
-void validate_operand(const std::vector<Field<double>*>& v, int d, int nx,
+void validateOperand(const std::vector<Field<double>*>& v, int d, int nx,
                       int ny, int nz, FieldResidency residency, const char* what) {
   if (v.size() != static_cast<std::size_t>(d)) {
     throw std::invalid_argument(std::string("Anderson::step: ") + what +
@@ -346,31 +346,31 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
   std::array<double, 2> local{};
   std::string reason;
   try {
-    validate_operand(iterate, d_, nx_, ny_, nz_, residency_, "iterate");
-    validate_operand(g_of_x, d_, nx_, ny_, nz_, residency_, "g_of_x");
-    validate_operand(residual, d_, nx_, ny_, nz_, residency_, "residual");
+    validateOperand(iterate, d_, nx_, ny_, nz_, residency_, "iterate");
+    validateOperand(g_of_x, d_, nx_, ny_, nz_, residency_, "g_of_x");
+    validateOperand(residual, d_, nx_, ny_, nz_, residency_, "residual");
     for (auto it = iterate.begin(); it != iterate.end(); ++it) {
       if (std::find(iterate.begin(), it, *it) != it)
         throw std::invalid_argument("Anderson::step: iterate components must be distinct");
     }
     const auto kind = residency_ == FieldResidency::Host ? ExecutionKind::Host
                                                          : ExecutionKind::Device;
-    detail::dispatch_exec(kind, [&](auto tag) {
+    detail::dispatchExec(kind, [&](auto tag) {
       using Exec = typename decltype(tag)::type;
       for (const auto* operands : {&iterate, &g_of_x, &residual})
         for (const auto* field : *operands) detail::FieldAccess::check<Exec>(*field);
     });
-    for (const auto* f : residual) local[0] += detail::FieldOps::sum_squares(*f);
+    for (const auto* f : residual) local[0] += detail::FieldOps::sumSquares(*f);
   } catch (const std::exception& error) {
     reason = error.what();
     local[1] = 1.0;
   }
-  MPI_Comm comm = to_mpi_comm(comm_);
+  MPI_Comm comm = toMpiComm(comm_);
   std::array<double, 2> global{};
   MPI_Allreduce(local.data(), global.data(), static_cast<int>(local.size()),
                 MPI_DOUBLE, MPI_SUM, comm);
   if (global[1] != 0.0) {
-    throw std::invalid_argument(collective_failure(local[1] == 0.0, reason, comm_));
+    throw std::invalid_argument(collectiveFailure(local[1] == 0.0, reason, comm_));
   }
   const double norm2 = global[0];
   if (!std::isfinite(norm2)) {
@@ -383,8 +383,8 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
   // allocated or freed. The logical order is newest-first: logical j lives at
   // (head_ - j + m_) % m_.
   head_ = (head_ + 1) % m_;
-  copy_into_history(g_of_x, hist_g_[static_cast<std::size_t>(head_)]);
-  copy_into_history(residual, hist_f_[static_cast<std::size_t>(head_)]);
+  copyIntoHistory(g_of_x, hist_g_[static_cast<std::size_t>(head_)]);
+  copyIntoHistory(residual, hist_f_[static_cast<std::size_t>(head_)]);
 
   // The newest entry is live; older ones age out at m().
   live_ = std::min(live_ + 1, m_);
@@ -396,7 +396,7 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
   // overwritten.
   if (last_residual_norm2_ > 0.0 && norm2 >= last_residual_norm2_) {
     live_ = 1;
-    copy_fields(g_of_x, iterate);
+    copyFields(g_of_x, iterate);
     last_residual_norm2_ = norm2;
     return norm2;
   }
@@ -404,7 +404,7 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
   // One live entry: the constrained LS is trivial (alpha = (1)), so write
   // g(x^k) without paying for the solve.
   if (live_ == 1) {
-    copy_fields(g_of_x, iterate);
+    copyFields(g_of_x, iterate);
     last_residual_norm2_ = norm2;
     return norm2;
   }
@@ -441,7 +441,7 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
   const int k = live_;
   const std::size_t k_size = static_cast<std::size_t>(k);
   const std::size_t kk = k_size * k_size;
-  MPI_Comm comm = to_mpi_comm(comm_);
+  MPI_Comm comm = toMpiComm(comm_);
 
   // Packed local Gram partial sums, entry (a, b) at index a*k + b. Only the
   // upper triangle is accumulated; the lower triangle is mirrored before the
@@ -455,8 +455,8 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
 
   if (fused) {
     const auto cells = hist_f_[0][0].size();
-    detail::dispatch_exec(kind, [&](auto tag) {
-      fused_gram_impl<typename decltype(tag)::type>(d_, k, cells, hist_f_, slots, packed_);
+    detail::dispatchExec(kind, [&](auto tag) {
+      fusedGramImpl<typename decltype(tag)::type>(d_, k, cells, hist_f_, slots, packed_);
     });
   } else {
     for (int ax = 0; ax < d_; ++ax) {
@@ -467,12 +467,12 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
       for (std::size_t a = 0; a < k_size; ++a) {
         for (std::size_t b = a; b < k_size; b += 2) {
           if (b + 1 < k_size) {
-            const auto sums = detail::FieldOps::dot_pair(field(a), field(b), field(b + 1));
+            const auto sums = detail::FieldOps::dotPair(field(a), field(b), field(b + 1));
             packed_[a * k_size + b] += sums[0];
             packed_[a * k_size + b + 1] += sums[1];
           } else {
             packed_[a * k_size + b] += (a == b)
-                ? detail::FieldOps::sum_squares(field(a))
+                ? detail::FieldOps::sumSquares(field(a))
                 : detail::FieldOps::dot(field(a), field(b));
           }
         }
@@ -512,7 +512,7 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
 
   const auto finite = [](double x) { return std::isfinite(x); };
   bool usable = std::all_of(kkt_.begin(), kkt_.begin() + nn, finite) &&
-                solve_in_place(kkt_, sol_, n) &&
+                solveInPlace(kkt_, sol_, n) &&
                 std::all_of(sol_.begin(), sol_.begin() + n_size, finite);
   if (usable) {
     // Backward-error check on the SOLVED system: ||A x - b||_inf against
@@ -549,7 +549,7 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
     // than not mixing.
     auto& newest = hist_g_[static_cast<std::size_t>(head_)];
     for (std::size_t ax = 0; ax < newest.size(); ++ax)
-      iterate[ax]->copy_from(newest[ax]);
+      iterate[ax]->copyFrom(newest[ax]);
     return;
   }
 
@@ -557,8 +557,8 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
   // entries.
   if (fused) {
     const auto cells = iterate[0]->size();
-    detail::dispatch_exec(kind, [&](auto tag) {
-      fused_mix_impl<typename decltype(tag)::type>(d_, k, cells, hist_g_, slots, sol_, iterate);
+    detail::dispatchExec(kind, [&](auto tag) {
+      fusedMixImpl<typename decltype(tag)::type>(d_, k, cells, hist_g_, slots, sol_, iterate);
     });
     return;
   }

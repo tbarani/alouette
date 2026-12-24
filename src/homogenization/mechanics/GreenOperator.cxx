@@ -30,7 +30,7 @@ namespace {
 using DeviceZ = Kokkos::complex<double>;
 
 /// Map field residency to its matching Kokkos execution kind.
-ExecutionKind exec_of(FieldResidency residency) noexcept {
+ExecutionKind execOf(FieldResidency residency) noexcept {
   return residency == FieldResidency::Device ? ExecutionKind::Device
                                              : ExecutionKind::Host;
 }
@@ -96,23 +96,23 @@ constexpr int kPairToComponent[kCartesianAxes][kCartesianAxes] = {
 
 // The two tables must be inverses of each other (compile-time self-check:
 // a transposed pair would silently assemble the wrong physics).
-constexpr bool pair_table_agrees(int a) {
+constexpr bool pairTableAgrees(int a) {
   return kPairToComponent[kComponentCartesian[a][0]]
                          [kComponentCartesian[a][1]] == a;
 }
-static_assert(pair_table_agrees(0) && pair_table_agrees(1) &&
-                  pair_table_agrees(2) && pair_table_agrees(3) &&
-                  pair_table_agrees(4) && pair_table_agrees(5),
+static_assert(pairTableAgrees(0) && pairTableAgrees(1) &&
+                  pairTableAgrees(2) && pairTableAgrees(3) &&
+                  pairTableAgrees(4) && pairTableAgrees(5),
               "the component <-> Cartesian-pair tables must be inverses "
               "(TFEL order xx, yy, zz, xy, xz, yz)");
 
 // Signed FFT frequency of an index n (n = 0..N-1). The M4 form, verbatim.
-KOKKOS_INLINE_FUNCTION int signed_mode(int n, int N) {
+KOKKOS_INLINE_FUNCTION int signedMode(int n, int N) {
   return (n <= (N - 1) / 2) ? n : n - N;
 }
 
 // sin(pi n / N) for a signed mode index n (|n| <= N/2).
-KOKKOS_INLINE_FUNCTION double sin_pi_n_over_N(int n_signed, int N) {
+KOKKOS_INLINE_FUNCTION double sinPiNOverN(int n_signed, int N) {
   return Kokkos::sin(kPi * static_cast<double>(n_signed) /
                      static_cast<double>(N));
 }
@@ -124,16 +124,16 @@ KOKKOS_INLINE_FUNCTION double sin_pi_n_over_N(int n_signed, int N) {
 // q_m h_m = 2 pi n/N (h_m = L_m/N_m), so the signed mode index and h
 // carry the whole symbol -- exactly the construction the M4 checks pin.
 template <class Z>
-KOKKOS_INLINE_FUNCTION Z willot_k(int n_signed, int N, double h) {
-  const double s = sin_pi_n_over_N(n_signed, N);
+KOKKOS_INLINE_FUNCTION Z willotK(int n_signed, int N, double h) {
+  const double s = sinPiNOverN(n_signed, N);
   return {-2.0 * s * s / h, Kokkos::sin(2.0 * kPi * n_signed / N) / h};
 }
 
 // Willot backward-difference symbol k*_m = conj(k_m) (physical units):
 //   real = -2 sin^2(pi n/N)/h, imag = -sin(2 pi n/N)/h.
 template <class Z>
-KOKKOS_INLINE_FUNCTION Z willot_kstar(int n_signed, int N, double h) {
-  const double s = sin_pi_n_over_N(n_signed, N);
+KOKKOS_INLINE_FUNCTION Z willotKstar(int n_signed, int N, double h) {
+  const double s = sinPiNOverN(n_signed, N);
   return {-2.0 * s * s / h, -Kokkos::sin(2.0 * kPi * n_signed / N) / h};
 }
 
@@ -143,12 +143,12 @@ KOKKOS_INLINE_FUNCTION Z willot_kstar(int n_signed, int N, double h) {
 // (n = 3, per mode, Hermitian but NOT symmetric for the HEX1 symbols, so
 // its complex structure must not be exploited) and the stored 6x6
 // reference stiffness whose inverse is the Continuum kind's Nyquist
-// compliance (n = 6, once per apply_operator call): one solver, one pivot
+// compliance (n = 6, once per applyOperator call): one solver, one pivot
 // policy, no second convention. Returns false when a pivot is negligible
 // relative to the largest entry of a -- unreachable for these matrices
 // (see kMinRelativePivot); the caller refuses loudly instead of using it.
 template <int Max, class Z>
-inline bool invert_square(const Z a[], int n, Z inv[]) {
+inline bool invertSquare(const Z a[], int n, Z inv[]) {
   using std::abs;
   Z m[Max][2 * Max];
   double scale = 0.0;
@@ -213,9 +213,9 @@ inline bool invert_square(const Z a[], int n, Z inv[]) {
 //
 // The header pins the inversion "once at construction"; the frozen
 // private surface carries NO member to store it, so it is recomputed once
-// per apply_operator call (a 6x6 inversion, no per-mode cost) -- the same
+// per applyOperator call (a 6x6 inversion, no per-mode cost) -- the same
 // matrix every call, since it is a pure function of lambda0 and mu0.
-void reference_compliance(double lambda0, double mu0, double s[6][6]) {
+void referenceCompliance(double lambda0, double mu0, double s[6][6]) {
   std::complex<double> c0[36];
   for (int r = 0; r < 6; ++r) {
     for (int c = 0; c < 6; ++c) {
@@ -229,7 +229,7 @@ void reference_compliance(double lambda0, double mu0, double s[6][6]) {
     }
   }
   std::complex<double> inv[36];
-  if (!invert_square<kMaxInvertSize>(c0, 6, inv)) {
+  if (!invertSquare<kMaxInvertSize>(c0, 6, inv)) {
     // Unreachable: det = (2 mu0)^2 (3 lambda0 + 2 mu0) * (2 mu0)^3 > 0
     // for the constructor-validated references. Loud, never a garbage
     // compliance.
@@ -249,7 +249,7 @@ void reference_compliance(double lambda0, double mu0, double s[6][6]) {
 // True when the GLOBAL mode index along some even axis is the Nyquist
 // index N_m/2 (q_m = pi/h_m): the Continuum kind's declared convention
 // applies there, and only there.
-KOKKOS_INLINE_FUNCTION bool is_nyquist_mode(const int global[3], const int dims[3]) {
+KOKKOS_INLINE_FUNCTION bool isNyquistMode(const int global[3], const int dims[3]) {
   for (int m = 0; m < kCartesianAxes; ++m) {
     if (dims[m] % 2 == 0 && global[m] == dims[m] / 2) {
       return true;
@@ -261,11 +261,11 @@ KOKKOS_INLINE_FUNCTION bool is_nyquist_mode(const int global[3], const int dims[
 // The per-mode configuration the symbol assembly consumes: the kind's
 // symbol table (HEX1 / continuum), the reference constants and, for the
 // Continuum control, its declared Nyquist compliance replacement. Built
-// once per apply_operator call (its 6x6 inversion is once-per-call there)
+// once per applyOperator call (its 6x6 inversion is once-per-call there)
 // and once per symbol() call.
 //
-// ONE ASSEMBLY, TWO FRONTS (the D13 requirement). symbol_action() below is
-// the single per-mode source of the 6x6 strain Green matrix: apply_operator
+// ONE ASSEMBLY, TWO FRONTS (the D13 requirement). symbolAction() below is
+// the single per-mode source of the 6x6 strain Green matrix: applyOperator
 // feeds it the polarisation mode and gets the correction mode, symbol()
 // feeds it the six unit vectors and gets the matrix columns. The Newton
 // driver's J = I - Ghat (K - C0) therefore CANNOT drift from the operator
@@ -284,11 +284,11 @@ struct SymbolContext {
 // \param kind        Which operator.
 // \param lambda0     The reference first Lamé coefficient.
 // \param mu0         The reference shear modulus.
-// \param dims        The GLOBAL extents (for signed_mode and the Nyquist test).
+// \param dims        The GLOBAL extents (for signedMode and the Nyquist test).
 // \param h           The physical grid spacings.
 // \param ctx         OUT: the context; the compliance is computed only for
 //                    the Continuum kind (its declared convention).
-void build_symbol_context(GreenOperatorKind kind, double lambda0, double mu0,
+void buildSymbolContext(GreenOperatorKind kind, double lambda0, double mu0,
                           const int dims[3], const double h[3],
                           SymbolContext& ctx) {
   ctx.kind = kind;
@@ -300,7 +300,7 @@ void build_symbol_context(GreenOperatorKind kind, double lambda0, double mu0,
   }
   ctx.has_compliance = (kind == GreenOperatorKind::Continuum);
   if (ctx.has_compliance) {
-    reference_compliance(lambda0, mu0, ctx.compliance);
+    referenceCompliance(lambda0, mu0, ctx.compliance);
   }
 }
 
@@ -312,9 +312,9 @@ void build_symbol_context(GreenOperatorKind kind, double lambda0, double mu0,
  * difference symbols of the kind, the k = 0 zero guard, the Continuum
  * Nyquist compliance branch, the acoustic tensor with the backward symbol
  * on the stress slot, and the symmetrized displacement gradient). The
- * sequence of operations reproduces the original fused apply_operator
+ * sequence of operations reproduces the original fused applyOperator
  * loop statement by statement, so the fixed-point path stays bit-identical
- * (the m5 checks pin it); `apply_operator` calls this per mode with the
+ * (the m5 checks pin it); `applyOperator` calls this per mode with the
  * polarisation and `symbol()` calls it six times with the unit vectors.
  *
  * \param ctx    The per-mode configuration (kind, references, dims, h).
@@ -324,7 +324,7 @@ void build_symbol_context(GreenOperatorKind kind, double lambda0, double mu0,
  * \param out    OUT: the correction mode (6 true-shear components).
  * \return False if the reference acoustic tensor could not be inverted.
  */
-KOKKOS_INLINE_FUNCTION bool try_symbol_action(const SymbolContext& ctx, const int global[3],
+KOKKOS_INLINE_FUNCTION bool trySymbolAction(const SymbolContext& ctx, const int global[3],
                                                const double q[3], const DeviceZ tau[6],
                                                DeviceZ out[6]) {
   using Z = DeviceZ;
@@ -336,9 +336,9 @@ KOKKOS_INLINE_FUNCTION bool try_symbol_action(const SymbolContext& ctx, const in
   Z ksm[3];
   if (ctx.kind == GreenOperatorKind::WillotHEX1) {
     for (int m = 0; m < kCartesianAxes; ++m) {
-      const int n = signed_mode(global[m], ctx.dims[m]);
-      km[m] = willot_k<Z>(n, ctx.dims[m], ctx.h[m]);
-      ksm[m] = willot_kstar<Z>(n, ctx.dims[m], ctx.h[m]);
+      const int n = signedMode(global[m], ctx.dims[m]);
+      km[m] = willotK<Z>(n, ctx.dims[m], ctx.h[m]);
+      ksm[m] = willotKstar<Z>(n, ctx.dims[m], ctx.h[m]);
     }
   } else {
     for (int m = 0; m < kCartesianAxes; ++m) {
@@ -368,7 +368,7 @@ KOKKOS_INLINE_FUNCTION bool try_symbol_action(const SymbolContext& ctx, const in
   // WillotHEX1 never takes this branch (its symbol is real at q_m = pi --
   // no convention needed).
   if (ctx.kind == GreenOperatorKind::Continuum &&
-      is_nyquist_mode(global, ctx.dims)) {
+      isNyquistMode(global, ctx.dims)) {
     for (int a = 0; a < kSymComponents; ++a) {
       Z corr{0.0, 0.0};
       for (int b = 0; b < kSymComponents; ++b) {
@@ -443,14 +443,14 @@ KOKKOS_INLINE_FUNCTION bool try_symbol_action(const SymbolContext& ctx, const in
   return true;
 }
 
-void symbol_action(const SymbolContext& ctx, const int global[3], const double q[3],
+void symbolAction(const SymbolContext& ctx, const int global[3], const double q[3],
                    const std::complex<double> tau[6], std::complex<double> out[6]) {
   DeviceZ device_tau[kSymComponents];
   DeviceZ device_out[kSymComponents];
   for (int a = 0; a < kSymComponents; ++a) {
     device_tau[a] = DeviceZ(tau[a].real(), tau[a].imag());
   }
-  if (!try_symbol_action(ctx, global, q, device_tau, device_out))
+  if (!trySymbolAction(ctx, global, q, device_tau, device_out))
     throw std::runtime_error(
         "GreenOperator: singular reference acoustic tensor at global mode (" +
         std::to_string(global[0]) + ", " + std::to_string(global[1]) + ", " +
@@ -462,7 +462,7 @@ void symbol_action(const SymbolContext& ctx, const int global[3], const double q
 
 /// Apply the elastic Green operator across the local spectral slab in `Exec`.
 template <class Exec>
-void apply_operator_impl(
+void applyOperatorImpl(
     int nx, int ny, const SpectralGrid& grid, const SymbolContext& ctx,
     const std::vector<Field<std::complex<double>>>& tau_hat,
     std::vector<Field<std::complex<double>>>& eps_corr_hat) {
@@ -472,8 +472,8 @@ void apply_operator_impl(
     const std::size_t idx = static_cast<std::size_t>(a);
     detail::FieldAccess::check<Exec>(tau_hat[idx]);
     detail::FieldAccess::check<Exec>(eps_corr_hat[idx]);
-    in[a] = detail::FieldAccess::const_complex_span<Exec>(tau_hat[idx], true);
-    out[a] = detail::FieldAccess::complex_span<Exec>(eps_corr_hat[idx], false);
+    in[a] = detail::FieldAccess::constComplexSpan<Exec>(tau_hat[idx], true);
+    out[a] = detail::FieldAccess::complexSpan<Exec>(eps_corr_hat[idx], false);
   }
   const std::size_t count = in[0].size();
   if (count == 0) {
@@ -493,15 +493,15 @@ void apply_operator_impl(
             origin[0] + static_cast<int>(index % unx),
             origin[1] + static_cast<int>((index / unx) % uny),
             origin[2] + static_cast<int>(index / (unx * uny))};
-        const double q[3] = {dk[0] * signed_mode(global[0], ctx.dims[0]),
-                             dk[1] * signed_mode(global[1], ctx.dims[1]),
-                             dk[2] * signed_mode(global[2], ctx.dims[2])};
+        const double q[3] = {dk[0] * signedMode(global[0], ctx.dims[0]),
+                             dk[1] * signedMode(global[1], ctx.dims[1]),
+                             dk[2] * signedMode(global[2], ctx.dims[2])};
         DeviceZ input[kSymComponents];
         DeviceZ output[kSymComponents];
         for (int a = 0; a < kSymComponents; ++a) {
           input[a] = in[a].load(index);
         }
-        if (!try_symbol_action(ctx, global, q, input, output)) {
+        if (!trySymbolAction(ctx, global, q, input, output)) {
           ++bad_count;
           return;
         }
@@ -511,7 +511,7 @@ void apply_operator_impl(
       },
       bad);
   for (auto& out_field : eps_corr_hat) {
-    detail::FieldAccess::mark_written<Exec>(out_field);
+    detail::FieldAccess::markWritten<Exec>(out_field);
   }
   if (bad != 0) {
     throw std::runtime_error(
@@ -521,7 +521,7 @@ void apply_operator_impl(
 
 /// Accumulate the rank-local squared spectral stress divergence norm in `Exec`.
 template <class Exec>
-double residual_norm2_local_impl(
+double residualNorm2LocalImpl(
     int nx, int ny, int d, double lambda0, double mu0, bool half_spectrum,
     bool even_nx, int nyquist_x, const SpectralGrid& grid,
     const std::vector<Field<std::complex<double>>>& eps_hat,
@@ -532,8 +532,8 @@ double residual_norm2_local_impl(
     const std::size_t idx = static_cast<std::size_t>(a);
     detail::FieldAccess::check<Exec>(eps_hat[idx]);
     detail::FieldAccess::check<Exec>(tau_hat[idx]);
-    eps[a] = detail::FieldAccess::const_complex_span<Exec>(eps_hat[idx], true);
-    tau[a] = detail::FieldAccess::const_complex_span<Exec>(tau_hat[idx], true);
+    eps[a] = detail::FieldAccess::constComplexSpan<Exec>(eps_hat[idx], true);
+    tau[a] = detail::FieldAccess::constComplexSpan<Exec>(tau_hat[idx], true);
   }
   const std::size_t count = eps[0].size();
   if (count == 0) {
@@ -562,8 +562,8 @@ double residual_norm2_local_impl(
         DeviceZ e[kSymComponents];
         DeviceZ t[kSymComponents];
         for (int j = 0; j < d; ++j) {
-          kstar[j] = willot_kstar<DeviceZ>(
-              signed_mode(global[j], global_shape[j]), global_shape[j],
+          kstar[j] = willotKstar<DeviceZ>(
+              signedMode(global[j], global_shape[j]), global_shape[j],
               spacing[j]);
         }
         for (int a = 0; a < kSymComponents; ++a) {
@@ -645,7 +645,7 @@ void GreenOperator::symbol(int gi, int gj, int gk,
   const int dims[3] = {grid_.Nx, grid_.Ny, grid_.Nz};
   const double h[3] = {grid_.dx, grid_.dy, grid_.dz};
   SymbolContext ctx;
-  build_symbol_context(kind_, lambda0_, mu0_, dims, h, ctx);
+  buildSymbolContext(kind_, lambda0_, mu0_, dims, h, ctx);
 
   const int global[3] = {gi, gj, gk};
   // The physical wave numbers at that GLOBAL mode (the grid's tables are
@@ -658,25 +658,25 @@ void GreenOperator::symbol(int gi, int gj, int gk,
   // Column d of the 6x6 matrix: the action on the unit polarisation e_d.
   // Row-major out[a*6+b], row = the correction component a, column = the
   // polarisation component b (the header's contract). One assembly, two
-  // fronts: this is exactly the operator apply_operator applies per mode.
+  // fronts: this is exactly the operator applyOperator applies per mode.
   for (int d = 0; d < kSymComponents; ++d) {
     std::complex<double> unit[6] = {};
     unit[d] = std::complex<double>(1.0, 0.0);
     std::complex<double> col[6];
-    symbol_action(ctx, global, q, unit, col);
+    symbolAction(ctx, global, q, unit, col);
     for (int a = 0; a < kSymComponents; ++a) {
       out[a * kSymComponents + d] = col[a];
     }
   }
 }
 
-void GreenOperator::apply_operator(
+void GreenOperator::applyOperator(
     const std::vector<Field<std::complex<double>>>& tau_hat,
     std::vector<Field<std::complex<double>>>& eps_corr_hat) const {
   if (tau_hat.size() != static_cast<std::size_t>(kSymComponents) ||
       eps_corr_hat.size() != static_cast<std::size_t>(kSymComponents)) {
     throw std::invalid_argument(
-        "GreenOperator::apply_operator: needs the 6 polarisation fields "
+        "GreenOperator::applyOperator: needs the 6 polarisation fields "
         "and the 6 correction fields (TFEL order, true shear components)");
   }
   for (int a = 0; a < kSymComponents; ++a) {
@@ -686,33 +686,33 @@ void GreenOperator::apply_operator(
     if (in[0] != nx_ || in[1] != ny_ || in[2] != nz_ || out[0] != nx_ ||
         out[1] != ny_ || out[2] != nz_) {
       throw std::invalid_argument(
-          "GreenOperator::apply_operator: every field must carry the "
+          "GreenOperator::applyOperator: every field must carry the "
           "configured local slab extents (nx, ny, nz)");
     }
   }
 
   // The Continuum Nyquist replacement, S = (C0)^{-1}, is a pure function
   // of (lambda0_, mu0_) -- computed once per call, only for the kind that
-  // declares the convention (see reference_compliance for why this is not
+  // declares the convention (see referenceCompliance for why this is not
   // a constructor member).
   const int dims[3] = {grid_.Nx, grid_.Ny, grid_.Nz};
   const double h[3] = {grid_.dx, grid_.dy, grid_.dz};
   SymbolContext ctx;
-  build_symbol_context(kind_, lambda0_, mu0_, dims, h, ctx);
+  buildSymbolContext(kind_, lambda0_, mu0_, dims, h, ctx);
 
-  detail::dispatch_exec(exec_of(tau_hat[0].residency()), [&](auto tag) {
-    apply_operator_impl<typename decltype(tag)::type>(
+  detail::dispatchExec(execOf(tau_hat[0].residency()), [&](auto tag) {
+    applyOperatorImpl<typename decltype(tag)::type>(
         nx_, ny_, grid_, ctx, tau_hat, eps_corr_hat);
   });
 }
 
-double GreenOperator::residual_norm2_local(
+double GreenOperator::residualNorm2Local(
     const std::vector<Field<std::complex<double>>>& eps_hat,
     const std::vector<Field<std::complex<double>>>& tau_hat) const {
   if (eps_hat.size() != static_cast<std::size_t>(kSymComponents) ||
       tau_hat.size() != static_cast<std::size_t>(kSymComponents)) {
     throw std::invalid_argument(
-        "GreenOperator::residual_norm2_local: needs the 6 strain fields and "
+        "GreenOperator::residualNorm2Local: needs the 6 strain fields and "
         "the 6 polarisation fields (TFEL order, true shear components)");
   }
   for (int a = 0; a < kSymComponents; ++a) {
@@ -723,7 +723,7 @@ double GreenOperator::residual_norm2_local(
     if (e[0] != nx_ || e[1] != ny_ || e[2] != nz_ || t[0] != nx_ ||
         t[1] != ny_ || t[2] != nz_) {
       throw std::invalid_argument(
-          "GreenOperator::residual_norm2_local: every field must carry the "
+          "GreenOperator::residualNorm2Local: every field must carry the "
           "configured local slab extents (nx, ny, nz)");
     }
   }
@@ -733,7 +733,7 @@ double GreenOperator::residual_norm2_local(
   // extra transforms): r_i = sum_j k*_j sigma_hat_ij.
   //
   // THE SYMBOLS ARE ALWAYS THE HEX1 BACKWARD PHYSICAL SYMBOLS
-  // (willot_kstar), INDEPENDENT OF THE OPERATOR KIND -- exactly as M4
+  // (willotKstar), INDEPENDENT OF THE OPERATOR KIND -- exactly as M4
   // fills its sym_res_ unconditionally: the monitor judges the DISCRETE
   // equilibrium, so the Continuum control's pathology shows up as a
   // residual instead of being hidden by judging the control against its
@@ -765,8 +765,8 @@ double GreenOperator::residual_norm2_local(
   const bool half_spectrum = (half_axis_ == 0);
   const bool even_nx = (grid_.Nx % 2 == 0);
   const int nyquist_x = grid_.Nx / 2;
-  return detail::dispatch_exec(exec_of(eps_hat[0].residency()), [&](auto tag) {
-    return residual_norm2_local_impl<typename decltype(tag)::type>(
+  return detail::dispatchExec(execOf(eps_hat[0].residency()), [&](auto tag) {
+    return residualNorm2LocalImpl<typename decltype(tag)::type>(
         nx_, ny_, d_, lambda0_, mu0_, half_spectrum, even_nx, nyquist_x, grid_,
         eps_hat, tau_hat);
   });

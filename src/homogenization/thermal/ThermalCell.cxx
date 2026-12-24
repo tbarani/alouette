@@ -35,13 +35,13 @@ namespace thermal {
 namespace {
 
 /// Map field residency to its matching Kokkos execution kind.
-ExecutionKind exec_of(FieldResidency residency) noexcept {
+ExecutionKind execOf(FieldResidency residency) noexcept {
   return residency == FieldResidency::Host ? ExecutionKind::Host
                                            : ExecutionKind::Device;
 }
 
 /// Convert a flat x-fastest linear index back to local voxel coordinates `(i, j, k)`.
-void decode_coords(std::size_t idx, int nx, int ny, int& i, int& j,
+void decodeCoords(std::size_t idx, int nx, int ny, int& i, int& j,
                    int& k) noexcept {
   const std::size_t unx = static_cast<std::size_t>(nx);
   const std::size_t uny = static_cast<std::size_t>(ny);
@@ -52,7 +52,7 @@ void decode_coords(std::size_t idx, int nx, int ny, int& i, int& j,
 
 /// Read one scalar value from `view(idx)` onto the host for error reporting.
 template <class Exec>
-double read_scalar_at(const detail::ConstRealView<Exec>& view,
+double readScalarAt(const detail::ConstRealView<Exec>& view,
                       std::size_t idx) {
   double val = 0.0;
   const Kokkos::View<double, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>
@@ -63,12 +63,12 @@ double read_scalar_at(const detail::ConstRealView<Exec>& view,
   return val;
 }
 
-KOKKOS_INLINE_FUNCTION bool spd_2x2(double xx, double yy, double xy) {
+KOKKOS_INLINE_FUNCTION bool spd2x2(double xx, double yy, double xy) {
   return Kokkos::isfinite(xx) && Kokkos::isfinite(yy) &&
          Kokkos::isfinite(xy) && xx > 0.0 && (xx * yy - xy * xy) > 0.0;
 }
 
-KOKKOS_INLINE_FUNCTION bool spd_3x3(double xx, double yy, double zz, double xy,
+KOKKOS_INLINE_FUNCTION bool spd3x3(double xx, double yy, double zz, double xy,
                                     double xz, double yz) {
   if (!Kokkos::isfinite(xx) || !Kokkos::isfinite(yy) ||
       !Kokkos::isfinite(zz) || !Kokkos::isfinite(xy) ||
@@ -83,7 +83,7 @@ KOKKOS_INLINE_FUNCTION bool spd_3x3(double xx, double yy, double zz, double xy,
   return m1 > 0.0 && m2 > 0.0 && det3 > 0.0;
 }
 
-KOKKOS_INLINE_FUNCTION void eigs_2x2(double xx, double yy, double xy,
+KOKKOS_INLINE_FUNCTION void eigs2x2(double xx, double yy, double xy,
                                      double& emin, double& emax) {
   const double tr2 = 0.5 * (xx + yy);
   const double diff = 0.5 * (xx - yy);
@@ -92,7 +92,7 @@ KOKKOS_INLINE_FUNCTION void eigs_2x2(double xx, double yy, double xy,
   emax = tr2 + rad;
 }
 
-KOKKOS_INLINE_FUNCTION void eigs_3x3(double a00, double a11, double a22,
+KOKKOS_INLINE_FUNCTION void eigs3x3(double a00, double a11, double a22,
                                      double a01, double a02, double a12,
                                      double& emin, double& emax) {
   const double p1 = a01 * a01 + a02 * a02 + a12 * a12;
@@ -143,14 +143,14 @@ KOKKOS_INLINE_FUNCTION void eigs_3x3(double a00, double a11, double a22,
 }
 
 template <class Exec>
-KOKKOS_INLINE_FUNCTION void aniso_voxel_eigs(
+KOKKOS_INLINE_FUNCTION void anisoVoxelEigs(
     const Kokkos::Array<detail::ConstRealView<Exec>, 6>& k, std::size_t n_in,
     int d, std::size_t i, double& emin, double& emax) {
   if (d == 2) {
     const double kxy = (n_in == 3) ? k[2](i) : k[3](i);
-    eigs_2x2(k[0](i), k[1](i), kxy, emin, emax);
+    eigs2x2(k[0](i), k[1](i), kxy, emin, emax);
   } else {
-    eigs_3x3(k[0](i), k[1](i), k[2](i), k[3](i), k[4](i), k[5](i), emin, emax);
+    eigs3x3(k[0](i), k[1](i), k[2](i), k[3](i), k[4](i), k[5](i), emin, emax);
   }
 }
 
@@ -168,7 +168,7 @@ KOKKOS_INLINE_FUNCTION void aniso_voxel_eigs(
  * \param rule  Which face rule to apply.
  * \return The bond conductance.
  */
-KOKKOS_INLINE_FUNCTION double face_conductance(double left, double right,
+KOKKOS_INLINE_FUNCTION double faceConductance(double left, double right,
                                                FaceRule rule) {
   if (rule == FaceRule::ArithmeticMean) {
     return 0.5 * (left + right);
@@ -227,7 +227,7 @@ struct FaceConductance {
     } else {
       next = src(i - axis_index * stride);
     }
-    dst(i) = face_conductance(src(i), next, rule);
+    dst(i) = faceConductance(src(i), next, rule);
   }
 };
 
@@ -303,8 +303,8 @@ struct AnisotropicSpdCheck {
   KOKKOS_INLINE_FUNCTION void operator()(std::size_t i,
                                          std::size_t& min_bad) const {
     const bool ok = (n_in == 3)
-        ? spd_2x2(k[0](i), k[1](i), k[2](i))
-        : spd_3x3(k[0](i), k[1](i), k[2](i), k[3](i), k[4](i), k[5](i));
+        ? spd2x2(k[0](i), k[1](i), k[2](i))
+        : spd3x3(k[0](i), k[1](i), k[2](i), k[3](i), k[4](i), k[5](i));
     if (!ok && i < min_bad) {
       min_bad = i;
     }
@@ -319,7 +319,7 @@ struct AnisotropicEigMinMax {
   KOKKOS_INLINE_FUNCTION void operator()(
       std::size_t i, Kokkos::MinMaxScalar<double>& mm) const {
     double emin = 0.0, emax = 0.0;
-    aniso_voxel_eigs<Exec>(k, n_in, d, i, emin, emax);
+    anisoVoxelEigs<Exec>(k, n_in, d, i, emin, emax);
     if (emin < mm.min_val) mm.min_val = emin;
     if (emax > mm.max_val) mm.max_val = emax;
   }
@@ -339,7 +339,7 @@ struct FieldDiff {
 constexpr int kAndersonM = 5;
 
 /// A01 (the 2026-11-09 audit): the monitor is evaluated BEFORE the projection
-/// (`apply_operator_with_E_mode()`), so the iterate at `it == 0` is the
+/// (`applyOperatorWithEMode()`), so the iterate at `it == 0` is the
 /// CALLER's seed. A seed can be divergence-free yet carry a wrong mean or a
 /// curl-incompatible mode: `eta <= eta_tol` alone is then not sufficient.
 /// The convergence exit is therefore permitted only from the first PROJECTED
@@ -347,18 +347,18 @@ constexpr int kAndersonM = 5;
 /// converged answer is unchanged.
 constexpr int kFirstProjectedIteration = 1;
 
-/// MPI tag of the "first slice of my slab" ring shift (see compute_faces).
+/// MPI tag of the "first slice of my slab" ring shift (see computeFaces).
 constexpr int kTagFirstSlice = 102;
 
 template <class Exec>
-void check_fields_impl(const std::vector<Field<double>>& fields, int count) {
+void checkFieldsImpl(const std::vector<Field<double>>& fields, int count) {
   for (int a = 0; a < count; ++a) {
     detail::FieldAccess::check<Exec>(fields[static_cast<std::size_t>(a)]);
   }
 }
 
 template <class Exec>
-std::pair<std::string, std::array<double, 2>> validate_and_minmax_scalar_impl(
+std::pair<std::string, std::array<double, 2>> validateAndMinmaxScalarImpl(
     const Field<double>& voxels) {
   detail::FieldAccess::check<Exec>(voxels);
   std::array<double, 2> mm{std::numeric_limits<double>::infinity(),
@@ -378,8 +378,8 @@ std::pair<std::string, std::array<double, 2>> validate_and_minmax_scalar_impl(
       Kokkos::Min<std::size_t>(first_bad));
   if (first_bad < n) {
     int i = 0, j = 0, k = 0;
-    decode_coords(first_bad, voxels.extent(0), voxels.extent(1), i, j, k);
-    const double value = read_scalar_at<Exec>(v, first_bad);
+    decodeCoords(first_bad, voxels.extent(0), voxels.extent(1), i, j, k);
+    const double value = readScalarAt<Exec>(v, first_bad);
     return {"ThermalCell: lambda_voxels(" + std::to_string(i) + ", " +
                 std::to_string(j) + ", " + std::to_string(k) + ") = " +
                 std::to_string(value) +
@@ -403,7 +403,7 @@ std::pair<std::string, std::array<double, 2>> validate_and_minmax_scalar_impl(
 }
 
 template <class Exec>
-void validate_and_minmax_aniso_impl(
+void validateAndMinmaxAnisoImpl(
     const std::vector<Field<double>>& kappa, int d, bool need_eigs,
     std::string& local_err, double& local_min, double& local_max) {
   local_err.clear();
@@ -428,7 +428,7 @@ void validate_and_minmax_aniso_impl(
       Kokkos::Min<std::size_t>(first_bad));
   if (first_bad < n_voxels) {
     int i = 0, j = 0, k = 0;
-    decode_coords(first_bad, kappa[0].extent(0), kappa[0].extent(1), i, j, k);
+    decodeCoords(first_bad, kappa[0].extent(0), kappa[0].extent(1), i, j, k);
     local_err = "ThermalCell: kappa_tensor(" + std::to_string(i) + ", " +
                 std::to_string(j) + ", " + std::to_string(k) +
                 ") is not finite and symmetric positive definite";
@@ -447,7 +447,7 @@ void validate_and_minmax_aniso_impl(
 }
 
 template <class Exec>
-void compute_faces_impl(const Field<double>& voxels,
+void computeFacesImpl(const Field<double>& voxels,
                         std::vector<Field<double>>& lambda_face,
                         int d, int nx, int ny, int nz,
                         const std::array<bool, 3>& axis_is_split,
@@ -459,7 +459,7 @@ void compute_faces_impl(const Field<double>& voxels,
   if (voxels.residency() != residency) {
     uploaded = std::make_unique<Field<double>>("conductivity", nx, ny, nz,
                                                residency);
-    uploaded->copy_from(voxels);
+    uploaded->copyFrom(voxels);
   }
   const Field<double>& src_field = uploaded ? *uploaded : voxels;
   detail::FieldAccess::check<Exec>(src_field);
@@ -471,7 +471,7 @@ void compute_faces_impl(const Field<double>& voxels,
       1, static_cast<std::size_t>(nx),
       static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny)};
   std::array<detail::RealView<Exec>, 3> ghosts;
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
+  MPI_Comm comm = core::toMpiComm(mpi_comm);
   const Exec exec;
 
   for (int a = 0; a < d; ++a) {
@@ -483,7 +483,7 @@ void compute_faces_impl(const Field<double>& voxels,
     const int extent = shape[au];
     const std::size_t count =
         (extent > 0) ? (src.size() / static_cast<std::size_t>(extent)) : 0;
-    core::collective_guard(mpi_comm, "ThermalCell: face packing", [&] {
+    core::collectiveGuard(mpi_comm, "ThermalCell: face packing", [&] {
       if (count > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         throw std::invalid_argument("face size exceeds an MPI count");
       }
@@ -525,12 +525,12 @@ void compute_faces_impl(const Field<double>& voxels,
           FaceConductance<Exec>{src, ghosts[au], dst, stride, extent, split,
                                 face_rule});
     }
-    detail::FieldAccess::mark_written<Exec>(lambda_face[au]);
+    detail::FieldAccess::markWritten<Exec>(lambda_face[au]);
   }
 }
 
 template <class Exec>
-void assemble_polarisation_impl(
+void assemblePolarisationImpl(
     bool is_anisotropic, int d, double lambda0,
     const std::vector<Field<double>>& kappa_tensor,
     const std::vector<Field<double>>& lambda_face,
@@ -557,7 +557,7 @@ void assemble_polarisation_impl(
                            detail::RangePolicy<Exec>(exec, 0, n), op);
     }
     for (auto& field : P) {
-      detail::FieldAccess::mark_written<Exec>(field);
+      detail::FieldAccess::markWritten<Exec>(field);
     }
     return;
   }
@@ -578,12 +578,12 @@ void assemble_polarisation_impl(
           "thermal polarization", detail::RangePolicy<Exec>(exec, 0, n),
           ThermalPolarization<Exec>{conductivity, gradient, dst, lambda0});
     }
-    detail::FieldAccess::mark_written<Exec>(P[au]);
+    detail::FieldAccess::markWritten<Exec>(P[au]);
   }
 }
 
 template <class Exec>
-void local_current_sums_impl(bool is_anisotropic,
+void localCurrentSumsImpl(bool is_anisotropic,
                              const std::vector<Field<double>>& kappa_tensor,
                              const std::vector<Field<double>>& lambda_face,
                              const std::vector<Field<double>>& eps, int d,
@@ -630,7 +630,7 @@ void local_current_sums_impl(bool is_anisotropic,
 }
 
 template <class Exec>
-void compute_fp_residuals_impl(const std::vector<Field<double>>& g_eps,
+void computeFpResidualsImpl(const std::vector<Field<double>>& g_eps,
                                const std::vector<Field<double>>& eps,
                                std::vector<Field<double>>& fp_residual,
                                int d) {
@@ -652,7 +652,7 @@ void compute_fp_residuals_impl(const std::vector<Field<double>>& g_eps,
                            detail::RangePolicy<Exec>(exec, 0, n),
                            FieldDiff<Exec>{g, x, f});
     }
-    detail::FieldAccess::mark_written<Exec>(fp_residual[au]);
+    detail::FieldAccess::markWritten<Exec>(fp_residual[au]);
   }
 }
 
@@ -663,7 +663,7 @@ void compute_fp_residuals_impl(const std::vector<Field<double>>& g_eps,
  * \param comm       MPI communicator shared across ranks.
  * \throws std::invalid_argument If some ranks pass NaN and others pass an explicit value.
  */
-void check_lambda_ref_auto_agreement(double lambda_ref, MPI_Comm comm) {
+void checkLambdaRefAutoAgreement(double lambda_ref, MPI_Comm comm) {
   const int local_auto = std::isnan(lambda_ref) ? 1 : 0;
   int min_auto = local_auto;
   int max_auto = local_auto;
@@ -680,14 +680,14 @@ void check_lambda_ref_auto_agreement(double lambda_ref, MPI_Comm comm) {
  * \brief Collectively validate an explicit reference conductivity and rank agreement.
  *
  * \param lambda_ref Explicit (non-NaN) reference conductivity on this rank.
- * \param mpi_comm   Opaque communicator pointer for collective_failure.
+ * \param mpi_comm   Opaque communicator pointer for collectiveFailure.
  * \param comm       MPI communicator for MPI_Bcast.
  * \return Validated, rank-identical reference conductivity.
  * \throws std::invalid_argument If non-positive, non-finite, or mismatched across ranks.
  */
-double validate_explicit_lambda_ref(double lambda_ref, void* mpi_comm,
+double validateExplicitLambdaRef(double lambda_ref, void* mpi_comm,
                                     MPI_Comm comm) {
-  const std::string refusal = core::collective_failure(
+  const std::string refusal = core::collectiveFailure(
       lambda_ref > 0.0 && std::isfinite(lambda_ref),
       "ThermalCell: lambda_ref must be positive and finite", mpi_comm);
   if (!refusal.empty()) {
@@ -695,7 +695,7 @@ double validate_explicit_lambda_ref(double lambda_ref, void* mpi_comm,
   }
   double root_ref = lambda_ref;
   MPI_Bcast(&root_ref, 1, MPI_DOUBLE, 0, comm);
-  const std::string mismatch = core::collective_failure(
+  const std::string mismatch = core::collectiveFailure(
       lambda_ref == root_ref,
       "ThermalCell: lambda_ref must match on all ranks", mpi_comm);
   if (!mismatch.empty()) {
@@ -749,7 +749,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   if (Nx_ <= 0 || Ny_ <= 0 || Nz_ <= 0) {
     throw std::invalid_argument("ThermalCell: grid extents must be positive");
   }
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+  MPI_Comm comm = core::toMpiComm(mpi_comm_);
   MPI_Comm_rank(comm, &my_rank_);
   MPI_Comm_size(comm, &n_ranks_);
 
@@ -761,9 +761,9 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   fft_ = std::make_unique<detail::CellFft>(fft_kind, std::array{Nx_, Ny_, Nz_},
                                            mpi_comm_, execution, transport);
   const auto low = fft_->origin();
-  const auto s_low = fft_->spectral_origin();
-  const auto real = fft_->real_shape();
-  const auto spectral = fft_->spectral_shape();
+  const auto s_low = fft_->spectralOrigin();
+  const auto real = fft_->realShape();
+  const auto spectral = fft_->spectralShape();
   const auto residency = fft_->residency();
   nx_ = real[0]; ny_ = real[1]; nz_ = real[2];
   sx_ = spectral[0]; sy_ = spectral[1]; sz_ = spectral[2];
@@ -771,9 +771,9 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   // The conductivity must be exactly this rank's slab: a field built on the
   // global grid would be silently misindexed at np > 1. The check reads THIS
   // rank's extents, so a refusal is coordinated BEFORE the first reduction
-  // below (global_minmax): pre-fix, one rank threw while its peers walked
+  // below (globalMinmax): pre-fix, one rank threw while its peers walked
   // into the reduction (the 2026-11-09 audit, A03).
-  core::collective_guard(mpi_comm_, "ThermalCell", [&] {
+  core::collectiveGuard(mpi_comm_, "ThermalCell", [&] {
     if (lambda_voxels.extent(0) != nx_ || lambda_voxels.extent(1) != ny_ ||
         lambda_voxels.extent(2) != nz_) {
       throw std::invalid_argument(
@@ -787,24 +787,24 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     if (residency == FieldResidency::Host) {
       detail::FieldAccess::check<detail::HostExec>(lambda_voxels);
     } else {
-      detail::dispatch_exec(exec_of(lambda_voxels.residency()), [&](auto tag) {
+      detail::dispatchExec(execOf(lambda_voxels.residency()), [&](auto tag) {
         detail::FieldAccess::check<typename decltype(tag)::type>(lambda_voxels);
       });
     }
   });
 
   // A05 (the 2026-11-09 audit): refuse a non-physical conductivity voxel
-  // BEFORE the first reduction (global_minmax). The scan reads THIS rank's
-  // data, so the verdict is reduced through core::collective_failure and
+  // BEFORE the first reduction (globalMinmax). The scan reads THIS rank's
+  // data, so the verdict is reduced through core::collectiveFailure and
   // every rank throws the SAME std::invalid_argument. It runs
   // unconditionally: an explicit positive lambda_ref does not make a
   // negative, zero or NaN voxel physical.
-  auto [local_bad_lambda, mm] = detail::dispatch_exec(
-      exec_of(lambda_voxels.residency()), [&](auto tag) {
-        return validate_and_minmax_scalar_impl<typename decltype(tag)::type>(
+  auto [local_bad_lambda, mm] = detail::dispatchExec(
+      execOf(lambda_voxels.residency()), [&](auto tag) {
+        return validateAndMinmaxScalarImpl<typename decltype(tag)::type>(
             lambda_voxels);
       });
-  const std::string lambda_refusal = core::collective_failure(
+  const std::string lambda_refusal = core::collectiveFailure(
       local_bad_lambda.empty(), local_bad_lambda, mpi_comm_);
   if (!lambda_refusal.empty()) {
     throw std::invalid_argument(lambda_refusal);
@@ -826,7 +826,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   MPI_Allreduce(MPI_IN_PLACE, packed, 2, MPI_DOUBLE, MPI_MIN, comm);
   mm[0] = packed[0];
   mm[1] = -packed[1];
-  check_lambda_ref_auto_agreement(lambda_ref, comm);
+  checkLambdaRefAutoAgreement(lambda_ref, comm);
   if (std::isnan(lambda_ref)) {
     lambda0_ = 0.5 * (mm[0] + mm[1]);
     if (!(lambda0_ > 0.0) || !std::isfinite(lambda0_)) {
@@ -835,11 +835,11 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
           "and finite; pass an explicit lambda_ref");
     }
   } else {
-    lambda0_ = validate_explicit_lambda_ref(lambda_ref, mpi_comm_, comm);
+    lambda0_ = validateExplicitLambdaRef(lambda_ref, mpi_comm_, comm);
   }
 
   green_op_ = std::make_unique<GreenOperator>(sx_, sy_, sz_, g, d_, kind_,
-                                               lambda0_, fft_->half_axis(), residency);
+                                               lambda0_, fft_->halfAxis(), residency);
 
   // Multi-axis split detection and periodic neighbor discovery via MPI_Allgather
   // of every rank's real inbox (ox, oy, oz, nx, ny, nz).
@@ -898,7 +898,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     fp_residual_.emplace_back("fp_residual_" + tag, nx_, ny_, nz_, residency);
   }
 
-  compute_faces(lambda_voxels);
+  computeFaces(lambda_voxels);
 
   if (use_anderson) {
     anderson_ = std::make_unique<alouette::core::Anderson>(nx_, ny_, nz_, d_,
@@ -936,20 +936,20 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   if (Nx_ <= 0 || Ny_ <= 0 || Nz_ <= 0) {
     throw std::invalid_argument("ThermalCell: grid extents must be positive");
   }
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+  MPI_Comm comm = core::toMpiComm(mpi_comm_);
   MPI_Comm_rank(comm, &my_rank_);
   MPI_Comm_size(comm, &n_ranks_);
 
   fft_ = std::make_unique<detail::CellFft>(fft_kind, std::array{Nx_, Ny_, Nz_},
                                            mpi_comm_, execution, transport);
-  const auto s_low = fft_->spectral_origin();
-  const auto real = fft_->real_shape();
-  const auto spectral = fft_->spectral_shape();
+  const auto s_low = fft_->spectralOrigin();
+  const auto real = fft_->realShape();
+  const auto spectral = fft_->spectralShape();
   const auto residency = fft_->residency();
   nx_ = real[0]; ny_ = real[1]; nz_ = real[2];
   sx_ = spectral[0]; sy_ = spectral[1]; sz_ = spectral[2];
 
-  core::collective_guard(mpi_comm_, "ThermalCell", [&] {
+  core::collectiveGuard(mpi_comm_, "ThermalCell", [&] {
     const bool valid_count =
         (d_ == 2) ? (kappa_tensor.size() == 3 || kappa_tensor.size() == 6)
                   : (kappa_tensor.size() == 6);
@@ -971,14 +971,14 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
       if (residency == FieldResidency::Host) {
         detail::FieldAccess::check<detail::HostExec>(f);
       } else {
-        detail::dispatch_exec(exec_of(f.residency()), [&](auto tag) {
+        detail::dispatchExec(execOf(f.residency()), [&](auto tag) {
           detail::FieldAccess::check<typename decltype(tag)::type>(f);
         });
       }
     }
   });
 
-  check_lambda_ref_auto_agreement(lambda_ref, comm);
+  checkLambdaRefAutoAgreement(lambda_ref, comm);
 
   bool all_same_as_target = true;
   for (const auto& f : kappa_tensor) {
@@ -993,7 +993,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     for (std::size_t c = 0; c < kappa_tensor.size(); ++c) {
       staged_in.emplace_back("kappa_in_" + std::to_string(c), nx_, ny_, nz_,
                              residency);
-      staged_in.back().copy_from(kappa_tensor[c]);
+      staged_in.back().copyFrom(kappa_tensor[c]);
     }
   }
   const std::vector<Field<double>>& validated_in =
@@ -1003,12 +1003,12 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   double local_min = std::numeric_limits<double>::infinity();
   double local_max = -std::numeric_limits<double>::infinity();
   const bool need_eigs = std::isnan(lambda_ref);
-  detail::dispatch_exec(exec_of(residency), [&](auto tag) {
-    validate_and_minmax_aniso_impl<typename decltype(tag)::type>(
+  detail::dispatchExec(execOf(residency), [&](auto tag) {
+    validateAndMinmaxAnisoImpl<typename decltype(tag)::type>(
         validated_in, d_, need_eigs, local_err, local_min, local_max);
   });
   const std::string refusal =
-      core::collective_failure(local_err.empty(), local_err, mpi_comm_);
+      core::collectiveFailure(local_err.empty(), local_err, mpi_comm_);
   if (!refusal.empty()) {
     throw std::invalid_argument(refusal);
   }
@@ -1024,7 +1024,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
           "an explicit lambda_ref");
     }
   } else {
-    lambda0_ = validate_explicit_lambda_ref(lambda_ref, mpi_comm_, comm);
+    lambda0_ = validateExplicitLambdaRef(lambda_ref, mpi_comm_, comm);
   }
 
   const std::size_t n_in = kappa_tensor.size();
@@ -1042,21 +1042,21 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     for (int c = 0; c < 3; ++c) {
       kappa_tensor_.emplace_back("kappa_" + std::to_string(c), nx_, ny_, nz_,
                                  residency);
-      kappa_tensor_.back().copy_from(kappa_tensor[idx[c]]);
+      kappa_tensor_.back().copyFrom(kappa_tensor[idx[c]]);
     }
   } else {
     kappa_tensor_.reserve(6);
     for (std::size_t c = 0; c < 6; ++c) {
       kappa_tensor_.emplace_back("kappa_" + std::to_string(c), nx_, ny_, nz_,
                                  residency);
-      kappa_tensor_.back().copy_from(kappa_tensor[c]);
+      kappa_tensor_.back().copyFrom(kappa_tensor[c]);
     }
   }
 
   const SpectralGrid g(Nx_, Ny_, Nz_, grid.Lx, grid.Ly, grid.Lz, s_low[0],
                        s_low[1], s_low[2]);
   green_op_ = std::make_unique<GreenOperator>(sx_, sy_, sz_, g, d_, kind_,
-                                               lambda0_, fft_->half_axis(), residency);
+                                               lambda0_, fft_->halfAxis(), residency);
 
   P_.reserve(d_);
   eps_.reserve(d_);
@@ -1099,20 +1099,20 @@ int ThermalCell::d() const { return d_; }
  * re-established, and the Anderson history is cleared, so a fresh load never
  * inherits the previous load's mixing.
  */
-void ThermalCell::set_applied_gradient(const std::array<double, 3>& E) {
-  const int loaded_axis = alouette::core::cell::unit_load_index(
-      E.data(), 3, "ThermalCell::set_applied_gradient");
+void ThermalCell::setAppliedGradient(const std::array<double, 3>& E) {
+  const int loaded_axis = alouette::core::cell::unitLoadIndex(
+      E.data(), 3, "ThermalCell::setAppliedGradient");
   if (loaded_axis >= d_) {
     throw std::invalid_argument(
-        "ThermalCell::set_applied_gradient: the loaded component is outside "
+        "ThermalCell::setAppliedGradient: the loaded component is outside "
         "this d-dimensional cell");
   }
   applied_j_ = loaded_axis;
   E_ = E;
 
-  core::collective_guard(mpi_comm_, "ThermalCell::set_applied_gradient", [&] {
-    detail::dispatch_exec(exec_of(fft_->residency()), [&](auto tag) {
-      check_fields_impl<typename decltype(tag)::type>(eps_, d_);
+  core::collectiveGuard(mpi_comm_, "ThermalCell::setAppliedGradient", [&] {
+    detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
+      checkFieldsImpl<typename decltype(tag)::type>(eps_, d_);
     });
   });
 
@@ -1144,15 +1144,15 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
   if (applied_j_ < 0) {
     throw std::runtime_error(
         "ThermalCell::solve: no applied gradient -- call "
-        "set_applied_gradient() first");
+        "setAppliedGradient() first");
   }
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+  MPI_Comm comm = core::toMpiComm(mpi_comm_);
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
 
-  core::collective_guard(mpi_comm_, "ThermalCell::solve", [&] {
-    detail::dispatch_exec(exec_of(fft_->residency()), [&](auto tag) {
-      check_fields_impl<typename decltype(tag)::type>(eps_, d_);
+  core::collectiveGuard(mpi_comm_, "ThermalCell::solve", [&] {
+    detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
+      checkFieldsImpl<typename decltype(tag)::type>(eps_, d_);
     });
   });
   // The iterate is writable through gradient(int): a caller that perturbed it
@@ -1166,8 +1166,8 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
   }
 
   for (int it = 0; it < max_iter; ++it) {
-    assemble_polarisation();
-    run_fft_pair();
+    assemblePolarisation();
+    runFftPair();
 
     // ---- the monitor (Willot 2014's eta_1, L2 form) -----------------------
     // ||div J||_2 / ||<J>||_2, evaluated from the (eps_hat, P_hat) pair of the
@@ -1175,8 +1175,8 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
     // monitor is independent of the operator kind. Every reduction is global
     // (house rule 8).
     double packed[4] = {0.0, 0.0, 0.0, 0.0};
-    packed[0] = green_op_->residual_norm2_local(eps_hat_, P_hat_);
-    local_current_sums(packed + 1);
+    packed[0] = green_op_->residualNorm2Local(eps_hat_, P_hat_);
+    localCurrentSums(packed + 1);
     MPI_Allreduce(MPI_IN_PLACE, packed, 1 + d_, MPI_DOUBLE, MPI_SUM, comm);
     const double r2 = packed[0];
 
@@ -1208,21 +1208,21 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
     // mean current are recomputed below from THIS iterate, so they describe
     // the returned field.
     if (it >= kFirstProjectedIteration && eta <= eta_tol) {
-      compute_lambda_star_and_mean_current();
+      computeLambdaStarAndMeanCurrent();
       return true;
     }
 
     // The inverse half of the FFT pair: the Green operator application (the
-    // forward half ran in run_fft_pair), the E-mode injection at k = 0, then
+    // forward half ran in runFftPair), the E-mode injection at k = 0, then
     // the transform back into the candidate next iterate.
-    apply_operator_with_E_mode();
+    applyOperatorWithEMode();
 
     if (anderson_) {
       for (int a = 0; a < d_; ++a) {
         fft_->inverse(eps_hat_[a], g_eps_[a]);
       }
-      detail::dispatch_exec(exec_of(fft_->residency()), [&](auto tag) {
-        compute_fp_residuals_impl<typename decltype(tag)::type>(
+      detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
+        computeFpResidualsImpl<typename decltype(tag)::type>(
             g_eps_, eps_, fp_residual_, d_);
       });
       std::vector<Field<double>*> xs;
@@ -1256,12 +1256,12 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
   // Budget exhausted: still report what the final iterate gives (best effort).
   //
   // A02 (the 2026-11-09 audit): `residual_` is the monitor value measured
-  // BEFORE the last `apply_operator_with_E_mode()` update. It is NOT the
+  // BEFORE the last `applyOperatorWithEMode()` update. It is NOT the
   // residual of the field returned here, and `residual()` must not be read
   // that way: the monitor is only ever valid for the iterate it measured,
   // which is the documented M4 convention. The lambda* and the mean current
   // below DO describe the returned iterate.
-  compute_lambda_star_and_mean_current();
+  computeLambdaStarAndMeanCurrent();
   return false;
 }
 
@@ -1301,10 +1301,10 @@ Field<double>& ThermalCell::gradient(int axis) {
  *
  * \param voxels The voxel conductivity field (this rank's local slab).
  */
-void ThermalCell::compute_faces(const Field<double>& voxels) {
+void ThermalCell::computeFaces(const Field<double>& voxels) {
   const FieldResidency residency = fft_->residency();
-  detail::dispatch_exec(exec_of(residency), [&](auto tag) {
-    compute_faces_impl<typename decltype(tag)::type>(
+  detail::dispatchExec(execOf(residency), [&](auto tag) {
+    computeFacesImpl<typename decltype(tag)::type>(
         voxels, lambda_face_, d_, nx_, ny_, nz_, axis_is_split_,
         neighbor_minus_, neighbor_plus_, face_rule_, mpi_comm_, residency);
   });
@@ -1313,9 +1313,9 @@ void ThermalCell::compute_faces(const Field<double>& voxels) {
 /**
  * \brief Assemble the real-space polarisation pointwise (one pass per iteration).
  */
-void ThermalCell::assemble_polarisation() {
-  detail::dispatch_exec(exec_of(fft_->residency()), [&](auto tag) {
-    assemble_polarisation_impl<typename decltype(tag)::type>(
+void ThermalCell::assemblePolarisation() {
+  detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
+    assemblePolarisationImpl<typename decltype(tag)::type>(
         is_anisotropic_, d_, lambda0_, kappa_tensor_, lambda_face_, eps_, P_);
   });
 }
@@ -1328,13 +1328,13 @@ void ThermalCell::assemble_polarisation() {
  * mode to `Ntot * E`. Under the unnormalised forward transform the DC value of
  * the real field is `eps_hat(0)/Ntot`, so this is exactly `<eps> = E`.
  */
-void ThermalCell::apply_operator_with_E_mode() {
-  green_op_->apply_operator(P_hat_, eps_hat_);
+void ThermalCell::applyOperatorWithEMode() {
+  green_op_->applyOperator(P_hat_, eps_hat_);
 
   // The OUTBOX low corner: it is the low corner of the spectral buffers, and
   // mode (0,0,0) lives in the box that starts at the global origin. It
   // equals the inbox one under the D2 invariant (x is never split).
-  const auto low = fft_->spectral_origin();
+  const auto low = fft_->spectralOrigin();
   if (low != std::array{0, 0, 0}) {
     return;
   }
@@ -1343,7 +1343,7 @@ void ThermalCell::apply_operator_with_E_mode() {
   for (int a = 0; a < d_; ++a) {
     const std::size_t au = static_cast<std::size_t>(a);
     if (eps_hat_[au].size() > 0) {
-      detail::FieldOps::set_dc(eps_hat_[au], ntot * E_[au]);
+      detail::FieldOps::setDc(eps_hat_[au], ntot * E_[au]);
     }
   }
 }
@@ -1356,7 +1356,7 @@ void ThermalCell::apply_operator_with_E_mode() {
  * iterate directly, or the Anderson candidate `g`) and re-establishes the
  * eps/eps_hat invariant afterwards.
  */
-void ThermalCell::run_fft_pair() {
+void ThermalCell::runFftPair() {
   for (int a = 0; a < d_; ++a) {
     fft_->forward(P_[a], P_hat_[a]);
   }
@@ -1370,8 +1370,8 @@ void ThermalCell::run_fft_pair() {
  * `<J_i>`. The other columns are left as an earlier solve left them (the
  * caller fills the matrix by sweeping the loads; the header documents that).
  */
-void ThermalCell::compute_lambda_star_and_mean_current() {
-  const auto jmean = mean_currents();
+void ThermalCell::computeLambdaStarAndMeanCurrent() {
+  const auto jmean = meanCurrents();
   for (int a = 0; a < 3; ++a) {
     mean_current_[a] = jmean[a];
   }
@@ -1380,19 +1380,19 @@ void ThermalCell::compute_lambda_star_and_mean_current() {
   }
 }
 
-void ThermalCell::local_current_sums(double* out) const {
-  detail::dispatch_exec(exec_of(fft_->residency()), [&](auto tag) {
-    local_current_sums_impl<typename decltype(tag)::type>(
+void ThermalCell::localCurrentSums(double* out) const {
+  detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
+    localCurrentSumsImpl<typename decltype(tag)::type>(
         is_anisotropic_, kappa_tensor_, lambda_face_, eps_, d_, out);
   });
 }
 
-std::array<double, 3> ThermalCell::mean_currents() const {
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+std::array<double, 3> ThermalCell::meanCurrents() const {
+  MPI_Comm comm = core::toMpiComm(mpi_comm_);
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
   std::array<double, 3> sum{};
-  local_current_sums(sum.data());
+  localCurrentSums(sum.data());
   MPI_Allreduce(MPI_IN_PLACE, sum.data(), d_, MPI_DOUBLE, MPI_SUM, comm);
   for (int a = 0; a < d_; ++a) {
     sum[static_cast<std::size_t>(a)] /= ntot;

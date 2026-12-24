@@ -28,7 +28,7 @@ namespace alouette {
 namespace {
 using Json = nlohmann::json;
 
-const char* device_backend_name() noexcept {
+const char* deviceBackendName() noexcept {
 #if defined(ALOUETTE_GPU_BACKEND_CUDA)
   return "cuda";
 #elif defined(ALOUETTE_GPU_BACKEND_HIP)
@@ -40,7 +40,7 @@ const char* device_backend_name() noexcept {
 #endif
 }
 
-const char* device_fft_implementation() noexcept {
+const char* deviceFftImplementation() noexcept {
 #if defined(ALOUETTE_GPU_BACKEND_CUDA)
   return "heffte_cufft";
 #elif defined(ALOUETTE_GPU_BACKEND_HIP)
@@ -52,18 +52,18 @@ const char* device_fft_implementation() noexcept {
 #endif
 }
 
-Json integration_json(const CheckpointIntegration& data) {
+Json integrationJson(const CheckpointIntegration& data) {
   if (data.version == 0) return nullptr;
   return {{"version", data.version}, {"scheme", data.scheme},
       {"filter", data.filter}, {"dt", data.dt}, {"substeps", data.substeps},
-      {"predictor_order", data.predictor_order}, {"corrector_order", data.corrector_order},
-      {"corrector_steps", data.corrector_steps}, {"checkpoint_history", data.history}};
+      {"predictorOrder", data.predictor_order}, {"correctorOrder", data.corrector_order},
+      {"correctorSteps", data.corrector_steps}, {"checkpoint_history", data.history}};
 }
 
 // Compare full metadata, never a digest, so a global manifest cannot silently
 // describe only rank zero when ranks disagree about their configuration/context.
-void require_same(const std::string& text, MPI_Comm comm, void* opaque) {
-  core::collective_guard(opaque, "run manifest", [&] {
+void requireSame(const std::string& text, MPI_Comm comm, void* opaque) {
+  core::collectiveGuard(opaque, "run manifest", [&] {
     if (text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
       throw std::runtime_error("manifest exceeds MPI count range");
     }
@@ -71,18 +71,18 @@ void require_same(const std::string& text, MPI_Comm comm, void* opaque) {
   int length = static_cast<int>(text.size());
   MPI_Bcast(&length, 1, MPI_INT, 0, comm);
   std::string root;
-  core::collective_guard(opaque, "run manifest buffer", [&] {
+  core::collectiveGuard(opaque, "run manifest buffer", [&] {
     root = text;
     root.resize(static_cast<std::size_t>(length));
   });
   MPI_Bcast(root.data(), length, MPI_CHAR, 0, comm);
-  core::collective_guard(opaque, "run manifest agreement", [&] {
+  core::collectiveGuard(opaque, "run manifest agreement", [&] {
     if (text != root) throw std::runtime_error("run manifest differs between ranks");
   });
 }
 }  // namespace
 
-std::string build_run_manifest(const StabilizedSemiImplicit& solver,
+std::string buildRunManifest(const StabilizedSemiImplicit& solver,
                                const std::string& driver_json) {
   const bool device = solver.execution() == ExecutionKind::Cuda;
   const char* execution_space = Kokkos::DefaultHostExecutionSpace::name();
@@ -94,57 +94,57 @@ std::string build_run_manifest(const StabilizedSemiImplicit& solver,
   }
 #endif
   // Sanctioned MPI_Comm/void* boundary; the solver resolves its communicator once.
-  void* const opaque_comm = solver.mpi_comm();
-  MPI_Comm comm = core::to_mpi_comm(opaque_comm);
+  void* const opaque_comm = solver.mpiComm();
+  MPI_Comm comm = core::toMpiComm(opaque_comm);
   int size = 1;
   MPI_Comm_size(comm, &size);
   Json manifest;
   std::string common;
-  core::collective_guard(opaque_comm, "run manifest configuration", [&] {
+  core::collectiveGuard(opaque_comm, "run manifest configuration", [&] {
     const auto driver = Json::parse(driver_json);
     if (!driver.is_object()) throw std::invalid_argument("manifest driver must be a JSON object");
     const auto& model = solver.model();
     const auto& grid = solver.grid();
     const double time = solver.time();
-    const auto definition = model.physics_definition();
-    const auto metadata = solver.integration_metadata();
+    const auto definition = model.physicsDefinition();
+    const auto metadata = solver.integrationMetadata();
     if (!std::isfinite(metadata.dt) || metadata.dt <= 0.0 || !std::isfinite(time)) {
       throw std::invalid_argument("manifest requires finite time and positive finite dt");
     }
-    manifest = {{"schema", "alouette-run-manifest"}, {"schema_version", 1},
+    manifest = {{"schema", "alouette-run-manifest"}, {"schemaVersion", 1},
         {"snapshot_time", time},
         {"physics", {{"model", model.name()}, {"verified", !definition.empty()},
             {"definition", definition.empty() ? Json(nullptr) :
-                Json::parse(canonical_physics_definition(definition))},
-            {"fingerprint", physics_fingerprint(definition)}}},
+                Json::parse(canonicalPhysicsDefinition(definition))},
+            {"fingerprint", physicsFingerprint(definition)}}},
         {"grid", {{"shape_xyz", {grid.Nx, grid.Ny, grid.Nz}},
             {"length_xyz", {grid.Lx, grid.Ly, grid.Lz}},
             {"spacing_xyz", {grid.dx, grid.dy, grid.dz}},
             {"boundary", "periodic"}, {"array_order", "zyx_x_fastest"}}},
-        {"integration", integration_json(metadata)},
-         {"fft", {{"implementation", device ? device_fft_implementation() : "heffte_fftw"},
-             {"representation", solver.fft_kind() == FftKind::R2C ? "r2c" : "c2c"},
-            {"forward_normalization", "none"}, {"inverse_normalization", "global_cell_count"}}},
-        {"build", Json::parse(build_info_json())}, {"driver", driver},
+        {"integration", integrationJson(metadata)},
+         {"fft", {{"implementation", device ? deviceFftImplementation() : "heffte_fftw"},
+             {"representation", solver.fftKind() == FftKind::R2C ? "r2c" : "c2c"},
+            {"forward_normalization", "none"}, {"inverse_normalization", "globalCellCount"}}},
+        {"build", Json::parse(buildInfoJson())}, {"driver", driver},
         {"restart", nullptr}, {"state_payload_included", false}};
     if (device)
       manifest["fft"]["mpi_transport"] = size == 1 ? "none" :
-          (solver.cuda_transport() == CudaTransport::Aware ? "aware" : "staged");
-    if (!solver.restart_path().empty()) {
-      const auto& rinfo = solver.restart_info();
-      const auto& ropts = solver.restart_options();
-      manifest["restart"] = {{"path", solver.restart_path()}, {"restored_time", rinfo.time},
+          (solver.cudaTransport() == CudaTransport::Aware ? "aware" : "staged");
+    if (!solver.restartPath().empty()) {
+      const auto& rinfo = solver.restartInfo();
+      const auto& ropts = solver.restartOptions();
+      manifest["restart"] = {{"path", solver.restartPath()}, {"restored_time", rinfo.time},
           {"timestep_changed", rinfo.timestep_changed},
           {"history_reset", rinfo.history_reset},
           {"integration_unverified", rinfo.integration_unverified},
-          {"stored_integration", integration_json(rinfo.integration)},
+          {"stored_integration", integrationJson(rinfo.integration)},
           {"permissions", {{"allow_timestep_change", ropts.allow_timestep_change},
               {"allow_history_reset", ropts.allow_history_reset},
               {"allow_unverified_integration", ropts.allow_unverified_integration}}}};
     }
     common = manifest.dump();
   });
-  require_same(common, comm, opaque_comm);
+  requireSame(common, comm, opaque_comm);
 
   // Per-rank facts remain explicit; do not present rank zero's concurrency as
   // that of every rank. No arbitrary environment variables or hostnames copied.
@@ -153,17 +153,17 @@ std::string build_run_manifest(const StabilizedSemiImplicit& solver,
   constexpr int kLocalRank = 11;
   constexpr int kUuidStart = 12;
   constexpr int kRankValues = kUuidStart + kUuidBytes;
-  const auto real_shape = solver.local_shape();
-  const auto spec_shape = solver.spectral_shape();
+  const auto real_shape = solver.localShape();
+  const auto spec_shape = solver.spectralShape();
   std::array<int, kRankValues> local = {
-      solver.local_x0(), solver.local_y0(), solver.local_z0(),
+      solver.localX0(), solver.localY0(), solver.localZ0(),
       real_shape[0], real_shape[1], real_shape[2],
       spec_shape[0], spec_shape[1], spec_shape[2], concurrency};
   std::vector<int> layouts;
-  core::collective_guard(opaque_comm, "run manifest layouts", [&] {
+  core::collectiveGuard(opaque_comm, "run manifest layouts", [&] {
     layouts.resize(static_cast<std::size_t>(size) * kRankValues);
     if (device) {
-      const auto placement = Runtime::device_placement();
+      const auto placement = Runtime::devicePlacement();
       local[kDeviceOrdinal] = placement.ordinal;
       local[kLocalRank] = placement.local_rank;
       for (int b = 0; b < kUuidBytes; ++b) local[kUuidStart + b] = placement.uuid[b];
@@ -171,7 +171,7 @@ std::string build_run_manifest(const StabilizedSemiImplicit& solver,
   });
   MPI_Allgather(local.data(), kRankValues, MPI_INT, layouts.data(), kRankValues, MPI_INT, comm);
   std::string result;
-  core::collective_guard(opaque_comm, "run manifest serialization", [&] {
+  core::collectiveGuard(opaque_comm, "run manifest serialization", [&] {
     char mpi_version[MPI_MAX_LIBRARY_VERSION_STRING];
     int length = 0;
     MPI_Get_library_version(mpi_version, &length);
@@ -203,39 +203,39 @@ std::string build_run_manifest(const StabilizedSemiImplicit& solver,
     }
     manifest["runtime"] = {{"mpi_size", size},
         {"mpi_library_rank0", std::string(mpi_version, static_cast<std::size_t>(length))},
-        {"execution", device ? device_backend_name() : "host"},
-        {"field_residency", device ? device_backend_name() : "host"},
+        {"execution", device ? deviceBackendName() : "host"},
+        {"field_residency", device ? deviceBackendName() : "host"},
         {"execution_space", execution_space}, {"ranks", ranks}};
     result = manifest.dump(2) + "\n";
   });
   // MPI library strings may be rank-local. Return the root's complete report
   // consistently on all ranks, without claiming all libraries were compared.
   int length = 0;
-  core::collective_guard(opaque_comm, "run manifest size", [&] {
+  core::collectiveGuard(opaque_comm, "run manifest size", [&] {
     if (result.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
       throw std::runtime_error("manifest exceeds MPI count range");
     }
     length = static_cast<int>(result.size());
   });
   MPI_Bcast(&length, 1, MPI_INT, 0, comm);
-  core::collective_guard(opaque_comm, "run manifest result buffer", [&] {
+  core::collectiveGuard(opaque_comm, "run manifest result buffer", [&] {
     result.resize(static_cast<std::size_t>(length));
   });
   MPI_Bcast(result.data(), length, MPI_CHAR, 0, comm);
   return result;
 }
 
-void write_run_manifest(const StabilizedSemiImplicit& solver,
+void writeRunManifest(const StabilizedSemiImplicit& solver,
                         const std::string& path,
                         const std::string& driver_json) {
-  const std::string text = build_run_manifest(solver, driver_json);
+  const std::string text = buildRunManifest(solver, driver_json);
   // Sanctioned opaque MPI communicator boundary.
-  void* const opaque_comm = solver.mpi_comm();
-  MPI_Comm comm = core::to_mpi_comm(opaque_comm);
-  require_same(path, comm, opaque_comm);
+  void* const opaque_comm = solver.mpiComm();
+  MPI_Comm comm = core::toMpiComm(opaque_comm);
+  requireSame(path, comm, opaque_comm);
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
-  core::collective_guard(opaque_comm, "write run manifest", [&] {
+  core::collectiveGuard(opaque_comm, "write run manifest", [&] {
     if (path.empty()) throw std::invalid_argument("manifest path is empty");
     if (rank != 0) return;
     const std::filesystem::path destination(path);

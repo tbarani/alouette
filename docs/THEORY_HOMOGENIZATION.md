@@ -59,12 +59,12 @@ changes with np).
   construction (a ring shift; a naive same-neighbour `MPI_Sendrecv` pairing
   deadlocks, measured); multi-axis decompositions are refused loudly.
 - **M5 mechanics** (`MechanicsCell`): steady tensor `div(C(x):ε) = 0`, strain
-  form, WillotFD HEX1; `mean_stress(ij)` is the C* column. The constitutive
+  form, WillotFD HEX1; `meanStress(ij)` is the C* column. The constitutive
   seam is `LocalLaw` (strain in, stress out, no MGIS type in sight):
   `IsotropicLaw` is the fast path; `materials::MgisLaw` (only under
   `ALOUETTE_WITH_MGIS=ON`) implements it over ONE 1:1 MGIS manager whose
   integration points ARE the voxels; buffers are borrowed, never copied.
-  `solve_newton` is the homogeneous-scope Newton on the fixed point.
+  `solveNewton` is the homogeneous-scope Newton on the fixed point.
 
 ## 4. M6: the microstructure → effective-properties pipeline
 
@@ -91,8 +91,8 @@ iterations.
 `io/voxel.h` reads Mérope-style VTK legacy (binary big-endian or ASCII; the
 file's DIMENSIONS are NODE counts, CELL_DATA is the voxel count, payload
 x-fastest) and grayscale PNG (hand-written decoder; the gray value IS the phase
-id). `PhaseMap` (`from_coeffs` = Mérope's Coeffs.txt, or `from_json`) →
-`fill_local` with an explicit box origin → the cell solver. An unmapped id
+id). `PhaseMap` (`fromCoeffs` = Mérope's Coeffs.txt, or `fromJson`) →
+`fillLocal` with an explicit box origin → the cell solver. An unmapped id
 throws; nothing defaults silently. Formats and fixtures are specified
 byte-by-byte in `DESIGN_VOXEL_INPUT.md`, cross-validated against the real VTK
 reader and PIL.

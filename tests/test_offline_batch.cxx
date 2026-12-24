@@ -51,7 +51,7 @@ void check(bool ok, const std::string& what) {
  * \param lines The lines, written with a trailing newline each.
  * \return True on success.
  */
-bool write_lines(const std::string& path,
+bool writeLines(const std::string& path,
                  const std::vector<std::string>& lines) {
   std::ofstream out(path);
   if (!out) {
@@ -75,7 +75,7 @@ bool write_lines(const std::string& path,
  *
  * \return The lines.
  */
-std::vector<std::string> canonical_dump() {
+std::vector<std::string> canonicalDump() {
   return {
       "alouette-macro-dump 1",
       "dim 2",
@@ -104,7 +104,7 @@ std::vector<std::string> canonical_dump() {
  * \param out The table path.
  * \return The arguments, before any per-case override.
  */
-std::vector<std::string> base_args(const std::string& in,
+std::vector<std::string> baseArgs(const std::string& in,
                                    const std::string& out) {
   return {"--in",  in,          "--out",       out,        "--lambda",
           "40",   "2",          "--interface", "0.5",      "--layer-axis",
@@ -117,7 +117,7 @@ std::vector<std::string> base_args(const std::string& in,
  * \param args   Its arguments.
  * \return The child's wait status (0 is success).
  */
-int run_batch(const std::string& binary,
+int runBatch(const std::string& binary,
               const std::vector<std::string>& args) {
   std::string command = "\"" + binary + "\"";
   for (const std::string& argument : args) {
@@ -170,7 +170,7 @@ struct Table {
  * \param ok   Output: false when the file is malformed.
  * \return The table (empty on failure).
  */
-Table read_table(const std::string& path, bool* ok) {
+Table readTable(const std::string& path, bool* ok) {
   *ok = false;
   std::ifstream in(path);
   if (!in) {
@@ -234,17 +234,17 @@ Table read_table(const std::string& path, bool* ok) {
  * \brief The positive case: the exact homogeneous response, both steps.
  * \param binary The batch executable.
  */
-void positive_case(const std::string& binary) {
+void positiveCase(const std::string& binary) {
   const std::string dump = "offline_batch_ok.dump";
   const std::string table = "offline_batch_ok.table";
   std::filesystem::remove(dump);
   std::filesystem::remove(table);
-  check(write_lines(dump, canonical_dump()), "write the canonical macro dump");
+  check(writeLines(dump, canonicalDump()), "write the canonical macro dump");
 
-  const int status = run_batch(binary, base_args(dump, table));
+  const int status = runBatch(binary, baseArgs(dump, table));
   check(status == 0, "the batch accepts the canonical dump");
   bool parsed = false;
-  const Table result = read_table(table, &parsed);
+  const Table result = readTable(table, &parsed);
   check(parsed, "the response table parses");
   if (!parsed) {
     return;
@@ -264,19 +264,19 @@ void positive_case(const std::string& binary) {
                             kLambdaBelow, kTolerance);
   g_failures += gold::check("offline.lambda_below_yy", below.lambda[3],
                             kLambdaBelow, kTolerance);
-  g_failures += gold::check_abs("offline.lambda_below_xy", below.lambda[1],
+  g_failures += gold::checkAbs("offline.lambda_below_xy", below.lambda[1],
                                 0.0, kTolerance);
   g_failures += gold::check("offline.lambda_above_xx", above.lambda[0],
                             kLambdaAbove, kTolerance);
   g_failures += gold::check("offline.lambda_above_yy", above.lambda[3],
                             kLambdaAbove, kTolerance);
-  g_failures += gold::check_abs("offline.lambda_above_yx", above.lambda[2],
+  g_failures += gold::checkAbs("offline.lambda_above_yx", above.lambda[2],
                                 0.0, kTolerance);
   // <J> = lambda* . E, with the fixture's element means (0.4, 0) and
   // (0.2, 0.2).
   g_failures += gold::check("offline.current_below_x", below.current[0],
                             kLambdaBelow * 0.4, kTolerance);
-  g_failures += gold::check_abs("offline.current_below_y", below.current[1],
+  g_failures += gold::checkAbs("offline.current_below_y", below.current[1],
                                 0.0, kTolerance);
   g_failures += gold::check("offline.current_above_x", above.current[0],
                             kLambdaAbove * 0.2, kTolerance);
@@ -308,15 +308,15 @@ void positive_case(const std::string& binary) {
  * \param lines  The dump to write.
  * \param args   The complete command line.
  */
-void refusal_case(const std::string& binary, const std::string& what,
+void refusalCase(const std::string& binary, const std::string& what,
                   const std::vector<std::string>& lines,
                   const std::vector<std::string>& args) {
   const std::string dump = "offline_batch_refusal.dump";
   const std::string table = "offline_batch_refusal.table";
   std::filesystem::remove(dump);
   std::filesystem::remove(table);
-  check(write_lines(dump, lines), what + ": fixture written");
-  const int status = run_batch(binary, args);
+  check(writeLines(dump, lines), what + ": fixture written");
+  const int status = runBatch(binary, args);
   check(status != 0, what + ": refused");
   check(!std::filesystem::exists(table), what + ": no table written");
 }
@@ -338,53 +338,53 @@ int main(int argc, char** argv) {
   const std::string binary = argv[1];
   std::printf("S1 offline batch: %s\n", binary.c_str());
 
-  positive_case(binary);
+  positiveCase(binary);
 
   // ---- the refusals -----------------------------------------------------
   const std::string dump = "offline_batch_refusal.dump";
   const std::string table = "offline_batch_refusal.table";
 
   {
-    std::vector<std::string> lines = canonical_dump();
+    std::vector<std::string> lines = canonicalDump();
     lines[0] = "alouette-macro-dump 2";
-    refusal_case(binary, "wrong format version", lines,
-                 base_args(dump, table));
+    refusalCase(binary, "wrong format version", lines,
+                 baseArgs(dump, table));
   }
   {
-    std::vector<std::string> lines = canonical_dump();
+    std::vector<std::string> lines = canonicalDump();
     lines.erase(lines.begin() + 8);  // drop `qp 0 1 ...`
-    refusal_case(binary, "missing row", lines, base_args(dump, table));
+    refusalCase(binary, "missing row", lines, baseArgs(dump, table));
   }
   {
-    std::vector<std::string> lines = canonical_dump();
+    std::vector<std::string> lines = canonicalDump();
     std::swap(lines[7], lines[8]);  // element 0's qp rows out of order
-    refusal_case(binary, "out-of-order row", lines, base_args(dump, table));
+    refusalCase(binary, "out-of-order row", lines, baseArgs(dump, table));
   }
   {
-    std::vector<std::string> lines = canonical_dump();
+    std::vector<std::string> lines = canonicalDump();
     lines[1] = "dim 3";
-    refusal_case(binary, "3D dump", lines, base_args(dump, table));
+    refusalCase(binary, "3D dump", lines, baseArgs(dump, table));
   }
   {
-    std::vector<std::string> args = base_args(dump, table);
+    std::vector<std::string> args = baseArgs(dump, table);
     args[5] = "-1";  // --lambda -1 2
-    refusal_case(binary, "non-positive conductivity", canonical_dump(), args);
+    refusalCase(binary, "non-positive conductivity", canonicalDump(), args);
   }
   {
-    std::vector<std::string> args = base_args(dump, table);
+    std::vector<std::string> args = baseArgs(dump, table);
     args[8] = "1.5";  // --interface 1.5, outside [0, 1]
-    refusal_case(binary, "interface outside the extent", canonical_dump(),
+    refusalCase(binary, "interface outside the extent", canonicalDump(),
                  args);
   }
   {
-    std::vector<std::string> lines = canonical_dump();
+    std::vector<std::string> lines = canonicalDump();
     // Move element 0's second point across the interface in BOTH steps (the
     // geometry is time-invariant, so moving it in one step would trip that
     // refusal instead): [0.25, 0.75] now straddles 0.5.
     lines[8] = "qp 0 1 0.75 0.75 0 0.5 0 0 300";
     lines[13] = "qp 0 1 0.75 0.75 0 0.7 0 0 300";
-    refusal_case(binary, "straddling material point", lines,
-                 base_args(dump, table));
+    refusalCase(binary, "straddling material point", lines,
+                 baseArgs(dump, table));
   }
   {
     // The refusal the straddling case above deliberately steers around: the
@@ -398,34 +398,34 @@ int main(int argc, char** argv) {
     // documented (docs/DESIGN_SLOTH_COUPLING.md, the S1 exchange format's
     // loud-refusal list) and implemented, but unpinned: a documented refusal
     // no check exercises is an untested path.
-    std::vector<std::string> lines = canonical_dump();
+    std::vector<std::string> lines = canonicalDump();
     lines[12] = "qp 0 0 0.3 0.25 0 0.5 0 0 300";
-    refusal_case(binary, "moving quadrature geometry between steps", lines,
-                 base_args(dump, table));
+    refusalCase(binary, "moving quadrature geometry between steps", lines,
+                 baseArgs(dump, table));
   }
   {
     // `operator>>` refuses the literal `nan`/`inf` spellings itself (measured
     // with libstdc++), so this case exercises the non-numeric half of the
     // number guard. The `isfinite` half is live on the command line, where
     // `strtod` does accept those spellings -- the case below it.
-    std::vector<std::string> lines = canonical_dump();
+    std::vector<std::string> lines = canonicalDump();
     lines[7] = "qp 0 0 0.25 0.25 0 nan 0 0 300";
-    refusal_case(binary, "non-numeric gradient", lines, base_args(dump, table));
+    refusalCase(binary, "non-numeric gradient", lines, baseArgs(dump, table));
   }
   {
-    std::vector<std::string> args = base_args(dump, table);
+    std::vector<std::string> args = baseArgs(dump, table);
     args[8] = "nan";  // --interface nan: strtod accepts it, the guard refuses
-    refusal_case(binary, "non-finite interface", canonical_dump(), args);
+    refusalCase(binary, "non-finite interface", canonicalDump(), args);
   }
   {
-    std::vector<std::string> args = base_args(dump, table);
+    std::vector<std::string> args = baseArgs(dump, table);
     args[10] = "z";  // --layer-axis z on a 2D dump
-    refusal_case(binary, "z layer axis on a 2D dump", canonical_dump(), args);
+    refusalCase(binary, "z layer axis on a 2D dump", canonicalDump(), args);
   }
   {
-    std::vector<std::string> lines = canonical_dump();
+    std::vector<std::string> lines = canonicalDump();
     lines.push_back("qp 0 0 0.25 0.25 0 0.3 0 0 300");
-    refusal_case(binary, "trailing content", lines, base_args(dump, table));
+    refusalCase(binary, "trailing content", lines, baseArgs(dump, table));
   }
   {
     const std::vector<std::string> lines = {
@@ -436,8 +436,8 @@ int main(int argc, char** argv) {
         "n_material_points 1",
         "n_qp 1",
     };
-    refusal_case(binary, "truncated header with huge n_steps", lines,
-                 base_args(dump, table));
+    refusalCase(binary, "truncated header with huge n_steps", lines,
+                 baseArgs(dump, table));
     std::filesystem::remove(dump);
     std::filesystem::remove(table);
   }
@@ -451,8 +451,8 @@ int main(int argc, char** argv) {
         "n_qp 1000000",
         "step 0 time 0 dt 0.1",
     };
-    refusal_case(binary, "truncated header with huge n_material_points * n_qp",
-                 lines, base_args(dump, table));
+    refusalCase(binary, "truncated header with huge n_material_points * n_qp",
+                 lines, baseArgs(dump, table));
     std::filesystem::remove(dump);
     std::filesystem::remove(table);
   }

@@ -36,8 +36,8 @@ void require(bool value, const char* name) {
 
 /// The model parameters: Kim's constants, the transport off, the mobility a
 /// relaxation time scale.
-alouette::FissionGasParams bubble_parameters() {
-  alouette::FissionGasParams params = alouette::FissionGas::kim_parameters(2);
+alouette::FissionGasParams bubbleParameters() {
+  alouette::FissionGasParams params = alouette::FissionGas::kimParameters(2);
   params.diffusivity_gas = 0.0;
   params.diffusivity_vacancy = 0.0;
   params.reference_diffusivity_gas = 0.0;
@@ -50,7 +50,7 @@ alouette::FissionGasParams bubble_parameters() {
 }
 
 /// The value of the switching weight at one cell.
-double switching_weight(const double* eta, std::size_t count) {
+double switchingWeight(const double* eta, std::size_t count) {
   double q = 0.0;
   for (std::size_t p = 0; p < count; ++p) q += eta[p] * eta[p];
   return eta[0] * eta[0] / q;
@@ -68,7 +68,7 @@ double switching_weight(const double* eta, std::size_t count) {
  * \param params The model parameters.
  * \param mu The chemical potential [J/defect].
  */
-void project_species(alouette::StabilizedSemiImplicit& solver,
+void projectSpecies(alouette::StabilizedSemiImplicit& solver,
                      const alouette::FissionGasParams& params, double mu) {
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
@@ -78,7 +78,7 @@ void project_species(alouette::StabilizedSemiImplicit& solver,
     for (int j = 0; j < ny; ++j) {
       double eta[alouette::FissionGas::max_phases];
       for (int p = 0; p < 3; ++p) eta[p] = solver.field(p).host(i, j);
-      const double h = switching_weight(eta, 3);
+      const double h = switchingWeight(eta, 3);
       const double h_gas = (1.0 - h) / gas.curvature_matrix +
                            h / gas.curvature_bubble;
       const double h_vacancy = (1.0 - h) / vacancy.curvature_matrix +
@@ -97,7 +97,7 @@ void project_species(alouette::StabilizedSemiImplicit& solver,
 /// The initial state: a flat boundary between grain 1 (below) and grain 2
 /// (above) along y = Ly/2, and a bubble of the given radius centred on it.
 /// For the first state it is a circle (the wrong, 90-degree angle).
-void initial_state(alouette::StabilizedSemiImplicit& solver,
+void initialState(alouette::StabilizedSemiImplicit& solver,
                    const alouette::SpectralGrid& grid, double radius,
                    double xi) {
   const double x0 = 0.5 * grid.Lx;
@@ -144,7 +144,7 @@ struct Lens {
  * \param grid The grid.
  * \return The measured lens.
  */
-Lens measure_lens(alouette::StabilizedSemiImplicit& solver,
+Lens measureLens(alouette::StabilizedSemiImplicit& solver,
                   const alouette::SpectralGrid& grid) {
   const int nx = grid.Nx;
   const int ny = grid.Ny;
@@ -229,9 +229,9 @@ struct LensRun {
  * \param record_every When positive, print the angle every this many steps.
  * \return The measured run.
  */
-LensRun relax_lens(int nx, double domain_widths, double radius,
+LensRun relaxLens(int nx, double domain_widths, double radius,
                    int max_steps, int record_every) {
-  alouette::FissionGasParams params = bubble_parameters();
+  alouette::FissionGasParams params = bubbleParameters();
   const double l = 4.0 * std::sqrt(params.kappa / (2.0 * params.barrier_coeff));
   const double xi = kDecayPerWidth * l;
   const alouette::SpectralGrid grid(nx, nx, domain_widths * l,
@@ -244,8 +244,8 @@ LensRun relax_lens(int nx, double domain_widths, double radius,
       (params.vacancy.equilibrium_bubble - params.vacancy.equilibrium_matrix);
   const double initial_radius = radius * l;
   double mu = kSigmaMb * params.atomic_volume / (initial_radius * delta_c);
-  initial_state(solver, grid, initial_radius, xi);
-  project_species(solver, params, mu);
+  initialState(solver, grid, initial_radius, xi);
+  projectSpecies(solver, params, mu);
   LensRun run;
   run.size_start = initial_radius;
   std::vector<double> before(static_cast<std::size_t>(nx * nx));
@@ -260,13 +260,13 @@ LensRun relax_lens(int nx, double domain_widths, double radius,
     // fixed-mu equilibrium; following the shape holds it while the angle
     // relaxes.
     if (s % 5 == 0) {
-      const Lens now = measure_lens(solver, grid);
+      const Lens now = measureLens(solver, grid);
       const double a = std::max(now.half_length, 0.25 * l);
       const double b = std::max(now.half_height, 0.1 * l);
       const double arc_radius = (a * a + b * b) / (2.0 * b);
       mu = kSigmaMb * params.atomic_volume / (arc_radius * delta_c);
     }
-    project_species(solver, params, mu);
+    projectSpecies(solver, params, mu);
     ++run.steps;
     double change = 0.0;
     for (int i = 0; i < nx; ++i)
@@ -275,7 +275,7 @@ LensRun relax_lens(int nx, double domain_widths, double radius,
                           std::abs(solver.field(0).host(i, j) -
                                    before[static_cast<std::size_t>(i * nx + j)]));
     if (record_every > 0 && s % record_every == 0) {
-      const Lens probe = measure_lens(solver, grid);
+      const Lens probe = measureLens(solver, grid);
       std::cout << "GOLD fission_gas.lens_t" << s
                 << " geometry=" << probe.angle_geometry
                 << " circle=" << probe.angle_circle
@@ -285,7 +285,7 @@ LensRun relax_lens(int nx, double domain_widths, double radius,
     }
     if (change < 1e-12) break;
   }
-  run.lens = measure_lens(solver, grid);
+  run.lens = measureLens(solver, grid);
   run.size_end = run.lens.half_length;
   return run;
 }
@@ -304,7 +304,7 @@ int run() {
 
     // The primary run: 96 cells over 12 interface widths, a circle of radius
     // 1.5 widths. The cell is 0.125 l = 0.5 xi, two points per decay length.
-    const LensRun primary = relax_lens(96, 12.0, 1.5, 900, 100);
+    const LensRun primary = relaxLens(96, 12.0, 1.5, 900, 100);
     std::cout << "GOLD fission_gas.lens_angle computed="
               << primary.lens.angle_geometry << " reference="
               << expected_angle << " steps=" << primary.steps << '\n';
@@ -330,7 +330,7 @@ int run() {
     // The second run: the same resolution and the same physics at a larger
     // radius. The angle is scale invariant, and the agreement of the two is
     // the measurement that makes the self-similarity argument checkable.
-    const LensRun larger = relax_lens(96, 14.0, 2.0, 900, 0);
+    const LensRun larger = relaxLens(96, 14.0, 2.0, 900, 0);
     std::cout << "GOLD fission_gas.lens_angle_large computed="
               << larger.lens.angle_geometry << " reference="
               << expected_angle << " steps=" << larger.steps << '\n';

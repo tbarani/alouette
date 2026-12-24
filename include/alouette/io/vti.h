@@ -49,10 +49,10 @@ struct NamedField {
  * \param encoding   Payload encoding (VtiEncoding::Ascii by default).
  * \throws std::invalid_argument If the field is empty, its extent along an
  *         axis is not positive, or the global extents derived from it are not
- *         positive (see write_vti_slab_arrays).
+ *         positive (see writeVtiSlabArrays).
  * \throws std::runtime_error If the file cannot be opened or the write fails.
  */
-void write_vti_2d(const std::string& path, const std::string& array_name,
+void writeVti2d(const std::string& path, const std::string& array_name,
                   const Field<double>& field, double origin_x,
                   double origin_y, double dx, double dy,
                   VtiEncoding encoding = VtiEncoding::Ascii);
@@ -76,7 +76,7 @@ void write_vti_2d(const std::string& path, const std::string& array_name,
  *         is empty, or the slab leaves the global grid.
  * \throws std::runtime_error If the file cannot be opened or the write fails.
  */
-void write_vti_2d_slab(const std::string& path, const std::string& array_name,
+void writeVti2dSlab(const std::string& path, const std::string& array_name,
                        const Field<double>& field, int global_nx, int global_ny,
                        int slab_x0, int slab_y0, double origin_x,
                        double origin_y, double dx, double dy,
@@ -104,7 +104,7 @@ void write_vti_2d_slab(const std::string& path, const std::string& array_name,
  *         slab leaves the global grid.
  * \throws std::runtime_error If the file cannot be opened or the write fails.
  */
-void write_vti_2d_slab_arrays(const std::string& path,
+void writeVti2dSlabArrays(const std::string& path,
                               const std::vector<NamedField>& fields,
                               int global_nx, int global_ny, int slab_x0,
                               int slab_y0, double origin_x, double origin_y,
@@ -143,7 +143,7 @@ void write_vti_2d_slab_arrays(const std::string& path,
  *         slab leaves the global grid.
  * \throws std::runtime_error If the file cannot be opened or the write fails.
  */
-void write_vti_slab_arrays(const std::string& path,
+void writeVtiSlabArrays(const std::string& path,
                            const std::vector<NamedField>& fields, int global_nx,
                            int global_ny, int global_nz, int slab_x0,
                            int slab_y0, int slab_z0, double origin_x,

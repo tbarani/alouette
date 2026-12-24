@@ -29,7 +29,7 @@ double manufactured(double x, double y, double t) {
   return std::exp(-t) * std::sin(x) * std::sin(y);
 }
 
-double l2_error(const alouette::Field<double>& f,
+double l2Error(const alouette::Field<double>& f,
                 const alouette::SpectralGrid2D& g, double t) {
   double s = 0.0;
   for (int j = 0; j < g.Ny; ++j) {
@@ -41,7 +41,7 @@ double l2_error(const alouette::Field<double>& f,
   return std::sqrt(s / static_cast<double>(g.Nx) / static_cast<double>(g.Ny));
 }
 
-double run_error(double dt) {
+double runError(double dt) {
   alouette::generated::FreeEnergy_mms_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, dt);
@@ -55,7 +55,7 @@ double run_error(double dt) {
   for (int n = 0; n < steps; ++n) {
     solver.step();
   }
-  return l2_error(solver.field(0), grid, kT);
+  return l2Error(solver.field(0), grid, kT);
 }
 }  // namespace
 
@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
   const std::vector<double> dts = {2e-3, 1e-3, 5e-4};
   std::vector<double> errs;
   for (double dt : dts) {
-    errs.push_back(run_error(dt));
+    errs.push_back(runError(dt));
   }
   std::printf("MMS CH dt-halving (N=%d, T=%g):\n", kN, kT);
   for (std::size_t k = 0; k < dts.size(); ++k) {

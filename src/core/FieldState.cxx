@@ -17,12 +17,12 @@
 namespace alouette {
 namespace {
 
-FieldResidency residency_for(ExecutionKind execution) {
+FieldResidency residencyFor(ExecutionKind execution) {
   switch (execution) {
     case ExecutionKind::Host:
       return FieldResidency::Host;
     case ExecutionKind::Cuda:
-      if (!cuda_execution_compiled()) {
+      if (!cudaExecutionCompiled()) {
         throw std::invalid_argument(
             "FieldState: device execution requires ALOUETTE_WITH_GPU=ON");
       }
@@ -37,8 +37,8 @@ FieldState::FieldState(const SpectralGrid& grid, ExecutionKind execution,
                        int local_nx, int local_ny, int local_nz, int ox0,
                        int oy0, int oz0)
     : execution_(execution),
-      residency_(residency_for(execution)),
-      geometry_(CoefficientGrid::from_spectral(
+      residency_(residencyFor(execution)),
+      geometry_(CoefficientGrid::fromSpectral(
           grid, local_nx == -1 ? grid.Nx : local_nx,
           local_ny == -1 ? grid.Ny : local_ny,
           local_nz == -1 ? grid.Nz : local_nz, ox0 == -1 ? grid.ox0 : ox0,
@@ -46,16 +46,16 @@ FieldState::FieldState(const SpectralGrid& grid, ExecutionKind execution,
 
 FieldState::FieldState(const core::BoundaryGrid& grid, ExecutionKind execution)
     : execution_(execution),
-      residency_(residency_for(execution)),
-      geometry_(CoefficientGrid::from_boundary(grid)) {}
+      residency_(residencyFor(execution)),
+      geometry_(CoefficientGrid::fromBoundary(grid)) {}
 
-void FieldState::add_field(const std::string& name, bool with_history) {
+void FieldState::addField(const std::string& name, bool with_history) {
   if (name.empty()) {
     throw std::invalid_argument(
-        "FieldState::add_field: field name must not be empty");
+        "FieldState::addField: field name must not be empty");
   }
   if (index_.count(name) != 0) {
-    throw std::invalid_argument("FieldState::add_field: duplicate field '" +
+    throw std::invalid_argument("FieldState::addField: duplicate field '" +
                                 name + "'");
   }
   Entry entry;
@@ -73,11 +73,11 @@ void FieldState::add_field(const std::string& name, bool with_history) {
   index_.emplace(name, slot);
 }
 
-bool FieldState::has_field(const std::string& name) const noexcept {
+bool FieldState::hasField(const std::string& name) const noexcept {
   return index_.find(name) != index_.end();
 }
 
-bool FieldState::has_history(const std::string& name) const noexcept {
+bool FieldState::hasHistory(const std::string& name) const noexcept {
   const auto it = index_.find(name);
   if (it == index_.end()) {
     return false;
@@ -85,7 +85,7 @@ bool FieldState::has_history(const std::string& name) const noexcept {
   return entries_[it->second].previous != nullptr;
 }
 
-std::vector<std::string> FieldState::field_names() const {
+std::vector<std::string> FieldState::fieldNames() const {
   std::vector<std::string> names;
   names.reserve(entries_.size());
   for (const auto& entry : entries_) {
@@ -94,7 +94,7 @@ std::vector<std::string> FieldState::field_names() const {
   return names;
 }
 
-const FieldState::Entry& FieldState::find_entry(const std::string& name) const {
+const FieldState::Entry& FieldState::findEntry(const std::string& name) const {
   const auto it = index_.find(name);
   if (it == index_.end()) {
     throw std::out_of_range("FieldState: unknown field '" + name + "'");
@@ -102,7 +102,7 @@ const FieldState::Entry& FieldState::find_entry(const std::string& name) const {
   return entries_[it->second];
 }
 
-FieldState::Entry& FieldState::find_entry(const std::string& name) {
+FieldState::Entry& FieldState::findEntry(const std::string& name) {
   const auto it = index_.find(name);
   if (it == index_.end()) {
     throw std::out_of_range("FieldState: unknown field '" + name + "'");
@@ -111,15 +111,15 @@ FieldState::Entry& FieldState::find_entry(const std::string& name) {
 }
 
 Field<double>& FieldState::current(const std::string& name) {
-  return *find_entry(name).current;
+  return *findEntry(name).current;
 }
 
 const Field<double>& FieldState::current(const std::string& name) const {
-  return *find_entry(name).current;
+  return *findEntry(name).current;
 }
 
 Field<double>& FieldState::previous(const std::string& name) {
-  Entry& entry = find_entry(name);
+  Entry& entry = findEntry(name);
   if (!entry.previous) {
     throw std::logic_error("FieldState::previous: field '" + name +
                            "' has no history");
@@ -128,7 +128,7 @@ Field<double>& FieldState::previous(const std::string& name) {
 }
 
 const Field<double>& FieldState::previous(const std::string& name) const {
-  const Entry& entry = find_entry(name);
+  const Entry& entry = findEntry(name);
   if (!entry.previous) {
     throw std::logic_error("FieldState::previous: field '" + name +
                            "' has no history");
@@ -141,19 +141,19 @@ void FieldState::project(const std::string& name, const Coefficient& coeff,
   coeff.evaluate(geometry_, t, current(name));
 }
 
-void FieldState::initialize_field(const std::string& name,
+void FieldState::initializeField(const std::string& name,
                                   const Coefficient& coeff, double t) {
-  Entry& entry = find_entry(name);
+  Entry& entry = findEntry(name);
   coeff.evaluate(geometry_, t, *entry.current);
   if (entry.previous) {
-    entry.previous->copy_from(*entry.current);
+    entry.previous->copyFrom(*entry.current);
   }
 }
 
 void FieldState::update() {
   for (auto& entry : entries_) {
     if (entry.previous) {
-      entry.previous->copy_from(*entry.current);
+      entry.previous->copyFrom(*entry.current);
     }
   }
 }
@@ -161,15 +161,15 @@ void FieldState::update() {
 void FieldState::revert() {
   for (auto& entry : entries_) {
     if (entry.previous) {
-      entry.current->copy_from(*entry.previous);
+      entry.current->copyFrom(*entry.previous);
     }
   }
 }
 
-void FieldState::check_finite(void* mpi_comm) const {
+void FieldState::checkFinite(void* mpi_comm) const {
   if (mpi_comm == nullptr) {
     throw std::invalid_argument(
-        "FieldState::check_finite: mpi_comm must not be null");
+        "FieldState::checkFinite: mpi_comm must not be null");
   }
   bool local_ok = true;
   std::string local_message;
@@ -181,14 +181,14 @@ void FieldState::check_finite(void* mpi_comm) const {
     }
   }
   const std::string failure =
-      core::collective_failure(local_ok, local_message, mpi_comm);
+      core::collectiveFailure(local_ok, local_message, mpi_comm);
   if (!failure.empty()) {
-    throw std::runtime_error("FieldState::check_finite: " + failure);
+    throw std::runtime_error("FieldState::checkFinite: " + failure);
   }
 }
 
 std::vector<std::reference_wrapper<const Field<double>>>
-FieldState::const_views(const std::vector<std::string>& names) const {
+FieldState::constViews(const std::vector<std::string>& names) const {
   std::vector<std::reference_wrapper<const Field<double>>> views;
   views.reserve(names.size());
   for (const auto& name : names) {
@@ -197,7 +197,7 @@ FieldState::const_views(const std::vector<std::string>& names) const {
   return views;
 }
 
-std::vector<std::reference_wrapper<Field<double>>> FieldState::mutable_views(
+std::vector<std::reference_wrapper<Field<double>>> FieldState::mutableViews(
     const std::vector<std::string>& names) {
   std::vector<std::reference_wrapper<Field<double>>> views;
   views.reserve(names.size());

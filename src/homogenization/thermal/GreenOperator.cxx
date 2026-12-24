@@ -37,12 +37,12 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
 constexpr double kHermitianPairWeight = 2.0;
 constexpr double kSelfConjugateWeight = 1.0;
 
-ExecutionKind exec_of(FieldResidency r) noexcept {
+ExecutionKind execOf(FieldResidency r) noexcept {
   return r == FieldResidency::Device ? ExecutionKind::Device : ExecutionKind::Host;
 }
 
 template <class Exec>
-void apply_operator_impl(
+void applyOperatorImpl(
     int d,
     const std::vector<std::vector<Field<std::complex<double>>>>& sym_op,
     const std::vector<Field<std::complex<double>>>& P_hat,
@@ -54,15 +54,15 @@ void apply_operator_impl(
     for (int b = 0; b < d; ++b) {
       detail::FieldAccess::check<Exec>(sym_op[a][b]);
     }
-    p[a] = detail::FieldAccess::const_complex_span<Exec>(P_hat[a], true);
+    p[a] = detail::FieldAccess::constComplexSpan<Exec>(P_hat[a], true);
   }
   const Exec exec;
   for (int a = 0; a < d; ++a) {
     Kokkos::Array<detail::ConstComplexSpan<Exec>, 3> green{};
     for (int b = 0; b < d; ++b) {
-      green[b] = detail::FieldAccess::const_complex_span<Exec>(sym_op[a][b], true);
+      green[b] = detail::FieldAccess::constComplexSpan<Exec>(sym_op[a][b], true);
     }
-    auto out = detail::FieldAccess::complex_span<Exec>(eps_corr_hat[a], false);
+    auto out = detail::FieldAccess::complexSpan<Exec>(eps_corr_hat[a], false);
     const std::size_t n = out.size();
     if (n == 0) continue;
     Kokkos::parallel_for(
@@ -78,12 +78,12 @@ void apply_operator_impl(
           }
           out.store(i, Kokkos::complex<double>(zr, zi));
         });
-    detail::FieldAccess::mark_written<Exec>(eps_corr_hat[a]);
+    detail::FieldAccess::markWritten<Exec>(eps_corr_hat[a]);
   }
 }
 
 template <class Exec>
-double residual_norm2_local_impl(
+double residualNorm2LocalImpl(
     int d, int nx, int off_x, int nx_global, double lambda0, int half_axis,
     const std::vector<Field<std::complex<double>>>& sym_res,
     const std::vector<Field<std::complex<double>>>& eps_hat,
@@ -95,9 +95,9 @@ double residual_norm2_local_impl(
     detail::FieldAccess::check<Exec>(sym_res[a]);
     detail::FieldAccess::check<Exec>(eps_hat[a]);
     detail::FieldAccess::check<Exec>(P_hat[a]);
-    symbol[a] = detail::FieldAccess::const_complex_span<Exec>(sym_res[a], true);
-    eps[a] = detail::FieldAccess::const_complex_span<Exec>(eps_hat[a], true);
-    p[a] = detail::FieldAccess::const_complex_span<Exec>(P_hat[a], true);
+    symbol[a] = detail::FieldAccess::constComplexSpan<Exec>(sym_res[a], true);
+    eps[a] = detail::FieldAccess::constComplexSpan<Exec>(eps_hat[a], true);
+    p[a] = detail::FieldAccess::constComplexSpan<Exec>(P_hat[a], true);
   }
   const std::size_t count = symbol[0].size();
   if (count == 0 || nx <= 0) return 0.0;
@@ -140,32 +140,32 @@ double residual_norm2_local_impl(
 }
 
 // sin(pi * n_signed / N) for a signed mode index n (|n| <= N/2).
-double sin_pi_n_over_N(int n_signed, int N) {
+double sinPiNOverN(int n_signed, int N) {
   return std::sin(kPi * static_cast<double>(n_signed) /
                   static_cast<double>(N));
 }
 
 // Signed FFT frequency of an index n (n = 0..N-1).
-int signed_mode(int n, int N) {
+int signedMode(int n, int N) {
   return (n < (N + 1) / 2) ? n : n - N;
 }
 
 // Willot forward-difference symbol at a single mode (physical units):
 //   k_i = (2i/h) * sin(pi n / N) * exp(+i pi n / N)
 // Closed form: real = -2 sin^2(pi n/N) / h,  imag = +sin(2 pi n / N) / h.
-std::complex<double> willot_k(int n_signed, int N, double h) {
-  const double s = sin_pi_n_over_N(n_signed, N);
+std::complex<double> willotK(int n_signed, int N, double h) {
+  const double s = sinPiNOverN(n_signed, N);
   return {-2.0 * s * s / h, std::sin(2.0 * kPi * n_signed / N) / h};
 }
 
 // Willot backward-difference symbol k_i* = conj(k_i) (physical units):
 //   real = -2 sin^2 / h,  imag = -sin(2 pi n / N) / h.
-std::complex<double> willot_kstar(int n_signed, int N, double h) {
-  const double s = sin_pi_n_over_N(n_signed, N);
+std::complex<double> willotKstar(int n_signed, int N, double h) {
+  const double s = sinPiNOverN(n_signed, N);
   return {-2.0 * s * s / h, -std::sin(2.0 * kPi * n_signed / N) / h};
 }
 
-// Physical backward-difference symbol (see willot_kstar). The residual R_a
+// Physical backward-difference symbol (see willotKstar). The residual R_a
 // below is the PHYSICAL divergence's per-axis symbol: the pixel-unit form
 // (h_a * kb_a) is a divergence only when every h is equal, which is why the
 // monitor previously stalled on anisotropic grids AT the exact fixed point
@@ -230,9 +230,9 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
         const int n[3] = {
-            signed_mode(off[0] + i, dims[0]),
-            signed_mode(off[1] + j, dims[1]),
-            signed_mode(off[2] + k, dims[2]),
+            signedMode(off[0] + i, dims[0]),
+            signedMode(off[1] + j, dims[1]),
+            signedMode(off[2] + k, dims[2]),
         };
         const bool at_zero = (n[0] == 0 && n[1] == 0 && n[2] == 0);
 
@@ -240,7 +240,7 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
         // z-component zero by construction (sin(0)=0) so the sum is right.
         double ksq = 0.0;
         for (int a = 0; a < d_; ++a) {
-          const double s = sin_pi_n_over_N(n[a], dims[a]);
+          const double s = sinPiNOverN(n[a], dims[a]);
           ksq += 4.0 * s * s / (h[a] * h[a]);
         }
 
@@ -248,8 +248,8 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
           std::complex<double> kf[3];
           std::complex<double> kb[3];
           for (int a = 0; a < d_; ++a) {
-            kf[a] = willot_k(n[a], dims[a], h[a]);
-            kb[a] = willot_kstar(n[a], dims[a], h[a]);
+            kf[a] = willotK(n[a], dims[a], h[a]);
+            kb[a] = willotKstar(n[a], dims[a], h[a]);
           }
           for (int ii = 0; ii < d_; ++ii) {
             for (int jj = 0; jj < d_; ++jj) {
@@ -284,7 +284,7 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
         }
 
         for (int a = 0; a < d_; ++a) {
-          sym_res_[a].host(i, j, k) = willot_kstar(n[a], dims[a], h[a]);
+          sym_res_[a].host(i, j, k) = willotKstar(n[a], dims[a], h[a]);
         }
       }
     }
@@ -292,7 +292,7 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
   if (residency == FieldResidency::Device) {
     const auto upload = [=](Field<std::complex<double>>& field) {
       Field<std::complex<double>> device("thermal symbol", nx, ny, nz, residency);
-      device.copy_from(field);
+      device.copyFrom(field);
       field = std::move(device);
     };
     for (auto& row : sym_op_)
@@ -301,13 +301,13 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
   }
 }
 
-void GreenOperator::apply_operator(
+void GreenOperator::applyOperator(
     const std::vector<Field<std::complex<double>>>& P_hat,
     std::vector<Field<std::complex<double>>>& eps_corr_hat) const {
   const std::size_t n_axes = static_cast<std::size_t>(d_);
   if (P_hat.size() != n_axes || eps_corr_hat.size() != n_axes) {
     throw std::invalid_argument(
-        "GreenOperator::apply_operator: expected " + std::to_string(d_) +
+        "GreenOperator::applyOperator: expected " + std::to_string(d_) +
         " polarisation and correction fields, got " +
         std::to_string(P_hat.size()) + " and " +
         std::to_string(eps_corr_hat.size()));
@@ -318,23 +318,23 @@ void GreenOperator::apply_operator(
     if (P_hat[idx].shape3() != expected ||
         eps_corr_hat[idx].shape3() != expected) {
       throw std::invalid_argument(
-          "GreenOperator::apply_operator: every field must carry the "
+          "GreenOperator::applyOperator: every field must carry the "
           "configured local spectral slab extents (nx, ny, nz)");
     }
   }
-  detail::dispatch_exec(exec_of(sym_op_[0][0].residency()), [&](auto tag) {
-    apply_operator_impl<typename decltype(tag)::type>(d_, sym_op_, P_hat,
+  detail::dispatchExec(execOf(sym_op_[0][0].residency()), [&](auto tag) {
+    applyOperatorImpl<typename decltype(tag)::type>(d_, sym_op_, P_hat,
                                                       eps_corr_hat);
   });
 }
 
-double GreenOperator::residual_norm2_local(
+double GreenOperator::residualNorm2Local(
     const std::vector<Field<std::complex<double>>>& eps_hat,
     const std::vector<Field<std::complex<double>>>& P_hat) const {
   const std::size_t n_axes = static_cast<std::size_t>(d_);
   if (eps_hat.size() != n_axes || P_hat.size() != n_axes) {
     throw std::invalid_argument(
-        "GreenOperator::residual_norm2_local: expected " + std::to_string(d_) +
+        "GreenOperator::residualNorm2Local: expected " + std::to_string(d_) +
         " gradient and polarisation fields, got " +
         std::to_string(eps_hat.size()) + " and " +
         std::to_string(P_hat.size()));
@@ -344,13 +344,13 @@ double GreenOperator::residual_norm2_local(
     const std::size_t idx = static_cast<std::size_t>(a);
     if (eps_hat[idx].shape3() != expected || P_hat[idx].shape3() != expected) {
       throw std::invalid_argument(
-          "GreenOperator::residual_norm2_local: every field must carry the "
+          "GreenOperator::residualNorm2Local: every field must carry the "
           "configured local spectral slab extents (nx, ny, nz)");
     }
   }
   const int nx = sym_res_[0].extent(0);
-  return detail::dispatch_exec(exec_of(sym_res_[0].residency()), [&](auto tag) {
-    return residual_norm2_local_impl<typename decltype(tag)::type>(
+  return detail::dispatchExec(execOf(sym_res_[0].residency()), [&](auto tag) {
+    return residualNorm2LocalImpl<typename decltype(tag)::type>(
         d_, nx, off_x_, nx_global_, lambda0_, half_axis_, sym_res_, eps_hat,
         P_hat);
   });

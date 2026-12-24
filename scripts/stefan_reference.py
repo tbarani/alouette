@@ -72,7 +72,7 @@ def lhs(lam):
     return sqrt(pi) * lam * erfc(lam) * exp(lam**2)
 
 
-def solve_lambda(st, tol=1e-15):
+def solveLambda(st, tol=1e-15):
     r"""Solve (*) for lam by bisection.
 
     Bisection rather than Newton: the LHS is smooth and monotone on the branch
@@ -107,7 +107,7 @@ def solve_lambda(st, tol=1e-15):
     return 0.5 * (lo + hi)
 
 
-def dlam_dst(st, h=1e-6):
+def dlamDst(st, h=1e-6):
     r"""dlam/dSt by central difference -- the prefactor's calibration sensitivity.
 
     A calibration error in S_L or dT enters the interface position linearly in
@@ -119,7 +119,7 @@ def dlam_dst(st, h=1e-6):
     \param h  Step.
     \return dlam/dSt.
     """
-    return (solve_lambda(st + h) - solve_lambda(st - h)) / (2.0 * h)
+    return (solveLambda(st + h) - solveLambda(st - h)) / (2.0 * h)
 
 
 def profile(x, t, st, alpha_l, tm, t0):
@@ -133,22 +133,22 @@ def profile(x, t, st, alpha_l, tm, t0):
     \param t0       Far-field temperature.
     \return T(x, t).
     """
-    lam = solve_lambda(st)
+    lam = solveLambda(st)
     eta = x / (2.0 * sqrt(alpha_l * t))
     return t0 + (tm - t0) * erfc(eta) / erfc(lam)
 
 
-def interface_position(t, st, alpha_l):
+def interfacePosition(t, st, alpha_l):
     r"""s(t) = 2 lam sqrt(alpha_l t).
     \param t       Time.
     \param st      Stefan number.
     \param alpha_l Diffusivity of the undercooled phase.
     \return The interface position.
     """
-    return 2.0 * solve_lambda(st) * sqrt(alpha_l * t)
+    return 2.0 * solveLambda(st) * sqrt(alpha_l * t)
 
 
-def stefan_condition_residual(st, alpha_l, rho, cp, latent, tm, t):
+def stefanConditionResidual(st, alpha_l, rho, cp, latent, tm, t):
     r"""The Stefan condition residual -- the self-check this file exists for.
 
     Evaluates both sides of `rho L ds/dt = -k_l dT/dx|_s` independently, from the
@@ -164,7 +164,7 @@ def stefan_condition_residual(st, alpha_l, rho, cp, latent, tm, t):
     \param t       Time.
     \return The relative gap.
     """
-    lam = solve_lambda(st)
+    lam = solveLambda(st)
     k_l = rho * cp * alpha_l
     t0 = tm - st * latent / cp  # since St = c_p dT / L
     dsdt = lam * sqrt(alpha_l / t)
@@ -178,16 +178,16 @@ def stefan_condition_residual(st, alpha_l, rho, cp, latent, tm, t):
 def main():
     r"""Print the reference values. \return 0."""
     st = float(sys.argv[1]) if len(sys.argv) > 1 else 0.5
-    lam = solve_lambda(st)
+    lam = solveLambda(st)
     print("one-phase Stefan similarity solution (derived, not cited)")
     print()
     print("  St                        = %.10f" % st)
     print("  lambda                    = %.10f" % lam)
     print("  sqrt(pi) lam erfc(lam) e^(lam^2) = %.12f   (must equal St)"
           % lhs(lam))
-    print("  dlambda/dSt at this St    = %.10f" % dlam_dst(st))
+    print("  dlambda/dSt at this St    = %.10f" % dlamDst(st))
     print("  lambda^-1 * dlambda/dSt   = %.10f   (relative sensitivity)"
-          % (dlam_dst(st) / lam))
+          % (dlamDst(st) / lam))
     print()
     print("  interface:  s(t) = 2 lambda sqrt(alpha_l t)")
     print("  profile  :  T - T_0 = (T_m - T_0) erfc(eta)/erfc(lam),")
@@ -195,7 +195,7 @@ def main():
           % erfc(lam))
     print()
     # Self-check: the Stefan condition must close to roundoff.
-    gap = stefan_condition_residual(st, alpha_l=2.0, rho=1.0, cp=3.0,
+    gap = stefanConditionResidual(st, alpha_l=2.0, rho=1.0, cp=3.0,
                                     latent=4.0, tm=1.0, t=0.7)
     print("  self-check: Stefan-condition relative gap = %.3e" % gap)
     if gap > 1e-12:
@@ -204,9 +204,9 @@ def main():
     print()
     print("  boundedness: the LHS is in (0,1), so a solution exists IFF St < 1")
     for probe in (0.25, 0.5, 0.75, 0.95):
-        print("    St = %-6.2f -> lambda = %.10f" % (probe, solve_lambda(probe)))
+        print("    St = %-6.2f -> lambda = %.10f" % (probe, solveLambda(probe)))
     try:
-        solve_lambda(1.0)
+        solveLambda(1.0)
         print("  FAIL: St = 1 should have been refused")
         return 1
     except ValueError as e:

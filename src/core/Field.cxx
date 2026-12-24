@@ -33,7 +33,7 @@ std::atomic<std::size_t> g_host_bytes{0};
 std::atomic<std::size_t> g_device_bytes{0};
 std::atomic<std::size_t> g_staging_bytes{0};
 
-void resize_accounting(std::atomic<std::size_t>& counter, std::size_t old_size,
+void resizeAccounting(std::atomic<std::size_t>& counter, std::size_t old_size,
                        std::size_t new_size) noexcept {
   if (new_size >= old_size) {
     counter.fetch_add(new_size - old_size, std::memory_order_relaxed);
@@ -55,25 +55,25 @@ TransferCounter g_h2d, g_d2h, g_d2d;
 }  // namespace
 
 /// Record one new Field backing store.
-void count_field_allocation() noexcept {
+void countFieldAllocation() noexcept {
   g_field_total_allocations.fetch_add(1, std::memory_order_relaxed);
   g_field_live_allocations.fetch_add(1, std::memory_order_relaxed);
 }
 
 /// Record one released Field backing store.
-void count_field_release() noexcept {
+void countFieldRelease() noexcept {
   g_field_live_allocations.fetch_sub(1, std::memory_order_relaxed);
 }
 
 /// \brief Total Field backing-store allocations since process start.
 /// \return The counter value.
-std::size_t field_total_allocations() noexcept {
+std::size_t fieldTotalAllocations() noexcept {
   return g_field_total_allocations.load(std::memory_order_relaxed);
 }
 
 /// \brief Currently live Field backing stores.
 /// \return The counter value.
-std::size_t field_live_allocations() noexcept {
+std::size_t fieldLiveAllocations() noexcept {
   return g_field_live_allocations.load(std::memory_order_relaxed);
 }
 
@@ -95,7 +95,7 @@ struct DeviceStorage {
 
   DeviceStorage(const std::string& name, std::size_t count) : device(name, count) {}
   ~DeviceStorage() {
-    resize_accounting(g_staging_bytes, staging.size() * sizeof(T), 0);
+    resizeAccounting(g_staging_bytes, staging.size() * sizeof(T), 0);
   }
 
   DeviceView device;
@@ -134,28 +134,28 @@ struct DeviceStorage {
     g_h2d.record(n * sizeof(Native));
   }
 
-  void release_staging() noexcept {
+  void releaseStaging() noexcept {
     if (!staging.empty()) {
-      resize_accounting(g_staging_bytes, staging.size() * sizeof(T), 0);
+      resizeAccounting(g_staging_bytes, staging.size() * sizeof(T), 0);
       std::vector<T>{}.swap(staging);
     }
   }
 
-  void mark_device_written() noexcept {
-    release_staging();
+  void markDeviceWritten() noexcept {
+    releaseStaging();
     current = Current::Device;
   }
 
-  void ensure_host() {
+  void ensureHost() {
     if (current != Current::Device) return;
     const auto old_size = staging.size();
     staging.resize(device.extent(0));
-    resize_accounting(g_staging_bytes, old_size * sizeof(T), staging.size() * sizeof(T));
+    resizeAccounting(g_staging_bytes, old_size * sizeof(T), staging.size() * sizeof(T));
     download(staging.data());
     current = Current::Both;
   }
 
-  void ensure_device() {
+  void ensureDevice() {
     if (current != Current::Host) return;
     upload(staging.data());
     current = Current::Both;
@@ -164,7 +164,7 @@ struct DeviceStorage {
   void publish(std::vector<T>&& values) {
     const auto old_size = staging.size();
     staging = std::move(values);
-    resize_accounting(g_staging_bytes, old_size * sizeof(T), staging.size() * sizeof(T));
+    resizeAccounting(g_staging_bytes, old_size * sizeof(T), staging.size() * sizeof(T));
     current = Current::Host;
   }
 };
@@ -175,11 +175,11 @@ struct DeviceStorage {
  * \brief Opaque backing store; one logical allocation regardless of residency.
  */
 struct FieldImpl {
-  FieldImpl() noexcept { count_field_allocation(); }
+  FieldImpl() noexcept { countFieldAllocation(); }
   ~FieldImpl() {
-    resize_accounting(residency == FieldResidency::Host ? g_host_bytes : g_device_bytes,
+    resizeAccounting(residency == FieldResidency::Host ? g_host_bytes : g_device_bytes,
                       primary_bytes, 0);
-    count_field_release();
+    countFieldRelease();
   }
   FieldImpl(const FieldImpl&) = delete;
   FieldImpl& operator=(const FieldImpl&) = delete;
@@ -194,14 +194,14 @@ struct FieldImpl {
    * \brief Account for a newly constructed primary allocation.
    * \param bytes Its logical payload size.
    */
-  void account_primary(std::size_t bytes) noexcept {
+  void accountPrimary(std::size_t bytes) noexcept {
     primary_bytes = bytes;
-    resize_accounting(residency == FieldResidency::Host ? g_host_bytes : g_device_bytes,
+    resizeAccounting(residency == FieldResidency::Host ? g_host_bytes : g_device_bytes,
                       0, bytes);
   }
 #ifdef ALOUETTE_HAVE_GPU
   template <class T>
-  DeviceStorage<T>& device_storage() const {
+  DeviceStorage<T>& deviceStorage() const {
     return *static_cast<DeviceStorage<T>*>(owner.get());
   }
 #endif
@@ -225,7 +225,7 @@ struct ViewFor {
 };
 
 template <typename T>
-std::size_t linear_index(int Nx, int Ny, int i, int j, int k) {
+std::size_t linearIndex(int Nx, int Ny, int i, int j, int k) {
   // The flat allocation has explicit x-fastest indexing. For Nz == 1 this is
   // i + Nx*j, exactly the M0/M1 2D layout.
   return static_cast<std::size_t>(i) +
@@ -234,7 +234,7 @@ std::size_t linear_index(int Nx, int Ny, int i, int j, int k) {
               static_cast<std::size_t>(Ny) * static_cast<std::size_t>(k));
 }
 
-void check_extents(int Nx, int Ny, int Nz) {
+void checkExtents(int Nx, int Ny, int Nz) {
   // Zero is allowed: with a pencil decomposition a rank can own no cells (the
   // decomposition split an axis with fewer points than there are ranks), and an
   // empty rank must be representable rather than fatal. Negative is a bug.
@@ -250,33 +250,33 @@ void check_extents(int Nx, int Ny, int Nz) {
 /// \cond INTERNAL
 template <>
 void detail::FieldAccess::check<detail::HostExec>(const Field<double>& field) {
-  field.check_host_accessible();
+  field.checkHostAccessible();
 }
 
 template <>
 void detail::FieldAccess::check<detail::HostExec>(const Field<std::complex<double>>& field) {
-  field.check_host_accessible();
+  field.checkHostAccessible();
 }
 
 template <>
 detail::RealView<detail::HostExec> detail::FieldAccess::view<detail::HostExec>(
     const Field<double>& field, bool /*preserve*/) {
-  field.check_host_accessible();
+  field.checkHostAccessible();
   return RealView<HostExec>(static_cast<double*>(field.impl_->ptr), field.size());
 }
 
 template <>
 detail::ComplexView<detail::HostExec> detail::FieldAccess::view<detail::HostExec>(
     const Field<std::complex<double>>& field, bool /*preserve*/) {
-  field.check_host_accessible();
+  field.checkHostAccessible();
   throw std::logic_error(
-      "FieldAccess::view<HostExec>(Field<std::complex<double>>): unsupported on Host; use host_data()");
+      "FieldAccess::view<HostExec>(Field<std::complex<double>>): unsupported on Host; use hostData()");
 }
 
 template <>
-detail::ComplexSpan<detail::HostExec> detail::FieldAccess::complex_span<detail::HostExec>(
+detail::ComplexSpan<detail::HostExec> detail::FieldAccess::complexSpan<detail::HostExec>(
     Field<std::complex<double>>& field, bool /*preserve*/) {
-  field.check_host_accessible();
+  field.checkHostAccessible();
   static_assert(sizeof(std::complex<double>) == 2 * sizeof(double) &&
                     alignof(std::complex<double>) >= alignof(double),
                 "std::complex<double> must match double[2] layout per C++20 [complex.numbers.general]/4");
@@ -286,9 +286,9 @@ detail::ComplexSpan<detail::HostExec> detail::FieldAccess::complex_span<detail::
 }
 
 template <>
-detail::ConstComplexSpan<detail::HostExec> detail::FieldAccess::const_complex_span<detail::HostExec>(
+detail::ConstComplexSpan<detail::HostExec> detail::FieldAccess::constComplexSpan<detail::HostExec>(
     const Field<std::complex<double>>& field, bool /*preserve*/) {
-  field.check_host_accessible();
+  field.checkHostAccessible();
   static_assert(sizeof(std::complex<double>) == 2 * sizeof(double) &&
                     alignof(std::complex<double>) >= alignof(double),
                 "std::complex<double> must match double[2] layout per C++20 [complex.numbers.general]/4");
@@ -298,66 +298,66 @@ detail::ConstComplexSpan<detail::HostExec> detail::FieldAccess::const_complex_sp
 }
 
 template <>
-void detail::FieldAccess::mark_written<detail::HostExec>(Field<double>&) noexcept {}
+void detail::FieldAccess::markWritten<detail::HostExec>(Field<double>&) noexcept {}
 
 template <>
-void detail::FieldAccess::mark_written<detail::HostExec>(Field<std::complex<double>>&) noexcept {}
+void detail::FieldAccess::markWritten<detail::HostExec>(Field<std::complex<double>>&) noexcept {}
 
 #ifdef ALOUETTE_HAVE_GPU
 template <>
 void detail::FieldAccess::check<detail::DeviceExec>(const Field<double>& field) {
-  field.require_cuda_staging();
+  field.requireCudaStaging();
 }
 
 template <>
 void detail::FieldAccess::check<detail::DeviceExec>(const Field<std::complex<double>>& field) {
-  field.require_cuda_staging();
+  field.requireCudaStaging();
 }
 
 template <>
 detail::RealView<detail::DeviceExec> detail::FieldAccess::view<detail::DeviceExec>(
     const Field<double>& field, bool preserve) {
-  field.require_cuda_staging();
-  auto& storage = field.impl_->device_storage<double>();
-  if (preserve) storage.ensure_device();
+  field.requireCudaStaging();
+  auto& storage = field.impl_->deviceStorage<double>();
+  if (preserve) storage.ensureDevice();
   return storage.device;
 }
 
 template <>
 detail::ComplexView<detail::DeviceExec> detail::FieldAccess::view<detail::DeviceExec>(
     const Field<std::complex<double>>& field, bool preserve) {
-  field.require_cuda_staging();
-  auto& storage = field.impl_->device_storage<std::complex<double>>();
-  if (preserve) storage.ensure_device();
+  field.requireCudaStaging();
+  auto& storage = field.impl_->deviceStorage<std::complex<double>>();
+  if (preserve) storage.ensureDevice();
   return storage.device;
 }
 
 template <>
-detail::ComplexSpan<detail::DeviceExec> detail::FieldAccess::complex_span<detail::DeviceExec>(
+detail::ComplexSpan<detail::DeviceExec> detail::FieldAccess::complexSpan<detail::DeviceExec>(
     Field<std::complex<double>>& field, bool preserve) {
   return ComplexSpan<DeviceExec>{view<DeviceExec>(field, preserve)};
 }
 
 template <>
-detail::ConstComplexSpan<detail::DeviceExec> detail::FieldAccess::const_complex_span<detail::DeviceExec>(
+detail::ConstComplexSpan<detail::DeviceExec> detail::FieldAccess::constComplexSpan<detail::DeviceExec>(
     const Field<std::complex<double>>& field, bool preserve) {
   return ConstComplexSpan<DeviceExec>{ConstComplexView<DeviceExec>(view<DeviceExec>(field, preserve))};
 }
 
 template <>
-void detail::FieldAccess::mark_written<detail::DeviceExec>(Field<double>& field) noexcept {
-  field.impl_->device_storage<double>().mark_device_written();
+void detail::FieldAccess::markWritten<detail::DeviceExec>(Field<double>& field) noexcept {
+  field.impl_->deviceStorage<double>().markDeviceWritten();
 }
 
 template <>
-void detail::FieldAccess::mark_written<detail::DeviceExec>(
+void detail::FieldAccess::markWritten<detail::DeviceExec>(
     Field<std::complex<double>>& field) noexcept {
-  field.impl_->device_storage<std::complex<double>>().mark_device_written();
+  field.impl_->deviceStorage<std::complex<double>>().markDeviceWritten();
 }
 #endif
 /// \endcond
 
-FieldTransfers field_transfers() noexcept {
+FieldTransfers fieldTransfers() noexcept {
 #ifdef ALOUETTE_HAVE_GPU
   return {detail::g_h2d.calls.load(), detail::g_h2d.bytes.load(),
           detail::g_d2h.calls.load(), detail::g_d2h.bytes.load(),
@@ -367,7 +367,7 @@ FieldTransfers field_transfers() noexcept {
 #endif
 }
 
-FieldStorageBytes field_storage_bytes() noexcept {
+FieldStorageBytes fieldStorageBytes() noexcept {
   return {detail::g_host_bytes.load(std::memory_order_relaxed),
           detail::g_device_bytes.load(std::memory_order_relaxed),
           detail::g_staging_bytes.load(std::memory_order_relaxed)};
@@ -384,11 +384,11 @@ Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz)
 template <typename T>
 Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency residency)
     : Nx_(Nx), Ny_(Ny), Nz_(Nz) {
-  detail::check_extents(Nx, Ny, Nz);
+  detail::checkExtents(Nx, Ny, Nz);
   if (residency == FieldResidency::Host) {
     impl_ = std::make_shared<detail::FieldImpl>();
     impl_->ptr = detail::ViewFor<T>::make(impl_->owner, name, size());
-    impl_->account_primary(size() * sizeof(T));
+    impl_->accountPrimary(size() * sizeof(T));
     return;
   }
   if (residency != FieldResidency::Device) {
@@ -401,7 +401,7 @@ Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency 
   impl_ = std::make_shared<detail::FieldImpl>();
   impl_->owner = std::make_shared<detail::DeviceStorage<T>>(name, size());
   impl_->residency = residency;
-  impl_->account_primary(size() * sizeof(typename detail::DeviceStorage<T>::Native));
+  impl_->accountPrimary(size() * sizeof(typename detail::DeviceStorage<T>::Native));
 #else
   throw std::invalid_argument("Field: device residency requires ALOUETTE_WITH_GPU=ON");
 #endif
@@ -411,13 +411,13 @@ template <typename T>
 Field<T>::~Field() = default;
 
 template <typename T>
-std::size_t Field<T>::total_allocations() {
-  return detail::field_total_allocations();
+std::size_t Field<T>::totalAllocations() {
+  return detail::fieldTotalAllocations();
 }
 
 template <typename T>
-std::size_t Field<T>::live_allocations() {
-  return detail::field_live_allocations();
+std::size_t Field<T>::liveAllocations() {
+  return detail::fieldLiveAllocations();
 }
 
 template <typename T>
@@ -439,7 +439,7 @@ Field<T>& Field<T>::operator=(Field&& other) noexcept {
 template <typename T>
 Field<T>::Field(const Field& other)
     : Field("field_copy", other.Nx_, other.Ny_, other.Nz_, other.residency()) {
-  copy_from(other);
+  copyFrom(other);
 }
 
 template <typename T>
@@ -458,15 +458,15 @@ FieldResidency Field<T>::residency() const noexcept {
 }
 
 template <typename T>
-void Field<T>::copy_from(const Field& other) {
+void Field<T>::copyFrom(const Field& other) {
   if (!impl_ || !other.impl_) {
-    throw std::logic_error("Field::copy_from: moved-from field");
+    throw std::logic_error("Field::copyFrom: moved-from field");
   }
   if (impl_->leased || other.impl_->leased) {
-    throw std::logic_error("Field::copy_from: host staging lease is active");
+    throw std::logic_error("Field::copyFrom: host staging lease is active");
   }
   if (shape3() != other.shape3()) {
-    throw std::invalid_argument("Field::copy_from: local shapes differ");
+    throw std::invalid_argument("Field::copyFrom: local shapes differ");
   }
   if (this == &other || size() == 0) return;
   const bool dst_host = residency() == FieldResidency::Host;
@@ -477,26 +477,26 @@ void Field<T>::copy_from(const Field& other) {
   }
 #ifdef ALOUETTE_HAVE_GPU
   if (dst_host) {
-    const auto& src = other.impl_->device_storage<T>();
+    const auto& src = other.impl_->deviceStorage<T>();
     if (src.current == detail::Current::Device) {
       src.download(data());
     } else {
       std::copy_n(src.staging.data(), size(), data());
     }
   } else if (src_host) {
-    auto& dst = impl_->device_storage<T>();
+    auto& dst = impl_->deviceStorage<T>();
     dst.upload(other.data());
-    dst.mark_device_written();
+    dst.markDeviceWritten();
   } else {
-    auto& src = other.impl_->device_storage<T>();
-    auto& dst = impl_->device_storage<T>();
-    src.ensure_device();
+    auto& src = other.impl_->deviceStorage<T>();
+    auto& dst = impl_->deviceStorage<T>();
+    src.ensureDevice();
     Kokkos::deep_copy(dst.device, src.device);
     detail::g_d2d.record(size() * sizeof(typename detail::DeviceStorage<T>::Native));
-    dst.mark_device_written();
+    dst.markDeviceWritten();
   }
 #else
-  throw std::logic_error("Field::copy_from: unsupported device storage");
+  throw std::logic_error("Field::copyFrom: unsupported device storage");
 #endif
 }
 
@@ -533,7 +533,7 @@ void Field<T>::HostEdit::commit() {
   if (!impl_) throw std::logic_error("Field: edit already committed");
 #ifdef ALOUETTE_HAVE_GPU
   // Scratch never becomes a writable alias of the authoritative staging copy.
-  impl_->device_storage<T>().publish(std::move(scratch_));
+  impl_->deviceStorage<T>().publish(std::move(scratch_));
   impl_->leased = false;
   impl_.reset();
 #else
@@ -542,7 +542,7 @@ void Field<T>::HostEdit::commit() {
 }
 
 template <typename T>
-void Field<T>::require_cuda_staging() const {
+void Field<T>::requireCudaStaging() const {
   if (residency() != FieldResidency::Device) {
     throw std::logic_error("Field: host staging requires a device field");
   }
@@ -550,11 +550,11 @@ void Field<T>::require_cuda_staging() const {
 }
 
 template <typename T>
-typename Field<T>::HostRead Field<T>::read_host() const {
-  require_cuda_staging();
+typename Field<T>::HostRead Field<T>::readHost() const {
+  requireCudaStaging();
 #ifdef ALOUETTE_HAVE_GPU
-  auto& storage = impl_->device_storage<T>();
-  storage.ensure_host();
+  auto& storage = impl_->deviceStorage<T>();
+  storage.ensureHost();
   return HostRead(impl_, storage.staging);
 #else
   throw std::logic_error("Field: unsupported host read");
@@ -562,10 +562,10 @@ typename Field<T>::HostRead Field<T>::read_host() const {
 }
 
 template <typename T>
-typename Field<T>::HostEdit Field<T>::edit_host() {
-  require_cuda_staging();
+typename Field<T>::HostEdit Field<T>::editHost() {
+  requireCudaStaging();
 #ifdef ALOUETTE_HAVE_GPU
-  auto& storage = impl_->device_storage<T>();
+  auto& storage = impl_->deviceStorage<T>();
   if (storage.current == detail::Current::Device) {
     std::vector<T> scratch(size());
     storage.download(scratch.data());
@@ -578,26 +578,26 @@ typename Field<T>::HostEdit Field<T>::edit_host() {
 }
 
 template <typename T>
-typename Field<T>::HostEdit Field<T>::overwrite_host() {
-  require_cuda_staging();
+typename Field<T>::HostEdit Field<T>::overwriteHost() {
+  requireCudaStaging();
   return HostEdit(impl_, std::vector<T>(size()));
 }
 
 template <typename T>
-void Field<T>::release_host_staging() {
+void Field<T>::releaseHostStaging() {
   if (!impl_) {
-    throw std::logic_error("Field::release_host_staging: moved-from field");
+    throw std::logic_error("Field::releaseHostStaging: moved-from field");
   }
   if (impl_->leased) {
-    throw std::logic_error("Field::release_host_staging: host staging lease is active");
+    throw std::logic_error("Field::releaseHostStaging: host staging lease is active");
   }
   if (residency() == FieldResidency::Host) return;
 #ifdef ALOUETTE_HAVE_GPU
   auto& storage = impl_->cuda<T>();
   if (storage.current == detail::Current::Host) {
-    storage.ensure_device();
+    storage.ensureDevice();
   }
-  storage.release_staging();
+  storage.releaseStaging();
   storage.current = detail::Current::Device;
 #endif
 }
@@ -606,7 +606,7 @@ void Field<T>::release_host_staging() {
 // failure they prevent is SILENT: a wrong element, or a device pointer
 // dereferenced on the host.
 template <typename T>
-void Field<T>::check_host_accessible() const {
+void Field<T>::checkHostAccessible() const {
   if (!impl_) {
     throw std::logic_error("Field: moved-from field has no storage");
   }
@@ -616,7 +616,7 @@ void Field<T>::check_host_accessible() const {
 }
 
 template <typename T>
-void Field<T>::require_2d() const {
+void Field<T>::require2d() const {
   if (Nz_ != 1) {
     throw std::logic_error(
         "Field::host(i, j): this field has Nz=" + std::to_string(Nz_) +
@@ -627,37 +627,37 @@ void Field<T>::require_2d() const {
 
 template <typename T>
 T& Field<T>::host(int i, int j) {
-  check_host_accessible();
-  require_2d();
-  return static_cast<T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i, j, 0)];
+  checkHostAccessible();
+  require2d();
+  return static_cast<T*>(impl_->ptr)[detail::linearIndex<T>(Nx_, Ny_, i, j, 0)];
 }
 
 template <typename T>
 const T& Field<T>::host(int i, int j) const {
-  check_host_accessible();
-  require_2d();
-  return static_cast<const T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i,
+  checkHostAccessible();
+  require2d();
+  return static_cast<const T*>(impl_->ptr)[detail::linearIndex<T>(Nx_, Ny_, i,
                                                                    j, 0)];
 }
 
 template <typename T>
 T& Field<T>::host(int i, int j, int k) {
-  check_host_accessible();
-  return static_cast<T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i, j, k)];
+  checkHostAccessible();
+  return static_cast<T*>(impl_->ptr)[detail::linearIndex<T>(Nx_, Ny_, i, j, k)];
 }
 
 template <typename T>
 const T& Field<T>::host(int i, int j, int k) const {
-  check_host_accessible();
-  return static_cast<const T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i,
+  checkHostAccessible();
+  return static_cast<const T*>(impl_->ptr)[detail::linearIndex<T>(Nx_, Ny_, i,
                                                                    j, k)];
 }
 
 template <typename T>
-void Field<T>::sync_host() { check_host_accessible(); }
+void Field<T>::syncHost() { checkHostAccessible(); }
 
 template <typename T>
-void Field<T>::sync_device() { check_host_accessible(); }
+void Field<T>::syncDevice() { checkHostAccessible(); }
 
 template <typename T>
 int Field<T>::extent(int dim) const {
@@ -675,13 +675,13 @@ int Field<T>::extent(int dim) const {
 
 template <typename T>
 T* Field<T>::data() {
-  check_host_accessible();
+  checkHostAccessible();
   return static_cast<T*>(impl_->ptr);
 }
 
 template <typename T>
 const T* Field<T>::data() const {
-  check_host_accessible();
+  checkHostAccessible();
   return static_cast<const T*>(impl_->ptr);
 }
 
@@ -690,12 +690,12 @@ const T* Field<T>::data() const {
 // M8 Python binding goes through, so the guard is the tripwire that keeps the
 // zero-copy numpy view from reading device memory once M7 lands.
 template <typename T>
-T* Field<T>::host_data() {
+T* Field<T>::hostData() {
   return data();
 }
 
 template <typename T>
-const T* Field<T>::host_data() const {
+const T* Field<T>::hostData() const {
   return data();
 }
 

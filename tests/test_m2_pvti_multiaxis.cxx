@@ -38,7 +38,7 @@ constexpr double kPi = 3.14159265358979323846;
 
 // Parse `<Piece Extent="a b c d e f"` occurrences out of a VTK XML body.
 // The key includes `<Piece ` so the collector's WholeExtent is not counted.
-std::vector<std::array<int, 6>> parse_extents(const std::string& body) {
+std::vector<std::array<int, 6>> parseExtents(const std::string& body) {
   std::vector<std::array<int, 6>> out;
   const std::string key = "<Piece Extent=\"";
   std::size_t pos = 0;
@@ -77,9 +77,9 @@ static int run(const std::string& script, const std::string& out_dir) {
   alouette::SpectralGrid2D grid(kNx, kNy, kNz, kLx, kLy, kLz);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
 
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
-  const int z0 = solver.local_z0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
+  const int z0 = solver.localZ0();
   const int lnx = solver.field(0).extent(0);
   const int lny = solver.field(0).extent(1);
   const int lnz = solver.field(0).extent(2);
@@ -129,12 +129,12 @@ static int run(const std::string& script, const std::string& out_dir) {
   }
 
   alouette::OutputSeries out(out_dir, "m2_multiaxis",
-                             alouette::output_grid(solver.grid()),
-                             alouette::Runtime::mpi_comm());
+                             alouette::outputGrid(solver.grid()),
+                             alouette::Runtime::mpiComm());
   out.add("u0", solver.field(0));
   out.add("exact", exact);
   out.write(solver.time());
-  const std::string frame = out.frame_path(0);
+  const std::string frame = out.framePath(0);
 
   if (rank == 0) {
     // 1. The real VTK reader accepts the mosaic. This is the authoritative
@@ -153,7 +153,7 @@ static int run(const std::string& script, const std::string& out_dir) {
     // 2. Structural checks: every piece spans the whole x, and the y and z
     //    piece lengths sum to MORE than the global extents (the shared layers).
     const std::string body = slurp(frame);
-    const std::vector<std::array<int, 6>> extents = parse_extents(body);
+    const std::vector<std::array<int, 6>> extents = parseExtents(body);
     if (static_cast<int>(extents.size()) != np) {
       std::fprintf(stderr, "FAIL: %zu pieces in the .pvti, expected %d\n",
                    extents.size(), np);

@@ -36,7 +36,7 @@ struct OutputGrid;
  *         differ, global extents are non-positive, or the slab leaves the grid.
  * \throws std::runtime_error If HDF5 creation, write, close, or rename fails.
  */
-void write_hdf5_snapshot(const std::string& path, const OutputGrid& grid,
+void writeHdf5Snapshot(const std::string& path, const OutputGrid& grid,
                          void* mpi_comm,
                          const std::vector<NamedField>& fields);
 
@@ -103,13 +103,13 @@ class XdmfWriter {
    * \brief Number of temporal grid entries recorded in the collector.
    * \return Entry count (retained + appended).
    */
-  std::size_t entry_count() const noexcept { return count_; }
+  std::size_t entryCount() const noexcept { return count_; }
 
   /**
    * \brief Next frame index inferred from retained/appended HDF5 filenames.
    * \return Zero-based frame index for the next snapshot.
    */
-  int next_frame_index() const noexcept { return next_frame_; }
+  int nextFrameIndex() const noexcept { return next_frame_; }
 
  private:
   std::ofstream out_;     ///< Open collector stream.
@@ -126,7 +126,7 @@ class XdmfWriter {
   int next_frame_{0};     ///< Next frame index inferred from entries.
 
   /// Write closing tags, flush, and seek back over the footer.
-  void write_footer();
+  void writeFooter();
 };
 
 }  // namespace alouette

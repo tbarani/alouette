@@ -33,7 +33,7 @@ struct RunResult {
   double F1{0.0};
 };
 
-RunResult run_and_track(alouette::StabilizedSemiImplicit& solver, int steps) {
+RunResult runAndTrack(alouette::StabilizedSemiImplicit& solver, int steps) {
   RunResult r;
   r.F0 = solver.lyapunov();
   double prev = r.F0;
@@ -54,7 +54,7 @@ RunResult run_and_track(alouette::StabilizedSemiImplicit& solver, int steps) {
  * \brief The Cahn-Hilliard case: the declared Lyapunov functional must decrease.
  * \return 0 on success, non-zero if any check failed.
  */
-static int ch_case() {
+static int chCase() {
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, 1e-3);
@@ -68,7 +68,7 @@ static int ch_case() {
           4.0;
     }
   }
-  const RunResult r = run_and_track(solver, 3000);
+  const RunResult r = runAndTrack(solver, 3000);
   const double tol = kRiseTol * (std::abs(r.F0) + 1.0);
   std::printf("CH lyapunov: F0=%.12g F1=%.12g max_rise=%.3e (tol %.1e)\n",
               r.F0, r.F1, r.Fmax_rise, tol);
@@ -79,7 +79,7 @@ static int ch_case() {
   int gold_fail = 0;
   gold_fail |= gold::check("ch_lyap.F_start", r.F0, 1.0095886286200e+01, 1e-9);
   gold_fail |= gold::check("ch_lyap.F_end", r.F1, 9.8702047010100e+00, 1e-8);
-  gold_fail |= gold::check_abs("ch_lyap.max_rise", r.Fmax_rise, 0.0, tol);
+  gold_fail |= gold::checkAbs("ch_lyap.max_rise", r.Fmax_rise, 0.0, tol);
 
   if (r.Fmax_rise > tol) {
     std::fprintf(stderr, "FAIL: CH Lyapunov increased by %.3e\n", r.Fmax_rise);
@@ -96,7 +96,7 @@ static int ch_case() {
  * \brief The Allen-Cahn case: the declared Lyapunov functional must decrease.
  * \return 0 on success, non-zero if any check failed.
  */
-static int ac_case() {
+static int acCase() {
   alouette::generated::FreeEnergy_grain_growth model;
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, 1e-2);
@@ -116,14 +116,14 @@ static int ac_case() {
       p1.host(i, j) = 1.0 - inside;
     }
   }
-  const RunResult r = run_and_track(solver, 2000);
+  const RunResult r = runAndTrack(solver, 2000);
   const double tol = kRiseTol * (std::abs(r.F0) + 1.0);
   std::printf("AC lyapunov: F0=%.12g F1=%.12g max_rise=%.3e (tol %.1e)\n",
               r.F0, r.F1, r.Fmax_rise, tol);
   int gold_fail = 0;
   gold_fail |= gold::check("ac_lyap.F_start", r.F0, 3.3453887060400e+01, 1e-9);
   gold_fail |= gold::check("ac_lyap.F_end", r.F1, 2.9608813203300e+01, 1e-8);
-  gold_fail |= gold::check_abs("ac_lyap.max_rise", r.Fmax_rise, 0.0, tol);
+  gold_fail |= gold::checkAbs("ac_lyap.max_rise", r.Fmax_rise, 0.0, tol);
 
   if (r.Fmax_rise > tol) {
     std::fprintf(stderr, "FAIL: AC Lyapunov increased by %.3e\n", r.Fmax_rise);
@@ -145,8 +145,8 @@ static int ac_case() {
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;
-  rc |= ch_case();
-  rc |= ac_case();
+  rc |= chCase();
+  rc |= acCase();
   alouette::Runtime::finalize();
   if (rc == 0) {
     std::printf("PASS: Lyapunov monotone (CH + multi-OP AC)\n");

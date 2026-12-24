@@ -25,7 +25,7 @@ int length(int nx, int capacity) {
   return nx * capacity;
 }
 
-[[maybe_unused]] bool has_gpu_aware_mpi() {
+[[maybe_unused]] bool hasGpuAwareMpi() {
 #if defined(ALOUETTE_GPU_BACKEND_CUDA)
 #if defined(MPIX_CUDA_AWARE_SUPPORT) && MPIX_CUDA_AWARE_SUPPORT
   return MPIX_Query_cuda_support() != 0;
@@ -62,7 +62,7 @@ int length(int nx, int capacity) {
 }
 
 template <class Exec>
-void zero_halo(const Exec& exec, const typename PhysicalRows<Exec>::Component& c,
+void zeroHalo(const Exec& exec, const typename PhysicalRows<Exec>::Component& c,
                std::size_t halo_row, std::size_t len) {
   Kokkos::deep_copy(
       exec, Kokkos::subview(c.halo, std::pair<std::size_t, std::size_t>{halo_row, halo_row + len}),
@@ -70,7 +70,7 @@ void zero_halo(const Exec& exec, const typename PhysicalRows<Exec>::Component& c
 }
 
 template <class Exec>
-void pack_row(const Exec& exec,
+void packRow(const Exec& exec,
               std::initializer_list<typename PhysicalRows<Exec>::Component> components,
               std::size_t nx, std::size_t row, const RealView<Exec>& dst) {
   std::size_t packed = 0;
@@ -82,7 +82,7 @@ void pack_row(const Exec& exec,
 }
 
 template <class Exec>
-void unpack_halo(const Exec& exec,
+void unpackHalo(const Exec& exec,
                  std::initializer_list<typename PhysicalRows<Exec>::Component> components,
                  std::size_t nx, const RealView<Exec>& src, std::size_t halo_row) {
   std::size_t packed = 0;
@@ -102,18 +102,18 @@ PhysicalRows<Exec>::PhysicalRows(const core::BoundaryGrid& g, int capacity,
       capacity_(static_cast<std::size_t>(length(g.nx(), capacity))) {
   const bool valid_transport =
       transport == DeviceTransport::Staged || transport == DeviceTransport::Aware;
-  const auto transport_why = core::collective_failure(
+  const auto transport_why = core::collectiveFailure(
       valid_transport, "DevicePhysicalRows: invalid device transport", grid_.communicator());
   if (!transport_why.empty()) throw std::invalid_argument(transport_why);
   if constexpr (!is_device_exec_v<Exec>) {
-    const auto aware_why = core::collective_failure(
+    const auto aware_why = core::collectiveFailure(
         !use_aware_, "DevicePhysicalRows: Aware transport requires Device execution",
         grid_.communicator());
     if (!aware_why.empty()) throw std::invalid_argument(aware_why);
   } else {
     if (grid_.size() > 1 && use_aware_) {
-      const auto aware_why = core::collective_failure(
-          has_gpu_aware_mpi(),
+      const auto aware_why = core::collectiveFailure(
+          hasGpuAwareMpi(),
           "GPU-aware MPI unavailable for physical row exchanges; select staged transport",
           grid_.communicator());
       if (!aware_why.empty()) throw std::invalid_argument(aware_why);
@@ -153,15 +153,15 @@ void PhysicalRows<Exec>::exchange(std::initializer_list<Component> components) c
     throw std::logic_error("Device physical rows: exchange capacity exceeded");
   const Exec exec;
   if (grid_.size() == 1) {
-    for (const auto& c : components) zero_halo<Exec>(exec, c, 0, 2 * nx);
+    for (const auto& c : components) zeroHalo<Exec>(exec, c, 0, 2 * nx);
     return;
   }
 
   const auto count = nx * components.size();
-  const auto last = nx * (static_cast<std::size_t>(grid_.local_ny()) - 1);
+  const auto last = nx * (static_cast<std::size_t>(grid_.localNy()) - 1);
   const int low = grid_.rank() == 0 ? MPI_PROC_NULL : grid_.rank() - 1;
   const int high = grid_.rank() + 1 == grid_.size() ? MPI_PROC_NULL : grid_.rank() + 1;
-  const auto comm = core::to_mpi_comm(grid_.communicator());  // Opaque handle value.
+  const auto comm = core::toMpiComm(grid_.communicator());  // Opaque handle value.
   const std::pair<std::size_t, std::size_t> used{0, count};
   const int mpi_count = static_cast<int>(count);
   // Host buffers and GPU-aware device buffers pass directly to MPI without host mirrors.
@@ -169,8 +169,8 @@ void PhysicalRows<Exec>::exchange(std::initializer_list<Component> components) c
 
   if (direct_mpi) {
     if (components.size() > 1) {
-      if (low != MPI_PROC_NULL) pack_row<Exec>(exec, components, nx, 0, send_down_);
-      if (high != MPI_PROC_NULL) pack_row<Exec>(exec, components, nx, last, send_up_);
+      if (low != MPI_PROC_NULL) packRow<Exec>(exec, components, nx, 0, send_down_);
+      if (high != MPI_PROC_NULL) packRow<Exec>(exec, components, nx, last, send_up_);
     }
   } else {
     if constexpr (is_device_exec_v<Exec>) {
@@ -186,11 +186,11 @@ void PhysicalRows<Exec>::exchange(std::initializer_list<Component> components) c
         }
       } else {
         if (low != MPI_PROC_NULL) {
-          pack_row<Exec>(exec, components, nx, 0, send_down_);
+          packRow<Exec>(exec, components, nx, 0, send_down_);
           Kokkos::deep_copy(exec, Kokkos::subview(h_send_down_, used), Kokkos::subview(send_down_, used));
         }
         if (high != MPI_PROC_NULL) {
-          pack_row<Exec>(exec, components, nx, last, send_up_);
+          packRow<Exec>(exec, components, nx, last, send_up_);
           Kokkos::deep_copy(exec, Kokkos::subview(h_send_up_, used), Kokkos::subview(send_up_, used));
         }
       }
@@ -230,9 +230,9 @@ void PhysicalRows<Exec>::exchange(std::initializer_list<Component> components) c
     throw std::runtime_error("Device physical rows: MPI_Sendrecv failed");
 
   if (high == MPI_PROC_NULL) {
-    for (const auto& c : components) zero_halo<Exec>(exec, c, nx, nx);
+    for (const auto& c : components) zeroHalo<Exec>(exec, c, nx, nx);
   } else if (direct_mpi) {
-    if (components.size() > 1) unpack_halo<Exec>(exec, components, nx, recv_up_, nx);
+    if (components.size() > 1) unpackHalo<Exec>(exec, components, nx, recv_up_, nx);
   } else {
     if constexpr (is_device_exec_v<Exec>) {
       if (components.size() == 1) {
@@ -240,15 +240,15 @@ void PhysicalRows<Exec>::exchange(std::initializer_list<Component> components) c
                           Kokkos::subview(h_recv_up_, used));
       } else {
         Kokkos::deep_copy(exec, Kokkos::subview(recv_up_, used), Kokkos::subview(h_recv_up_, used));
-        unpack_halo<Exec>(exec, components, nx, recv_up_, nx);
+        unpackHalo<Exec>(exec, components, nx, recv_up_, nx);
       }
     }
   }
 
   if (low == MPI_PROC_NULL) {
-    for (const auto& c : components) zero_halo<Exec>(exec, c, 0, nx);
+    for (const auto& c : components) zeroHalo<Exec>(exec, c, 0, nx);
   } else if (direct_mpi) {
-    if (components.size() > 1) unpack_halo<Exec>(exec, components, nx, recv_down_, 0);
+    if (components.size() > 1) unpackHalo<Exec>(exec, components, nx, recv_down_, 0);
   } else {
     if constexpr (is_device_exec_v<Exec>) {
       if (components.size() == 1) {
@@ -257,7 +257,7 @@ void PhysicalRows<Exec>::exchange(std::initializer_list<Component> components) c
                           Kokkos::subview(h_recv_down_, used));
       } else {
         Kokkos::deep_copy(exec, Kokkos::subview(recv_down_, used), Kokkos::subview(h_recv_down_, used));
-        unpack_halo<Exec>(exec, components, nx, recv_down_, 0);
+        unpackHalo<Exec>(exec, components, nx, recv_down_, 0);
       }
     }
   }

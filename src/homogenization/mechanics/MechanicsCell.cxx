@@ -48,7 +48,7 @@ namespace {
 constexpr int kAndersonM = 5;
 
 /// A01 (the 2026-11-09 audit): the monitor is evaluated BEFORE the
-/// projection (`apply_operator_with_E_mode()`), so the iterate at `it == 0`
+/// projection (`applyOperatorWithEMode()`), so the iterate at `it == 0`
 /// is the CALLER's seed. A seed can be divergence-free yet carry a wrong mean
 /// or a curl-incompatible mode: `eta <= eta_tol` alone is then not
 /// sufficient. The convergence exit is therefore permitted only from the
@@ -73,7 +73,7 @@ constexpr int kTangentComponents = kSymComponents * kSymComponents;
 constexpr double kIsotropicShearFactor = 2.0;
 
 /// Map field residency to its matching Kokkos execution kind.
-ExecutionKind exec_of(FieldResidency residency) noexcept {
+ExecutionKind execOf(FieldResidency residency) noexcept {
   return residency == FieldResidency::Device ? ExecutionKind::Device
                                              : ExecutionKind::Host;
 }
@@ -170,7 +170,7 @@ struct DiffShiftPack {
 };
 
 template <class Exec>
-std::array<double, 2> resolve_reference_impl(const Field<double>& voxels,
+std::array<double, 2> resolveReferenceImpl(const Field<double>& voxels,
                                              void* mpi_comm) {
   std::array<double, 2> local_extremes{
       std::numeric_limits<double>::infinity(),
@@ -186,7 +186,7 @@ std::array<double, 2> resolve_reference_impl(const Field<double>& voxels,
       typename MinMax::value_type result{};
       const Exec exec;
       Kokkos::parallel_reduce(
-          "MechanicsCell::resolve_reference",
+          "MechanicsCell::resolveReference",
           detail::RangePolicy<Exec>(exec, 0, n),
           KOKKOS_LAMBDA(std::size_t i, typename MinMax::value_type& r) {
             const double v = src(i);
@@ -201,19 +201,19 @@ std::array<double, 2> resolve_reference_impl(const Field<double>& voxels,
     local_error = std::string("MechanicsCell: ") + error.what();
   }
   const std::string failure =
-      core::collective_failure(local_error.empty(), local_error, mpi_comm);
+      core::collectiveFailure(local_error.empty(), local_error, mpi_comm);
   if (!failure.empty()) {
     throw std::runtime_error(failure);
   }
   std::array<double, 2> extremes{};
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
+  MPI_Comm comm = core::toMpiComm(mpi_comm);
   MPI_Allreduce(&local_extremes[0], &extremes[0], 1, MPI_DOUBLE, MPI_MIN, comm);
   MPI_Allreduce(&local_extremes[1], &extremes[1], 1, MPI_DOUBLE, MPI_MAX, comm);
   return extremes;
 }
 
 template <class Exec>
-void assemble_tau_impl(double lambda0, double mu0,
+void assembleTauImpl(double lambda0, double mu0,
                        const std::vector<Field<double>>& eps,
                        const std::vector<Field<double>>& sigma,
                        std::vector<Field<double>>& tau) {
@@ -226,7 +226,7 @@ void assemble_tau_impl(double lambda0, double mu0,
   const std::size_t n = tau[0].size();
   if (n == 0) {
     for (auto& field : tau) {
-      detail::FieldAccess::mark_written<Exec>(field);
+      detail::FieldAccess::markWritten<Exec>(field);
     }
     return;
   }
@@ -264,12 +264,12 @@ void assemble_tau_impl(double lambda0, double mu0,
   Kokkos::parallel_for("MechanicsCell::assemble_tau",
                        detail::RangePolicy<Exec>(exec, 0, n), op);
   for (auto& field : tau) {
-    detail::FieldAccess::mark_written<Exec>(field);
+    detail::FieldAccess::markWritten<Exec>(field);
   }
 }
 
 template <class Exec, int N>
-void sum_fields_impl(const std::vector<Field<double>>& fields_a,
+void sumFieldsImpl(const std::vector<Field<double>>& fields_a,
                      const std::vector<Field<double>>* fields_b,
                      double out[N]) {
   static_assert(N == kSymComponents || N == 2 * kSymComponents);
@@ -303,7 +303,7 @@ void sum_fields_impl(const std::vector<Field<double>>& fields_a,
 }
 
 template <class Exec>
-void compute_fp_residual_impl(const std::vector<Field<double>>& g_eps,
+void computeFpResidualImpl(const std::vector<Field<double>>& g_eps,
                               const std::vector<Field<double>>& eps,
                               std::vector<Field<double>>& fp_residual) {
   for (int a = 0; a < kSymComponents; ++a) {
@@ -315,7 +315,7 @@ void compute_fp_residual_impl(const std::vector<Field<double>>& g_eps,
   const std::size_t n = fp_residual[0].size();
   if (n == 0) {
     for (auto& f : fp_residual) {
-      detail::FieldAccess::mark_written<Exec>(f);
+      detail::FieldAccess::markWritten<Exec>(f);
     }
     return;
   }
@@ -330,12 +330,12 @@ void compute_fp_residual_impl(const std::vector<Field<double>>& g_eps,
   Kokkos::parallel_for("MechanicsCell::fp_residual",
                        detail::RangePolicy<Exec>(exec, 0, n), op);
   for (auto& f : fp_residual) {
-    detail::FieldAccess::mark_written<Exec>(f);
+    detail::FieldAccess::markWritten<Exec>(f);
   }
 }
 
 template <class Exec>
-void pack_diff_shift_impl(const std::vector<Field<double>>& lhs,
+void packDiffShiftImpl(const std::vector<Field<double>>& lhs,
                           const std::vector<Field<double>>& rhs,
                           const std::array<double, kSymComponents>& shift,
                           Field<double>& packed, std::size_t n_voxels,
@@ -347,7 +347,7 @@ void pack_diff_shift_impl(const std::vector<Field<double>>& lhs,
   }
   detail::FieldAccess::check<Exec>(packed);
   if (n_voxels == 0) {
-    detail::FieldAccess::mark_written<Exec>(packed);
+    detail::FieldAccess::markWritten<Exec>(packed);
     return;
   }
   DiffShiftPack<Exec> op{{}, {}, {}, detail::FieldAccess::view<Exec>(packed, false),
@@ -361,11 +361,11 @@ void pack_diff_shift_impl(const std::vector<Field<double>>& lhs,
   const Exec exec;
   Kokkos::parallel_for("MechanicsCell::diff_shift_pack",
                        detail::RangePolicy<Exec>(exec, 0, n_voxels), op);
-  detail::FieldAccess::mark_written<Exec>(packed);
+  detail::FieldAccess::markWritten<Exec>(packed);
 }
 
 template <class Exec>
-void unpack_six_impl(const Field<double>& packed,
+void unpackSixImpl(const Field<double>& packed,
                      std::vector<Field<double>>& dst, std::size_t n_voxels) {
   detail::FieldAccess::check<Exec>(packed);
   for (int a = 0; a < kSymComponents; ++a) {
@@ -373,7 +373,7 @@ void unpack_six_impl(const Field<double>& packed,
   }
   if (n_voxels == 0) {
     for (auto& f : dst) {
-      detail::FieldAccess::mark_written<Exec>(f);
+      detail::FieldAccess::markWritten<Exec>(f);
     }
     return;
   }
@@ -385,12 +385,12 @@ void unpack_six_impl(const Field<double>& packed,
   Kokkos::parallel_for("MechanicsCell::unpack_six",
                        detail::RangePolicy<Exec>(exec, 0, n_voxels), op);
   for (auto& f : dst) {
-    detail::FieldAccess::mark_written<Exec>(f);
+    detail::FieldAccess::markWritten<Exec>(f);
   }
 }
 
 template <class Exec>
-void apply_tangent_impl(const std::vector<Field<double>>& tangent,
+void applyTangentImpl(const std::vector<Field<double>>& tangent,
                         const std::vector<Field<double>>& v_comp,
                         std::vector<Field<double>>& d_sigma,
                         std::vector<Field<double>>& d_tau, double lambda0,
@@ -405,8 +405,8 @@ void apply_tangent_impl(const std::vector<Field<double>>& tangent,
     detail::FieldAccess::check<Exec>(d_tau[idx]);
   }
   if (n_voxels == 0) {
-    for (auto& f : d_sigma) detail::FieldAccess::mark_written<Exec>(f);
-    for (auto& f : d_tau) detail::FieldAccess::mark_written<Exec>(f);
+    for (auto& f : d_sigma) detail::FieldAccess::markWritten<Exec>(f);
+    for (auto& f : d_tau) detail::FieldAccess::markWritten<Exec>(f);
     return;
   }
   ApplyTangent<Exec> op{{}, {}, {}, {}, lambda0, kIsotropicShearFactor * mu0};
@@ -423,8 +423,8 @@ void apply_tangent_impl(const std::vector<Field<double>>& tangent,
   const Exec exec;
   Kokkos::parallel_for("MechanicsCell::apply_tangent",
                        detail::RangePolicy<Exec>(exec, 0, n_voxels), op);
-  for (auto& f : d_sigma) detail::FieldAccess::mark_written<Exec>(f);
-  for (auto& f : d_tau) detail::FieldAccess::mark_written<Exec>(f);
+  for (auto& f : d_sigma) detail::FieldAccess::markWritten<Exec>(f);
+  for (auto& f : d_tau) detail::FieldAccess::markWritten<Exec>(f);
 }
 
 struct NkWorkspace {
@@ -442,7 +442,7 @@ struct NkWorkspace {
 };
 
 template <class Exec, class ApplyFn>
-void run_fgmres(const ApplyFn& apply_j, const Field<double>& rhs_pack,
+void runFgmres(const ApplyFn& apply_j, const Field<double>& rhs_pack,
                 Field<double>& delta_pack, const std::array<int, 3>& packed_shape,
                 void* mpi_comm, const core::FlexibleGmresParams& params,
                 NkWorkspace& ws) {
@@ -451,12 +451,12 @@ void run_fgmres(const ApplyFn& apply_j, const Field<double>& rhs_pack,
         packed_shape, std::min(params.restart, params.max_iter), mpi_comm);
   }
   const auto precond = [](const Field<double>& in, Field<double>& out) {
-    out.copy_from(in);
+    out.copyFrom(in);
   };
   ws.gmres->solve(apply_j, precond, rhs_pack, delta_pack, params);
 }
 
-std::unique_ptr<NkWorkspace> make_nk_workspace(int nx, int ny, int nz,
+std::unique_ptr<NkWorkspace> makeNkWorkspace(int nx, int ny, int nz,
                                                int sx, int sy, int sz,
                                                FieldResidency residency) {
   auto ws = std::make_unique<NkWorkspace>();
@@ -486,7 +486,7 @@ std::unique_ptr<NkWorkspace> make_nk_workspace(int nx, int ny, int nz,
   return ws;
 }
 
-void compute_residual_shifts(const MacroLoad& load, double mu0,
+void computeResidualShifts(const MacroLoad& load, double mu0,
                              const double x_mean[kSymComponents],
                              const double sig_mean[kSymComponents],
                              const double g_mean[kSymComponents],
@@ -504,7 +504,7 @@ void compute_residual_shifts(const MacroLoad& load, double mu0,
 }
 
 template <class Exec>
-void solve_newton_krylov_impl(
+void solveNewtonKrylovImpl(
     void* mpi_comm, double lambda0, double mu0, const MacroLoad& load,
     LocalLaw& law, detail::CellFft& fft, const GreenOperator& green_op,
     const NewtonOptions& opts, double ntot, int nx, int ny, int nz,
@@ -513,30 +513,30 @@ void solve_newton_krylov_impl(
     const std::vector<Field<double>>& tangent, std::vector<Field<double>>& eps,
     const std::vector<Field<std::complex<double>>>& tau_hat,
     std::vector<Field<std::complex<double>>>& eps_hat, NkWorkspace& ws) {
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
+  MPI_Comm comm = core::toMpiComm(mpi_comm);
 
   // 1. Assemble F_cur into rhs_pack (as -F_cur) using tau_hat already computed.
-  green_op.apply_operator(tau_hat, ws.corr_hat_tmp);
+  green_op.applyOperator(tau_hat, ws.corr_hat_tmp);
   for (int a = 0; a < kSymComponents; ++a) {
     const auto idx = static_cast<std::size_t>(a);
     fft.inverse(ws.corr_hat_tmp[idx], ws.g_tmp[idx]);
   }
   double g_sum[kSymComponents]{};
-  sum_fields_impl<Exec, kSymComponents>(ws.g_tmp, nullptr, g_sum);
+  sumFieldsImpl<Exec, kSymComponents>(ws.g_tmp, nullptr, g_sum);
   MPI_Allreduce(MPI_IN_PLACE, g_sum, kSymComponents, MPI_DOUBLE, MPI_SUM, comm);
   double g_mean[kSymComponents];
   for (int a = 0; a < kSymComponents; ++a) g_mean[a] = g_sum[a] / ntot;
 
   std::array<double, kSymComponents> shift{};
-  compute_residual_shifts(load, mu0, mean_eps, mean_sig, g_mean, shift);
-  pack_diff_shift_impl<Exec>(eps, ws.g_tmp, shift, *ws.rhs_pack, n_voxels,
+  computeResidualShifts(load, mu0, mean_eps, mean_sig, g_mean, shift);
+  packDiffShiftImpl<Exec>(eps, ws.g_tmp, shift, *ws.rhs_pack, n_voxels,
                              -1.0);
 
-  const double norm_F_sq_local = detail::FieldOps::sum_squares(*ws.rhs_pack);
+  const double norm_F_sq_local = detail::FieldOps::sumSquares(*ws.rhs_pack);
   double eps_norm_sq_local = 0.0;
   for (int a = 0; a < kSymComponents; ++a) {
     eps_norm_sq_local +=
-        detail::FieldOps::sum_squares(eps[static_cast<std::size_t>(a)]);
+        detail::FieldOps::sumSquares(eps[static_cast<std::size_t>(a)]);
   }
   double norm_pair[2] = {norm_F_sq_local, eps_norm_sq_local};
   MPI_Allreduce(MPI_IN_PLACE, norm_pair, 2, MPI_DOUBLE, MPI_SUM, comm);
@@ -546,12 +546,12 @@ void solve_newton_krylov_impl(
   // 2. Jacobian action on packed field.
   const auto apply_J = [&](const Field<double>& v_pack,
                            Field<double>& w_pack) {
-    unpack_six_impl<Exec>(v_pack, ws.v_comp, n_voxels);
-    apply_tangent_impl<Exec>(tangent, ws.v_comp, ws.d_sigma, ws.tau_tmp,
+    unpackSixImpl<Exec>(v_pack, ws.v_comp, n_voxels);
+    applyTangentImpl<Exec>(tangent, ws.v_comp, ws.d_sigma, ws.tau_tmp,
                              lambda0, mu0, n_voxels);
 
     double vd_sums[2 * kSymComponents]{};
-    sum_fields_impl<Exec, 2 * kSymComponents>(ws.v_comp, &ws.d_sigma, vd_sums);
+    sumFieldsImpl<Exec, 2 * kSymComponents>(ws.v_comp, &ws.d_sigma, vd_sums);
     MPI_Allreduce(MPI_IN_PLACE, vd_sums, 2 * kSymComponents, MPI_DOUBLE,
                   MPI_SUM, comm);
 
@@ -559,14 +559,14 @@ void solve_newton_krylov_impl(
       const auto idx = static_cast<std::size_t>(a);
       fft.forward(ws.tau_tmp[idx], ws.tau_hat_tmp[idx]);
     }
-    green_op.apply_operator(ws.tau_hat_tmp, ws.corr_hat_tmp);
+    green_op.applyOperator(ws.tau_hat_tmp, ws.corr_hat_tmp);
     for (int a = 0; a < kSymComponents; ++a) {
       const auto idx = static_cast<std::size_t>(a);
       fft.inverse(ws.corr_hat_tmp[idx], ws.g_tmp[idx]);
     }
 
     double jg_sum[kSymComponents]{};
-    sum_fields_impl<Exec, kSymComponents>(ws.g_tmp, nullptr, jg_sum);
+    sumFieldsImpl<Exec, kSymComponents>(ws.g_tmp, nullptr, jg_sum);
     MPI_Allreduce(MPI_IN_PLACE, jg_sum, kSymComponents, MPI_DOUBLE, MPI_SUM,
                   comm);
 
@@ -581,16 +581,16 @@ void solve_newton_krylov_impl(
               : dsig_mean / (kIsotropicShearFactor * mu0);
       j_shift[static_cast<std::size_t>(a)] = target_m - (v_mean - g_m);
     }
-    pack_diff_shift_impl<Exec>(ws.v_comp, ws.g_tmp, j_shift, w_pack, n_voxels,
+    packDiffShiftImpl<Exec>(ws.v_comp, ws.g_tmp, j_shift, w_pack, n_voxels,
                                1.0);
   };
 
   const core::FlexibleGmresParams fgmres_params{
       opts.krylov_restart, opts.krylov_max_iter, opts.krylov_rtol, false};
-  run_fgmres<Exec>(apply_J, *ws.rhs_pack, *ws.delta_pack,
+  runFgmres<Exec>(apply_J, *ws.rhs_pack, *ws.delta_pack,
                    std::array<int, 3>{kSymComponents * nx, ny, nz}, mpi_comm,
                    fgmres_params, ws);
-  unpack_six_impl<Exec>(*ws.delta_pack, ws.v_comp, n_voxels);
+  unpackSixImpl<Exec>(*ws.delta_pack, ws.v_comp, n_voxels);
 
   // 3. Armijo backtracking line search (or full step).
   if (!opts.use_line_search) {
@@ -604,25 +604,25 @@ void solve_newton_krylov_impl(
     for (int bt = 0; bt <= opts.max_backtracks; ++bt) {
       for (int a = 0; a < kSymComponents; ++a) {
         const auto idx = static_cast<std::size_t>(a);
-        ws.trial[idx].copy_from(eps[idx]);
+        ws.trial[idx].copyFrom(eps[idx]);
         detail::FieldOps::axpy(ws.trial[idx], alpha, ws.v_comp[idx]);
       }
-      core::collective_guard(mpi_comm, "MechanicsCell::solve_newton",
+      core::collectiveGuard(mpi_comm, "MechanicsCell::solveNewton",
                              [&] { law.stress(ws.trial, ws.sigma_tmp); });
-      assemble_tau_impl<Exec>(lambda0, mu0, ws.trial, ws.sigma_tmp, ws.tau_tmp);
+      assembleTauImpl<Exec>(lambda0, mu0, ws.trial, ws.sigma_tmp, ws.tau_tmp);
       for (int a = 0; a < kSymComponents; ++a) {
         const auto idx = static_cast<std::size_t>(a);
         fft.forward(ws.tau_tmp[idx], ws.tau_hat_tmp[idx]);
       }
-      green_op.apply_operator(ws.tau_hat_tmp, ws.corr_hat_tmp);
+      green_op.applyOperator(ws.tau_hat_tmp, ws.corr_hat_tmp);
       for (int a = 0; a < kSymComponents; ++a) {
         const auto idx = static_cast<std::size_t>(a);
         fft.inverse(ws.corr_hat_tmp[idx], ws.g_tmp[idx]);
       }
       double tr_sums[3 * kSymComponents]{};
-      sum_fields_impl<Exec, 2 * kSymComponents>(ws.trial, &ws.sigma_tmp,
+      sumFieldsImpl<Exec, 2 * kSymComponents>(ws.trial, &ws.sigma_tmp,
                                                 tr_sums);
-      sum_fields_impl<Exec, kSymComponents>(ws.g_tmp, nullptr,
+      sumFieldsImpl<Exec, kSymComponents>(ws.g_tmp, nullptr,
                                             tr_sums + 2 * kSymComponents);
       MPI_Allreduce(MPI_IN_PLACE, tr_sums, 3 * kSymComponents, MPI_DOUBLE,
                     MPI_SUM, comm);
@@ -634,17 +634,17 @@ void solve_newton_krylov_impl(
         gm[a] = tr_sums[2 * kSymComponents + a] / ntot;
       }
       std::array<double, kSymComponents> tr_shift{};
-      compute_residual_shifts(load, mu0, x_m, s_m, gm, tr_shift);
-      pack_diff_shift_impl<Exec>(ws.trial, ws.g_tmp, tr_shift, *ws.rhs_pack,
+      computeResidualShifts(load, mu0, x_m, s_m, gm, tr_shift);
+      packDiffShiftImpl<Exec>(ws.trial, ws.g_tmp, tr_shift, *ws.rhs_pack,
                                  n_voxels, 1.0);
-      const double local_r2 = detail::FieldOps::sum_squares(*ws.rhs_pack);
+      const double local_r2 = detail::FieldOps::sumSquares(*ws.rhs_pack);
       double global_r2 = 0.0;
       MPI_Allreduce(&local_r2, &global_r2, 1, MPI_DOUBLE, MPI_SUM, comm);
       const double norm_trial = std::sqrt(global_r2);
       if (norm_trial <= (1.0 - opts.armijo_c1 * alpha) * norm_F) {
         for (int a = 0; a < kSymComponents; ++a) {
           const auto idx = static_cast<std::size_t>(a);
-          eps[idx].copy_from(ws.trial[idx]);
+          eps[idx].copyFrom(ws.trial[idx]);
         }
         accepted = true;
         break;
@@ -659,7 +659,7 @@ void solve_newton_krylov_impl(
         }
       } else {
         throw std::runtime_error(
-            "MechanicsCell::solve_newton: Armijo line search exhausted");
+            "MechanicsCell::solveNewton: Armijo line search exhausted");
       }
     }
   }
@@ -695,7 +695,7 @@ constexpr double kNewtonMinRelativePivot = 1e-12;
 
 /**
  * \brief The stored 6x6 reference stiffness `C0` in the TFEL TRUE-shear
- *        convention (the same matrix GreenOperator::reference_compliance
+ *        convention (the same matrix GreenOperator::referenceCompliance
  *        builds: the normal block lambda0 / lambda0 + 2 mu0, the shear
  *        diagonal 2 mu0).
  *
@@ -703,7 +703,7 @@ constexpr double kNewtonMinRelativePivot = 1e-12;
  * \param mu0     The reference shear modulus.
  * \param c0      OUT: 36 entries, row-major `C0[a*6+b]`.
  */
-void build_reference_stiffness(double lambda0, double mu0, double c0[36]) {
+void buildReferenceStiffness(double lambda0, double mu0, double c0[36]) {
   for (int r = 0; r < kSymComponents; ++r) {
     for (int c = 0; c < kSymComponents; ++c) {
       double value = 0.0;
@@ -718,7 +718,7 @@ void build_reference_stiffness(double lambda0, double mu0, double c0[36]) {
 }
 
   // Reference-stiffness assembly lives below; the polarisation kernel is
-  // unified across Host and Device in assemble_tau_impl<Exec>().
+  // unified across Host and Device in assembleTauImpl<Exec>().
 
 /**
  * \brief Solve the per-mode 6x6 complex Newton system `M x = rhs` by
@@ -733,7 +733,7 @@ void build_reference_stiffness(double lambda0, double mu0, double c0[36]) {
  *         largest matrix entry (a singular Newton system: the reference
  *         split cannot be inverted at that mode).
  */
-void solve_dense_6x6(const std::complex<double> m[36],
+void solveDense6x6(const std::complex<double> m[36],
                      const std::complex<double> rhs[6],
                      std::complex<double> x[6]) {
   std::complex<double> a[6][12];
@@ -758,7 +758,7 @@ void solve_dense_6x6(const std::complex<double> m[36],
     }
     if (std::abs(a[pivot][col]) <= kNewtonMinRelativePivot * scale) {
       throw std::runtime_error(
-          "MechanicsCell::solve_newton: singular Newton system -- the "
+          "MechanicsCell::solveNewton: singular Newton system -- the "
           "per-mode matrix I + Ghat (K - C0) cannot be inverted (a "
           "negligible pivot relative to the largest entry)");
     }
@@ -800,7 +800,7 @@ void solve_dense_6x6(const std::complex<double> m[36],
  * Returns `false` if any component varies spatially beyond the floor (never
  * throws on spatial heterogeneity, so the caller can dispatch to matrix-free
  * Newton-Krylov). Still throws on non-finite tangent entries (coordinated via
- * `core::collective_failure`).
+ * `core::collectiveFailure`).
  *
  * \param tangent  The 36 per-voxel tangent fields from the law.
  * \param mpi_comm The communicator (opaque `void*`).
@@ -809,7 +809,7 @@ void solve_dense_6x6(const std::complex<double> m[36],
  *         floor, `false` if spatially varying.
  * \throws std::runtime_error On any non-finite tangent entry.
  */
-bool is_tangent_constant(const std::vector<Field<double>>& tangent,
+bool isTangentConstant(const std::vector<Field<double>>& tangent,
                          void* mpi_comm, double k_out[36]) {
   std::string local_nonfinite;
   for (int c = 0; c < kTangentComponents && local_nonfinite.empty(); ++c) {
@@ -822,7 +822,7 @@ bool is_tangent_constant(const std::vector<Field<double>>& tangent,
         for (int i = 0; i < nx; ++i) {
           if (!std::isfinite(t.host(i, j, k))) {
             local_nonfinite =
-                "MechanicsCell::solve_newton: the law's tangent contains a "
+                "MechanicsCell::solveNewton: the law's tangent contains a "
                 "non-finite value at K[" +
                 std::to_string(c / kSymComponents) + "," +
                 std::to_string(c % kSymComponents) + "](" +
@@ -834,7 +834,7 @@ bool is_tangent_constant(const std::vector<Field<double>>& tangent,
       }
     }
   }
-  const std::string nonfinite_failure = core::collective_failure(
+  const std::string nonfinite_failure = core::collectiveFailure(
       local_nonfinite.empty(), local_nonfinite, mpi_comm);
   if (!nonfinite_failure.empty()) {
     throw std::runtime_error(nonfinite_failure);
@@ -844,12 +844,12 @@ bool is_tangent_constant(const std::vector<Field<double>>& tangent,
   for (int c = 0; c < kTangentComponents; ++c) {
     const Field<double>& t = tangent[static_cast<std::size_t>(c)];
     const std::array<double, 2> extremes =
-        core::cell::global_minmax(t, mpi_comm);
+        core::cell::globalMinmax(t, mpi_comm);
     const double spread = extremes[1] - extremes[0];
     if (!std::isfinite(extremes[0]) || !std::isfinite(extremes[1]) ||
         !std::isfinite(spread)) {
       throw std::runtime_error(
-          "MechanicsCell::solve_newton: the law's tangent has non-finite "
+          "MechanicsCell::solveNewton: the law's tangent has non-finite "
           "global extremes at K[" +
           std::to_string(c / kSymComponents) + "," +
           std::to_string(c % kSymComponents) + "]");
@@ -875,7 +875,7 @@ bool is_tangent_constant(const std::vector<Field<double>>& tangent,
  * \param rhs   Right-hand side vector of length `s_idx.size()`.
  * \param dx    OUT: solution vector of length `s_idx.size()`.
  */
-void solve_spd_submatrix(const double c0[36], const std::vector<int>& s_idx,
+void solveSpdSubmatrix(const double c0[36], const std::vector<int>& s_idx,
                          const double* rhs, double* dx) {
   const int m = static_cast<int>(s_idx.size());
   if (m == 0) return;
@@ -911,7 +911,7 @@ void solve_spd_submatrix(const double c0[36], const std::vector<int>& s_idx,
   }
 }
 
-bool has_stress_components(const MacroLoad& load) {
+bool hasStressComponents(const MacroLoad& load) {
   for (int a = 0; a < kSymComponents; ++a) {
     if (load.bc[static_cast<std::size_t>(a)] == ComponentBC::Stress) {
       return true;
@@ -920,7 +920,7 @@ bool has_stress_components(const MacroLoad& load) {
   return false;
 }
 
-std::array<double, kSymComponents> compute_initial_strain(
+std::array<double, kSymComponents> computeInitialStrain(
     double lambda0, double mu0, const MacroLoad& load) {
   std::array<double, kSymComponents> e{};
   std::vector<int> s_idx;
@@ -933,7 +933,7 @@ std::array<double, kSymComponents> compute_initial_strain(
   }
   if (s_idx.empty()) return e;
   double c0[36];
-  build_reference_stiffness(lambda0, mu0, c0);
+  buildReferenceStiffness(lambda0, mu0, c0);
   double rhs[kSymComponents] = {};
   double sol[kSymComponents] = {};
   for (std::size_t p = 0; p < s_idx.size(); ++p) {
@@ -946,14 +946,14 @@ std::array<double, kSymComponents> compute_initial_strain(
     }
     rhs[p] = val;
   }
-  solve_spd_submatrix(c0, s_idx, rhs, sol);
+  solveSpdSubmatrix(c0, s_idx, rhs, sol);
   for (std::size_t p = 0; p < s_idx.size(); ++p) {
     e[static_cast<std::size_t>(s_idx[p])] = sol[p];
   }
   return e;
 }
 
-double compute_eta(double r2, const double mean_sig[kSymComponents],
+double computeEta(double r2, const double mean_sig[kSymComponents],
                    const MacroLoad& load, double mu0, double ntot) {
   double stress_norm2 = 0.0;
   for (int a = 0; a < kSymComponents; ++a) {
@@ -1001,7 +1001,7 @@ struct Skeleton {
   int snx{0};
   int sny{0};
   int snz{0};
-  /// `FftBackend::half_axis()` (-1 c2c, 0 r2c along x): the residual
+  /// `FftBackend::halfAxis()` (-1 c2c, 0 r2c along x): the residual
   /// monitor's mode weights.
   int half_axis{-1};
   int n_ranks{1};
@@ -1023,7 +1023,7 @@ struct Skeleton {
  * \throws std::invalid_argument On a null communicator or non-positive
  *         global extents.
  */
-Skeleton build_skeleton(const SpectralGrid& grid, void* mpi_comm,
+Skeleton buildSkeleton(const SpectralGrid& grid, void* mpi_comm,
                         FftKind fft_kind, ExecutionKind execution, CudaTransport transport) {
   if (mpi_comm == nullptr) {
     throw std::invalid_argument("MechanicsCell: mpi_comm must not be null");
@@ -1033,19 +1033,19 @@ Skeleton build_skeleton(const SpectralGrid& grid, void* mpi_comm,
   }
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5): mpi.h stays out
   // of the public headers.
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
+  MPI_Comm comm = core::toMpiComm(mpi_comm);
   Skeleton s;
   MPI_Comm_rank(comm, &s.my_rank);
   MPI_Comm_size(comm, &s.n_ranks);
   s.fft = std::make_unique<detail::CellFft>(fft_kind, std::array{grid.Nx, grid.Ny, grid.Nz},
                                             mpi_comm, execution, transport);
   s.residency = s.fft->residency();
-  s.half_axis = s.fft->half_axis();
+  s.half_axis = s.fft->halfAxis();
   s.low = s.fft->origin();
-  const auto real = s.fft->real_shape();
+  const auto real = s.fft->realShape();
   s.nx = real[0]; s.ny = real[1]; s.nz = real[2];
-  s.out_low = s.fft->spectral_origin();
-  const auto spectral = s.fft->spectral_shape();
+  s.out_low = s.fft->spectralOrigin();
+  const auto spectral = s.fft->spectralShape();
   s.snx = spectral[0]; s.sny = spectral[1]; s.snz = spectral[2];
   return s;
 }
@@ -1063,11 +1063,11 @@ Skeleton build_skeleton(const SpectralGrid& grid, void* mpi_comm,
  * \param ny     The backend slab extent along axis 1.
  * \param nz     The backend slab extent along axis 2.
  * \throws std::invalid_argument On any extent mismatch. The CALLER runs this
- *         through core::collective_guard: the mismatch is rank-local data, so
+ *         through core::collectiveGuard: the mismatch is rank-local data, so
  *         one rank's refusal must be reduced before the next collective or its
  *         peers block (the 2026-11-09 audit, A03).
  */
-void check_field_slab(const Field<double>& voxels, const char* name, int nx,
+void checkFieldSlab(const Field<double>& voxels, const char* name, int nx,
                       int ny, int nz) {
   if (voxels.extent(0) != nx || voxels.extent(1) != ny ||
       voxels.extent(2) != nz) {
@@ -1087,7 +1087,7 @@ void check_field_slab(const Field<double>& voxels, const char* name, int nx,
  *        (Willot's measured direct-scheme optimum, note D4); otherwise the
  *        explicit value.
  *
- * The extremes are global reductions (`core::cell::global_minmax`): a
+ * The extremes are global reductions (`core::cell::globalMinmax`): a
  * rank-local midpoint would differ from rank to rank and the operator would
  * not be one operator anymore.
  *
@@ -1101,12 +1101,12 @@ void check_field_slab(const Field<double>& voxels, const char* name, int nx,
  *         a midpoint that is not positive and finite, or rank disagreement on
  *         whether auto-midpoint is requested.
  * \throws std::runtime_error If local voxel access/reduction fails on any rank
- *         (coordinated through core::collective_failure before MPI_Allreduce).
+ *         (coordinated through core::collectiveFailure before MPI_Allreduce).
  */
-double resolve_reference(const Field<double>& voxels, double ref,
+double resolveReference(const Field<double>& voxels, double ref,
                          void* mpi_comm, const char* field_name,
                          const char* ref_name) {
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
+  MPI_Comm comm = core::toMpiComm(mpi_comm);
   const int local_auto = std::isnan(ref) ? 1 : 0;
   int min_auto = local_auto;
   int max_auto = local_auto;
@@ -1126,16 +1126,16 @@ double resolve_reference(const Field<double>& voxels, double ref,
                     " must be positive and finite";
     }
     const std::string failure =
-        core::collective_failure(local_error.empty(), local_error, mpi_comm);
+        core::collectiveFailure(local_error.empty(), local_error, mpi_comm);
     if (!failure.empty()) {
       throw std::invalid_argument(failure);
     }
     return ref;
   }
 
-  const std::array<double, 2> extremes = detail::dispatch_exec(
-      exec_of(voxels.residency()), [&](auto tag) {
-        return resolve_reference_impl<typename decltype(tag)::type>(voxels,
+  const std::array<double, 2> extremes = detail::dispatchExec(
+      execOf(voxels.residency()), [&](auto tag) {
+        return resolveReferenceImpl<typename decltype(tag)::type>(voxels,
                                                                     mpi_comm);
       });
   const double midpoint = 0.5 * (extremes[0] + extremes[1]);
@@ -1174,7 +1174,7 @@ struct Workspace {
  * grid.
  *
  * \param grid      The caller's grid.
- * \param skeleton  The slab and backend facts from build_skeleton.
+ * \param skeleton  The slab and backend facts from buildSkeleton.
  * \param d         The dimensionality (2 or 3).
  * \param kind      Which Green operator.
  * \param lambda0   The reference first Lame coefficient.
@@ -1183,7 +1183,7 @@ struct Workspace {
  * \param mpi_comm  The communicator (opaque `void*`).
  * \return The workspace, ready to be moved into the members.
  */
-Workspace build_workspace(const SpectralGrid& grid, const Skeleton& skeleton,
+Workspace buildWorkspace(const SpectralGrid& grid, const Skeleton& skeleton,
                           int d, GreenOperatorKind kind, double lambda0,
                           double mu0, bool use_anderson, void* mpi_comm) {
   Workspace ws;
@@ -1227,7 +1227,7 @@ Workspace build_workspace(const SpectralGrid& grid, const Skeleton& skeleton,
 
   // Field constructors allocate zero-initialized storage in both Host and
   // Device spaces; eps_ = 0 is the "no load yet" state until
-  // set_applied_strain() / set_macro_load() establishes a load.
+  // setAppliedStrain() / setMacroLoad() establishes a load.
 
   // `FftBackend::forward` takes the real field directly (docs/DESIGN_R2C.md
   // D3), so `corr_hat_` no longer doubles as an embed staging slot: it is
@@ -1245,24 +1245,24 @@ Workspace build_workspace(const SpectralGrid& grid, const Skeleton& skeleton,
 
 }  // namespace
 
-void MechanicsCell::assemble_tau_dispatch(
+void MechanicsCell::assembleTauDispatch(
     int nx, int ny, int nz, double lambda0, double mu0,
     FieldResidency residency, const std::vector<Field<double>>& eps,
     const std::vector<Field<double>>& sigma, std::vector<Field<double>>& tau) {
   (void)nx;
   (void)ny;
   (void)nz;
-  detail::dispatch_exec(exec_of(residency), [&](auto tag) {
-    assemble_tau_impl<typename decltype(tag)::type>(lambda0, mu0, eps, sigma,
+  detail::dispatchExec(execOf(residency), [&](auto tag) {
+    assembleTauImpl<typename decltype(tag)::type>(lambda0, mu0, eps, sigma,
                                                     tau);
   });
 }
 
-void MechanicsCell::sum_six_fields(const std::vector<Field<double>>& fields,
+void MechanicsCell::sumSixFields(const std::vector<Field<double>>& fields,
                                    FieldResidency residency,
                                    double out[kSymComponents]) {
-  detail::dispatch_exec(exec_of(residency), [&](auto tag) {
-    sum_fields_impl<typename decltype(tag)::type, kSymComponents>(
+  detail::dispatchExec(execOf(residency), [&](auto tag) {
+    sumFieldsImpl<typename decltype(tag)::type, kSymComponents>(
         fields, nullptr, out);
   });
 }
@@ -1279,7 +1279,7 @@ void MechanicsCell::sum_six_fields(const std::vector<Field<double>>& fields,
  * inbox is the only authority on the local slab, the voxel fields are checked
  * against that slab before anything consumes them, and lambda0/mu0 are
  * resolved before the Green operator, which consumes them. The shared path
- * lives in the file-local build_skeleton/build_workspace builders because the
+ * lives in the file-local buildSkeleton/buildWorkspace builders because the
  * frozen header declares no private init helper.
  *
  * \throws std::invalid_argument On a null communicator, non-positive extents,
@@ -1314,7 +1314,7 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
       n_ranks_(1),
       my_rank_(0),
       law_(nullptr) {
-  Skeleton skel = build_skeleton(grid, mpi_comm_, fft_kind, execution, transport);
+  Skeleton skel = buildSkeleton(grid, mpi_comm_, fft_kind, execution, transport);
   nx_ = skel.nx;
   ny_ = skel.ny;
   nz_ = skel.nz;
@@ -1327,25 +1327,25 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
 
   // The 2026-11-09 audit, A03: every one of these checks reads THIS rank's
   // voxel data, so a refusal must be reduced before the next collective
-  // (resolve_reference's global_minmax, then build_workspace). Each stage is
+  // (resolveReference's globalMinmax, then buildWorkspace). Each stage is
   // its own guard so a failure in the first cannot leave a peer inside the
   // second's reduction.
-  core::collective_guard(mpi_comm_, "MechanicsCell", [&] {
-    check_field_slab(lambda_voxels, "lambda_voxels", nx_, ny_, nz_);
-    check_field_slab(mu_voxels, "mu_voxels", nx_, ny_, nz_);
+  core::collectiveGuard(mpi_comm_, "MechanicsCell", [&] {
+    checkFieldSlab(lambda_voxels, "lambda_voxels", nx_, ny_, nz_);
+    checkFieldSlab(mu_voxels, "mu_voxels", nx_, ny_, nz_);
     for (const auto* voxels : {&lambda_voxels, &mu_voxels}) {
       if (execution == ExecutionKind::Host) {
         detail::FieldAccess::check<detail::HostExec>(*voxels);
       } else {
-        detail::dispatch_exec(exec_of(voxels->residency()), [&](auto tag) {
+        detail::dispatchExec(execOf(voxels->residency()), [&](auto tag) {
           detail::FieldAccess::check<typename decltype(tag)::type>(*voxels);
         });
       }
     }
   });
-  lambda0_ = resolve_reference(lambda_voxels, lambda_ref, mpi_comm_,
+  lambda0_ = resolveReference(lambda_voxels, lambda_ref, mpi_comm_,
                                "lambda_voxels", "lambda_ref");
-  mu0_ = resolve_reference(mu_voxels, mu_ref, mpi_comm_, "mu_voxels",
+  mu0_ = resolveReference(mu_voxels, mu_ref, mpi_comm_, "mu_voxels",
                            "mu_ref");
 
   // The built-in law is OWNED here (the header documents the ownership); its
@@ -1353,7 +1353,7 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
   // are a loud refusal, not a NaN that propagates into a plausible C*). That
   // refusal is rank-local data too, so it is coordinated before the operator
   // is built.
-  core::collective_guard(mpi_comm_, "MechanicsCell", [&] {
+  core::collectiveGuard(mpi_comm_, "MechanicsCell", [&] {
     owned_law_ = std::make_unique<IsotropicLaw>(lambda_voxels, mu_voxels, execution);
   });
   law_ = owned_law_.get();
@@ -1366,7 +1366,7 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
   // restriction was a halo limitation (its D9) and therefore does not apply
   // here; a multi-axis decomposition is handled by the global-mode offsets
   // the operator's grid already carries.
-  Workspace ws = build_workspace(grid, skel, d_, kind_, lambda0_, mu0_,
+  Workspace ws = buildWorkspace(grid, skel, d_, kind_, lambda0_, mu0_,
                                  use_anderson_, mpi_comm_);
   green_op_ = std::move(ws.green_op);
   eps_ = std::move(ws.eps);
@@ -1420,11 +1420,11 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
       my_rank_(0),
       law_(&law) {
   if (!mpi_comm_) throw std::invalid_argument("MechanicsCell: mpi_comm must not be null");
-  core::collective_guard(mpi_comm_, "MechanicsCell: law execution", [&] {
-    if (!law.supports_execution(execution))
+  core::collectiveGuard(mpi_comm_, "MechanicsCell: law execution", [&] {
+    if (!law.supportsExecution(execution))
       throw std::invalid_argument("constitutive law does not support requested execution");
   });
-  Skeleton skel = build_skeleton(grid, mpi_comm_, fft_kind, execution, transport);
+  Skeleton skel = buildSkeleton(grid, mpi_comm_, fft_kind, execution, transport);
   nx_ = skel.nx;
   ny_ = skel.ny;
   nz_ = skel.nz;
@@ -1450,7 +1450,7 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
 
   // See the (lambda, mu) constructor: no real-space stencil, no halo, no
   // multi-axis refusal (section 3(b), v3).
-  Workspace ws = build_workspace(grid, skel, d_, kind_, lambda0_, mu0_,
+  Workspace ws = buildWorkspace(grid, skel, d_, kind_, lambda0_, mu0_,
                                  use_anderson_, mpi_comm_);
   green_op_ = std::move(ws.green_op);
   eps_ = std::move(ws.eps);
@@ -1483,20 +1483,20 @@ int MechanicsCell::d() const { return d_; }
  * \throws std::invalid_argument If any component is non-finite, or if `E[2]`
  *         is non-zero in a 2D run.
  */
-void MechanicsCell::set_applied_strain(
+void MechanicsCell::setAppliedStrain(
     const std::array<double, kSymComponents>& E) {
   for (int a = 0; a < kSymComponents; ++a) {
     if (!std::isfinite(E[static_cast<std::size_t>(a)])) {
       throw std::invalid_argument(
-          "MechanicsCell::set_applied_strain: strain components must be finite");
+          "MechanicsCell::setAppliedStrain: strain components must be finite");
     }
   }
   if (d_ == 2 && E[2] != 0.0) {
     throw std::invalid_argument(
-        "MechanicsCell::set_applied_strain: the zz load is refused in a 2D run "
+        "MechanicsCell::setAppliedStrain: the zz load is refused in a 2D run "
         "(eps_zz == 0 is the generalized plane-strain constraint)");
   }
-  set_macro_load(MacroLoad::strain(E));
+  setMacroLoad(MacroLoad::strain(E));
 }
 
 /**
@@ -1505,9 +1505,9 @@ void MechanicsCell::set_applied_strain(
  * \throws std::invalid_argument If any component is non-finite, or if
  *         `Sigma[2] != 0.0` in a 2D run.
  */
-void MechanicsCell::set_applied_stress(
+void MechanicsCell::setAppliedStress(
     const std::array<double, kSymComponents>& Sigma) {
-  set_macro_load(MacroLoad::stress(Sigma));
+  setMacroLoad(MacroLoad::stress(Sigma));
 }
 
 /**
@@ -1517,24 +1517,24 @@ void MechanicsCell::set_applied_stress(
  * \throws std::invalid_argument If any target component is non-finite, or if
  *         `target[2] != 0.0` in a 2D run.
  */
-void MechanicsCell::set_macro_load(const MacroLoad& load) {
+void MechanicsCell::setMacroLoad(const MacroLoad& load) {
   for (int a = 0; a < kSymComponents; ++a) {
     if (!std::isfinite(load.target[static_cast<std::size_t>(a)])) {
       throw std::invalid_argument(
-          "MechanicsCell::set_macro_load: target components must be finite");
+          "MechanicsCell::setMacroLoad: target components must be finite");
     }
   }
   if (d_ == 2 && load.target[2] != 0.0) {
     throw std::invalid_argument(
-        "MechanicsCell::set_macro_load: zz target must be 0.0 in a 2D run "
+        "MechanicsCell::setMacroLoad: zz target must be 0.0 in a 2D run "
         "(plane strain or plane stress)");
   }
   load_ = load;
-  E_cur_ = compute_initial_strain(lambda0_, mu0_, load_);
+  E_cur_ = computeInitialStrain(lambda0_, mu0_, load_);
   has_load_ = true;
 
-  core::collective_guard(mpi_comm_, "MechanicsCell::set_macro_load", [&] {
-    detail::dispatch_exec(exec_of(fft_->residency()), [&](auto tag) {
+  core::collectiveGuard(mpi_comm_, "MechanicsCell::setMacroLoad", [&] {
+    detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
       using Exec = typename decltype(tag)::type;
       for (int a = 0; a < kSymComponents; ++a) {
         detail::FieldAccess::check<Exec>(eps_[static_cast<std::size_t>(a)]);
@@ -1553,22 +1553,22 @@ void MechanicsCell::set_macro_load(const MacroLoad& load) {
   }
 }
 
-bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
-  return solve_newton(max_iter, eta_tol, NewtonOptions{});
+bool MechanicsCell::solveNewton(int max_iter, double eta_tol) {
+  return solveNewton(max_iter, eta_tol, NewtonOptions{});
 }
 
-bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
+bool MechanicsCell::solveNewton(int max_iter, double eta_tol,
                                  const NewtonOptions& opts) {
   if (!has_load_) {
     throw std::runtime_error(
-        "MechanicsCell::solve_newton: no applied load -- call "
-        "set_applied_strain(), set_applied_stress(), or set_macro_load() first");
+        "MechanicsCell::solveNewton: no applied load -- call "
+        "setAppliedStrain(), setAppliedStress(), or setMacroLoad() first");
   }
-  if (!law_->supports_tangent()) {
+  if (!law_->supportsTangent()) {
     throw std::runtime_error(
-        "MechanicsCell::solve_newton: the law supports no consistent tangent "
-        "(supports_tangent() is false). The Newton driver requires "
-        "LocalLaw::stress_and_tangent; the MGIS path maps this to "
+        "MechanicsCell::solveNewton: the law supports no consistent tangent "
+        "(supportsTangent() is false). The Newton driver requires "
+        "LocalLaw::stressAndTangent; the MGIS path maps this to "
         "INTEGRATION_CONSISTENT_TANGENT_OPERATOR");
   }
   if (max_iter < 0 || !(eta_tol >= 0.0) || !std::isfinite(eta_tol) ||
@@ -1577,22 +1577,22 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
       !(opts.armijo_c1 >= 0.0) || !std::isfinite(opts.armijo_c1) ||
       opts.max_backtracks < 0) {
     throw std::invalid_argument(
-        "MechanicsCell::solve_newton: invalid Newton or Krylov options");
+        "MechanicsCell::solveNewton: invalid Newton or Krylov options");
   }
 
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+  MPI_Comm comm = core::toMpiComm(mpi_comm_);
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
-  const auto low = fft_->spectral_origin();
+  const auto low = fft_->spectralOrigin();
   const FieldResidency residency = fft_->residency();
   const bool is_device = (residency == FieldResidency::Device);
-  const bool has_stress_bc = has_stress_components(load_);
+  const bool has_stress_bc = hasStressComponents(load_);
   const std::size_t n_voxels =
       static_cast<std::size_t>(nx_) * static_cast<std::size_t>(ny_) *
       static_cast<std::size_t>(nz_);
 
-  core::collective_guard(mpi_comm_, "MechanicsCell::solve_newton", [&] {
-    detail::dispatch_exec(exec_of(residency), [&](auto tag) {
+  core::collectiveGuard(mpi_comm_, "MechanicsCell::solveNewton", [&] {
+    detail::dispatchExec(execOf(residency), [&](auto tag) {
       using Exec = typename decltype(tag)::type;
       for (int a = 0; a < kSymComponents; ++a) {
         detail::FieldAccess::check<Exec>(eps_[static_cast<std::size_t>(a)]);
@@ -1612,18 +1612,18 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
   }
 
   double c0[36];
-  build_reference_stiffness(lambda0_, mu0_, c0);
+  buildReferenceStiffness(lambda0_, mu0_, c0);
 
   // Lazy Newton-Krylov scratch (only allocated when the NK path is entered).
   std::unique_ptr<NkWorkspace> nk_ws;
 
   for (int it = 0; it < max_iter; ++it) {
-    core::collective_guard(mpi_comm_, "MechanicsCell::solve_newton", [&] {
-      law_->stress_and_tangent(eps_, sigma_, tangent);
+    core::collectiveGuard(mpi_comm_, "MechanicsCell::solveNewton", [&] {
+      law_->stressAndTangent(eps_, sigma_, tangent);
       for (int c = 0; c < kTangentComponents; ++c) {
         if (!detail::FieldOps::finite(tangent[static_cast<std::size_t>(c)])) {
           throw std::runtime_error(
-              "MechanicsCell::solve_newton: the law's tangent contains a "
+              "MechanicsCell::solveNewton: the law's tangent contains a "
               "non-finite value at K[" +
               std::to_string(c / kSymComponents) + "," +
               std::to_string(c % kSymComponents) + "]");
@@ -1631,15 +1631,15 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
       }
     });
 
-    assemble_tau_dispatch(nx_, ny_, nz_, lambda0_, mu0_, residency, eps_,
+    assembleTauDispatch(nx_, ny_, nz_, lambda0_, mu0_, residency, eps_,
                           sigma_, tau_);
-    run_fft_pair();
+    runFftPair();
 
     // Monitor reduction: r2, sigma sums, and eps sums in one Allreduce.
     std::array<double, 1 + 2 * kSymComponents> packed{};
-    packed[0] = green_op_->residual_norm2_local(eps_hat_, tau_hat_);
-    sum_six_fields(sigma_, residency, packed.data() + 1);
-    sum_six_fields(eps_, residency, packed.data() + 1 + kSymComponents);
+    packed[0] = green_op_->residualNorm2Local(eps_hat_, tau_hat_);
+    sumSixFields(sigma_, residency, packed.data() + 1);
+    sumSixFields(eps_, residency, packed.data() + 1 + kSymComponents);
     MPI_Allreduce(MPI_IN_PLACE, packed.data(), 1 + 2 * kSymComponents,
                   MPI_DOUBLE, MPI_SUM, comm);
 
@@ -1652,22 +1652,22 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
           packed[1 + kSymComponents + static_cast<std::size_t>(a)] / ntot;
     }
 
-    const double eta = compute_eta(r2, mean_sig, load_, mu0_, ntot);
+    const double eta = computeEta(r2, mean_sig, load_, mu0_, ntot);
     residual_ = eta;
     iterations_ = it + 1;
     if (it >= kFirstProjectedIteration && eta <= eta_tol) {
-      compute_means();
+      computeMeans();
       return true;
     }
 
     double k_const[36];
     const bool use_direct =
         !is_device && !has_stress_bc &&
-        is_tangent_constant(tangent, mpi_comm_, k_const);
+        isTangentConstant(tangent, mpi_comm_, k_const);
 
     if (use_direct) {
-      green_op_->apply_operator(tau_hat_, corr_hat_);
-      core::cell::inject_mean_mode(low, corr_hat_, load_.target.data(),
+      green_op_->applyOperator(tau_hat_, corr_hat_);
+      core::cell::injectMeanMode(low, corr_hat_, load_.target.data(),
                                    kSymComponents, ntot);
       for (int a = 0; a < kSymComponents; ++a) {
         Field<std::complex<double>>& fa = tau_hat_[static_cast<std::size_t>(a)];
@@ -1675,7 +1675,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
             eps_hat_[static_cast<std::size_t>(a)];
         const Field<std::complex<double>>& ga =
             corr_hat_[static_cast<std::size_t>(a)];
-        Runtime::for_each_3d(sx_, sy_, sz_, [&](Index3D c) {
+        Runtime::forEach3d(sx_, sy_, sz_, [&](Index3D c) {
           fa.host(c.i, c.j, c.k) =
               ea.host(c.i, c.j, c.k) - ga.host(c.i, c.j, c.k);
         });
@@ -1685,7 +1685,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
       for (int c = 0; c < kTangentComponents; ++c) {
         d[c] = k_const[c] - c0[c];
       }
-      core::collective_guard(mpi_comm_, "MechanicsCell::solve_newton", [&] {
+      core::collectiveGuard(mpi_comm_, "MechanicsCell::solveNewton", [&] {
         for (int kk = 0; kk < sz_; ++kk) {
           for (int jj = 0; jj < sy_; ++jj) {
             for (int ii = 0; ii < sx_; ++ii) {
@@ -1710,7 +1710,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
                 rhs[a] =
                     -tau_hat_[static_cast<std::size_t>(a)].host(ii, jj, kk);
               }
-              solve_dense_6x6(m, rhs, delta);
+              solveDense6x6(m, rhs, delta);
               for (int a = 0; a < kSymComponents; ++a) {
                 corr_hat_[static_cast<std::size_t>(a)].host(ii, jj, kk) =
                     delta[a];
@@ -1726,7 +1726,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
       for (int a = 0; a < kSymComponents; ++a) {
         Field<double>& xa = eps_[static_cast<std::size_t>(a)];
         const Field<double>& da = g_eps_[static_cast<std::size_t>(a)];
-        Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
+        Runtime::forEach3d(nx_, ny_, nz_, [&](Index3D c) {
           xa.host(c.i, c.j, c.k) += da.host(c.i, c.j, c.k);
         });
       }
@@ -1738,19 +1738,19 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
 
     // ---- Matrix-free Newton-Krylov (Host and Device) -----------------------
     if (!nk_ws) {
-      nk_ws = make_nk_workspace(nx_, ny_, nz_, sx_, sy_, sz_, residency);
+      nk_ws = makeNkWorkspace(nx_, ny_, nz_, sx_, sy_, sz_, residency);
     }
-    detail::dispatch_exec(exec_of(residency), [&](auto tag) {
-      solve_newton_krylov_impl<typename decltype(tag)::type>(
+    detail::dispatchExec(execOf(residency), [&](auto tag) {
+      solveNewtonKrylovImpl<typename decltype(tag)::type>(
           mpi_comm_, lambda0_, mu0_, load_, *law_, *fft_, *green_op_, opts,
           ntot, nx_, ny_, nz_, n_voxels, mean_eps, mean_sig, tangent, eps_,
           tau_hat_, eps_hat_, *nk_ws);
     });
   }
 
-  core::collective_guard(mpi_comm_, "MechanicsCell::solve_newton",
+  core::collectiveGuard(mpi_comm_, "MechanicsCell::solveNewton",
                          [&] { law_->stress(eps_, sigma_); });
-  compute_means();
+  computeMeans();
   return false;
 }
 
@@ -1766,13 +1766,13 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
   if (!has_load_) {
     throw std::runtime_error(
         "MechanicsCell::solve: no applied load -- call "
-        "set_applied_strain(), set_applied_stress(), or set_macro_load() first");
+        "setAppliedStrain(), setAppliedStress(), or setMacroLoad() first");
   }
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+  MPI_Comm comm = core::toMpiComm(mpi_comm_);
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
   const FieldResidency residency = fft_->residency();
-  const bool has_stress_bc = has_stress_components(load_);
+  const bool has_stress_bc = hasStressComponents(load_);
   std::vector<int> stress_indices;
   if (has_stress_bc) {
     for (int a = 0; a < kSymComponents; ++a) {
@@ -1783,11 +1783,11 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
   }
   double c0[36];
   if (has_stress_bc) {
-    build_reference_stiffness(lambda0_, mu0_, c0);
+    buildReferenceStiffness(lambda0_, mu0_, c0);
   }
 
-  core::collective_guard(mpi_comm_, "MechanicsCell::solve", [&] {
-    detail::dispatch_exec(exec_of(residency), [&](auto tag) {
+  core::collectiveGuard(mpi_comm_, "MechanicsCell::solve", [&] {
+    detail::dispatchExec(execOf(residency), [&](auto tag) {
       using Exec = typename decltype(tag)::type;
       for (int a = 0; a < kSymComponents; ++a) {
         detail::FieldAccess::check<Exec>(eps_[static_cast<std::size_t>(a)]);
@@ -1800,16 +1800,16 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
   }
 
   for (int it = 0; it < max_iter; ++it) {
-    assemble_polarisation();
-    run_fft_pair();
+    assemblePolarisation();
+    runFftPair();
 
     std::array<double, 1 + 2 * kSymComponents> packed{};
-    packed[0] = green_op_->residual_norm2_local(eps_hat_, tau_hat_);
-    sum_six_fields(sigma_, residency, packed.data() + 1);
+    packed[0] = green_op_->residualNorm2Local(eps_hat_, tau_hat_);
+    sumSixFields(sigma_, residency, packed.data() + 1);
     const int n_reduce =
         has_stress_bc ? (1 + 2 * kSymComponents) : (1 + kSymComponents);
     if (has_stress_bc) {
-      sum_six_fields(eps_, residency, packed.data() + 1 + kSymComponents);
+      sumSixFields(eps_, residency, packed.data() + 1 + kSymComponents);
     }
     MPI_Allreduce(MPI_IN_PLACE, packed.data(), n_reduce, MPI_DOUBLE, MPI_SUM,
                   comm);
@@ -1820,11 +1820,11 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
       mean_sig[a] = packed[1 + static_cast<std::size_t>(a)] / ntot;
     }
 
-    const double eta = compute_eta(r2, mean_sig, load_, mu0_, ntot);
+    const double eta = computeEta(r2, mean_sig, load_, mu0_, ntot);
     residual_ = eta;
     iterations_ = it + 1;
     if (it >= kFirstProjectedIteration && eta <= eta_tol) {
-      compute_means();
+      computeMeans();
       return true;
     }
 
@@ -1840,7 +1840,7 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
         const int s = stress_indices[p];
         rhs_s[p] = load_.target[static_cast<std::size_t>(s)] - mean_sig[s];
       }
-      solve_spd_submatrix(c0, stress_indices, rhs_s, de_s);
+      solveSpdSubmatrix(c0, stress_indices, rhs_s, de_s);
       for (int a = 0; a < kSymComponents; ++a) {
         if (load_.bc[static_cast<std::size_t>(a)] == ComponentBC::Strain) {
           E_cur_[static_cast<std::size_t>(a)] =
@@ -1853,14 +1853,14 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
       }
     }
 
-    apply_operator_with_E_mode();
+    applyOperatorWithEMode();
 
     if (anderson_) {
       for (int a = 0; a < kSymComponents; ++a) {
         fft_->inverse(eps_hat_[a], g_eps_[a]);
       }
-      detail::dispatch_exec(exec_of(residency), [&](auto tag) {
-        compute_fp_residual_impl<typename decltype(tag)::type>(
+      detail::dispatchExec(execOf(residency), [&](auto tag) {
+        computeFpResidualImpl<typename decltype(tag)::type>(
             g_eps_, eps_, fp_residual_);
       });
       std::vector<Field<double>*> xs;
@@ -1885,9 +1885,9 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
     }
   }
 
-  core::collective_guard(mpi_comm_, "MechanicsCell::solve",
+  core::collectiveGuard(mpi_comm_, "MechanicsCell::solve",
                          [&] { law_->stress(eps_, sigma_); });
-  compute_means();
+  computeMeans();
   return false;
 }
 
@@ -1933,7 +1933,7 @@ const Field<double>& MechanicsCell::stress(int component) const {
  * The constitutive evaluation goes through the seam (`LocalLaw::stress`), so
  * this helper is law-agnostic: the built-in isotropic law and any MGIS or
  * test-local implementation plug in here. The `C0 : eps` tail itself is
- * `assemble_tau_impl<Exec>()` -- the SAME kernel the Newton driver calls, so
+ * `assembleTauImpl<Exec>()` -- the SAME kernel the Newton driver calls, so
  * the fixed-point and Newton paths cannot drift in the C0 bookkeeping. It is
  * pointwise and uses the TFEL true-shear convention: the trace term carries
  * `dnorm == 1` for the three normal components only, and the shear
@@ -1942,15 +1942,15 @@ const Field<double>& MechanicsCell::stress(int component) const {
  * the frozen header carries no spare trace buffer, and one pass per
  * component is M4's shape.
  */
-void MechanicsCell::assemble_polarisation() {
+void MechanicsCell::assemblePolarisation() {
   // A law refuses per-voxel data (a non-finite strain is a rank-local bad
   // datum), so the call is coordinated BEFORE the next collective: the
-  // forward FFT in run_fft_pair would otherwise strand this rank's peers
+  // forward FFT in runFftPair would otherwise strand this rank's peers
   // (the 2026-11-09 audit, A03).
-  core::collective_guard(mpi_comm_, "MechanicsCell::assemble_polarisation",
+  core::collectiveGuard(mpi_comm_, "MechanicsCell::assemblePolarisation",
                          [&] { law_->stress(eps_, sigma_); });
-  detail::dispatch_exec(exec_of(fft_->residency()), [&](auto tag) {
-    assemble_tau_impl<typename decltype(tag)::type>(lambda0_, mu0_, eps_,
+  detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
+    assembleTauImpl<typename decltype(tag)::type>(lambda0_, mu0_, eps_,
                                                     sigma_, tau_);
   });
 }
@@ -1959,20 +1959,20 @@ void MechanicsCell::assemble_polarisation() {
  * \brief Apply the Green operator directly into the iterate's spectral
  *        buffer and pin the k = 0 mode to the applied load.
  *
- * `apply_operator` zeroes `k = 0` itself (the symbols divide by |k|^2), so
+ * `applyOperator` zeroes `k = 0` itself (the symbols divide by |k|^2), so
  * the injection comes AFTER it: that ordering is what makes `<eps> = E`
  * exact (the `m5.mean_strain` check). The unique rank owning global mode
  * (0,0,0) writes `Ntot * E` into every component.
  */
-void MechanicsCell::apply_operator_with_E_mode() {
+void MechanicsCell::applyOperatorWithEMode() {
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
-  const auto origin = fft_->spectral_origin();
-  green_op_->apply_operator(tau_hat_, eps_hat_);
+  const auto origin = fft_->spectralOrigin();
+  green_op_->applyOperator(tau_hat_, eps_hat_);
   if (origin == std::array{0, 0, 0} && sx_ > 0 && sy_ > 0 && sz_ > 0) {
     for (int a = 0; a < kSymComponents; ++a) {
       const auto idx = static_cast<std::size_t>(a);
-      detail::FieldOps::set_dc(eps_hat_[idx], ntot * E_cur_[idx]);
+      detail::FieldOps::setDc(eps_hat_[idx], ntot * E_cur_[idx]);
     }
   }
 }
@@ -1986,7 +1986,7 @@ void MechanicsCell::apply_operator_with_E_mode() {
  * eps/eps_hat invariant afterwards. The real `tau_` fields go straight into
  * `forward` (docs/DESIGN_R2C.md D3).
  */
-void MechanicsCell::run_fft_pair() {
+void MechanicsCell::runFftPair() {
   for (int a = 0; a < kSymComponents; ++a) {
     fft_->forward(tau_[a], tau_hat_[a]);
   }
@@ -1995,21 +1995,21 @@ void MechanicsCell::run_fft_pair() {
 /**
  * \brief Recompute the six mean stresses and strains from the final iterate.
  *
- * Both are GLOBAL reductions (house rule 8). `mean_stress(a)` is the
+ * Both are GLOBAL reductions (house rule 8). `meanStress(a)` is the
  * effective-stiffness column entry `C*_{a,(kl)}` of the applied unit load,
- * and `mean_strain(a)` must equal `E_[a]` to roundoff at the fixed point
+ * and `meanStrain(a)` must equal `E_[a]` to roundoff at the fixed point
  * (the `m5.mean_strain` check reads it).
  */
-void MechanicsCell::compute_means() {
+void MechanicsCell::computeMeans() {
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
   std::array<double, 2 * kSymComponents> packed{};
-  detail::dispatch_exec(exec_of(fft_->residency()), [&](auto tag) {
-    sum_fields_impl<typename decltype(tag)::type, 2 * kSymComponents>(
+  detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
+    sumFieldsImpl<typename decltype(tag)::type, 2 * kSymComponents>(
         sigma_, &eps_, packed.data());
   });
   MPI_Allreduce(MPI_IN_PLACE, packed.data(), 2 * kSymComponents, MPI_DOUBLE,
-                MPI_SUM, core::to_mpi_comm(mpi_comm_));
+                MPI_SUM, core::toMpiComm(mpi_comm_));
   for (int a = 0; a < kSymComponents; ++a) {
     mean_stress_[static_cast<std::size_t>(a)] =
         packed[static_cast<std::size_t>(a)] / ntot;

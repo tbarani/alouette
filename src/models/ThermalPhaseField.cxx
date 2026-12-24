@@ -38,33 +38,33 @@ struct ThermalDeviceParams {
 };
 static_assert(std::is_trivially_copyable_v<ThermalDeviceParams>);
 
-KOKKOS_INLINE_FUNCTION double thermal_h(double phi) {
+KOKKOS_INLINE_FUNCTION double thermalH(double phi) {
   return phi * phi * (3.0 - 2.0 * phi);
 }
 
-KOKKOS_INLINE_FUNCTION double thermal_hp(double phi) {
+KOKKOS_INLINE_FUNCTION double thermalHp(double phi) {
   return 6.0 * phi * (1.0 - phi);
 }
 
-KOKKOS_INLINE_FUNCTION double thermal_T(const ThermalPhaseFieldParams& p, double H, double phi) {
-  return (H + p.latent * thermal_h(phi)) / p.cp;
+KOKKOS_INLINE_FUNCTION double thermalT(const ThermalPhaseFieldParams& p, double H, double phi) {
+  return (H + p.latent * thermalH(phi)) / p.cp;
 }
 
-KOKKOS_INLINE_FUNCTION double thermal_alpha(const ThermalPhaseFieldParams& p, double phi) {
-  const double h = thermal_h(phi);
+KOKKOS_INLINE_FUNCTION double thermalAlpha(const ThermalPhaseFieldParams& p, double phi) {
+  const double h = thermalH(phi);
   return h * p.alpha_alpha + (1.0 - h) * p.alpha_beta;
 }
 
-KOKKOS_INLINE_FUNCTION double thermal_dfdphi(const ThermalPhaseFieldParams& p, double phi,
+KOKKOS_INLINE_FUNCTION double thermalDfdphi(const ThermalPhaseFieldParams& p, double phi,
                                              double T) {
   // f = W g(phi) + S_L (T - T_m)/T_m h(phi)
   // g'(phi) = 2 phi (1 - phi) (1 - 2 phi)
   const double gp = 2.0 * phi * (1.0 - phi) * (1.0 - 2.0 * phi);
-  return p.W * gp + p.latent * (T - p.melting) / p.melting * thermal_hp(phi);
+  return p.W * gp + p.latent * (T - p.melting) / p.melting * thermalHp(phi);
 }
 
 template <class Exec>
-void thermal_symbols_impl(const ThermalDeviceParams& p, int a, const Field<double>& k2,
+void thermalSymbolsImpl(const ThermalDeviceParams& p, int a, const Field<double>& k2,
                           detail::DeviceThermodynamics::ComplexField& l,
                           detail::DeviceThermodynamics::ComplexField& n) {
   if (a < 0 || a > 1) throw std::out_of_range("Device thermal: symbol field index");
@@ -77,8 +77,8 @@ void thermal_symbols_impl(const ThermalDeviceParams& p, int a, const Field<doubl
   const std::size_t count = k2.size();
   if (count == 0) return;
   const detail::ConstRealView<Exec> squared = detail::FieldAccess::view<Exec>(k2, true);
-  const detail::ComplexSpan<Exec> linear = detail::FieldAccess::complex_span<Exec>(l, false);
-  const detail::ComplexSpan<Exec> nonlinear = detail::FieldAccess::complex_span<Exec>(n, false);
+  const detail::ComplexSpan<Exec> linear = detail::FieldAccess::complexSpan<Exec>(l, false);
+  const detail::ComplexSpan<Exec> nonlinear = detail::FieldAccess::complexSpan<Exec>(n, false);
   const double rate = a == 0 ? p.physics.L_phi * p.physics.kappa : p.reference;
   const Exec exec;
   Kokkos::parallel_for("alouette_thermal_symbols", detail::RangePolicy<Exec>(exec, 0, count),
@@ -87,14 +87,14 @@ void thermal_symbols_impl(const ThermalDeviceParams& p, int a, const Field<doubl
                          linear.store(i, Kokkos::complex<double>(-rate * k, 0.0));
                          nonlinear.store(i, Kokkos::complex<double>(1.0, 0.0));
                        });
-  detail::FieldAccess::mark_written<Exec>(l);
-  detail::FieldAccess::mark_written<Exec>(n);
+  detail::FieldAccess::markWritten<Exec>(l);
+  detail::FieldAccess::markWritten<Exec>(n);
 }
 
 template <class Exec>
-void thermal_bulk_impl(double W, const ConstFields& u, Field<double>& out) {
+void thermalBulkImpl(double W, const ConstFields& u, Field<double>& out) {
   const std::array outputs{std::ref(out)};
-  detail::validate_model_state_and_outputs<Exec>(u, 2, outputs, out.shape3(), "Device thermal");
+  detail::validateModelStateAndOutputs<Exec>(u, 2, outputs, out.shape3(), "Device thermal");
   const std::size_t count = out.size();
   if (count == 0) return;
   const detail::ConstRealView<Exec> phi = detail::FieldAccess::view<Exec>(u[0].get(), true);
@@ -105,11 +105,11 @@ void thermal_bulk_impl(double W, const ConstFields& u, Field<double>& out) {
                          const double v = phi(i);
                          bulk(i) = W * v * v * (1.0 - v) * (1.0 - v);
                        });
-  detail::FieldAccess::mark_written<Exec>(out);
+  detail::FieldAccess::markWritten<Exec>(out);
 }
 
 template <class Exec>
-bool thermal_derived_impl(ThermalPhaseFieldParams p, const std::string& name,
+bool thermalDerivedImpl(ThermalPhaseFieldParams p, const std::string& name,
                           const ConstFields& u, Field<double>& out) {
   const bool want_T = (name == "T");
   const bool want_alpha = (name == "alpha");
@@ -120,12 +120,12 @@ bool thermal_derived_impl(ThermalPhaseFieldParams p, const std::string& name,
   if constexpr (!detail::is_device_exec_v<Exec>) {
     if (u.size() != 2) {
       throw std::invalid_argument(
-          "ThermalPhaseField::derived_field: expected 2 field(s), got " +
+          "ThermalPhaseField::derivedField: expected 2 field(s), got " +
           std::to_string(u.size()));
     }
   }
   const std::array outputs{std::ref(out)};
-  detail::validate_model_state_and_outputs<Exec>(u, 2, outputs, out.shape3(), "Device thermal");
+  detail::validateModelStateAndOutputs<Exec>(u, 2, outputs, out.shape3(), "Device thermal");
   const std::size_t count = out.size();
   if (count == 0) return true;
   const detail::ConstRealView<Exec> phi = detail::FieldAccess::view<Exec>(u[0].get(), true);
@@ -135,14 +135,14 @@ bool thermal_derived_impl(ThermalPhaseFieldParams p, const std::string& name,
   Kokkos::parallel_for("alouette_thermal_derived", detail::RangePolicy<Exec>(exec, 0, count),
                        KOKKOS_LAMBDA(std::size_t i) {
                          values(i) =
-                             want_T ? thermal_T(p, H(i), phi(i)) : thermal_alpha(p, phi(i));
+                             want_T ? thermalT(p, H(i), phi(i)) : thermalAlpha(p, phi(i));
                        });
-  detail::FieldAccess::mark_written<Exec>(out);
+  detail::FieldAccess::markWritten<Exec>(out);
   return true;
 }
 
 template <class Exec>
-void thermal_density3_impl(const ThermalDeviceParams& params, const ConstFields& u,
+void thermalDensity3Impl(const ThermalDeviceParams& params, const ConstFields& u,
                            const ConstFields& grad, const ConstFields& lap,
                            const Fields& out) {
   if (out.size() != 2) throw std::invalid_argument("Device thermal: density count");
@@ -150,9 +150,9 @@ void thermal_density3_impl(const ThermalDeviceParams& params, const ConstFields&
     throw std::invalid_argument("Device thermal: derivative layout");
   }
   const auto shape = out.front().get().shape3();
-  detail::validate_model_state_and_outputs<Exec>(u, 2, out, shape, "Device thermal");
-  detail::validate_model_inputs<Exec>(grad, out, shape, "Device thermal");
-  detail::validate_model_inputs<Exec>(lap, out, shape, "Device thermal");
+  detail::validateModelStateAndOutputs<Exec>(u, 2, out, shape, "Device thermal");
+  detail::validateModelInputs<Exec>(grad, out, shape, "Device thermal");
+  detail::validateModelInputs<Exec>(lap, out, shape, "Device thermal");
   const std::size_t count = out.front().get().size();
   if (count == 0) return;
   const ThermalPhaseFieldParams p = params.physics;
@@ -166,14 +166,14 @@ void thermal_density3_impl(const ThermalDeviceParams& params, const ConstFields&
   Kokkos::parallel_for("alouette_thermal_density3", detail::RangePolicy<Exec>(exec, 0, count),
                        KOKKOS_LAMBDA(std::size_t i) {
                          const double phi_i = phi(i);
-                         const double T = thermal_T(p, H(i), phi_i);
+                         const double T = thermalT(p, H(i), phi_i);
 
                          // ---- the order parameter: df/dphi at FIXED T -------------------------
-                         n0(i) = -p.L_phi * thermal_dfdphi(p, phi_i, T);
+                         n0(i) = -p.L_phi * thermalDfdphi(p, phi_i, T);
 
                          // ---- the enthalpy: the reference split's EXPLICIT half only ----------
                          // The transport div(alpha(phi) grad T) is NO LONGER assembled here: it is
-                         // carried as a flux divergence (flux_density), whose k = 0 symbol is
+                         // carried as a flux divergence (fluxDensity), whose k = 0 symbol is
                          // exactly zero, so it cannot move the total (audit F02,
                          // docs/DESIGN_THERMAL_FLUX_TRANSPORT.md). The expanded pointwise form
                          // `alpha lap T + grad alpha . grad T` folded unresolved harmonics onto the
@@ -184,28 +184,28 @@ void thermal_density3_impl(const ThermalDeviceParams& params, const ConstFields&
                          //
                          //     n_H = - A lap H ,
                          //
-                         // because the implicit part supplied by linear_symbol is A * lap H -- a
+                         // because the implicit part supplied by linearSymbol is A * lap H -- a
                          // diagonal symbol can only act on the field's OWN transform, and the field
                          // is H, not T. The two cancel term by term below the dealiasing cut. (The
                          // split was stated as `A lap T` before the latent-sign fix; with S_L != 0
                          // the two differ, and the FIELD is H, so H is the only correct choice.)
                          n1(i) = -reference * lap_H(i);
                        });
-  detail::mark_model_outputs_written<Exec>(out);
+  detail::markModelOutputsWritten<Exec>(out);
 }
 
 template <class Exec>
-void thermal_flux_impl(ThermalPhaseFieldParams p, const ConstFields& u,
+void thermalFluxImpl(ThermalPhaseFieldParams p, const ConstFields& u,
                        const ConstFields& grad, Fields& J) {
   if (u.size() != 2) throw std::invalid_argument("Device thermal: input count");
   const auto shape = u[0].get().shape3();
   const int dim =
-      detail::validate_model_flux_slabs<Exec>(u, 2, grad, J, shape, 1, "Device thermal");
+      detail::validateModelFluxSlabs<Exec>(u, 2, grad, J, shape, 1, "Device thermal");
   const std::size_t count = u[0].get().size();
   if (count == 0) return;
 
   // Only the enthalpy's slabs are written, at index 1 * dim + c -- the layout is
-  // the FULL n_fields * dim set (Model::flux_density), so the index arithmetic
+  // the FULL n_fields * dim set (Model::fluxDensity), so the index arithmetic
   // uses the global field index (1), not a counter over the opting fields.
   //
   //   J_{1,c} = alpha(phi) gT_c,
@@ -232,8 +232,8 @@ void thermal_flux_impl(ThermalPhaseFieldParams p, const ConstFields& u,
   Kokkos::parallel_for("alouette_thermal_flux", detail::RangePolicy<Exec>(exec, 0, count),
                        KOKKOS_LAMBDA(std::size_t i) {
                          const double v = phi(i);
-                         const double hp = thermal_hp(v);
-                         const double alpha = thermal_alpha(p, v);
+                         const double hp = thermalHp(v);
+                         const double alpha = thermalAlpha(p, v);
                          for (int c = 0; c < dim; ++c) {
                            const double gT =
                                (gradients[dim + c](i) + p.latent * hp * gradients[c](i)) / p.cp;
@@ -241,7 +241,7 @@ void thermal_flux_impl(ThermalPhaseFieldParams p, const ConstFields& u,
                            fluxes[dim + c](i) = alpha * gT;
                          }
                        });
-  detail::mark_active_flux_written<Exec>(J);
+  detail::markActiveFluxWritten<Exec>(J);
 }
 
 }  // namespace
@@ -276,42 +276,42 @@ ThermalPhaseField::ThermalPhaseField(ThermalPhaseFieldParams params)
   }
 }
 
-int ThermalPhaseField::n_nonconserved() const { return 1; }
-int ThermalPhaseField::n_conserved() const { return 1; }
-bool ThermalPhaseField::needs_gradients() const { return true; }
+int ThermalPhaseField::nNonconserved() const { return 1; }
+int ThermalPhaseField::nConserved() const { return 1; }
+bool ThermalPhaseField::needsGradients() const { return true; }
 
 double ThermalPhaseField::interpolation(double phi) {
-  return thermal_h(phi);
+  return thermalH(phi);
 }
 
-double ThermalPhaseField::interpolation_prime(double phi) {
-  return thermal_hp(phi);
+double ThermalPhaseField::interpolationPrime(double phi) {
+  return thermalHp(phi);
 }
 
 double ThermalPhaseField::conductivity(double phi) const {
-  return thermal_alpha(p_, phi);
+  return thermalAlpha(p_, phi);
 }
 
-double ThermalPhaseField::interpolation_double_prime(double phi) {
+double ThermalPhaseField::interpolationDoublePrime(double phi) {
   return 6.0 - 12.0 * phi;
 }
 
 double ThermalPhaseField::temperature(double H, double phi) const {
-  return thermal_T(p_, H, phi);
+  return thermalT(p_, H, phi);
 }
 
 double ThermalPhaseField::enthalpy(double phi, double T) const {
   return p_.cp * T - p_.latent * interpolation(phi);
 }
 
-double ThermalPhaseField::free_energy(double phi, double T) const {
+double ThermalPhaseField::freeEnergy(double phi, double T) const {
   const double d = T - p_.melting;
   const double g = phi * phi * (1.0 - phi) * (1.0 - phi);
   return p_.W * g + p_.latent / p_.melting * d * interpolation(phi) -
          p_.cp / (2.0 * p_.melting) * d * d;
 }
 
-double ThermalPhaseField::internal_energy(double phi, double T) const {
+double ThermalPhaseField::internalEnergy(double phi, double T) const {
   // e = f - T df/dT, which for this f is exactly:
   const double g = phi * phi * (1.0 - phi) * (1.0 - phi);
   return p_.W * g - p_.latent * interpolation(phi) +
@@ -320,10 +320,10 @@ double ThermalPhaseField::internal_energy(double phi, double T) const {
 }
 
 double ThermalPhaseField::dfdphi(double phi, double T) const {
-  return thermal_dfdphi(p_, phi, T);
+  return thermalDfdphi(p_, phi, T);
 }
 
-double ThermalPhaseField::reference_diffusivity() const {
+double ThermalPhaseField::referenceDiffusivity() const {
   // Zhu/Chen/Shen/Tikare's choice, A = (max + min)/2, scaled by 1/c_p because
   // the operator acts on H while the physics is in T = H/c_p (plus the latent
   // part). The diffusion amplification for a mode is
@@ -335,11 +335,11 @@ double ThermalPhaseField::reference_diffusivity() const {
   return 0.5 * (p_.alpha_alpha + p_.alpha_beta) / p_.cp;
 }
 
-void ThermalPhaseField::linear_symbol(int field, const SpectralGrid2D& grid,
+void ThermalPhaseField::linearSymbol(int field, const SpectralGrid2D& grid,
                                       Field<std::complex<double>>& L) const {
-  const double A = reference_diffusivity();
+  const double A = referenceDiffusivity();
   const double l_phi = -p_.L_phi * p_.kappa;
-  Runtime::for_each_3d(L.extent(0), L.extent(1), L.extent(2),
+  Runtime::forEach3d(L.extent(0), L.extent(1), L.extent(2),
                        [&](Index3D ijk) {
                          const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);
                          double s = 0.0;
@@ -353,13 +353,13 @@ void ThermalPhaseField::linear_symbol(int field, const SpectralGrid2D& grid,
                        });
 }
 
-void ThermalPhaseField::nonlinear_symbol(int field, const SpectralGrid2D&,
+void ThermalPhaseField::nonlinearSymbol(int field, const SpectralGrid2D&,
                                          Field<std::complex<double>>& P) const {
   // Both fields carry their whole explicit term as a pointwise density. That is
   // the point of the extension: the variable-coefficient operator has become
   // local, so no symbol is applied to it.
   (void)field;
-  Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2),
+  Runtime::forEach3d(P.extent(0), P.extent(1), P.extent(2),
                        [&](Index3D ijk) {
                          P.host(ijk.i, ijk.j, ijk.k) =
                              std::complex<double>(1.0, 0.0);
@@ -368,69 +368,69 @@ void ThermalPhaseField::nonlinear_symbol(int field, const SpectralGrid2D&,
 
 double ThermalPhaseField::stabilization(int field) const {
   // The enthalpy needs none: its stiff part is already implicit in
-  // linear_symbol. The order parameter gets whatever the caller asked for.
+  // linearSymbol. The order parameter gets whatever the caller asked for.
   return field == 0 ? p_.stabilization : 0.0;
 }
 
-void ThermalPhaseField::bulk_density(const ConstFields& u,
+void ThermalPhaseField::bulkDensity(const ConstFields& u,
                                      Field<double>& out) const {
-  thermal_bulk_impl<detail::HostExec>(p_.W, u, out);
+  thermalBulkImpl<detail::HostExec>(p_.W, u, out);
 }
 
-double ThermalPhaseField::gradient_coeff(int field) const {
+double ThermalPhaseField::gradientCoeff(int field) const {
   return field == 0 ? p_.kappa : 0.0;
 }
 
-bool ThermalPhaseField::conserves_mass(int field) const { return field == 1; }
+bool ThermalPhaseField::conservesMass(int field) const { return field == 1; }
 
-bool ThermalPhaseField::has_flux(int field) const { return field == 1; }
+bool ThermalPhaseField::hasFlux(int field) const { return field == 1; }
 
-void ThermalPhaseField::flux_density(const ConstFields& u,
+void ThermalPhaseField::fluxDensity(const ConstFields& u,
                                      const FieldDerivatives& d,
                                      Fields& J) const {
-  if (d.n_fields != n_fields() || d.dim < 1 || d.dim > 3 ||
-      d.grad.size() != static_cast<std::size_t>(n_fields()) * d.dim) {
+  if (d.n_fields != nFields() || d.dim < 1 || d.dim > 3 ||
+      d.grad.size() != static_cast<std::size_t>(nFields()) * d.dim) {
     throw std::out_of_range(
         "FieldDerivatives::d: out of range (did the model declare "
-        "needs_gradients()?)");
+        "needsGradients()?)");
   }
-  thermal_flux_impl<detail::HostExec>(p_, u, d.grad, J);
+  thermalFluxImpl<detail::HostExec>(p_, u, d.grad, J);
 }
 
-void ThermalPhaseField::explicit_rhs(const ConstFields& u,
+void ThermalPhaseField::explicitRhs(const ConstFields& u,
                                      const Fields& N) const {
   (void)u;
   (void)N;
   throw std::logic_error(
       "ThermalPhaseField: the framework called the derivative-free "
-      "explicit_rhs, but needs_gradients() is true");
+      "explicitRhs, but needsGradients() is true");
 }
 
-void ThermalPhaseField::explicit_rhs(const ConstFields& u,
+void ThermalPhaseField::explicitRhs(const ConstFields& u,
                                      const FieldDerivatives& d,
                                      const Fields& N) const {
-  if (d.n_fields != n_fields() ||
-      d.lap.size() != static_cast<std::size_t>(n_fields())) {
+  if (d.n_fields != nFields() ||
+      d.lap.size() != static_cast<std::size_t>(nFields())) {
     throw std::out_of_range(
         "FieldDerivatives::laplacian: out of range (did the model declare "
-        "needs_gradients()?)");
+        "needsGradients()?)");
   }
   const ThermalDeviceParams params{
-      p_, reference_diffusivity(), {p_.kappa, 0.0}, {p_.stabilization, 0.0}};
-  thermal_density3_impl<detail::HostExec>(params, u, d.grad, d.lap, N);
+      p_, referenceDiffusivity(), {p_.kappa, 0.0}, {p_.stabilization, 0.0}};
+  thermalDensity3Impl<detail::HostExec>(params, u, d.grad, d.lap, N);
 }
 
-bool ThermalPhaseField::derived_field(const std::string& name,
+bool ThermalPhaseField::derivedField(const std::string& name,
                                       const ConstFields& u,
                                       Field<double>& out) const {
-  return thermal_derived_impl<detail::HostExec>(p_, name, u, out);
+  return thermalDerivedImpl<detail::HostExec>(p_, name, u, out);
 }
 
 std::string ThermalPhaseField::name() const { return "thermal_phase_field"; }
 
-std::string ThermalPhaseField::physics_definition() const {
+std::string ThermalPhaseField::physicsDefinition() const {
   const nlohmann::json coefficients = {
-      {"alpha_alpha", p_.alpha_alpha}, {"alpha_beta", p_.alpha_beta},
+      {"alphaAlpha", p_.alpha_alpha}, {"alphaBeta", p_.alpha_beta},
       {"latent", p_.latent}, {"melting", p_.melting}, {"cp", p_.cp},
       {"W", p_.W}, {"kappa", p_.kappa}, {"L_phi", p_.L_phi},
       {"stabilization", p_.stabilization}};
@@ -440,7 +440,7 @@ std::string ThermalPhaseField::physics_definition() const {
       throw std::invalid_argument("ThermalPhaseField physics identity: non-finite coefficient");
     }
   }
-  return canonical_physics_definition(nlohmann::json{
+  return canonicalPhysicsDefinition(nlohmann::json{
       {"name", name()}, {"formulation", "thermal_enthalpy_fixed_T_flux_v1"},
       {"fields", {"phi", "H"}}, {"parameters", coefficients}}.dump());
 }
@@ -448,45 +448,45 @@ std::string ThermalPhaseField::physics_definition() const {
 #ifdef ALOUETTE_HAVE_GPU
 namespace detail {
 
-std::optional<DeviceThermodynamics> device_thermal_phase_field(const Model& model) {
+std::optional<DeviceThermodynamics> deviceThermalPhaseField(const Model& model) {
   if (typeid(model) != typeid(ThermalPhaseField)) return std::nullopt;
   const auto& thermal = static_cast<const ThermalPhaseField&>(model);
   const auto& q = thermal.params();
   const auto parameters = std::make_shared<const ThermalDeviceParams>(ThermalDeviceParams{
-      q, thermal.reference_diffusivity(), {q.kappa, 0.0}, {q.stabilization, 0.0}});
+      q, thermal.referenceDiffusivity(), {q.kappa, 0.0}, {q.stabilization, 0.0}});
   return DeviceThermodynamics{
       1, parameters->kappa, parameters->stabilization, parameters,
       [](const void* context, int a, const Field<double>& k2,
          DeviceThermodynamics::ComplexField& l, DeviceThermodynamics::ComplexField& n) {
-        thermal_symbols_impl<DeviceExec>(
+        thermalSymbolsImpl<DeviceExec>(
             *static_cast<const ThermalDeviceParams*>(context), a, k2, l, n);
       },
       nullptr,
       [](const void* context, const ConstFields& u, Field<double>& out) {
-        thermal_bulk_impl<DeviceExec>(
+        thermalBulkImpl<DeviceExec>(
             static_cast<const ThermalDeviceParams*>(context)->physics.W, u, out);
       },
       nullptr,
       [](const void* context, const std::string& name, const ConstFields& u, Field<double>& out) {
-        return thermal_derived_impl<DeviceExec>(
+        return thermalDerivedImpl<DeviceExec>(
             static_cast<const ThermalDeviceParams*>(context)->physics, name, u, out);
       },
       [](const void* context, const ConstFields& u, const ConstFields& grad,
          const ConstFields& lap, const Fields& out) {
-        thermal_density3_impl<DeviceExec>(
+        thermalDensity3Impl<DeviceExec>(
             *static_cast<const ThermalDeviceParams*>(context), u, grad, lap, out);
       },
       [](const void* context, const ConstFields& u, const ConstFields& grad, Fields& J) {
-        thermal_flux_impl<DeviceExec>(
+        thermalFluxImpl<DeviceExec>(
             static_cast<const ThermalDeviceParams*>(context)->physics, u, grad, J);
       },
       false,
   };
 }
 
-std::optional<DeviceThermodynamics> device_handwritten(const Model& model) {
-  if (auto hooks = device_thermal_phase_field(model)) return hooks;
-  if (auto hooks = device_fission_gas(model)) return hooks;
+std::optional<DeviceThermodynamics> deviceHandwritten(const Model& model) {
+  if (auto hooks = deviceThermalPhaseField(model)) return hooks;
+  if (auto hooks = deviceFissionGas(model)) return hooks;
   return std::nullopt;
 }
 

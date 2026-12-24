@@ -12,13 +12,13 @@ from sympy.printing.cxx import CXX11CodePrinter
 from sympy.printing.precedence import PRECEDENCE
 
 
-def species_expressions():
+def speciesExpressions():
     """Return the symbolic species thermodynamics and their symbols.
 
     The expressions are functions of (h, c, va, km, kb, cm, cb) and carry
     every derivative symbolically: the chemical potential, the susceptibility,
     the phase site fractions, the phase grand potentials, the mixture
-    Helmholtz density and the two partials mu_c and mu_h.
+    Helmholtz density and the two partials muC and mu_h.
 
     Stage 2 reuses THIS function rather than transcribing the thermodynamics
     a second time. Two copies of a thermodynamics are two chances to
@@ -43,7 +43,7 @@ def species_expressions():
                sp.diff(recovered, c), sp.diff(recovered, h)]
     derived = [sp.factor(e.subs(mu, recovered)) for e in derived]
     names = ['mu', 'chi', 'matrix_c', 'bubble_c', 'matrix_omega',
-             'bubble_omega', 'helmholtz', 'mu_c', 'mu_h']
+             'bubble_omega', 'helmholtz', 'muC', 'mu_h']
     symbols = {'h': h, 'c': c, 'va': va, 'km': km, 'kb': kb, 'cm': cm, 'cb': cb}
     return dict(zip(names, derived)), symbols
 
@@ -115,7 +115,7 @@ class _FissionGasCodePrinter(CXX11CodePrinter):
                 f"{self._print(sp.Min(*expr.args[1:]))})")
 
 
-def print_cxx(expression):
+def printCxx(expression):
     """Render a SymPy expression to C++ with small integer powers expanded.
 
     :param expression: The SymPy expression to print.
@@ -132,14 +132,14 @@ def generate(device=False):
     :return: The header text.
     """
     _ = device
-    expressions, _ = species_expressions()
+    expressions, _ = speciesExpressions()
     ordered = [expressions[name] for name in
                ['mu', 'chi', 'matrix_c', 'bubble_c', 'matrix_omega',
-                'bubble_omega', 'helmholtz', 'mu_c', 'mu_h']]
+                'bubble_omega', 'helmholtz', 'muC', 'mu_h']]
     temporaries, values = sp.cse(ordered, symbols=sp.numbered_symbols('t'))
-    body = '\n'.join(f'  const double {s} = {print_cxx(e)};'
+    body = '\n'.join(f'  const double {s} = {printCxx(e)};'
                      for s, e in temporaries)
-    result = ',\n    '.join(print_cxx(e) for e in values)
+    result = ',\n    '.join(printCxx(e) for e in values)
     return HEADER.replace('@BODY@', body).replace('@RESULT@', result)
 
 
@@ -167,7 +167,7 @@ HEADER = r'''// SPDX-License-Identifier: GPL-3.0-or-later
 namespace alouette::fission_gas {
 /** \brief Thermodynamic state of ONE species (evaluate for gas and vacancy).
  * SI convention: mu [J/defect], chi [1/(J m^3)], c [site fraction],
- * omega and helmholtz [J/m^3]. mu_c and mu_h are partials at fixed h and c.
+ * omega and helmholtz [J/m^3]. muC and mu_h are partials at fixed h and c.
  */
 struct SpeciesState {
   double mu; ///< Chemical potential per defect.
@@ -177,7 +177,7 @@ struct SpeciesState {
   double matrix_omega; ///< Matrix grand-potential density.
   double bubble_omega; ///< Bubble grand-potential density.
   double helmholtz; ///< Mixture Helmholtz density (without interface energy).
-  double mu_c; ///< Partial derivative of mu with respect to total site fraction.
+  double muC; ///< Partial derivative of mu with respect to total site fraction.
   double mu_h; ///< Partial derivative of mu with respect to bubble weight.
 };
 
@@ -188,7 +188,7 @@ enum class SpeciesStatus {
   NonFiniteInput, ///< At least one input argument is non-finite.
   InvalidCoefficient, ///< Weight out of [0, 1] or non-positive coefficient.
   NonFiniteResult, ///< At least one computed output quantity is non-finite.
-  LostSusceptibility ///< Computed chi <= 0 or mu_c <= 0.
+  LostSusceptibility ///< Computed chi <= 0 or muC <= 0.
 };
 
 /**
@@ -204,7 +204,7 @@ enum class SpeciesStatus {
  * \param status_out Optional failure classification on refusal.
  * \return Whether inputs and computed quantities are admissible.
  */
-ALOUETTE_FG_INLINE bool evaluate_species_core(
+ALOUETTE_FG_INLINE bool evaluateSpeciesCore(
     double h, double c, double va, double km, double kb, double cm, double cb,
     SpeciesState& out, SpeciesStatus* status_out = nullptr) {
   const double inputs[]{h, c, va, km, kb, cm, cb};
@@ -224,14 +224,14 @@ ALOUETTE_FG_INLINE bool evaluate_species_core(
   };
   const double results[]{state.mu, state.chi, state.matrix_c, state.bubble_c,
                          state.matrix_omega, state.bubble_omega, state.helmholtz,
-                         state.mu_c, state.mu_h};
+                         state.muC, state.mu_h};
   for (double value : results) {
     if (!ALOUETTE_FG_MATH(isfinite)(value)) {
       if (status_out != nullptr) *status_out = SpeciesStatus::NonFiniteResult;
       return false;
     }
   }
-  if (state.chi <= 0 || state.mu_c <= 0) {
+  if (state.chi <= 0 || state.muC <= 0) {
     if (status_out != nullptr) *status_out = SpeciesStatus::LostSusceptibility;
     return false;
   }
@@ -242,9 +242,9 @@ ALOUETTE_FG_INLINE bool evaluate_species_core(
 
 /**
  * \brief Translate a species evaluation failure code into the Host exception.
- * \param status Non-Ok status produced by evaluate_species_core.
+ * \param status Non-Ok status produced by evaluateSpeciesCore.
  */
-[[noreturn]] inline void throw_species_error(SpeciesStatus status) {
+[[noreturn]] inline void throwSpeciesError(SpeciesStatus status) {
   switch (status) {
     case SpeciesStatus::NonFiniteInput:
       throw std::invalid_argument("fission-gas thermodynamics: non-finite input");
@@ -278,12 +278,12 @@ ALOUETTE_FG_INLINE bool evaluate_species_core(
  * Mathematical parabolas are defined beyond physical site-fraction bounds.
  * Physical admissibility is an application-level decision, not a clipping step.
  */
-inline SpeciesState evaluate_species(double h, double c, double va, double km,
+inline SpeciesState evaluateSpecies(double h, double c, double va, double km,
                                      double kb, double cm, double cb) {
   SpeciesState state{};
   detail::SpeciesStatus status = detail::SpeciesStatus::Ok;
-  if (!detail::evaluate_species_core(h, c, va, km, kb, cm, cb, state, &status))
-    detail::throw_species_error(status);
+  if (!detail::evaluateSpeciesCore(h, c, va, km, kb, cm, cb, state, &status))
+    detail::throwSpeciesError(status);
   return state;
 }
 
@@ -300,10 +300,10 @@ namespace device {
  * \param out Recovered state on success.
  * \return Whether inputs and computed quantities are admissible.
  */
-ALOUETTE_FG_INLINE bool evaluate_species(
+ALOUETTE_FG_INLINE bool evaluateSpecies(
     double h, double c, double va, double km, double kb, double cm, double cb,
     SpeciesState& out) {
-  return detail::evaluate_species_core(h, c, va, km, kb, cm, cb, out);
+  return detail::evaluateSpeciesCore(h, c, va, km, kb, cm, cb, out);
 }
 }  // namespace device
 }  // namespace alouette::fission_gas

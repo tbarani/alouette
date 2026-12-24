@@ -42,7 +42,7 @@ void check(const char* what, double got, double want, double tol) {
   }
 }
 
-void check_ge(const char* what, double got, double bound) {
+void checkGe(const char* what, double got, double bound) {
   const bool ok = got >= bound;
   std::printf("  GOLD %-52s computed=%-19.12g limit=%-19.12g %s\n", what, got,
               bound, ok ? "ok" : "MISMATCH");
@@ -51,7 +51,7 @@ void check_ge(const char* what, double got, double bound) {
   }
 }
 
-void check_le(const char* what, double got, double bound) {
+void checkLe(const char* what, double got, double bound) {
   const bool ok = got <= bound;
   std::printf("  GOLD %-52s computed=%-19.12g limit=%-19.12g %s\n", what, got,
               bound, ok ? "ok" : "MISMATCH");
@@ -60,7 +60,7 @@ void check_le(const char* what, double got, double bound) {
   }
 }
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   std::printf("  %-66s %s\n", what, ok ? "ok" : "FAIL");
   if (!ok) {
     ++failures;
@@ -91,7 +91,7 @@ double ceq(double p) { return h(p) * kCaEq + (1.0 - h(p)) * kCbEq; }
 double dceq(double p) { return hp(p) * (kCaEq - kCbEq); }
 double chi(double p) { return h(p) * kChiA + (1.0 - h(p)) * kChiB; }
 double dchi(double p) { return hp(p) * (kChiA - kChiB); }
-double c_of(double p, double mu) { return ceq(p) + chi(p) * (mu - kMuEq); }
+double cOf(double p, double mu) { return ceq(p) + chi(p) * (mu - kMuEq); }
 double omega(int phase, double mu) {
   const double d = mu - kMuEq;
   const double ce = phase == 0 ? kCaEq : kCbEq;
@@ -101,14 +101,14 @@ double omega(int phase, double mu) {
 }  // namespace fx
 
 // ---- the manufactured solution (spec TI-02) --------------------------------
-double phi_star(double x, double t) {
+double phiStar(double x, double t) {
   return 0.5 + kAphi * std::sin(x) * std::cos(kNu * t);
 }
-double mu_star(double x, double t) {
+double muStar(double x, double t) {
   return fx::kMuEq + kAmu * std::cos(x) * std::sin(kNu * t);
 }
-double c_star(double x, double t) {
-  return fx::c_of(phi_star(x, t), mu_star(x, t));
+double cStar(double x, double t) {
+  return fx::cOf(phiStar(x, t), muStar(x, t));
 }
 
 // ---- the forcing, transcribed from its DEFINITION ---------------------------
@@ -116,38 +116,38 @@ double c_star(double x, double t) {
 //   S_c   = d_t c_*   - M lap mu_*
 //
 // d_t c_* is the chain rule on c(phi, mu):
-//   d_t c_* = [ c_eq'(phi) + chi'(phi)(mu - mu_eq) ] d_t phi_* + chi(phi) d_t mu_*
+//   d_t c_* = [ c_eq'(phi) + chi'(phi)(mu - muEq) ] d_t phi_* + chi(phi) d_t mu_*
 //
 // k = 1, so lap f = -f for a single sin(x)/cos(x) mode -- used below rather
 // than a finite difference, so this reference has no discretisation in it.
-double dphi_star_dt(double x, double t) {
+double dphiStarDt(double x, double t) {
   return -kNu * kAphi * std::sin(x) * std::sin(kNu * t);
 }
-double dmu_star_dt(double x, double t) {
+double dmuStarDt(double x, double t) {
   return kNu * kAmu * std::cos(x) * std::cos(kNu * t);
 }
-double s_phi(double x, double t) {
-  const double p = phi_star(x, t);
-  const double m = mu_star(x, t);
+double sPhi(double x, double t) {
+  const double p = phiStar(x, t);
+  const double m = muStar(x, t);
   // lap phi_* = -k^2 phi_*'  with k = 1: the mode is sin(x)cos(nu t).
   const double lap_phi = -kAphi * std::sin(x) * std::cos(kNu * t);
   const double rhs = fx::kLphi * (fx::kKappa * lap_phi - fx::kW * fx::gp(p) -
                                   fx::hp(p) * (fx::omega(0, m) - fx::omega(1, m)));
-  return dphi_star_dt(x, t) - rhs;
+  return dphiStarDt(x, t) - rhs;
 }
-double s_c(double x, double t) {
-  const double p = phi_star(x, t);
-  const double m = mu_star(x, t);
+double sC(double x, double t) {
+  const double p = phiStar(x, t);
+  const double m = muStar(x, t);
   const double dc_dt =
-      (fx::dceq(p) + fx::dchi(p) * (m - fx::kMuEq)) * dphi_star_dt(x, t) +
-      fx::chi(p) * dmu_star_dt(x, t);
-  // lap mu_* = -k^2 (mu_* - mu_eq) with k = 1.
+      (fx::dceq(p) + fx::dchi(p) * (m - fx::kMuEq)) * dphiStarDt(x, t) +
+      fx::chi(p) * dmuStarDt(x, t);
+  // lap mu_* = -k^2 (mu_* - muEq) with k = 1.
   const double lap_mu = -kAmu * std::cos(x) * std::sin(kNu * t);
   return dc_dt - fx::kM0 * lap_mu;
 }
 
 // ---- distributed reductions -------------------------------------------------
-double global_sum(const alouette::Field<double>& f) {
+double globalSum(const alouette::Field<double>& f) {
   double local = 0.0;
   const int nx = f.extent(0);
   const int ny = f.extent(1);
@@ -166,16 +166,16 @@ double global_sum(const alouette::Field<double>& f) {
 
 /// The grid the source is evaluated on: same convention as the emitter, i.e.
 /// x = (ox0 + i) * dx, the cell CORNER, not the centre.
-alouette::SpectralGrid make_grid() {
+alouette::SpectralGrid makeGrid() {
   return alouette::SpectralGrid(kN, kN, kTwoPi, kTwoPi);
 }
 
 /// CASE A: the emitted source must equal the independently derived forcing.
-int case_source() {
+int caseSource() {
   std::printf("CASE A  the emitted source vs an independent derivation\n");
   alouette::generated::FreeEnergy_gp_mms model;
-  check_true("the model reports has_source()", model.has_source());
-  const alouette::SpectralGrid grid = make_grid();
+  checkTrue("the model reports hasSource()", model.hasSource());
+  const alouette::SpectralGrid grid = makeGrid();
   alouette::Field<double> out("out", kN, kN, 1);
 
   double worst_p = 0.0;
@@ -187,16 +187,16 @@ int case_source() {
     for (int j = 0; j < kN; ++j) {
       for (int i = 0; i < kN; ++i) {
         const double x = static_cast<double>(i) * grid.dx;
-        worst_p = std::max(worst_p, std::abs(out.host(i, j) - s_phi(x, t)));
-        mag_p = std::max(mag_p, std::abs(s_phi(x, t)));
+        worst_p = std::max(worst_p, std::abs(out.host(i, j) - sPhi(x, t)));
+        mag_p = std::max(mag_p, std::abs(sPhi(x, t)));
       }
     }
     model.source(1, grid, t, out);
     for (int j = 0; j < kN; ++j) {
       for (int i = 0; i < kN; ++i) {
         const double x = static_cast<double>(i) * grid.dx;
-        worst_c = std::max(worst_c, std::abs(out.host(i, j) - s_c(x, t)));
-        mag_c = std::max(mag_c, std::abs(s_c(x, t)));
+        worst_c = std::max(worst_c, std::abs(out.host(i, j) - sC(x, t)));
+        mag_c = std::max(mag_c, std::abs(sC(x, t)));
       }
     }
   }
@@ -219,14 +219,14 @@ int case_source() {
   // MAGNITUDE of the reference, not the (zero) difference above.
   std::printf("  forcing magnitude: max|S_phi| = %.6f, max|S_c| = %.6f\n",
               mag_p, mag_c);
-  check_true("S_phi is non-trivial", mag_p > 1e-3);
-  check_true("S_c is non-trivial", mag_c > 1e-3);
+  checkTrue("S_phi is non-trivial", mag_p > 1e-3);
+  checkTrue("S_c is non-trivial", mag_c > 1e-3);
   std::printf("\n");
   return 0;
 }
 
 /// CASE B: run the coupled MMS and measure the error and its order.
-int case_solution() {
+int caseSolution() {
   std::printf("CASE B  the coupled manufactured solution\n");
   const double tmax = 0.5;
   const std::vector<double> dts = {tmax / 64.0, tmax / 128.0, tmax / 256.0,
@@ -239,21 +239,21 @@ int case_solution() {
   for (std::size_t idt = 0; idt < dts.size(); ++idt) {
     const double dt = dts[idt];
     alouette::generated::FreeEnergy_gp_mms model;
-    const alouette::SpectralGrid grid = make_grid();
+    const alouette::SpectralGrid grid = makeGrid();
     alouette::StabilizedSemiImplicit solver(grid, model, dt);
 
-    const int x0 = solver.local_x0();
+    const int x0 = solver.localX0();
     alouette::Field<double>& phi = solver.field(0);
     alouette::Field<double>& c = solver.field(1);
     for (int j = 0; j < phi.extent(1); ++j) {
       for (int i = 0; i < phi.extent(0); ++i) {
         const double x = static_cast<double>(x0 + i) * grid.dx;
-        phi.host(i, j) = phi_star(x, 0.0);
-        c.host(i, j) = c_star(x, 0.0);
+        phi.host(i, j) = phiStar(x, 0.0);
+        c.host(i, j) = cStar(x, 0.0);
       }
     }
     if (idt == 0) {
-      mean0 = global_sum(c) / static_cast<double>(kN * kN);
+      mean0 = globalSum(c) / static_cast<double>(kN * kN);
     }
 
     const int steps = static_cast<int>(std::lround(tmax / dt));
@@ -270,16 +270,16 @@ int case_solution() {
     double lim = 0.0;
     alouette::Field<double> mu("mu", phi.extent(0), phi.extent(1), 1);
     alouette::ConstFields us{std::cref(phi), std::cref(c)};
-    if (!model.derived_field("mu", us, mu)) {
-      std::fprintf(stderr, "FAIL: no derived_field(\"mu\")\n");
+    if (!model.derivedField("mu", us, mu)) {
+      std::fprintf(stderr, "FAIL: no derivedField(\"mu\")\n");
       return 1;
     }
     for (int j = 0; j < phi.extent(1); ++j) {
       for (int i = 0; i < phi.extent(0); ++i) {
         const double x = static_cast<double>(x0 + i) * grid.dx;
-        const double dp = phi.host(i, j) - phi_star(x, tmax);
-        const double dc = c.host(i, j) - c_star(x, tmax);
-        const double dm = mu.host(i, j) - mu_star(x, tmax);
+        const double dp = phi.host(i, j) - phiStar(x, tmax);
+        const double dc = c.host(i, j) - cStar(x, tmax);
+        const double dm = mu.host(i, j) - muStar(x, tmax);
         s2 += dp * dp;
         s2c += dc * dc;
         s2m += dm * dm;
@@ -297,7 +297,7 @@ int case_solution() {
     err_c.push_back(std::sqrt(g2[1] / n));
     err_mu.push_back(std::sqrt(g2[2] / n));
     if (idt == dts.size() - 1) {
-      mean_end = global_sum(c) / n;
+      mean_end = globalSum(c) / n;
       std::printf("  dt=%-9.6f  L2(phi)=%.3e  L2(c)=%.3e  L2(mu)=%.3e\n", dt,
                   err_phi[idt], err_c[idt], err_mu[idt]);
       std::printf("             Linf(phi)=%.3e  Linf(c)=%.3e  Linf(mu)=%.3e\n",
@@ -313,9 +313,9 @@ int case_solution() {
     std::printf("    dt %8.5f -> %8.5f   p(phi)=%.3f  p(c)=%.3f  p(mu)=%.3f\n",
                 dts[i - 1], dts[i], pp, pc, pm);
     if (i + 1 == dts.size()) {
-      check_ge("observed order p(phi)", pp, 0.85);
-      check_ge("observed order p(c)", pc, 0.85);
-      check_ge("observed order p(mu)", pm, 0.85);
+      checkGe("observed order p(phi)", pp, 0.85);
+      checkGe("observed order p(c)", pc, 0.85);
+      checkGe("observed order p(mu)", pm, 0.85);
     }
   }
   std::printf("\n");
@@ -332,7 +332,7 @@ int case_solution() {
     double acc = 0.0;
     for (int i = 0; i <= mx; ++i) {
       const double w = (i == 0 || i == mx) ? 1.0 : (i % 2 == 0 ? 2.0 : 4.0);
-      acc += w * s_c(static_cast<double>(i) * hx, t);
+      acc += w * sC(static_cast<double>(i) * hx, t);
     }
     return acc * hx / 3.0 / kTwoPi;
   };
@@ -371,7 +371,7 @@ int case_solution() {
   // for every t, so the mean composition does not move.
   check("h''(1/2) = 0, so mean(c_*) is t-independent", fx::hpp(0.5), 0.0, 1e-15);
   check("mean(c_*) = c_eq(1/2) = 0.45", fx::ceq(0.5), 0.45, 1e-15);
-  check_le("the budget itself is at roundoff", std::abs(budget), 1e-14);
+  checkLe("the budget itself is at roundoff", std::abs(budget), 1e-14);
   std::printf("\n");
   return 0;
 }
@@ -384,8 +384,8 @@ int case_solution() {
  * \return 0 on success, non-zero if any check failed.
  */
 static int run() {
-  case_source();
-  if (case_solution() != 0) {
+  caseSource();
+  if (caseSolution() != 0) {
     return 1;
   }
   if (failures != 0) {

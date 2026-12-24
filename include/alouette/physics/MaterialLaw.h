@@ -28,7 +28,7 @@ namespace detail {
  * \param x Input scalar value.
  * \return Value clamped to `[0, 1]`.
  */
-KOKKOS_INLINE_FUNCTION double clamp_unit(double x) noexcept {
+KOKKOS_INLINE_FUNCTION double clampUnit(double x) noexcept {
   constexpr double kZero = 0.0;
   constexpr double kOne = 1.0;
   return x < kZero ? kZero : (x > kOne ? kOne : x);
@@ -41,7 +41,7 @@ KOKKOS_INLINE_FUNCTION double clamp_unit(double x) noexcept {
  * \param hi Upper bound.
  * \return Value clamped to `[lo, hi]`.
  */
-KOKKOS_INLINE_FUNCTION double clamp_range(double x, double lo,
+KOKKOS_INLINE_FUNCTION double clampRange(double x, double lo,
                                           double hi) noexcept {
   return x < lo ? lo : (x > hi ? hi : x);
 }
@@ -73,7 +73,7 @@ struct MoelansCubic {
   KOKKOS_INLINE_FUNCTION double eval(double phi) const noexcept {
     constexpr double kTwo = 2.0;
     constexpr double kThree = 3.0;
-    const double p = clamp_input ? detail::clamp_unit(phi) : phi;
+    const double p = clamp_input ? detail::clampUnit(phi) : phi;
     return p * p * (kThree - kTwo * p);
   }
 
@@ -134,7 +134,7 @@ struct MoelansQuintic {
     constexpr double kSix = 6.0;
     constexpr double kTen = 10.0;
     constexpr double kMinusFifteen = -15.0;
-    const double p = clamp_input ? detail::clamp_unit(phi) : phi;
+    const double p = clamp_input ? detail::clampUnit(phi) : phi;
     return p * p * p * (kTen + p * (kMinusFifteen + kSix * p));
   }
 
@@ -193,7 +193,7 @@ struct LinearInterpolation {
    * \return Interpolated value.
    */
   KOKKOS_INLINE_FUNCTION double eval(double phi) const noexcept {
-    return clamp_input ? detail::clamp_unit(phi) : phi;
+    return clamp_input ? detail::clampUnit(phi) : phi;
   }
 
   /**
@@ -228,7 +228,7 @@ static_assert(
 /**
  * \brief Multi-phase switching function across `n` order parameters.
  * \verbatim
- *   h_alpha(eta)          = eta_alpha^2 / S,    S = sum_{k=0}^{n-1} eta_k^2
+ *   hAlpha(eta)          = eta_alpha^2 / S,    S = sum_{k=0}^{n-1} eta_k^2
  *   dh_alpha / d(eta_beta) = (2 * eta_alpha / S) * (delta_{alpha,beta}
  *                             - eta_alpha * eta_beta / S)
  * \endverbatim
@@ -264,14 +264,14 @@ struct MultiPhaseSwitch {
    * \return Validated `MultiPhaseSwitch`.
    * \throws std::invalid_argument If parameters are invalid.
    */
-  static MultiPhaseSwitch from_parameters(const Parameters& params);
+  static MultiPhaseSwitch fromParameters(const Parameters& params);
 
   /**
-   * \brief Evaluate `h_alpha(eta)`.
+   * \brief Evaluate `hAlpha(eta)`.
    * \param eta Pointer to array of `n` order parameters.
    * \param n Number of order parameters.
    * \param alpha Target phase index in `[0, n)`.
-   * \return Switching weight `h_alpha`, or `0.0` when guarded.
+   * \return Switching weight `hAlpha`, or `0.0` when guarded.
    */
   KOKKOS_INLINE_FUNCTION double eval(const double* eta, int n,
                                      int alpha) const noexcept {
@@ -341,7 +341,7 @@ enum class InterpolationKind : std::uint8_t {
  * \return Matching `InterpolationKind`.
  * \throws std::invalid_argument If `name` is unrecognized.
  */
-InterpolationKind parse_interpolation_kind(const std::string& name);
+InterpolationKind parseInterpolationKind(const std::string& name);
 
 /**
  * \brief Format an `InterpolationKind` as a canonical lowercase string.
@@ -349,7 +349,7 @@ InterpolationKind parse_interpolation_kind(const std::string& name);
  * \return Canonical name (`"moelans_cubic"`, `"moelans_quintic"`, or `"linear"`).
  * \throws std::invalid_argument If `kind` is unknown.
  */
-std::string to_string(InterpolationKind kind);
+std::string toString(InterpolationKind kind);
 
 /**
  * \brief Trivially-copyable tagged scalar interpolation specification.
@@ -375,7 +375,7 @@ struct InterpolationSpec {
    * \return Validated `InterpolationSpec`.
    * \throws std::invalid_argument If any key has an invalid type or value.
    */
-  static InterpolationSpec from_parameters(const Parameters& params);
+  static InterpolationSpec fromParameters(const Parameters& params);
 
   /**
    * \brief Evaluate `h(phi)` for the active interpolation kind.
@@ -475,7 +475,7 @@ struct DoubleWell {
    * \return Validated `DoubleWell`.
    * \throws std::invalid_argument If `W` is missing or invalid.
    */
-  static DoubleWell from_parameters(const Parameters& params);
+  static DoubleWell fromParameters(const Parameters& params);
 
   /**
    * \brief Evaluate `g(phi)`.
@@ -553,7 +553,7 @@ struct MultiPhaseBarrier {
    * \param value Finite interaction coefficient.
    * \throws std::invalid_argument If indices are invalid, `i == j`, or `value` is non-finite.
    */
-  void set_gamma(int i, int j, double value);
+  void setGamma(int i, int j, double value);
 
   /**
    * \brief Validate barrier scale, phase count, and interaction matrix symmetry.
@@ -575,7 +575,7 @@ struct MultiPhaseBarrier {
    * \return Validated `MultiPhaseBarrier`.
    * \throws std::invalid_argument If parameters are missing or invalid.
    */
-  static MultiPhaseBarrier from_parameters(const Parameters& params);
+  static MultiPhaseBarrier fromParameters(const Parameters& params);
 
   /**
    * \brief Evaluate `B(eta)` over `n` order parameters.
@@ -720,7 +720,7 @@ struct RegularSolution {
    * \return Validated `RegularSolution`.
    * \throws std::invalid_argument If parameters are missing or invalid.
    */
-  static RegularSolution from_parameters(const Parameters& params);
+  static RegularSolution fromParameters(const Parameters& params);
 
   /**
    * \brief Evaluate `f(c)` with clamped concentration.
@@ -729,7 +729,7 @@ struct RegularSolution {
    */
   KOKKOS_INLINE_FUNCTION double eval(double c) const noexcept {
     constexpr double kOne = 1.0;
-    const double cs = detail::clamp_range(c, eps, kOne - eps);
+    const double cs = detail::clampRange(c, eps, kOne - eps);
     const double omc = kOne - cs;
     return a * cs * omc + R * T * (cs * Kokkos::log(cs) + omc * Kokkos::log(omc));
   }
@@ -742,7 +742,7 @@ struct RegularSolution {
   KOKKOS_INLINE_FUNCTION double deriv(double c) const noexcept {
     constexpr double kOne = 1.0;
     constexpr double kTwo = 2.0;
-    const double cs = detail::clamp_range(c, eps, kOne - eps);
+    const double cs = detail::clampRange(c, eps, kOne - eps);
     const double omc = kOne - cs;
     return a * (kOne - kTwo * cs) + R * T * Kokkos::log(cs / omc);
   }
@@ -755,7 +755,7 @@ struct RegularSolution {
   KOKKOS_INLINE_FUNCTION double deriv2(double c) const noexcept {
     constexpr double kOne = 1.0;
     constexpr double kTwo = 2.0;
-    const double cs = detail::clamp_range(c, eps, kOne - eps);
+    const double cs = detail::clampRange(c, eps, kOne - eps);
     return -kTwo * a + (R * T) / (cs * (kOne - cs));
   }
 };
@@ -769,8 +769,8 @@ static_assert(std::is_trivially_copyable_v<RegularSolution>,
  *   f(c)          = 0.5 * (c - c_eq)^2 / chi + K
  *   f'(c)         = (c - c_eq) / chi
  *   f''(c)        = 1 / chi
- *   c_of_mu(mu)   = c_eq + chi * mu
- *   omega_of_mu   = -0.5 * chi * mu^2 - c_eq * mu + K
+ *   cOfMu(mu)   = c_eq + chi * mu
+ *   omegaOfMu   = -0.5 * chi * mu^2 - c_eq * mu + K
  * \endverbatim
  */
 struct ParabolicPhase {
@@ -807,7 +807,7 @@ struct ParabolicPhase {
    * \return Validated `ParabolicPhase`.
    * \throws std::invalid_argument If parameters are missing or invalid.
    */
-  static ParabolicPhase from_parameters(const Parameters& params);
+  static ParabolicPhase fromParameters(const Parameters& params);
 
   /**
    * \brief Evaluate `f(c)`.
@@ -857,7 +857,7 @@ struct ParabolicPhase {
    * \param mu Chemical potential.
    * \return Composition `c_eq + chi * mu`.
    */
-  KOKKOS_INLINE_FUNCTION double c_of_mu(double mu) const noexcept {
+  KOKKOS_INLINE_FUNCTION double cOfMu(double mu) const noexcept {
     return c_eq + chi * mu;
   }
 
@@ -866,7 +866,7 @@ struct ParabolicPhase {
    * \param mu Chemical potential.
    * \return Grand potential density `-0.5 * chi * mu^2 - c_eq * mu + K`.
    */
-  KOKKOS_INLINE_FUNCTION double omega_of_mu(double mu) const noexcept {
+  KOKKOS_INLINE_FUNCTION double omegaOfMu(double mu) const noexcept {
     constexpr double kHalf = 0.5;
     return -kHalf * chi * mu * mu - c_eq * mu + K;
   }
@@ -921,7 +921,7 @@ struct ClausiusClapeyron {
    * \return Validated `ClausiusClapeyron`.
    * \throws std::invalid_argument If parameters are missing or invalid.
    */
-  static ClausiusClapeyron from_parameters(const Parameters& params);
+  static ClausiusClapeyron fromParameters(const Parameters& params);
 
   /**
    * \brief Evaluate `f(phi, T)`.
@@ -940,23 +940,23 @@ struct ClausiusClapeyron {
   }
 
   /**
-   * \brief Evaluate `df / dphi` at fixed `T` (alias for `deriv_phi`).
+   * \brief Evaluate `df / dphi` at fixed `T` (alias for `derivPhi`).
    * \param phi Phase-field value.
    * \param T Temperature.
    * \return Partial derivative `df/dphi|_T`.
    */
   KOKKOS_INLINE_FUNCTION double deriv(double phi, double T) const noexcept {
-    return deriv_phi(phi, T);
+    return derivPhi(phi, T);
   }
 
   /**
-   * \brief Evaluate `d^2f / dphi^2` at fixed `T` (alias for `deriv2_phi`).
+   * \brief Evaluate `d^2f / dphi^2` at fixed `T` (alias for `deriv2Phi`).
    * \param phi Phase-field value.
    * \param T Temperature.
    * \return Second partial derivative `d^2f/dphi^2|_T`.
    */
   KOKKOS_INLINE_FUNCTION double deriv2(double phi, double T) const noexcept {
-    return deriv2_phi(phi, T);
+    return deriv2Phi(phi, T);
   }
 
   /**
@@ -965,7 +965,7 @@ struct ClausiusClapeyron {
    * \param T Temperature.
    * \return Partial derivative `(S_L / T_m) * (T - T_m) * h'(phi)`.
    */
-  KOKKOS_INLINE_FUNCTION double deriv_phi(double phi, double T) const noexcept {
+  KOKKOS_INLINE_FUNCTION double derivPhi(double phi, double T) const noexcept {
     constexpr double kZero = 0.0;
     if (T_m <= kZero) {
       return kZero;
@@ -979,7 +979,7 @@ struct ClausiusClapeyron {
    * \param T Temperature.
    * \return Second partial derivative `(S_L / T_m) * (T - T_m) * h''(phi)`.
    */
-  KOKKOS_INLINE_FUNCTION double deriv2_phi(double phi,
+  KOKKOS_INLINE_FUNCTION double deriv2Phi(double phi,
                                            double T) const noexcept {
     constexpr double kZero = 0.0;
     if (T_m <= kZero) {
@@ -994,7 +994,7 @@ struct ClausiusClapeyron {
    * \param T Temperature.
    * \return Partial derivative `(S_L / T_m) * h(phi) - (cp / T_m) * (T - T_m)`.
    */
-  KOKKOS_INLINE_FUNCTION double deriv_T(double phi, double T) const noexcept {
+  KOKKOS_INLINE_FUNCTION double derivT(double phi, double T) const noexcept {
     constexpr double kZero = 0.0;
     if (T_m <= kZero) {
       return kZero;
@@ -1008,7 +1008,7 @@ struct ClausiusClapeyron {
    * \param T Temperature (unused).
    * \return Second partial derivative `-cp / T_m`, or `0.0` if `T_m <= 0`.
    */
-  KOKKOS_INLINE_FUNCTION double deriv2_T(double phi, double T) const noexcept {
+  KOKKOS_INLINE_FUNCTION double deriv2T(double phi, double T) const noexcept {
     (void)phi;
     (void)T;
     constexpr double kZero = 0.0;
@@ -1024,7 +1024,7 @@ struct ClausiusClapeyron {
    * \param T Temperature (unused).
    * \return Mixed derivative `(S_L / T_m) * h'(phi)`, or `0.0` if `T_m <= 0`.
    */
-  KOKKOS_INLINE_FUNCTION double deriv_phi_T(double phi,
+  KOKKOS_INLINE_FUNCTION double derivPhiT(double phi,
                                             double T) const noexcept {
     (void)T;
     constexpr double kZero = 0.0;
@@ -1083,7 +1083,7 @@ struct ConstantProperty {
    * \return Validated `ConstantProperty`.
    * \throws std::invalid_argument If `value` is missing or non-finite.
    */
-  static ConstantProperty from_parameters(const Parameters& params);
+  static ConstantProperty fromParameters(const Parameters& params);
 
   /**
    * \brief Evaluate the constant property.
@@ -1128,7 +1128,7 @@ enum class MixtureRule : std::uint8_t {
  * \return Matching `MixtureRule`.
  * \throws std::invalid_argument If `name` is unrecognized.
  */
-MixtureRule parse_mixture_rule(const std::string& name);
+MixtureRule parseMixtureRule(const std::string& name);
 
 /**
  * \brief Format a `MixtureRule` as a canonical lowercase string.
@@ -1136,7 +1136,7 @@ MixtureRule parse_mixture_rule(const std::string& name);
  * \return Canonical name string.
  * \throws std::invalid_argument If `rule` is unknown.
  */
-std::string to_string(MixtureRule rule);
+std::string toString(MixtureRule rule);
 
 /**
  * \brief Two-phase interpolated material property over phase variable `phi`.
@@ -1183,7 +1183,7 @@ struct InterpolatedProperty {
    * \return Validated `InterpolatedProperty`.
    * \throws std::invalid_argument If parameters are missing or invalid.
    */
-  static InterpolatedProperty from_parameters(const Parameters& params);
+  static InterpolatedProperty fromParameters(const Parameters& params);
 
   /**
    * \brief Evaluate the mixed property at phase value `phi`.
@@ -1195,14 +1195,14 @@ struct InterpolatedProperty {
     constexpr double kOne = 1.0;
     switch (rule) {
       case MixtureRule::Voigt: {
-        const double p = clamp_input ? detail::clamp_unit(phi) : phi;
+        const double p = clamp_input ? detail::clampUnit(phi) : phi;
         return (kOne - p) * val_a + p * val_b;
       }
       case MixtureRule::Reuss: {
         if (val_a == kZero || val_b == kZero) {
           return kZero;
         }
-        const double p = clamp_input ? detail::clamp_unit(phi) : phi;
+        const double p = clamp_input ? detail::clampUnit(phi) : phi;
         const double denom = (kOne - p) / val_a + p / val_b;
         return (denom == kZero) ? kZero : (kOne / denom);
       }
@@ -1314,7 +1314,7 @@ struct ExprProperty {
    * \return Validated `ExprProperty`.
    * \throws std::invalid_argument If parameters are missing or compilation fails.
    */
-  static ExprProperty from_parameters(const Parameters& params);
+  static ExprProperty fromParameters(const Parameters& params);
 
   /**
    * \brief Evaluate a 0- or 1-variable expression at `phi`.
@@ -1337,7 +1337,7 @@ struct ExprProperty {
    * \param vars Pointer to at least `program.n_vars` values.
    * \return Evaluated scalar result, or `0.0` if VM guards fail.
    */
-  KOKKOS_INLINE_FUNCTION double eval_vars(const double* vars) const noexcept {
+  KOKKOS_INLINE_FUNCTION double evalVars(const double* vars) const noexcept {
     return program.eval(vars);
   }
 };
@@ -1403,7 +1403,7 @@ struct PropertyLaw {
    * \return Validated `PropertyLaw`.
    * \throws std::invalid_argument If `kind` is missing, unknown, or payload parameters are invalid.
    */
-  static PropertyLaw from_parameters(const Parameters& params);
+  static PropertyLaw fromParameters(const Parameters& params);
 
   /**
    * \brief Evaluate the active property law at phase value `phi`.
@@ -1444,7 +1444,7 @@ static_assert(std::is_trivially_copyable_v<PropertyLaw>,
  *         or if `phi` and `out` differ in shape or residency.
  * \throws std::logic_error If either field is moved-from or has a conflicting lease.
  */
-void evaluate_property(const PropertyLaw& law, const Field<double>& phi,
+void evaluateProperty(const PropertyLaw& law, const Field<double>& phi,
                        Field<double>& out);
 
 /**
@@ -1455,7 +1455,7 @@ void evaluate_property(const PropertyLaw& law, const Field<double>& phi,
  * \throws std::invalid_argument If `interp` is invalid or shapes/residencies differ.
  * \throws std::logic_error If either field is moved-from or has a conflicting lease.
  */
-void evaluate_interpolation(const InterpolationSpec& interp,
+void evaluateInterpolation(const InterpolationSpec& interp,
                             const Field<double>& phi, Field<double>& out);
 
 /**
@@ -1466,7 +1466,7 @@ void evaluate_interpolation(const InterpolationSpec& interp,
  * \throws std::invalid_argument If `interp` is invalid or shapes/residencies differ.
  * \throws std::logic_error If either field is moved-from or has a conflicting lease.
  */
-void evaluate_interpolation_deriv(const InterpolationSpec& interp,
+void evaluateInterpolationDeriv(const InterpolationSpec& interp,
                                   const Field<double>& phi, Field<double>& out);
 
 }  // namespace alouette

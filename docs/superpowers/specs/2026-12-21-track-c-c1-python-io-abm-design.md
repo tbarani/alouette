@@ -12,7 +12,7 @@ This is one slice of approach A (vertical slices), selected by the user. Later T
 ## Current state
 
 - C++ `OutputSeries` already accepts `format`, `append`, and `restart_time`. Rank 0 parses an existing collector when appending, drops entries with `time >= restart_time` when that value is finite, determines the next frame index, and broadcasts it to all ranks.
-- Throwaway reproductions during planning confirmed that both `parse_existing_pvd` and `parse_existing_xdmf` accept arbitrary non-collector text as an empty entry list, after which their constructors replace the file using `std::ios::trunc`. Root/collection validation is missing before that truncation.
+- Throwaway reproductions during planning confirmed that both `parseExistingPvd` and `parseExistingXdmf` accept arbitrary non-collector text as an empty entry list, after which their constructors replace the file using `std::ios::trunc`. Root/collection validation is missing before that truncation.
 - Python `OutputSeries` currently exposes only `directory`, `label`, `solver`, and `format="ascii"`; it always uses the C++ defaults `append=false` and `restart_time=NaN`.
 - C++ `AdamsBashforthMoulton` already provides predictor/corrector order and corrector-step setters and getters. Orders are in `1..5`; corrector steps must be `>= 0`. Defaults are predictor order 2, corrector order 2, and zero corrector steps.
 - Python `Solver` can already construct ABM with `scheme="abm"` and exposes checkpoint metadata, but not the six ABM control methods.
@@ -22,7 +22,7 @@ This is one slice of approach A (vertical slices), selected by the user. Later T
 - Add trailing Python arguments `append=False` and `restart_time=float("nan")` to `OutputSeries`, preserving every existing call and default byte sequence.
 - Forward those values directly to the existing collective C++ constructor for ASCII, binary, and HDF5/XDMF outputs.
 - Add minimal PVD/XDMF root-and-collection validation so arbitrary or truncated existing collectors are refused before truncation, while valid empty collectors remain appendable.
-- Add Python Solver methods `set_predictor_order`, `predictor_order`, `set_corrector_order`, `corrector_order`, `set_corrector_steps`, and `corrector_steps`.
+- Add Python Solver methods `setPredictorOrder`, `predictor_order`, `setCorrectorOrder`, `corrector_order`, `setCorrectorSteps`, and `corrector_steps`.
 - Preserve C++ validation, history, checkpoint, MPI, and strict-finalize behavior.
 - Add focused C++ anchor coverage where append/restart behavior is not already pinned, then independent Python serial and MPI tests.
 
@@ -80,9 +80,9 @@ OutputSeries(
 Add the six snake-case methods to `Solver`, forwarding to `AdamsBashforthMoulton` after a checked `dynamic_cast`:
 
 ```text
-set_predictor_order(order)   predictor_order()
-set_corrector_order(order)   corrector_order()
-set_corrector_steps(steps)   corrector_steps()
+setPredictorOrder(order)   predictorOrder()
+setCorrectorOrder(order)   correctorOrder()
+setCorrectorSteps(steps)   correctorSteps()
 ```
 
 - A solver constructed with another scheme raises a named `RuntimeError` stating that ABM controls require `scheme="abm"`.

@@ -34,7 +34,7 @@ void require(bool value, const char* name) {
   if (!value) throw std::runtime_error(name);
 }
 
-alouette::FissionGasParams pinned_parameters() {
+alouette::FissionGasParams pinnedParameters() {
   alouette::FissionGasParams p;
   p.phases = kPhases;
   p.barrier_coeff = 1.0;
@@ -55,7 +55,7 @@ alouette::FissionGasParams pinned_parameters() {
 }
 
 /// The deterministic IC, a function of the GLOBAL index.
-double initial_value(int field, int i, int j, int k, int nx, int ny, int nz) {
+double initialValue(int field, int i, int j, int k, int nx, int ny, int nz) {
   const double x = kTwoPi * static_cast<double>(i) / static_cast<double>(nx);
   const double y = kTwoPi * static_cast<double>(j) / static_cast<double>(ny);
   const double z = kTwoPi * static_cast<double>(k) / static_cast<double>(nz);
@@ -73,39 +73,39 @@ double initial_value(int field, int i, int j, int k, int nx, int ny, int nz) {
   }
 }
 
-void init_ic(alouette::StabilizedSemiImplicit& solver, int nx, int ny, int nz) {
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
-  const int z0 = solver.local_z0();
+void initIc(alouette::StabilizedSemiImplicit& solver, int nx, int ny, int nz) {
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
+  const int z0 = solver.localZ0();
   for (int a = 0; a < kFields; ++a) {
     alouette::Field<double>& f = solver.field(a);
     for (int k = 0; k < f.extent(2); ++k)
       for (int j = 0; j < f.extent(1); ++j)
         for (int i = 0; i < f.extent(0); ++i)
           f.host(i, j, k) =
-              initial_value(a, x0 + i, y0 + j, z0 + k, nx, ny, nz);
+              initialValue(a, x0 + i, y0 + j, z0 + k, nx, ny, nz);
   }
 }
 
 /// The check leg on one grid: 10 steps + save, against 20 straight and
 /// 10+load+10, bit for bit.
-void checkpoint_leg(const alouette::SpectralGrid& grid,
+void checkpointLeg(const alouette::SpectralGrid& grid,
                     const std::filesystem::path& dir, const char* label) {
-  const alouette::FissionGas model(pinned_parameters());
+  const alouette::FissionGas model(pinnedParameters());
   const std::filesystem::path ckpt = dir / (std::string(label) + ".h5");
 
   alouette::StabilizedSemiImplicit saved(grid, model, kDt);
-  init_ic(saved, grid.Nx, grid.Ny, grid.Nz);
+  initIc(saved, grid.Nx, grid.Ny, grid.Nz);
   for (int s = 0; s < 10; ++s) saved.step();
-  saved.save_checkpoint(ckpt.string());
+  saved.saveCheckpoint(ckpt.string());
 
   alouette::StabilizedSemiImplicit straight(grid, model, kDt);
-  init_ic(straight, grid.Nx, grid.Ny, grid.Nz);
+  initIc(straight, grid.Nx, grid.Ny, grid.Nz);
   for (int s = 0; s < 20; ++s) straight.step();
 
   alouette::StabilizedSemiImplicit restarted(grid, model, kDt);
-  init_ic(restarted, grid.Nx, grid.Ny, grid.Nz);
-  restarted.load_checkpoint(ckpt.string());
+  initIc(restarted, grid.Nx, grid.Ny, grid.Nz);
+  restarted.loadCheckpoint(ckpt.string());
   for (int s = 0; s < 10; ++s) restarted.step();
 
   require(restarted.time() == straight.time(),
@@ -117,7 +117,7 @@ void checkpoint_leg(const alouette::SpectralGrid& grid,
                               static_cast<std::size_t>(fa.extent(1)) *
                               static_cast<std::size_t>(fa.extent(2)) *
                               sizeof(double);
-    require(std::memcmp(fa.host_data(), fb.host_data(), bytes) == 0,
+    require(std::memcmp(fa.hostData(), fb.hostData(), bytes) == 0,
             (std::string(label) + ": field " + std::to_string(a) +
              " must be bit-identical after the restart")
                 .c_str());
@@ -150,9 +150,9 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(dir);
 
     const alouette::SpectralGrid grid2d(32, 32, kTwoPi, kTwoPi);
-    checkpoint_leg(grid2d, dir, "2d");
+    checkpointLeg(grid2d, dir, "2d");
     const alouette::SpectralGrid grid3d(32, 32, 4, kTwoPi, kTwoPi, kTwoPi);
-    checkpoint_leg(grid3d, dir, "3d");
+    checkpointLeg(grid3d, dir, "3d");
   } catch (const std::exception& e) {
     std::fprintf(stderr, "test_fission_gas_checkpoint: %s\n", e.what());
     alouette::Runtime::finalize();

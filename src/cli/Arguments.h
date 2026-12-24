@@ -29,43 +29,43 @@ struct ExecutionOptions {
  * \param flag Option name for diagnostics.
  * \return The value token.
  */
-std::string next_value(int argc, char** argv, int& index, const char* flag);
+std::string nextValue(int argc, char** argv, int& index, const char* flag);
 /** \brief Parse a non-negative decimal long without whitespace/sign/trailing data.
  * \param text Value token.
  * \param flag Option name for diagnostics.
  * \return The representable value; throws invalid_argument on refusal.
  */
-long nonnegative_long(const std::string& text, const char* flag);
+long nonnegativeLong(const std::string& text, const char* flag);
 /** \brief Parse a strictly positive decimal int.
  * \param text Value token.
  * \param flag Option name for diagnostics.
  * \return The representable value; throws invalid_argument on refusal.
  */
-int positive_int(const std::string& text, const char* flag);
+int positiveInt(const std::string& text, const char* flag);
 /** \brief Parse an unsigned seed without narrowing or wrapping.
  * \param text Value token.
  * \param flag Option name for diagnostics.
  * \return The representable unsigned value; throws invalid_argument on refusal.
  */
-unsigned unsigned_seed(const std::string& text, const char* flag);
+unsigned unsignedSeed(const std::string& text, const char* flag);
 /** \brief Parse a positive finite decimal/scientific double, locale independently.
  * \param text Value token.
  * \param flag Option name for diagnostics.
  * \return The representable value; throws invalid_argument on refusal.
  */
-double positive_double(const std::string& text, const char* flag);
+double positiveDouble(const std::string& text, const char* flag);
 /** \brief Parse a non-negative finite decimal/scientific double, locale independently.
  * \param flag Option name for diagnostics.
  * \param text Value token.
  * \return The representable value; throws invalid_argument on refusal.
  */
-double nonnegative_double(const char* flag, const std::string& text);
+double nonnegativeDouble(const char* flag, const std::string& text);
 /** \brief Parse a finite decimal/scientific double, locale independently.
  * \param flag Option name for diagnostics.
  * \param text Value token.
  * \return The representable value; throws invalid_argument on refusal.
  */
-double finite_double(const char* flag, const std::string& text);
+double finiteDouble(const char* flag, const std::string& text);
 
 /** \brief Parse an execution backend token (`host` or `cuda`).
  * \param text Value token.
@@ -73,7 +73,7 @@ double finite_double(const char* flag, const std::string& text);
  * \return The parsed execution backend.
  * \throws std::invalid_argument On unknown value or CUDA requested without GPU support.
  */
-alouette::ExecutionKind parse_execution(const std::string& text,
+alouette::ExecutionKind parseExecution(const std::string& text,
                                         const char* flag = "--execution");
 
 /** \brief Parse a CUDA MPI transport token (`staged` or `aware`).
@@ -82,7 +82,7 @@ alouette::ExecutionKind parse_execution(const std::string& text,
  * \return The parsed transport policy.
  * \throws std::invalid_argument On unknown value.
  */
-alouette::CudaTransport parse_cuda_transport(const std::string& text,
+alouette::CudaTransport parseCudaTransport(const std::string& text,
                                              const char* flag = "--cuda-transport");
 
 /** \brief Parse `--execution`, `--cuda-transport`, or `--cuda-share-device` at `argv[index]`.
@@ -93,14 +93,14 @@ alouette::CudaTransport parse_cuda_transport(const std::string& text,
  * \return True if `argv[index]` matched an execution flag; false otherwise.
  * \throws std::invalid_argument On missing or invalid option values.
  */
-bool try_parse_execution_flag(int argc, char** argv, int& index,
+bool tryParseExecutionFlag(int argc, char** argv, int& index,
                               ExecutionOptions& opts);
 
 /** \brief Reject CUDA-only flags when `--execution` is not `cuda`.
  * \param opts Execution options to validate.
  * \throws std::invalid_argument If CUDA-only options are set with Host execution.
  */
-void validate_execution_options(const ExecutionOptions& opts);
+void validateExecutionOptions(const ExecutionOptions& opts);
 
 /**
  * \brief RAII CLI runtime guard managing MPI startup, rank-argument agreement,
@@ -126,7 +126,7 @@ class CliRuntime {
    * \param argv Argument vector forwarded to `MPI_Init` and compared across ranks.
    * \throws std::invalid_argument If ranks disagree on arguments or buffer limits are exceeded.
    */
-  void start_mpi(int& argc, char**& argv);
+  void startMpi(int& argc, char**& argv);
 
   /** \brief Configure CUDA placement when requested, then initialize `alouette::Runtime`.
    * \param argc Argument count forwarded to `alouette::Runtime::init`.
@@ -158,13 +158,13 @@ class CliRuntime {
  * \param fn Callback receiving a contiguous host span over `field`.
  */
 template <class Fn>
-void with_host_values(const alouette::Field<double>& field, Fn&& fn) {
+void withHostValues(const alouette::Field<double>& field, Fn&& fn) {
   if (field.residency() == alouette::FieldResidency::Cuda) {
-    const auto read = field.read_host();
+    const auto read = field.readHost();
     fn(read.values());
     return;
   }
-  fn(std::span<const double>(field.host_data(), field.size()));
+  fn(std::span<const double>(field.hostData(), field.size()));
 }
 
 }  // namespace alouette::cli

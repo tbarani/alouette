@@ -27,10 +27,10 @@ namespace alouette {
  *        history (`current` = s1, `previous` = s0), following MGIS's
  *        `MaterialStateManager` idiom.
  *
- * Insertion order is preserved by `field_names()`. Every field is allocated at
+ * Insertion order is preserved by `fieldNames()`. Every field is allocated at
  * the configured execution residency (`Host` or device). Calling `update()`
  * copies `current -> previous` for all fields carrying history using
- * `Field::copy_from` (zero-copy D2D on device); `revert()` copies
+ * `Field::copyFrom` (zero-copy D2D on device); `revert()` copies
  * `previous -> current`.
  */
 class FieldState {
@@ -86,7 +86,7 @@ class FieldState {
    * \brief Local slab extents `(local_nx, local_ny, local_nz)`.
    * \return Array of local extents matching every field's `shape3()`.
    */
-  std::array<int, 3> local_shape() const noexcept {
+  std::array<int, 3> localShape() const noexcept {
     return {geometry_.local_nx, geometry_.local_ny, geometry_.local_nz};
   }
 
@@ -96,27 +96,27 @@ class FieldState {
    * \param with_history True to also allocate a `previous` (`s0`) buffer.
    * \throws std::invalid_argument If `name` is empty or already exists.
    */
-  void add_field(const std::string& name, bool with_history = true);
+  void addField(const std::string& name, bool with_history = true);
 
   /**
    * \brief Check whether a field name is registered.
    * \param name Field name to query.
    * \return True if the field exists.
    */
-  bool has_field(const std::string& name) const noexcept;
+  bool hasField(const std::string& name) const noexcept;
 
   /**
    * \brief Check whether a registered field carries a `previous` history buffer.
    * \param name Field name to query.
    * \return True if the field exists and was added with `with_history = true`.
    */
-  bool has_history(const std::string& name) const noexcept;
+  bool hasHistory(const std::string& name) const noexcept;
 
   /**
    * \brief List all registered field names in insertion order.
    * \return Vector of field names.
    */
-  std::vector<std::string> field_names() const;
+  std::vector<std::string> fieldNames() const;
 
   /**
    * \brief Mutable access to a field's current (`s1`) state.
@@ -169,7 +169,7 @@ class FieldState {
    * \param t     Evaluation time.
    * \throws std::out_of_range If `name` is not registered.
    */
-  void initialize_field(const std::string& name, const Coefficient& coeff,
+  void initializeField(const std::string& name, const Coefficient& coeff,
                         double t = 0.0);
 
   /**
@@ -186,14 +186,14 @@ class FieldState {
    * \brief Collectively verify all `current` fields contain only finite values.
    *
    * Collective over `mpi_comm`: coordinates rank-local checks via
-   * `core::collective_failure` so every rank throws uniformly if any rank has
+   * `core::collectiveFailure` so every rank throws uniformly if any rank has
    * a non-finite entry.
    *
    * \param mpi_comm Opaque MPI communicator (`void*`, must not be null).
    * \throws std::invalid_argument If `mpi_comm` is null.
    * \throws std::runtime_error Uniformly on all ranks if any entry is non-finite.
    */
-  void check_finite(void* mpi_comm) const;
+  void checkFinite(void* mpi_comm) const;
 
   /**
    * \brief Gather ordered read-only views of named `current` fields.
@@ -201,7 +201,7 @@ class FieldState {
    * \return Vector of const field references matching `names`.
    * \throws std::out_of_range If any name is not registered.
    */
-  std::vector<std::reference_wrapper<const Field<double>>> const_views(
+  std::vector<std::reference_wrapper<const Field<double>>> constViews(
       const std::vector<std::string>& names) const;
 
   /**
@@ -210,7 +210,7 @@ class FieldState {
    * \return Vector of mutable field references matching `names`.
    * \throws std::out_of_range If any name is not registered.
    */
-  std::vector<std::reference_wrapper<Field<double>>> mutable_views(
+  std::vector<std::reference_wrapper<Field<double>>> mutableViews(
       const std::vector<std::string>& names);
 
  private:
@@ -220,8 +220,8 @@ class FieldState {
     std::unique_ptr<Field<double>> previous;
   };
 
-  const Entry& find_entry(const std::string& name) const;
-  Entry& find_entry(const std::string& name);
+  const Entry& findEntry(const std::string& name) const;
+  Entry& findEntry(const std::string& name);
 
   ExecutionKind execution_;
   FieldResidency residency_;

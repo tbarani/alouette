@@ -45,14 +45,14 @@ namespace python {
  * \param what Short name of the entry point that needs init(), used in
  *             the exception message (e.g. "Solver" or "rank").
  */
-void require_init(const char* what);
+void requireInit(const char* what);
 
 /**
  * \brief Extract an opaque MPI communicator pointer from an optional mpi4py
  *        communicator object.
  *
  * Returns `nullptr` when `comm` is `None`, preserving the C++ default
- * (`MPI_COMM_WORLD` / `Runtime::mpi_comm()`). Must be called while the GIL is
+ * (`MPI_COMM_WORLD` / `Runtime::mpiComm()`). Must be called while the GIL is
  * held.
  *
  * \param comm   Python `None` or an mpi4py communicator exposing `.handle`.
@@ -61,7 +61,7 @@ void require_init(const char* what);
  * \throws std::invalid_argument If `comm` lacks `.handle` or encodes
  *         `MPI_COMM_NULL` / a null pointer handle.
  */
-inline void* extract_mpi_comm(pybind11::object comm, const char* caller) {
+inline void* extractMpiComm(pybind11::object comm, const char* caller) {
   if (comm.is_none()) {
     return nullptr;
   }
@@ -71,63 +71,63 @@ inline void* extract_mpi_comm(pybind11::object comm, const char* caller) {
         ": comm must be an mpi4py communicator with a .handle");
   }
   const auto handle = comm.attr("handle").cast<std::int64_t>();
-  const auto raw_comm = alouette::core::mpi_comm_from_handle(handle);
+  const auto raw_comm = alouette::core::mpiCommFromHandle(handle);
   if (raw_comm == MPI_COMM_NULL ||
       (std::is_pointer_v<MPI_Comm> && handle == 0)) {
     throw std::invalid_argument(std::string(caller) +
                                 ": comm.handle is not a live MPI_Comm");
   }
-  return alouette::core::from_mpi_comm(raw_comm);
+  return alouette::core::fromMpiComm(raw_comm);
 }
 
 /**
  * \brief Bind the `alouette.Grid` class. Defined in grid.cxx.
  * \param m The pybind11 module to register the class on.
  */
-void bind_grid(pybind11::module_& m);
+void bindGrid(pybind11::module_& m);
 
 /**
  * \brief Bind the M5/M6 mechanics and composite classes (`IsotropicLaw`,
  *        `MechanicsCell`, `ScalarMap`, `InterfaceGeometry`, `PhaseFieldMap`,
- *        `LaminateLaw`). Defined in mechanics.cxx. Must run AFTER bind_grid.
+ *        `LaminateLaw`). Defined in mechanics.cxx. Must run AFTER bindGrid.
  * \param m The pybind11 module to register the classes on.
  */
-void bind_mechanics(pybind11::module_& m);
+void bindMechanics(pybind11::module_& m);
 
 /**
  * \brief Bind the composable multiphysics surface (`Parameters`, `ScalarExpr`,
  *        `Coefficient` hierarchy, `FieldState`, `BoundaryGrid`,
  *        `BoundaryCondition`, `PostProcessing`, `Problem` hierarchy,
  *        couplings, HDF5 state I/O, and opt-in physics plugin loading / JIT).
- *        Defined in problems.cxx. Must run AFTER bind_grid, bind_model, and
- *        bind_mechanics.
+ *        Defined in problems.cxx. Must run AFTER bindGrid, bindModel, and
+ *        bindMechanics.
  * \param m The pybind11 module to register the classes and functions on.
  */
-void bind_problems(pybind11::module_& m);
+void bindProblems(pybind11::module_& m);
 
 /**
  * \brief Bind the `alouette.VoxelStructure` / `alouette.PhaseMap` classes and
- *        the free `alouette.read_structure` function. Defined in voxel.cxx.
+ *        the free `alouette.readStructure` function. Defined in voxel.cxx.
  *
  * The Merope voxel input path (docs/DESIGN_VOXEL_INPUT.md section 10):
  * reading a VTK-legacy structure, the id -> conductivity map, and the
  * lambda assembly. No ordering requirement against the other bind_*
  * functions (nothing registered in this block is the type of an argument to
- * another block); the module nevertheless calls it BEFORE bind_thermal_cell
+ * another block); the module nevertheless calls it BEFORE bindThermalCell
  * so the registration order mirrors the pipeline a script follows:
- * read_structure -> PhaseMap -> to_lambda -> ThermalCell. Runtime-free data:
+ * readStructure -> PhaseMap -> toLambda -> ThermalCell. Runtime-free data:
  * the classes hold no Kokkos/MPI/FFT state and are NOT counted by the
  * live-object counter (design note D11).
  *
  * \param m The pybind11 module to register the classes and function on.
  */
-void bind_voxel(pybind11::module_& m);
+void bindVoxel(pybind11::module_& m);
 
 /**
  * \brief Bind the `alouette.ThermalCell` class (the M4 steady cell solver).
  *        Defined in thermalcell.cxx.
  *
- * Must run AFTER bind_grid: the constructor takes a `Grid` argument, so the
+ * Must run AFTER bindGrid: the constructor takes a `Grid` argument, so the
  * Grid type has to be registered before this class's `__init__` can be
  * built. The class IS counted by the live-object counter (design note D11:
  * it owns a Kokkos/MPI/FFT stack), so the strict `finalize()` refuses while
@@ -135,48 +135,48 @@ void bind_voxel(pybind11::module_& m);
  *
  * \param m The pybind11 module to register the class on.
  */
-void bind_thermal_cell(pybind11::module_& m);
+void bindThermalCell(pybind11::module_& m);
 
 /**
  * \brief Bind the `alouette.Model` class. Defined in model.cxx.
  * \param m The pybind11 module to register the class on.
  */
-void bind_model(pybind11::module_& m);
+void bindModel(pybind11::module_& m);
 
 /**
  * \brief Bind the `alouette.Solver` class. Defined in solver.cxx.
  * \param m The pybind11 module whose PySolver class gets the methods.
  */
-void bind_solver(pybind11::module_& m);
+void bindSolver(pybind11::module_& m);
 
 /**
  * \brief Bind the `alouette.OutputSeries` class. Defined in output.cxx.
  * \param m The pybind11 module to register the class on.
  */
-void bind_output_series(pybind11::module_& m);
+void bindOutputSeries(pybind11::module_& m);
 
 /**
  * \brief Bind the `alouette.ThermalPhaseField` class. Defined in
- *        thermal.cxx. Must run AFTER bind_model (the class derives from
+ *        thermal.cxx. Must run AFTER bindModel (the class derives from
  *        Model).
  * \param m The pybind11 module to register the class on.
  */
-void bind_thermal_phase_field(pybind11::module_& m);
+void bindThermalPhaseField(pybind11::module_& m);
 
 /**
  * \brief Bind the `alouette.FissionGas` class. Defined in fission_gas.cxx.
- *        Must run AFTER bind_model (the class derives from Model).
+ *        Must run AFTER bindModel (the class derives from Model).
  * \param m The pybind11 module to register the class on.
  */
-void bind_fission_gas(pybind11::module_& m);
+void bindFissionGas(pybind11::module_& m);
 
 /**
- * \brief Register the PySolver class with pybind11. Called by bind_solver
+ * \brief Register the PySolver class with pybind11. Called by bindSolver
  *        (solver.cxx) but the declaration is here so model.cxx can
- *        reference PySolver in its derived_field method.
+ *        reference PySolver in its derivedField method.
  * \param m The pybind11 module to register the class on.
  */
-void register_py_solver(pybind11::module_& m);
+void registerPySolver(pybind11::module_& m);
 
 /**
  * \brief The live-object counter: ONE entity per process, shared by every
@@ -203,26 +203,26 @@ inline int g_live_objects = 0;
  *
  * \return The current live-object count.
  */
-inline int live_object_count() { return g_live_objects; }
+inline int liveObjectCount() { return g_live_objects; }
 
 /**
  * \brief Increment the live-object counter. Called by Solver/OutputSeries/
  *        ThermalCell pybind11 ctors.
  */
-inline void live_object_inc() { ++g_live_objects; }
+inline void liveObjectInc() { ++g_live_objects; }
 
 /**
  * \brief Decrement the live-object counter. Called by Solver/OutputSeries/
  *        ThermalCell pybind11 dtors.
  */
-inline void live_object_dec() { --g_live_objects; }
+inline void liveObjectDec() { --g_live_objects; }
 
 /**
  * \brief The Python-visible Solver wrapper.
  *
  * Lives in the shared header (not solver.cxx) because pybind11 needs the
  * COMPLETE type to register methods that take PySolver& as a parameter
- * (e.g. Model::derived_field). A forward declaration is not enough;
+ * (e.g. Model::derivedField). A forward declaration is not enough;
  * the type must be visible at the point of the .def() call.
  *
  * Holds the C++ scheme behind a unique_ptr to a base pointer (the
@@ -230,7 +230,7 @@ inline void live_object_dec() { --g_live_objects; }
  * AdamsBashforthMoulton). The Model is non-owning (borrowed from C++)
  * and tracked via pybind11 keep_alive.
  *
- * Defined BEFORE the derived_field forward declaration below because
+ * Defined BEFORE the derivedField forward declaration below because
  * that declaration uses PySolver& in its signature -- a reference
  * to a complete type, not just a forward-declared one.
  */
@@ -266,8 +266,8 @@ class PySolver {
            const std::string& transport = "staged",
            pybind11::object comm = pybind11::none())
       : grid_(grid), model_(&model) {
-    alouette::python::require_init("Solver");
-    void* mpi_comm = alouette::python::extract_mpi_comm(comm, "Solver");
+    alouette::python::requireInit("Solver");
+    void* mpi_comm = alouette::python::extractMpiComm(comm, "Solver");
     if (!(dt > 0.0)) {
       throw std::invalid_argument("Solver: dt must be > 0");
     }
@@ -322,11 +322,11 @@ class PySolver {
           "Solver: unknown scheme '" + scheme +
           "' (expected 'stabilized' or 'abm')");
     }
-    alouette::python::live_object_inc();
+    alouette::python::liveObjectInc();
   }
 
   /// Destructor: decrements the live-object counter.
-  ~PySolver() { alouette::python::live_object_dec(); }
+  ~PySolver() { alouette::python::liveObjectDec(); }
 
   PySolver(const PySolver&) = delete;
   PySolver& operator=(const PySolver&) = delete;
@@ -374,14 +374,14 @@ class PySolver {
  * into a local scratch Field. Raises ValueError when the model does not provide
  * `name`, or when the model's field count differs from the solver's (A04).
  *
- * \param model  The model whose derived_field to call.
+ * \param model  The model whose derivedField to call.
  * \param name   The derived field's name (e.g. "mu" on a grand-potential
  *               model).
  * \param solver The Python Solver instance.
  * \return An owned numpy array of shape (Nz, Ny, Nx) with the derived
  *         field's values on this rank's local slab.
  */
-pybind11::array_t<double> derived_field(const alouette::Model& model,
+pybind11::array_t<double> derivedField(const alouette::Model& model,
                                         const std::string& name,
                                         const PySolver& solver);
 
@@ -394,12 +394,12 @@ pybind11::array_t<double> derived_field(const alouette::Model& model,
  *         mirrors the CLI's refusal (src/cli/main.cxx) so the two front-ends
  *         fail the same way.
  */
-inline std::unique_ptr<alouette::Model> make_model_or_throw(
+inline std::unique_ptr<alouette::Model> makeModelOrThrow(
     const std::string& name) {
-  auto m = alouette::generated::make_model(name);
+  auto m = alouette::generated::makeModel(name);
   if (!m) {
     std::string msg = "unknown model name '" + name + "'. Available:";
-    for (const auto& n : alouette::generated::model_names()) {
+    for (const auto& n : alouette::generated::modelNames()) {
       msg += " " + n;
     }
     throw std::invalid_argument(msg);

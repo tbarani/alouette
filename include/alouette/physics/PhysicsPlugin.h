@@ -34,7 +34,7 @@ using PhysicsFactoryFn = std::unique_ptr<Model> (*)(const Parameters&);
  * Any field left empty falls back to the corresponding compile-time default
  * macro (`ALOUETTE_JIT_PYTHON`, `ALOUETTE_JIT_CODEGEN_SCRIPT`,
  * `ALOUETTE_JIT_CXX`, `ALOUETTE_JIT_INCLUDE_DIR`) or
- * `physics_plugin_cache_dir()`.
+ * `physicsPluginCacheDir()`.
  */
 struct JitCompileOptions {
   /// Path to Python interpreter used to run the code generator.
@@ -55,19 +55,19 @@ struct JitCompileOptions {
  * \param factory Non-null factory function constructing the model.
  * \throws std::invalid_argument If `name` is empty or `factory` is null.
  */
-void register_physics(const std::string& name, PhysicsFactoryFn factory);
+void registerPhysics(const std::string& name, PhysicsFactoryFn factory);
 
 /**
  * \brief Return all available physics names (registered and built-in), sorted.
  * \return Sorted list of unique physics names.
  */
-std::vector<std::string> registered_physics_names();
+std::vector<std::string> registeredPhysicsNames();
 
 /**
  * \brief Construct a physics model by name with optional parameter overrides.
  *
  * Checks the process-wide factory registry first; if absent, falls back to the
- * legacy generated free-energy registry (`alouette::generated::make_model`).
+ * legacy generated free-energy registry (`alouette::generated::makeModel`).
  * Legacy generated models do not accept non-empty `overrides`.
  *
  * \param name Physics name to instantiate.
@@ -77,26 +77,26 @@ std::vector<std::string> registered_physics_names();
  *         `overrides` are supplied for a legacy generated model.
  * \throws std::runtime_error If a registered factory returns null.
  */
-std::unique_ptr<Model> make_physics(const std::string& name,
+std::unique_ptr<Model> makePhysics(const std::string& name,
                                     const Parameters& overrides = {});
 
 /**
  * \brief Load a compiled physics plugin shared library via `dlopen`.
  *
  * Verifies the four required C entry points:
- * `alouette_physics_plugin_abi`, `alouette_physics_plugin_name`,
- * `alouette_physics_create`, and `alouette_physics_destroy`.
+ * `alouettePhysicsPluginAbi`, `alouettePhysicsPluginName`,
+ * `alouettePhysicsCreate`, and `alouettePhysicsDestroy`.
  * The returned wrapper keeps the shared library alive until after
- * `alouette_physics_destroy` has completed, preventing unloaded vtable calls.
+ * `alouettePhysicsDestroy` has completed, preventing unloaded vtable calls.
  *
  * \param library_path Filesystem path to the plugin `.so` library.
- * \param expected_name If non-empty, must match `alouette_physics_plugin_name()`.
+ * \param expected_name If non-empty, must match `alouettePhysicsPluginName()`.
  * \param overrides Runtime parameter overrides serialized to JSON for creation.
  * \return Owned Model wrapper keeping the plugin library loaded for its lifetime.
  * \throws std::runtime_error If opening the library, resolving symbols,
  *         verifying ABI/name, or instantiating the model fails.
  */
-std::unique_ptr<Model> load_physics(const std::string& library_path,
+std::unique_ptr<Model> loadPhysics(const std::string& library_path,
                                     const std::string& expected_name = {},
                                     const Parameters& overrides = {});
 
@@ -109,7 +109,7 @@ std::unique_ptr<Model> load_physics(const std::string& library_path,
  *
  * \return Filesystem path to the plugin cache directory.
  */
-std::string physics_plugin_cache_dir();
+std::string physicsPluginCacheDir();
 
 /**
  * \brief Compute a deterministic cache key for a JSON physics specification.
@@ -125,7 +125,7 @@ std::string physics_plugin_cache_dir();
  * \return 32-character lowercase hexadecimal cache key.
  * \throws std::invalid_argument If `json_spec` is invalid JSON or not an object.
  */
-std::string compute_physics_cache_key(const std::string& json_spec,
+std::string computePhysicsCacheKey(const std::string& json_spec,
                                       const std::string& abi_stamp = {});
 
 /**
@@ -134,11 +134,11 @@ std::string compute_physics_cache_key(const std::string& json_spec,
  * When `mpi_comm` is non-null, ONLY rank 0 checks/populates the cache, invokes
  * the code generator and compiler via `posix_spawnp` (no shell), atomically
  * renames the resulting `.so` into the cache, and removes temporary files.
- * Success or failure is reduced collectively via `core::collective_failure`
- * before all ranks load the cached library with `load_physics()`.
+ * Success or failure is reduced collectively via `core::collectiveFailure`
+ * before all ranks load the cached library with `loadPhysics()`.
  *
  * \param json_spec Physics specification JSON object string.
- * \param overrides Runtime parameter overrides passed to `load_physics()`.
+ * \param overrides Runtime parameter overrides passed to `loadPhysics()`.
  * \param mpi_comm Optional opaque `MPI_Comm` pointer (`nullptr` for serial).
  * \param options Optional toolchain and cache directory overrides.
  * \return Loaded Model instance backed by the cached plugin library.
@@ -146,7 +146,7 @@ std::string compute_physics_cache_key(const std::string& json_spec,
  * \throws std::runtime_error If required tools are missing, code generation or
  *         compilation fails, cache publication fails, or loading fails.
  */
-std::unique_ptr<Model> compile_physics(const std::string& json_spec,
+std::unique_ptr<Model> compilePhysics(const std::string& json_spec,
                                        const Parameters& overrides = {},
                                        void* mpi_comm = nullptr,
                                        const JitCompileOptions& options = {});

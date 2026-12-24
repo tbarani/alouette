@@ -46,7 +46,7 @@ using Clock = std::chrono::steady_clock;
  * \param stop  The later reading.
  * \return The elapsed seconds.
  */
-double seconds_between(const Clock::time_point& start, const Clock::time_point& stop) {
+double secondsBetween(const Clock::time_point& start, const Clock::time_point& stop) {
   return std::chrono::duration<double>(stop - start).count();
 }
 
@@ -120,7 +120,7 @@ std::uint64_t fnv1a64(const void* data, std::size_t size) {
  * \param hash The hash.
  * \return The text.
  */
-std::string hash_text(std::uint64_t hash) {
+std::string hashText(std::uint64_t hash) {
   char buffer[24] = {0};
   std::snprintf(buffer, sizeof(buffer), "0x%016llx",
                 static_cast<unsigned long long>(hash));
@@ -138,10 +138,10 @@ std::string hash_text(std::uint64_t hash) {
  * \param expected The pinned hash.
  * \return True when they are equal.
  */
-bool check_hash(const char* name, std::uint64_t computed, std::uint64_t expected) {
+bool checkHash(const char* name, std::uint64_t computed, std::uint64_t expected) {
   const bool ok = computed == expected;
   std::printf("  GOLD %-32s computed=%s reference=%s %s\n", name,
-              hash_text(computed).c_str(), hash_text(expected).c_str(),
+              hashText(computed).c_str(), hashText(expected).c_str(),
               ok ? "ok" : "MISMATCH");
   return ok;
 }
@@ -160,7 +160,7 @@ bool check_hash(const char* name, std::uint64_t computed, std::uint64_t expected
  *
  * \return True when `ALOUETTE_MONOTONE_STRICT=1`.
  */
-bool strict_reference_hashes() {
+bool strictReferenceHashes() {
   const char* value = std::getenv("ALOUETTE_MONOTONE_STRICT");
   return value != nullptr && std::string(value) == "1";
 }
@@ -169,7 +169,7 @@ bool strict_reference_hashes() {
  * \brief Describe the floating-point environment, for the diagnostic line.
  * \return Compiler, FMA availability and (on glibc) the libm version.
  */
-std::string environment_text() {
+std::string environmentText() {
   std::string text = "compiler " + std::string(__VERSION__);
 #if defined(__FMA__)
   text += ", FMA contraction available";
@@ -189,15 +189,15 @@ std::string environment_text() {
  * \param expected The reference-environment hash.
  * \param strict   Whether the byte contract is enforced.
  */
-void check_or_record_hash(const char* name, std::uint64_t computed,
+void checkOrRecordHash(const char* name, std::uint64_t computed,
                           std::uint64_t expected, bool strict) {
   if (strict) {
-    g_failures += check_hash(name, computed, expected) ? 0 : 1;
+    g_failures += checkHash(name, computed, expected) ? 0 : 1;
     return;
   }
   std::printf("  RECORDED %-30s computed=%s reference=%s "
               "(reference toolchain only; set ALOUETTE_MONOTONE_STRICT=1)\n",
-              name, hash_text(computed).c_str(), hash_text(expected).c_str());
+              name, hashText(computed).c_str(), hashText(expected).c_str());
 }
 
 /**
@@ -223,7 +223,7 @@ std::uint64_t splitmix64(std::uint64_t value) {
  * \param bits The mixed bits.
  * \return The value (53 bits: the mantissa width).
  */
-double unit_interval(std::uint64_t bits) {
+double unitInterval(std::uint64_t bits) {
   return static_cast<double>(bits >> 11) * (1.0 / 9007199254740992.0);
 }
 
@@ -245,7 +245,7 @@ struct InitialState {
  * \brief Build one material point's off-critical state, exactly as the SLOTH
  *        manager does.
  *
- * The construction (transcribed from `sloth_alouette::build_offcritical_state`,
+ * The construction (transcribed from `sloth_alouette::buildOffcriticalState`,
  * `tests/Alouette/EvolvingMicroManager.hpp`, which is itself the S2 generator
  * transplanted):
  *
@@ -267,7 +267,7 @@ struct InitialState {
  * @param identity The material point's persistent identity (the seed).
  * @return The state and its measured composition.
  */
-InitialState build_offcritical_state(long long identity) {
+InitialState buildOffcriticalState(long long identity) {
   const double pi = 3.14159265358979323846;
   std::vector<int> wave_x(static_cast<std::size_t>(kModes), 0);
   std::vector<int> wave_y(static_cast<std::size_t>(kModes), 0);
@@ -276,9 +276,9 @@ InitialState build_offcritical_state(long long identity) {
   for (int m = 0; m < kModes; ++m) {
     const std::uint64_t stream =
         static_cast<std::uint64_t>(identity) * 1000003u + static_cast<std::uint64_t>(m) * 3u;
-    const double angle = 2.0 * pi * unit_interval(splitmix64(stream));
-    const double radius = kBandMin + kBandSpan * unit_interval(splitmix64(stream + 1u));
-    const double radians = 2.0 * pi * unit_interval(splitmix64(stream + 2u));
+    const double angle = 2.0 * pi * unitInterval(splitmix64(stream));
+    const double radius = kBandMin + kBandSpan * unitInterval(splitmix64(stream + 1u));
+    const double radians = 2.0 * pi * unitInterval(splitmix64(stream + 2u));
     const int kx = static_cast<int>(std::llround(radius * std::cos(angle)));
     const int ky = static_cast<int>(std::llround(radius * std::sin(angle)));
     wave_x[static_cast<std::size_t>(m)] = kx;
@@ -349,8 +349,8 @@ struct Trajectory {
  * \brief Drive the four archived points through the ABI's schedule.
  *
  * One solver PER POINT, exactly as the ABI has one handle per material point.
- * Each point's schedule is the ABI's `advance`: `set_dt(clock_scale * dt)`,
- * `set_substeps(n_sub)`, `step()`. The Lyapunov is sampled before and after
+ * Each point's schedule is the ABI's `advance`: `setDt(clock_scale * dt)`,
+ * `setSubsteps(n_sub)`, `step()`. The Lyapunov is sampled before and after
  * each advance (the per-advance monotonicity the record claims).
  *
  * @param states The four initial states.
@@ -358,7 +358,7 @@ struct Trajectory {
  * @throws std::exception If the model or a solver refuses (a test failure
  *         reported by the caller's exit code, not swallowed here).
  */
-Trajectory run_schedule(const std::vector<InitialState>& states) {
+Trajectory runSchedule(const std::vector<InitialState>& states) {
   Trajectory trajectory;
   const std::size_t cells =
       static_cast<std::size_t>(kGrid) * static_cast<std::size_t>(kGrid);
@@ -368,11 +368,11 @@ Trajectory run_schedule(const std::vector<InitialState>& states) {
   trajectory.lyapunov_before.assign(static_cast<std::size_t>(kSteps), 0.0);
   trajectory.micro_time.assign(static_cast<std::size_t>(kSteps), 0.0);
 
-  std::unique_ptr<alouette::Model> model = alouette::generated::make_model("spinodal_ch");
+  std::unique_ptr<alouette::Model> model = alouette::generated::makeModel("spinodal_ch");
   if (!model) {
     throw std::runtime_error("the registry does not resolve 'spinodal_ch'");
   }
-  model->set_mpi_comm(reinterpret_cast<void*>(MPI_COMM_SELF));
+  model->setMpiComm(reinterpret_cast<void*>(MPI_COMM_SELF));
 
   std::vector<std::unique_ptr<alouette::StabilizedSemiImplicit>> solvers;
   solvers.reserve(states.size());
@@ -393,7 +393,7 @@ Trajectory run_schedule(const std::vector<InitialState>& states) {
                                       static_cast<std::size_t>(i)];
       }
     }
-    solvers.back()->set_time(0.0);
+    solvers.back()->setTime(0.0);
   }
 
   for (int s = 0; s < kSteps; ++s) {
@@ -403,8 +403,8 @@ Trajectory run_schedule(const std::vector<InitialState>& states) {
       alouette::StabilizedSemiImplicit& solver = *solvers[e];
       const double energy_before = solver.lyapunov();
       // THE ABI's advance, in the ABI's order.
-      solver.set_dt(kClockScale * kMacroDt);
-      solver.set_substeps(kNSub);
+      solver.setDt(kClockScale * kMacroDt);
+      solver.setSubsteps(kNSub);
       solver.step();
       const double energy_after = solver.lyapunov();
       if (e == 0) {
@@ -505,7 +505,7 @@ struct ArchiveHeader {
  * \return The file's FNV-1a, for the pinned check.
  * @throws std::runtime_error When the file cannot be written.
  */
-std::uint64_t write_archive(const std::string& path, const Trajectory& trajectory,
+std::uint64_t writeArchive(const std::string& path, const Trajectory& trajectory,
                             std::size_t& bytes_out) {
   ArchiveHeader header{};
   std::memcpy(header.magic, "ALOUETTE-MONO-1", 16);
@@ -595,9 +595,9 @@ int main(int argc, char** argv) {
   std::vector<InitialState> regenerated(static_cast<std::size_t>(kPoints));
   for (int e = 0; e < kPoints; ++e) {
     states[static_cast<std::size_t>(e)] =
-        build_offcritical_state(kSeeds[e]);
+        buildOffcriticalState(kSeeds[e]);
     regenerated[static_cast<std::size_t>(e)] =
-        build_offcritical_state(kSeeds[e]);
+        buildOffcriticalState(kSeeds[e]);
   }
   for (int e = 0; e < kPoints; ++e) {
     const InitialState& first = states[static_cast<std::size_t>(e)];
@@ -635,23 +635,23 @@ int main(int argc, char** argv) {
   std::printf("IC: %d points, %d^2 cell on %.1f, band [%g, %g] cycles, threshold %.17g,\n",
               kPoints, kGrid, kCellLength, kBandMin, kBandMin + kBandSpan, kThresholdSigma);
   std::printf("IC: mean %.17g, second-phase fraction %.17g, FNV %s (map contrast %g/%g)\n",
-              mean_ensemble, fraction_ensemble, hash_text(ic_hash).c_str(), kLambda1, kLambda2);
-  const bool strict = strict_reference_hashes();
-  std::printf("ENVIRONMENT: %s; byte-exact reference %s\n", environment_text().c_str(),
+              mean_ensemble, fraction_ensemble, hashText(ic_hash).c_str(), kLambda1, kLambda2);
+  const bool strict = strictReferenceHashes();
+  std::printf("ENVIRONMENT: %s; byte-exact reference %s\n", environmentText().c_str(),
               strict ? "ENFORCED" : "recorded only (set ALOUETTE_MONOTONE_STRICT=1)");
-  check_or_record_hash("t.monotone_schedule.ic_fnv1a", ic_hash, kExpectedIcFnv1a, strict);
+  checkOrRecordHash("t.monotone_schedule.ic_fnv1a", ic_hash, kExpectedIcFnv1a, strict);
 
   // 2. The trajectory, driven directly on the ABI's schedule.
   const Clock::time_point start = Clock::now();
   Trajectory trajectory;
   try {
-    trajectory = run_schedule(states);
+    trajectory = runSchedule(states);
   } catch (const std::exception& error) {
     std::fprintf(stderr, "FAIL: the coupled schedule threw: %s\n", error.what());
     alouette::Runtime::finalize();
     return 1;
   }
-  const double seconds = seconds_between(start, Clock::now());
+  const double seconds = secondsBetween(start, Clock::now());
   std::printf("SCHEDULE: %d points x %d steps, Delta_tau = %.17g, n_sub = %d, %.2f s\n",
               kPoints, kSteps, kClockScale * kMacroDt, kNSub, seconds);
 
@@ -664,13 +664,13 @@ int main(int argc, char** argv) {
     const double after = trajectory.lyapunov_after[static_cast<std::size_t>(s)];
     char name[64] = {0};
     std::snprintf(name, sizeof(name), "t.monotone_schedule.dF_advance_%02d", s);
-    g_failures += gold::check_le(name, after - before, 0.0);
+    g_failures += gold::checkLe(name, after - before, 0.0);
     std::printf("  advance %2d  F_before=%.12g  F_after=%.12g  dF=%.3e\n", s, before, after,
                 after - before);
   }
   const double drop = trajectory.lyapunov_after.front() -
                       trajectory.lyapunov_after[static_cast<std::size_t>(kSteps) - 1];
-  g_failures += gold::check_le("t.monotone_schedule.total_drop_nonpositive", -drop, 0.0);
+  g_failures += gold::checkLe("t.monotone_schedule.total_drop_nonpositive", -drop, 0.0);
   gold::record("t.monotone_schedule.lyapunov_first", trajectory.lyapunov_after.front());
   gold::record("t.monotone_schedule.lyapunov_last", trajectory.lyapunov_after.back());
   gold::record("t.monotone_schedule.micro_time_final", trajectory.micro_time.back());
@@ -679,7 +679,7 @@ int main(int argc, char** argv) {
   //    fresh solvers, must produce byte-identical fields and Lyapunov values.
   //    This is what makes the archive a reference rather than a log line.
   {
-    const Trajectory again = run_schedule(regenerated);
+    const Trajectory again = runSchedule(regenerated);
     const bool fields_equal =
         again.fields.size() == trajectory.fields.size() &&
         std::memcmp(again.fields.data(), trajectory.fields.data(),
@@ -707,15 +707,15 @@ int main(int argc, char** argv) {
   std::uint64_t archive_hash = 0;
   std::size_t archive_bytes = 0;
   try {
-    archive_hash = write_archive(archive_path, trajectory, archive_bytes);
+    archive_hash = writeArchive(archive_path, trajectory, archive_bytes);
   } catch (const std::exception& error) {
     std::fprintf(stderr, "FAIL: %s\n", error.what());
     alouette::Runtime::finalize();
     return 1;
   }
   std::printf("ARCHIVE %s: %zu bytes, FNV %s\n", archive_path.c_str(), archive_bytes,
-              hash_text(archive_hash).c_str());
-  check_or_record_hash("t.monotone_schedule.archive_fnv1a", archive_hash,
+              hashText(archive_hash).c_str());
+  checkOrRecordHash("t.monotone_schedule.archive_fnv1a", archive_hash,
                        kExpectedArchiveFnv1a, strict);
 
   alouette::Runtime::finalize();

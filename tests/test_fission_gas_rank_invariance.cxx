@@ -33,7 +33,7 @@ constexpr int kPhases = 3;
 constexpr int kFields = kPhases + 2;  // the order parameters and c_g, c_v
 
 /// The pinned parameter set, repeated nowhere else.
-alouette::FissionGasParams pinned_parameters() {
+alouette::FissionGasParams pinnedParameters() {
   alouette::FissionGasParams p;
   p.phases = kPhases;
   p.barrier_coeff = 1.0;
@@ -56,7 +56,7 @@ alouette::FissionGasParams pinned_parameters() {
 /// The deterministic initial condition, a function of the GLOBAL index
 /// (never of the local one: with a pencil decomposition each rank owns a
 /// different slab, so a local-index formula would change the run with np).
-double initial_value(int field, int i, int j, int k) {
+double initialValue(int field, int i, int j, int k) {
   const double x = kTwoPi * static_cast<double>(i) / static_cast<double>(kNx);
   const double y = kTwoPi * static_cast<double>(j) / static_cast<double>(kNy);
   const double z = kTwoPi * static_cast<double>(k) / static_cast<double>(kNz);
@@ -76,10 +76,10 @@ double initial_value(int field, int i, int j, int k) {
 
 /// Lay the IC down on a solver, looping over THIS RANK'S LOCAL slab with the
 /// physical coordinate from the GLOBAL index.
-void init_ic(alouette::StabilizedSemiImplicit& solver) {
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
-  const int z0 = solver.local_z0();
+void initIc(alouette::StabilizedSemiImplicit& solver) {
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
+  const int z0 = solver.localZ0();
   for (int a = 0; a < kFields; ++a) {
     alouette::Field<double>& f = solver.field(a);
     const int nx = f.extent(0);
@@ -88,7 +88,7 @@ void init_ic(alouette::StabilizedSemiImplicit& solver) {
     for (int k = 0; k < nz; ++k)
       for (int j = 0; j < ny; ++j)
         for (int i = 0; i < nx; ++i)
-          f.host(i, j, k) = initial_value(a, x0 + i, y0 + j, z0 + k);
+          f.host(i, j, k) = initialValue(a, x0 + i, y0 + j, z0 + k);
   }
 }
 
@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
     const std::filesystem::path dir(argv[1]);
     const bool anchor = argc >= 3 && std::string(argv[2]) == "--anchor";
 
-    const alouette::FissionGas model(pinned_parameters());
+    const alouette::FissionGas model(pinnedParameters());
     const alouette::SpectralGrid grid(kNx, kNy, kNz, kTwoPi, kTwoPi, kTwoPi);
 
     if (anchor) {
@@ -126,9 +126,9 @@ int main(int argc, char** argv) {
       }
       std::filesystem::create_directories(dir);
       alouette::StabilizedSemiImplicit solver(grid, model, kDt);
-      init_ic(solver);
+      initIc(solver);
       for (int s = 0; s < kSteps; ++s) solver.step();
-      solver.save_checkpoint((dir / "anchor.h5").string());
+      solver.saveCheckpoint((dir / "anchor.h5").string());
       std::ofstream txt(dir / "anchor.txt");
       const double f = solver.lyapunov();
       txt << "F " << std::hexfloat << f << std::endl;
@@ -152,11 +152,11 @@ int main(int argc, char** argv) {
       // is the gather, and the two solvers share this rank's decomposition,
       // so their local slabs compare with a memcmp.
       alouette::StabilizedSemiImplicit evolved(grid, model, kDt);
-      init_ic(evolved);
+      initIc(evolved);
       for (int s = 0; s < kSteps; ++s) evolved.step();
 
       alouette::StabilizedSemiImplicit from_anchor(grid, model, kDt);
-      from_anchor.load_checkpoint((dir / "anchor.h5").string());
+      from_anchor.loadCheckpoint((dir / "anchor.h5").string());
 
       // At np = 4 the z-split must give one plane per rank: a decomposition
       // that instead split y would silently not test the one-plane case.
@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
                                   static_cast<std::size_t>(fa.extent(1)) *
                                   static_cast<std::size_t>(fa.extent(2)) *
                                   sizeof(double);
-        if (std::memcmp(fa.host_data(), fb.host_data(), bytes) != 0) {
+        if (std::memcmp(fa.hostData(), fb.hostData(), bytes) != 0) {
           throw std::runtime_error("field " + std::to_string(a) +
                                    " differs from the np=1 anchor (np=" +
                                    std::to_string(size) + ")");

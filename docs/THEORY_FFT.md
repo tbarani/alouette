@@ -26,10 +26,10 @@ uses (`StabilizedSemiImplicit::lyapunov()`).
 Because the DFT is periodic in `k` with period `N`, the stored index `k` and the
 physical wave number differ by a sign for the upper half of the range:
 `k > N/2` represents the negative mode `k - N`. The code never physically shifts
-the array (no fftshift); instead `fft_wavenumbers()` (`src/core/SpectralGrid.cxx`)
+the array (no fftshift); instead `fftWavenumbers()` (`src/core/SpectralGrid.cxx`)
 stores the **signed** wave number at each storage index,
 `m = k` for `k < (N+1)/2`, else `m = k - N`, so `k_x[i] = 2 pi m / L_x`. Every
-spectral quantity (`ksq`, `apply_dx/dy/dz`, the dealias mask, the operator
+spectral quantity (`ksq`, `applyDx/dy/dz`, the dealias mask, the operator
 symbols) is evaluated at the signed mode. The wave-number tables are always full
 length `N`; under r2c only the first `Nx/2+1` entries are ever read (see §3).
 
@@ -43,7 +43,7 @@ derivative), which is why the Lyapunov functional can be evaluated exactly.
 A **variable-coefficient** operator `∇·(a(u)∇v) = a∇²v + ∇a·∇v` is NOT diagonal:
 `∇a·∇v` is a product of two derivatives, i.e. a convolution in Fourier space. No
 diagonal symbol can express it. The framework therefore computes `∇u_a` and
-`∇²u_a` spectrally once per stage (`Model::needs_gradients()`) and hands them to
+`∇²u_a` spectrally once per stage (`Model::needsGradients()`) and hands them to
 the model, whose operator becomes pointwise (`P_a = 1`); the implicit part comes
 from the constant **reference split** (Zhu/Chen/Shen/Tikare, PRE 60, 3564):
 `A = (max a + min a)/2`, `L_a = -A k^2`, correction explicit. The same split is
@@ -65,7 +65,7 @@ Rules that come with it (all pinned by checks, see `DESIGN_R2C.md` §6):
   sum (Lyapunov, the cell monitors). In 3D the Nyquist *plane* is not real; only
   the single point `(Nx/2, 0, 0)` is self-conjugate.
 - **x is never split** in the MPI decomposition, so each rank owns the full
-  `[0, Nx/2]` outbox x-range and `outbox_low() == inbox_low()`; that is what lets
+  `[0, Nx/2]` outbox x-range and `outboxLow() == inboxLow()`; that is what lets
   `SpectralGrid` stay unchanged (its offsets and full-length tables index the
   stored half correctly).
 - The rank ceiling tightens on x: `np <= min(Ny·Nz, (Nx/2+1)·Nz, (Nx/2+1)·Ny)`
@@ -88,7 +88,7 @@ transpose) before each one so that every rank holds whole lines along the curren
 axis. A reshape to axis `a` must distribute the other two axes among the ranks,
 so `np <= min(Ny·Nz, Nx·Nz, Nx·Ny)` (r2c: with `Nx/2+1` on the halved axis, §3).
 This is the real rank ceiling, not `np <= Nz`: a two-axis split reaches
-`np = 256` on a `64x64x4` grid (`choose_proc_grid` in `src/fft/HeffteBackend.cxx`).
+`np = 256` on a `64x64x4` grid (`chooseProcGrid` in `src/fft/HeffteBackend.cxx`).
 
 Two measured hazards, both enforced by loud refusals in the backend:
 
@@ -108,7 +108,7 @@ on **all** ranks, including idle ones.
 Nonlinear terms (the cubic in the double well, the `∇a·∇v` corrections) alias:
 products of band-limited functions have content beyond the stored band. The code
 applies the 2/3 rule per axis: zero every stored mode whose signed mode satisfies
-`3|m| > N` (`StabilizedSemiImplicit::apply_dealias`). The mask commutes with the
+`3|m| > N` (`StabilizedSemiImplicit::applyDealias`). The mask commutes with the
 diagonal `i k_c` symbols, so dealiasing each flux component before the
 `i k_c` multiply is exactly equivalent to dealiasing the assembled divergence,
 which is what makes the flux-divergence form *structurally* conservative (the

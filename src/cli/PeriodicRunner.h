@@ -34,24 +34,24 @@ struct PeriodicLoopOptions {
  * \return Selected FFT representation.
  * \throws std::invalid_argument On any value other than `c2c` or `r2c`.
  */
-alouette::FftKind parse_fft_kind(const std::string& value);
+alouette::FftKind parseFftKind(const std::string& value);
 
 /** \brief Collectively open and parse a JSON file across all MPI ranks.
  * \param path Filesystem path to the JSON file.
- * \param comm Opaque MPI communicator (null resolves to `Runtime::mpi_comm()`).
+ * \param comm Opaque MPI communicator (null resolves to `Runtime::mpiComm()`).
  * \return Parsed JSON value.
  * \throws std::invalid_argument If any rank cannot open or parse the JSON file.
  */
-nlohmann::json collective_read_json(const std::string& path, void* comm = nullptr);
+nlohmann::json collectiveReadJson(const std::string& path, void* comm = nullptr);
 
 /** \brief Compute global spatial means of the first `count` solver state fields.
  * \param solver Constructed periodic solver holding the state fields.
  * \param count Number of leading fields to reduce.
- * \param comm Opaque MPI communicator (null uses `solver.mpi_comm()` / `Runtime::mpi_comm()`).
+ * \param comm Opaque MPI communicator (null uses `solver.mpiComm()` / `Runtime::mpiComm()`).
  * \return Vector of `count` global field means.
- * \throws std::invalid_argument If `count` is negative or exceeds `solver.n_fields()`.
+ * \throws std::invalid_argument If `count` is negative or exceeds `solver.nFields()`.
  */
-std::vector<double> compute_field_means(
+std::vector<double> computeFieldMeans(
     const alouette::StabilizedSemiImplicit& solver, int count,
     void* comm = nullptr);
 
@@ -60,9 +60,9 @@ std::vector<double> compute_field_means(
  * \param solver Constructed periodic solver.
  * \param series Snapshot series whose staging byte counter is recorded.
  * \param transfers_before_io Baseline transfer counters captured before I/O.
- * \param comm Opaque MPI communicator (null uses `solver.mpi_comm()` / `Runtime::mpi_comm()`).
+ * \param comm Opaque MPI communicator (null uses `solver.mpiComm()` / `Runtime::mpiComm()`).
  */
-void record_cuda_field_io(nlohmann::json& driver_json,
+void recordCudaFieldIo(nlohmann::json& driver_json,
                           const alouette::StabilizedSemiImplicit& solver,
                           const alouette::OutputSeries& series,
                           const alouette::FieldTransfers& transfers_before_io,
@@ -70,21 +70,21 @@ void record_cuda_field_io(nlohmann::json& driver_json,
 
 /** \brief Build non-owning references to all solver state fields in layout order.
  * \param solver Constructed periodic solver.
- * \return Vector of `std::cref` views over `solver.field(0..n_fields()-1)`.
+ * \return Vector of `std::cref` views over `solver.field(0..nFields()-1)`.
  */
-alouette::ConstFields solver_state_views(
+alouette::ConstFields solverStateViews(
     const alouette::StabilizedSemiImplicit& solver);
 
 /** \brief Probe and register supported derived model fields on an `OutputSeries`.
  * \param series Snapshot series receiving supported derived fields.
  * \param solver Constructed periodic solver.
- * \param model Model queried via `Model::derived_field`.
+ * \param model Model queried via `Model::derivedField`.
  * \param state_views Non-owning views of `solver` state fields.
  * \param candidates Candidate derived array names to probe.
  * \param copy_state_for_probe Copy CUDA state to Host staging before probing when true.
  * \return Names of derived fields accepted by `model` and registered on `series`.
  */
-std::vector<std::string> register_derived_fields(
+std::vector<std::string> registerDerivedFields(
     alouette::OutputSeries& series,
     const alouette::StabilizedSemiImplicit& solver,
     const alouette::Model& model,
@@ -98,7 +98,7 @@ std::vector<std::string> register_derived_fields(
  * \param options Step count, snapshot cadence, and checkpoint configuration.
  * \return Number of completed steps.
  */
-long run_periodic_loop(alouette::StabilizedSemiImplicit& solver,
+long runPeriodicLoop(alouette::StabilizedSemiImplicit& solver,
                        alouette::OutputSeries& series,
                        const PeriodicLoopOptions& options);
 

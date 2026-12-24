@@ -94,7 +94,7 @@ constexpr double kCellParallelFloor[3] = {3.0e-2, 8.0e-3, 2.0e-3};
 
 // ---- the R10 pinned error fractions -------------------------------------
 // Derived from the reference builder's own pinned response values
-// (`check_m6_reference_math` asserts them at kRoundoffRel) against the sharp
+// (`checkM6ReferenceMath` asserts them at kRoundoffRel) against the sharp
 // laminate's normal 1/0.73 and tangential 3.7. These are FIXTURE constants:
 // a change is a change of the derived order and must be explained.
 
@@ -125,7 +125,7 @@ const ScalarMap kMaps[kMapCount] = {ScalarMap::Threshold,
 /**
  * \brief One boolean check: print on failure, count it in the caller.
  *
- * Numeric checks go through `gold::check` / `gold::check_abs` (computed AND
+ * Numeric checks go through `gold::check` / `gold::checkAbs` (computed AND
  * reference printed); this helper carries only the conditions that have no
  * reference value (a convergence flag, a strict inequality, a bit-exact
  * equality).
@@ -147,7 +147,7 @@ int check(bool ok, const char* what) {
  * \param map The map.
  * \return Its stable label.
  */
-const char* map_name(ScalarMap map) {
+const char* mapName(ScalarMap map) {
   switch (map) {
     case ScalarMap::Threshold:
       return "threshold";
@@ -167,7 +167,7 @@ const char* map_name(ScalarMap map) {
  * \return The matching `m6ref::ScalarRule` (the reference does not mirror the
  *         production enum).
  */
-m6ref::ScalarRule rule_of(ScalarMap map) {
+m6ref::ScalarRule ruleOf(ScalarMap map) {
   switch (map) {
     case ScalarMap::Threshold:
       return m6ref::ScalarRule::Threshold;
@@ -187,7 +187,7 @@ m6ref::ScalarRule rule_of(ScalarMap map) {
  * \param reference The reference value.
  * \return The relative error (the reference is floored at 1e-300).
  */
-double relative_error(double computed, double reference) {
+double relativeError(double computed, double reference) {
   return std::abs(computed - reference) /
          std::max(std::abs(reference), 1e-300);
 }
@@ -201,7 +201,7 @@ double relative_error(double computed, double reference) {
  *
  * \param phi The phase field (2D, `kLegAN x kLegAN`).
  */
-void fill_sharp_laminate_phase(Field<double>& phi) {
+void fillSharpLaminatePhase(Field<double>& phi) {
   for (int j = 0; j < phi.extent(1); ++j) {
     for (int i = 0; i < phi.extent(0); ++i) {
       phi.host(i, j) =
@@ -221,7 +221,7 @@ void fill_sharp_laminate_phase(Field<double>& phi) {
  * \param lambda The voxel property field (one value per cell).
  * \return `N / Sum(1/lambda_voxel)`.
  */
-double harmonic_mean(const Field<double>& lambda) {
+double harmonicMean(const Field<double>& lambda) {
   double inv_sum = 0.0;
   double count = 0.0;
   for (int k = 0; k < lambda.extent(2); ++k) {
@@ -244,7 +244,7 @@ double harmonic_mean(const Field<double>& lambda) {
  * \param lambda The voxel property field (one value per cell).
  * \return `Sum(lambda_voxel) / N`.
  */
-double arithmetic_mean(const Field<double>& lambda) {
+double arithmeticMean(const Field<double>& lambda) {
   double sum = 0.0;
   double count = 0.0;
   for (int k = 0; k < lambda.extent(2); ++k) {
@@ -264,12 +264,12 @@ double arithmetic_mean(const Field<double>& lambda) {
  * `gradient(a).host(i,j) += A sin(2 pi i / n) cos(2 pi j / n)` with
  * `A = kNoiseAmplitude`: zero mean and periodic, so it moves the iterate OFF
  * the answer without changing the problem. Call AFTER
- * `set_applied_gradient`, which resets the iterate to `eps = E`.
+ * `setAppliedGradient`, which resets the iterate to `eps = E`.
  *
  * \param cell The solver; its non-const `gradient(axis)` views are perturbed.
  * \param n    The box side (the noise's period, in voxels).
  */
-void perturb_iterate(ThermalCell& cell, int n) {
+void perturbIterate(ThermalCell& cell, int n) {
   for (int a = 0; a < cell.d(); ++a) {
     Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -292,10 +292,10 @@ void perturb_iterate(ThermalCell& cell, int n) {
  * \param iterations OUT: the outer iterations the solve ran.
  * \return Whether the monitor reached `kEtaTol` within `kMaxIter`.
  */
-bool solve_load(ThermalCell& cell, double ex, double ey, int n,
+bool solveLoad(ThermalCell& cell, double ex, double ey, int n,
                 int& iterations) {
-  cell.set_applied_gradient({ex, ey, 0.0});
-  perturb_iterate(cell, n);
+  cell.setAppliedGradient({ex, ey, 0.0});
+  perturbIterate(cell, n);
   const bool converged = cell.solve(kMaxIter, kEtaTol);
   iterations = cell.iterations();
   return converged;
@@ -335,12 +335,12 @@ struct DirectionalResponse {
  * \param n    The box side (the noisy start's period).
  * \return The two responses and the solve record.
  */
-DirectionalResponse solve_directional(ThermalCell& cell, int n) {
+DirectionalResponse solveDirectional(ThermalCell& cell, int n) {
   DirectionalResponse out;
-  out.converged_x = solve_load(cell, 1.0, 0.0, n, out.iterations_x);
+  out.converged_x = solveLoad(cell, 1.0, 0.0, n, out.iterations_x);
   const double l00 = cell.effective(0, 0);
   const double l10 = cell.effective(1, 0);
-  out.converged_y = solve_load(cell, 0.0, 1.0, n, out.iterations_y);
+  out.converged_y = solveLoad(cell, 0.0, 1.0, n, out.iterations_y);
   const double l01 = cell.effective(0, 1);
   const double l11 = cell.effective(1, 1);
   out.asymmetry = std::abs(l01 - l10);
@@ -361,19 +361,19 @@ DirectionalResponse solve_directional(ThermalCell& cell, int n) {
  * Builds the pure-phase field (empty band), the four property fields, and the
  * four cell solves in each direction; checks the maps' bit-exact degeneracy,
  * the M4 D2 anchors (the voxel harmonic/arithmetic means and the analytic
- * `m6ref::sharp_scalar_laminate` values) and the maps' agreement.
+ * `m6ref::sharpScalarLaminate` values) and the maps' agreement.
  *
- * \param comm The MPI communicator (opaque, from `Runtime::mpi_comm()`).
+ * \param comm The MPI communicator (opaque, from `Runtime::mpiComm()`).
  * \return The number of failed checks.
  */
-int run_leg_a(void* comm) {
+int runLegA(void* comm) {
   int failures = 0;
   std::printf("\n== leg (a): the sharp voxel-aligned laminate (band empty) "
               "==\n");
   const SpectralGrid grid(kLegAN, kLegAN, static_cast<double>(kLegAN),
                           static_cast<double>(kLegAN));
   Field<double> phi("phi_sharp_laminate", kLegAN, kLegAN);
-  fill_sharp_laminate_phase(phi);
+  fillSharpLaminatePhase(phi);
 
   PhaseFieldMap map(grid, comm, kWells.c1, kWells.c2);
   const InterfaceGeometry geometry = map.compute(phi);
@@ -385,9 +385,9 @@ int run_leg_a(void* comm) {
                     "leg (a): a pure-phase field must take no fallback");
 
   const Field<double> reference_property =
-      map.scalar_property(geometry, kMaps[kThreshold], kLegALam1, kLegALam2);
+      map.scalarProperty(geometry, kMaps[kThreshold], kLegALam1, kLegALam2);
   const m6ref::SharpScalarLaminate sharp =
-      m6ref::sharp_scalar_laminate(kLegALam1, kLegALam2, 0.5);
+      m6ref::sharpScalarLaminate(kLegALam1, kLegALam2, 0.5);
   std::printf("   analytic D2 anchors: normal = %.17g, tangential = %.17g\n",
               sharp.normal, sharp.tangential);
 
@@ -395,7 +395,7 @@ int run_leg_a(void* comm) {
   double effective_tangential[kMapCount] = {0.0};
   for (int m = 0; m < kMapCount; ++m) {
     const Field<double> property =
-        map.scalar_property(geometry, kMaps[m], kLegALam1, kLegALam2);
+        map.scalarProperty(geometry, kMaps[m], kLegALam1, kLegALam2);
     double property_gap = 0.0;
     for (int j = 0; j < kLegAN; ++j) {
       for (int i = 0; i < kLegAN; ++i) {
@@ -407,43 +407,43 @@ int run_leg_a(void* comm) {
     }
     failures += check(
         property_gap == 0.0,
-        (std::string("leg (a): the ") + map_name(kMaps[m]) +
+        (std::string("leg (a): the ") + mapName(kMaps[m]) +
          " property field is not bit-identical to the threshold map's")
             .c_str());
 
     ThermalCell cell(grid, comm, property);
     int iterations = 0;
-    const bool ok_x = solve_load(cell, 1.0, 0.0, kLegAN, iterations);
+    const bool ok_x = solveLoad(cell, 1.0, 0.0, kLegAN, iterations);
     const double lambda_00 = cell.effective(0, 0);
     const int iter_x = iterations;
-    const bool ok_y = solve_load(cell, 0.0, 1.0, kLegAN, iterations);
+    const bool ok_y = solveLoad(cell, 0.0, 1.0, kLegAN, iterations);
     const double lambda_11 = cell.effective(1, 1);
     const int iter_y = iterations;
     std::printf(
         "   %-9s solve: series converged=%d (%d it), parallel converged=%d "
         "(%d it)\n",
-        map_name(kMaps[m]), static_cast<int>(ok_x), iter_x,
+        mapName(kMaps[m]), static_cast<int>(ok_x), iter_x,
         static_cast<int>(ok_y), iter_y);
     failures += check(ok_x && ok_y,
-                      (std::string("leg (a): the ") + map_name(kMaps[m]) +
+                      (std::string("leg (a): the ") + mapName(kMaps[m]) +
                        " solves must converge from the noisy start")
                           .c_str());
     failures += check(iter_x >= 1 && iter_y >= 1,
                       "leg (a): the noisy start must force an iteration");
 
     char name[96];
-    std::snprintf(name, sizeof(name), "legA.%s.series", map_name(kMaps[m]));
-    failures += gold::check(name, lambda_00, harmonic_mean(property),
+    std::snprintf(name, sizeof(name), "legA.%s.series", mapName(kMaps[m]));
+    failures += gold::check(name, lambda_00, harmonicMean(property),
                             kLegARelTol);
     std::snprintf(name, sizeof(name), "legA.%s.series_anchor",
-                  map_name(kMaps[m]));
+                  mapName(kMaps[m]));
     failures += gold::check(name, lambda_00, sharp.normal, kLegARelTol);
     std::snprintf(name, sizeof(name), "legA.%s.parallel",
-                  map_name(kMaps[m]));
-    failures += gold::check(name, lambda_11, arithmetic_mean(property),
+                  mapName(kMaps[m]));
+    failures += gold::check(name, lambda_11, arithmeticMean(property),
                             kLegARelTol);
     std::snprintf(name, sizeof(name), "legA.%s.parallel_anchor",
-                  map_name(kMaps[m]));
+                  mapName(kMaps[m]));
     failures += gold::check(name, lambda_11, sharp.tangential, kLegARelTol);
     effective_normal[m] = lambda_00;
     effective_tangential[m] = lambda_11;
@@ -474,7 +474,7 @@ int run_leg_a(void* comm) {
 /**
  * \brief The R10 derived order on the pinned fixture's exact 1D reduction.
  *
- * Evaluates the four maps through `m6ref::one_d_responses` at
+ * Evaluates the four maps through `m6ref::oneDResponses` at
  * `kQuadraturePoints` and asserts: the two exact identities (Reuss series =
  * sharp normal, Voigt parallel = sharp arithmetic), the h map between the
  * mixtures in BOTH directions, the six pinned error fractions, the
@@ -483,28 +483,28 @@ int run_leg_a(void* comm) {
  *
  * \return The number of failed checks.
  */
-int run_r10_order() {
+int runR10Order() {
   int failures = 0;
   std::printf("\n== the R10 derived order on the exact 1D reduction ==\n");
-  const m6ref::FractionProfile profile = m6ref::pinned_fraction_profile();
+  const m6ref::FractionProfile profile = m6ref::pinnedFractionProfile();
   const m6ref::SharpScalarLaminate sharp =
-      m6ref::sharp_scalar_laminate(kLegBLam1, kLegBLam2, profile.mean);
+      m6ref::sharpScalarLaminate(kLegBLam1, kLegBLam2, profile.mean);
   m6ref::OneDResponses responses[kMapCount];
   double series_error[kMapCount] = {0.0};
   double parallel_error[kMapCount] = {0.0};
   for (int m = 0; m < kMapCount; ++m) {
-    responses[m] = m6ref::one_d_responses(rule_of(kMaps[m]), profile,
+    responses[m] = m6ref::oneDResponses(ruleOf(kMaps[m]), profile,
                                           kLegBLam1, kLegBLam2,
                                           m6ref::kQuadraturePoints);
-    series_error[m] = relative_error(responses[m].series, sharp.normal);
+    series_error[m] = relativeError(responses[m].series, sharp.normal);
     parallel_error[m] =
-        relative_error(responses[m].parallel, sharp.tangential);
+        relativeError(responses[m].parallel, sharp.tangential);
   }
   std::printf("   sharp laminate: normal = %.17g, tangential = %.17g\n",
               sharp.normal, sharp.tangential);
   for (int m = 0; m < kMapCount; ++m) {
     std::printf("   %-9s 1D responses: series = %.17g, parallel = %.17g\n",
-                map_name(kMaps[m]), responses[m].series,
+                mapName(kMaps[m]), responses[m].series,
                 responses[m].parallel);
   }
 
@@ -517,9 +517,9 @@ int run_r10_order() {
   failures += gold::check("r10.voigt_parallel_identity",
                           responses[kVoigt].parallel, sharp.tangential,
                           kIdentityRelTol);
-  failures += gold::check_abs(
+  failures += gold::checkAbs(
       "r10.reuss_series_error", series_error[kReuss], 0.0, kIdentityRelTol);
-  failures += gold::check_abs(
+  failures += gold::checkAbs(
       "r10.voigt_parallel_error", parallel_error[kVoigt], 0.0,
       kIdentityRelTol);
 
@@ -613,17 +613,17 @@ int run_r10_order() {
  * R10 order on the CELL values at every resolution and asserts the
  * discretisation ladder strictly decreases.
  *
- * \param comm The MPI communicator (opaque, from `Runtime::mpi_comm()`).
+ * \param comm The MPI communicator (opaque, from `Runtime::mpiComm()`).
  * \return The number of failed checks.
  */
-int run_leg_b(void* comm) {
+int runLegB(void* comm) {
   int failures = 0;
   std::printf("\n== leg (b): the periodic tilted laminate (p, q) = (%d, %d) "
               "==\n",
               kTiltP, kTiltQ);
-  const m6ref::FractionProfile profile = m6ref::pinned_fraction_profile();
+  const m6ref::FractionProfile profile = m6ref::pinnedFractionProfile();
   const m6ref::SharpScalarLaminate sharp =
-      m6ref::sharp_scalar_laminate(kLegBLam1, kLegBLam2, profile.mean);
+      m6ref::sharpScalarLaminate(kLegBLam1, kLegBLam2, profile.mean);
   double previous_series_floor[kMapCount] = {-1.0, -1.0, -1.0, -1.0};
   double previous_parallel_floor[kMapCount] = {-1.0, -1.0, -1.0, -1.0};
 
@@ -635,7 +635,7 @@ int run_leg_b(void* comm) {
     spec.q = kTiltQ;
     spec.profile = profile;
     const m6ref::TiltedLaminateFixture fixture =
-        m6ref::make_tilted_laminate(spec);
+        m6ref::makeTiltedLaminate(spec);
     const long long box =
         static_cast<long long>(n) * static_cast<long long>(n);
     failures += check(fixture.band_count == box && fixture.count1 == 0 &&
@@ -645,7 +645,7 @@ int run_leg_b(void* comm) {
     const SpectralGrid grid(n, n, static_cast<double>(n),
                             static_cast<double>(n));
     Field<double> phi("phi_tilted_laminate", n, n);
-    m6ref::fill_phi(phi, fixture.field);
+    m6ref::fillPhi(phi, fixture.field);
     PhaseFieldMap map(grid, comm, kWells.c1, kWells.c2);
     const InterfaceGeometry geometry = map.compute(phi);
     failures += check(geometry.band_voxels == box,
@@ -671,69 +671,69 @@ int run_leg_b(void* comm) {
     double parallel_error[kMapCount] = {0.0};
     for (int m = 0; m < kMapCount; ++m) {
       const Field<double> property =
-          map.scalar_property(geometry, kMaps[m], kLegBLam1, kLegBLam2);
+          map.scalarProperty(geometry, kMaps[m], kLegBLam1, kLegBLam2);
 
       // The fixture's exact reference: the midpoint rule at ITS OWN point
-      // count IS the volume quadrature (m6_reference.h, tilt_coordinate), so
+      // count IS the volume quadrature (m6_reference.h, tiltCoordinate), so
       // this comparison carries no quadrature error at all; the 4096-point
       // value confirms the same number is the continuum 1D reduction.
-      const m6ref::OneDResponses reference = m6ref::one_d_responses(
-          rule_of(kMaps[m]), profile, kLegBLam1, kLegBLam2, n);
-      const m6ref::OneDResponses continuum = m6ref::one_d_responses(
-          rule_of(kMaps[m]), profile, kLegBLam1, kLegBLam2,
+      const m6ref::OneDResponses reference = m6ref::oneDResponses(
+          ruleOf(kMaps[m]), profile, kLegBLam1, kLegBLam2, n);
+      const m6ref::OneDResponses continuum = m6ref::oneDResponses(
+          ruleOf(kMaps[m]), profile, kLegBLam1, kLegBLam2,
           m6ref::kQuadraturePoints);
       char name[96];
       std::snprintf(name, sizeof(name), "n%d.%s.quadrature_series", n,
-                    map_name(kMaps[m]));
+                    mapName(kMaps[m]));
       failures += gold::check(name, reference.series, continuum.series,
                               kQuadratureRelTol);
       std::snprintf(name, sizeof(name), "n%d.%s.quadrature_parallel", n,
-                    map_name(kMaps[m]));
+                    mapName(kMaps[m]));
       failures += gold::check(name, reference.parallel, continuum.parallel,
                               kQuadratureRelTol);
 
       ThermalCell cell(grid, comm, property);
-      response[m] = solve_directional(cell, n);
+      response[m] = solveDirectional(cell, n);
       failures += check(response[m].converged_x &&
                             response[m].converged_y,
-                        (std::string("leg (b): the ") + map_name(kMaps[m]) +
+                        (std::string("leg (b): the ") + mapName(kMaps[m]) +
                          " solves must converge from the noisy start")
                             .c_str());
       failures += check(response[m].iterations_x >= 1 &&
                             response[m].iterations_y >= 1,
                         "leg (b): the noisy start must force an iteration");
-      failures += gold::check_abs(
+      failures += gold::checkAbs(
           (std::string("n") + std::to_string(n) + "." +
-           map_name(kMaps[m]) + ".symmetry")
+           mapName(kMaps[m]) + ".symmetry")
               .c_str(),
           response[m].asymmetry, 0.0, kSymmetryTol);
 
       // The cell value against the exact 1D reduction at the SAME resolution:
       // the printed rel IS the cell's discretisation error.
       std::snprintf(name, sizeof(name), "n%d.%s.series", n,
-                    map_name(kMaps[m]));
+                    mapName(kMaps[m]));
       failures += gold::check(name, response[m].series, reference.series,
                               kCellSeriesFloor[r]);
       std::snprintf(name, sizeof(name), "n%d.%s.parallel", n,
-                    map_name(kMaps[m]));
+                    mapName(kMaps[m]));
       failures += gold::check(name, response[m].parallel, reference.parallel,
                               kCellParallelFloor[r]);
 
-      series_error[m] = relative_error(response[m].series, sharp.normal);
+      series_error[m] = relativeError(response[m].series, sharp.normal);
       parallel_error[m] =
-          relative_error(response[m].parallel, sharp.tangential);
+          relativeError(response[m].parallel, sharp.tangential);
       // The two DIFFERENT errors the check needs, kept apart deliberately: the
       // error against the SHARP laminate is the map's bias (the R10 order),
       // while the error against the 1D reference at the same resolution is
       // the CELL's discretisation floor (the ladder).
       const double series_floor =
-          relative_error(response[m].series, reference.series);
+          relativeError(response[m].series, reference.series);
       const double parallel_floor =
-          relative_error(response[m].parallel, reference.parallel);
+          relativeError(response[m].parallel, reference.parallel);
       std::printf(
           "     %-9s it=(%d, %d) series=%.12g (err vs sharp %.3e) "
           "parallel=%.12g (err vs sharp %.3e)\n",
-          map_name(kMaps[m]), response[m].iterations_x,
+          mapName(kMaps[m]), response[m].iterations_x,
           response[m].iterations_y, response[m].series, series_error[m],
           response[m].parallel, parallel_error[m]);
 
@@ -752,7 +752,7 @@ int run_leg_b(void* comm) {
               "with resolution");
           std::printf("     %-9s ladder: series x%.2f, parallel x%.2f per "
                       "doubling\n",
-                      map_name(kMaps[m]),
+                      mapName(kMaps[m]),
                       previous_series_floor[m] / series_floor,
                       previous_parallel_floor[m] / parallel_floor);
         }
@@ -802,10 +802,10 @@ int run_leg_b(void* comm) {
  * nonzero, asserting that `compute()` does not throw, yields `f2 == 1.0`,
  * zero normal `(0, 0, 0)`, zero fallback count, and finite outputs everywhere.
  *
- * \param comm The MPI communicator (opaque, from `Runtime::mpi_comm()`).
+ * \param comm The MPI communicator (opaque, from `Runtime::mpiComm()`).
  * \return The number of failed checks.
  */
-int run_nextafter_edge_regression(void* comm) {
+int runNextafterEdgeRegression(void* comm) {
   int failures = 0;
   std::printf("\n== regression: PhaseFieldMap::compute() at nextafter(c2, c1) "
               "==\n");
@@ -865,7 +865,7 @@ int run_nextafter_edge_regression(void* comm) {
  */
 int run() {
   int failures = 0;
-  const m6ref::M6CheckReport report = m6ref::check_m6_reference_math();
+  const m6ref::M6CheckReport report = m6ref::checkM6ReferenceMath();
   std::printf("m6ref self-check: %d comparisons, worst relative deviation "
               "%.3e\n",
               report.checks, report.worst_rel);
@@ -874,11 +874,11 @@ int run() {
   failures += check(report.worst_rel <= m6ref::kRoundoffRel,
                     "the reference self-check is not roundoff-clean");
 
-  void* const comm = alouette::Runtime::mpi_comm();
-  failures += run_leg_a(comm);
-  failures += run_r10_order();
-  failures += run_leg_b(comm);
-  failures += run_nextafter_edge_regression(comm);
+  void* const comm = alouette::Runtime::mpiComm();
+  failures += runLegA(comm);
+  failures += runR10Order();
+  failures += runLegB(comm);
+  failures += runNextafterEdgeRegression(comm);
 
   if (failures != 0) {
     std::fprintf(stderr, "FAIL: m6.scalar_maps: %d check(s) failed\n",

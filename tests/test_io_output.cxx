@@ -37,7 +37,7 @@ std::string slurp(const std::string& path) {
   return ss.str();
 }
 
-int check_format_conversions() {
+int checkFormatConversions() {
   int failures = 0;
   const struct {
     const char* token;
@@ -49,11 +49,11 @@ int check_format_conversions() {
   };
   for (const auto& test : cases) {
     try {
-      if (alouette::parse_output_format(test.token) != test.format) {
+      if (alouette::parseOutputFormat(test.token) != test.format) {
         std::fprintf(stderr, "FAIL: wrong format for '%s'\n", test.token);
         ++failures;
       }
-      if (alouette::output_format_name(test.format) != test.token) {
+      if (alouette::outputFormatName(test.format) != test.token) {
         std::fprintf(stderr, "FAIL: wrong token for format '%s'\n", test.token);
         ++failures;
       }
@@ -68,7 +68,7 @@ int check_format_conversions() {
                                         "hdf5-xdmf"};
   for (const std::string& token : invalid_tokens) {
     try {
-      (void)alouette::parse_output_format(token);
+      (void)alouette::parseOutputFormat(token);
       std::fprintf(stderr, "FAIL: invalid format '%s' was accepted\n",
                    token.c_str());
       ++failures;
@@ -88,7 +88,7 @@ int check_format_conversions() {
   }
 
   try {
-    (void)alouette::parse_output_format("vti", "--format");
+    (void)alouette::parseOutputFormat("vti", "--format");
     std::fprintf(stderr, "FAIL: invalid --format value was accepted\n");
     ++failures;
   } catch (const std::invalid_argument& error) {
@@ -100,7 +100,7 @@ int check_format_conversions() {
   }
 
   try {
-    (void)alouette::output_format_name(
+    (void)alouette::outputFormatName(
         static_cast<alouette::OutputFormat>(99));
     std::fprintf(stderr, "FAIL: unknown OutputFormat was accepted\n");
     ++failures;
@@ -124,7 +124,7 @@ static int run(const std::string& dir) {
   int np = 1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
-  int failures = check_format_conversions();
+  int failures = checkFormatConversions();
 
   // Clean up any previous run. Rank 0 does it, then a barrier: if every rank
   // removed the directory there is a window where a lagging rank deletes the
@@ -142,8 +142,8 @@ static int run(const std::string& dir) {
   // sized like the solver's own, i.e. this rank's slab.
   alouette::Field<double> psi("psi", solver.field(0).extent(0),
                               solver.field(0).extent(1));
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
   for (int j = 0; j < ny; ++j) {
@@ -155,20 +155,20 @@ static int run(const std::string& dir) {
   }
 
   // The whole user-facing story: a directory, a label, the grid, and fields.
-  alouette::OutputSeries out(dir, "series", alouette::output_grid(solver.grid()),
-                             alouette::Runtime::mpi_comm());
+  alouette::OutputSeries out(dir, "series", alouette::outputGrid(solver.grid()),
+                             alouette::Runtime::mpiComm());
   out.add("phi", solver.field(0)).add("psi", psi);  // chaining
   out.write(0.0);
   out.write(0.5);
 
-  if (out.frame_count() != 2) {
-    std::fprintf(stderr, "FAIL: frame_count=%d, expected 2\n",
-                 out.frame_count());
+  if (out.frameCount() != 2) {
+    std::fprintf(stderr, "FAIL: frameCount=%d, expected 2\n",
+                 out.frameCount());
     ++failures;
   }
-  if (out.field_count() != 2) {
-    std::fprintf(stderr, "FAIL: field_count=%d, expected 2\n",
-                 out.field_count());
+  if (out.fieldCount() != 2) {
+    std::fprintf(stderr, "FAIL: fieldCount=%d, expected 2\n",
+                 out.fieldCount());
     ++failures;
   }
   if (out.label() != "series") {
@@ -177,9 +177,9 @@ static int run(const std::string& dir) {
   }
 
   const std::string expect_pvd = dir + "/series.pvd";
-  if (out.collector_path() != expect_pvd) {
-    std::fprintf(stderr, "FAIL: collector_path='%s', expected '%s'\n",
-                 out.collector_path().c_str(), expect_pvd.c_str());
+  if (out.collectorPath() != expect_pvd) {
+    std::fprintf(stderr, "FAIL: collectorPath='%s', expected '%s'\n",
+                 out.collectorPath().c_str(), expect_pvd.c_str());
     ++failures;
   }
 
@@ -189,8 +189,8 @@ static int run(const std::string& dir) {
       ++failures;
     }
 
-    const std::string f0 = out.frame_path(0);
-    const std::string f1 = out.frame_path(1);
+    const std::string f0 = out.framePath(0);
+    const std::string f1 = out.framePath(1);
     if (f0.find("series_000000") == std::string::npos ||
         f1.find("series_000001") == std::string::npos) {
       std::fprintf(stderr, "FAIL: unexpected frame names '%s', '%s'\n",
@@ -239,7 +239,7 @@ static int run(const std::string& dir) {
   if (rank == 0 && total == 0) {
     std::printf("PASS: OutputSeries contract (np=%d, label, path, %d fields, "
                 "collector)\n",
-                np, out.field_count());
+                np, out.fieldCount());
   }
   return total == 0 ? 0 : 1;
 }

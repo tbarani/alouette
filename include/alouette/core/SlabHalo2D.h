@@ -39,26 +39,26 @@ struct SlabHaloView {
    * \param j Local row index.
    * \return Pointer to the start of row `j` in `interior`.
    */
-  const double* row_ptr(int j) const noexcept {
+  const double* rowPtr(int j) const noexcept {
     return interior + static_cast<std::size_t>(nx) * static_cast<std::size_t>(j);
   }
 
   /**
    * \brief Return a pointer to the row immediately below local row `j`.
    * \param j Local row index (`0 <= j < local_ny`).
-   * \return `row_ptr(j - 1)` when `j > 0`, otherwise `below`.
+   * \return `rowPtr(j - 1)` when `j > 0`, otherwise `below`.
    */
-  const double* below_row(int j) const noexcept {
-    return (j > 0) ? row_ptr(j - 1) : below;
+  const double* belowRow(int j) const noexcept {
+    return (j > 0) ? rowPtr(j - 1) : below;
   }
 
   /**
    * \brief Return a pointer to the row immediately above local row `j`.
    * \param j Local row index (`0 <= j < local_ny`).
-   * \return `row_ptr(j + 1)` when `j + 1 < local_ny`, otherwise `above`.
+   * \return `rowPtr(j + 1)` when `j + 1 < local_ny`, otherwise `above`.
    */
-  const double* above_row(int j) const noexcept {
-    return (j + 1 < local_ny) ? row_ptr(j + 1) : above;
+  const double* aboveRow(int j) const noexcept {
+    return (j + 1 < local_ny) ? rowPtr(j + 1) : above;
   }
 };
 
@@ -121,20 +121,20 @@ class SlabHaloExchanger2D {
    * \param interior Non-owning pointer to `nx * local_ny` doubles.
    * \param out      Caller-owned halo buffer resized/populated in place.
    */
-  void exchange_into(const double* interior, SlabHaloBuffer& out) const;
+  void exchangeInto(const double* interior, SlabHaloBuffer& out) const;
 
   /**
    * \brief Exchange y-halos for `K` slabs in one packed `MPI_Sendrecv` pair into caller buffers.
    * \param interiors Span of `K` non-owning interior slab pointers.
    * \param outputs   Span of `K` non-null caller-owned `SlabHaloBuffer*` destinations.
    */
-  void exchange_into(std::span<const double* const> interiors,
+  void exchangeInto(std::span<const double* const> interiors,
                      std::span<SlabHaloBuffer* const> outputs) const;
 
   /// \return Fast-axis cell count `nx`.
   int nx() const noexcept { return nx_; }
   /// \return Local slow-axis row count `local_ny`.
-  int local_ny() const noexcept { return local_ny_; }
+  int localNy() const noexcept { return local_ny_; }
 
  private:
   int nx_ = 0;

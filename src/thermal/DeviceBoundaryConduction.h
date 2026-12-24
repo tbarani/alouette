@@ -46,7 +46,7 @@ class BoundaryConductionDriver {
 
   /// \brief Replace conductivity for subsequent solves.
   /// \param conductivity Resident coefficient slab.
-  void set_conductivity(const Field<double>& conductivity);
+  void setConductivity(const Field<double>& conductivity);
 
   /// \brief Solve with the explicitly selected bring-up Jacobi policy.
   /// \param source Finite resident source slab.
@@ -55,7 +55,7 @@ class BoundaryConductionDriver {
   /// \param rtol Relative tolerance.
   /// \param atol Positive absolute tolerance.
   /// \return True residual and iteration count of the accepted solution.
-  Report solve_jacobi(const Field<double>& source, Field<double>& temperature,
+  Report solveJacobi(const Field<double>& source, Field<double>& temperature,
                       int cap, double rtol, double atol);
 
   /// \brief Solve with an externally supplied resident SPD reference inverse.

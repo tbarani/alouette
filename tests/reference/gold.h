@@ -21,7 +21,7 @@
  *     say so and tie the tolerance to the discretisation error that justifies
  *     it.
  *   * prefer `check` (relative) for quantities with a natural scale, and
- *     `check_abs` for ones near zero or whose scale lives elsewhere.
+ *     `checkAbs` for ones near zero or whose scale lives elsewhere.
  *   * a gold sample is not a substitute for the test's own assertion; it is an
  *     additional, visible readout.
  */
@@ -39,7 +39,7 @@ namespace gold {
  * \param computed The value the code produced.
  * \param reference The value it must reproduce.
  * \param rel_tol Relative tolerance; the reference is floored at 1e-300 so a
- *        zero reference does not divide by zero (use check_abs for those).
+ *        zero reference does not divide by zero (use checkAbs for those).
  * \return 0 if the check passed, 1 otherwise, so callers can sum failures.
  */
 inline int check(const char* name, double computed, double reference,
@@ -65,7 +65,7 @@ inline int check(const char* name, double computed, double reference,
  * \param abs_tol Absolute tolerance.
  * \return 0 if the check passed, 1 otherwise.
  */
-inline int check_abs(const char* name, double computed, double reference,
+inline int checkAbs(const char* name, double computed, double reference,
                      double abs_tol) {
   const double err = std::abs(computed - reference);
   const bool ok = err <= abs_tol;
@@ -102,7 +102,7 @@ inline void record(const char* name, double value) {
  * \param limit The value it must not exceed.
  * \return 0 if the check passed, 1 otherwise.
  */
-inline int check_le(const char* name, double computed, double limit) {
+inline int checkLe(const char* name, double computed, double limit) {
   const bool ok = computed <= limit;
   std::printf("  GOLD %-32s computed=%-19.12g must_be<=%-11.6g %s\n", name,
               computed, limit, ok ? "ok" : "MISMATCH");

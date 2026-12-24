@@ -31,7 +31,7 @@ constexpr double kPi = 3.14159265358979323846;
 /// scheme's OWN identities on O(1)-scaled fixtures, so the only error available is
 /// roundoff. The temperature profile gate is stated as a relative-Linf bound on the
 /// ANSWER, which is the quantity that matters; the solve's own stopping tolerance
-/// is set by `data_atol` below and is deliberately looser than this.
+/// is set by `dataAtol` below and is deliberately looser than this.
 constexpr double kAlgebraTol = 1e-10;
 constexpr double kProfileTol = 1e-11;
 
@@ -62,19 +62,19 @@ using alouette::thermal::BoundaryData;
 using alouette::thermal::FaceKind;
 
 /// A rectangle with the given cell counts and lengths, over the world comm.
-alouette::core::BoundaryGrid make_grid(int nx, int ny, double lx, double ly) {
-  return alouette::core::BoundaryGrid(nx, ny, lx, ly, alouette::Runtime::mpi_comm());
+alouette::core::BoundaryGrid makeGrid(int nx, int ny, double lx, double ly) {
+  return alouette::core::BoundaryGrid(nx, ny, lx, ly, alouette::Runtime::mpiComm());
 }
 
 /// Fill a slab Field from an x-fastest vector.
 void fill(alouette::Field<double>& f, const std::vector<double>& v) {
   const std::size_t n = f.size();
-  for (std::size_t c = 0; c < n; ++c) f.host_data()[c] = v[c];
+  for (std::size_t c = 0; c < n; ++c) f.hostData()[c] = v[c];
 }
 
 /// Read a slab Field into an x-fastest vector.
 std::vector<double> dump(const alouette::Field<double>& f) {
-  return std::vector<double>(f.host_data(), f.host_data() + f.size());
+  return std::vector<double>(f.hostData(), f.hostData() + f.size());
 }
 
 /// Relative L-infinity difference of two equal-length vectors.
@@ -117,7 +117,7 @@ double linf(const std::vector<double>& a, const std::vector<double>& b, double s
  *              converge, not to widen the bound.
  * \return The floor, `rel` times the V-weighted data scale.
  */
-double data_atol(int nx, int ny, double lx, double ly, double kmax, double smax,
+double dataAtol(int nx, int ny, double lx, double ly, double kmax, double smax,
                  double tref, double rel = kAtolRelative) {
   const double hx = lx / static_cast<double>(nx);
   const double hy = ly / static_cast<double>(ny);
@@ -136,12 +136,12 @@ double data_atol(int nx, int ny, double lx, double ly, double kmax, double smax,
  *   Ny == 1, Dirichlet on both:      4 a u_0 / h^2             (+ both RHS terms)
  * \endverbatim
  */
-void check_boundary_rows() {
+void checkBoundaryRows() {
   // nx == 1 isolates the y direction: with one column there is no x bond at all,
   // so whatever comes out is the y closure and nothing else.
   {
     const double lx = 0.7, ly = 1.0, k = 1.0;
-    auto grid = make_grid(1, 2, lx, ly);
+    auto grid = makeGrid(1, 2, lx, ly);
     BoundaryData faces;
     faces.x_faces = FaceKind::Insulated;
     faces.y_faces = FaceKind::Dirichlet;
@@ -150,11 +150,11 @@ void check_boundary_rows() {
     BoundaryConduction s(grid, faces);
     alouette::Field<double> kfield("k", 1, 2);
     fill(kfield, {k, k});
-    s.set_conductivity(kfield);
+    s.setConductivity(kfield);
     alouette::Field<double> u("u", 1, 2);
     fill(u, {3.0, 5.0});
     alouette::Field<double> out("out", 1, 2);
-    s.apply_operator(u, out);
+    s.applyOperator(u, out);
     const double hy = grid.hy();
     const double want0 = (3.0 * k * 3.0 - k * 5.0) / (hy * hy);
     const double want1 = (-k * 3.0 + 3.0 * k * 5.0) / (hy * hy);
@@ -171,7 +171,7 @@ void check_boundary_rows() {
     // interior bond. A periodic implementation gives 0 here -- and would pass any
     // test that never asks what a single-cell axis with two reservoirs does.
     const double lx = 0.7, ly = 0.5, k = 2.0;
-    auto grid = make_grid(1, 1, lx, ly);
+    auto grid = makeGrid(1, 1, lx, ly);
     BoundaryData faces;
     faces.x_faces = FaceKind::Insulated;
     faces.y_faces = FaceKind::Dirichlet;
@@ -180,11 +180,11 @@ void check_boundary_rows() {
     BoundaryConduction s(grid, faces);
     alouette::Field<double> kfield("k", 1, 1);
     fill(kfield, {k});
-    s.set_conductivity(kfield);
+    s.setConductivity(kfield);
     alouette::Field<double> u("u", 1, 1);
     fill(u, {7.0});
     alouette::Field<double> out("out", 1, 1);
-    s.apply_operator(u, out);
+    s.applyOperator(u, out);
     const double hy = grid.hy();
     const double want = 4.0 * k * 7.0 / (hy * hy);
     const std::vector<double> got = dump(out);
@@ -196,8 +196,8 @@ void check_boundary_rows() {
     // is the two half-cell resistances in series: the k-weighted mean of the faces.
     alouette::Field<double> zero("s", 1, 1);
     fill(zero, {0.0});
-    s.set_source(zero);
-    s.solve(20, 1e-13, data_atol(1, 1, lx, ly, k, 0.0, 2000.0));
+    s.setSource(zero);
+    s.solve(20, 1e-13, dataAtol(1, 1, lx, ly, k, 0.0, 2000.0));
     const std::vector<double> t = dump(s.temperature());
     const double want_t = (2.0 * 2000.0 + 2.0 * 1990.0) / (2.0 * k);
     std::printf("       Ny=1 T = %.12g   want the half-cell series mean = %.12g  (%d "
@@ -218,36 +218,36 @@ void check_boundary_rows() {
  * check would otherwise hide, and it is invisible in a code that only ever printed
  * "heat out = heat in".
  */
-void check_linear_profile() {
+void checkLinearProfile() {
   const int nx = 7, ny = 13;
   const double lx = 3.0, ly = 11.0;  // deliberately rectangular AND anisotropic
   const double k = 2.7;
   const double t_hot = 2025.0;
   const double t_cold = 1995.0;
-  auto grid = make_grid(nx, ny, lx, ly);
+  auto grid = makeGrid(nx, ny, lx, ly);
   BoundaryData faces;
   faces.x_faces = FaceKind::Insulated;
   faces.y_faces = FaceKind::Dirichlet;
   faces.bottom = t_hot;
   faces.top = t_cold;
   BoundaryConduction s(grid, faces);
-  alouette::Field<double> kfield("k", nx, grid.local_ny());
-  fill(kfield, std::vector<double>(static_cast<std::size_t>(nx) * grid.local_ny(), k));
-  s.set_conductivity(kfield);
-  alouette::Field<double> zero("s", nx, grid.local_ny());
-  fill(zero, std::vector<double>(static_cast<std::size_t>(nx) * grid.local_ny(), 0.0));
-  s.set_source(zero);
-  const int its = s.solve(200, 1e-13, data_atol(nx, ny, lx, ly, k, 0.0, t_hot));
+  alouette::Field<double> kfield("k", nx, grid.localNy());
+  fill(kfield, std::vector<double>(static_cast<std::size_t>(nx) * grid.localNy(), k));
+  s.setConductivity(kfield);
+  alouette::Field<double> zero("s", nx, grid.localNy());
+  fill(zero, std::vector<double>(static_cast<std::size_t>(nx) * grid.localNy(), 0.0));
+  s.setSource(zero);
+  const int its = s.solve(200, 1e-13, dataAtol(nx, ny, lx, ly, k, 0.0, t_hot));
 
   std::vector<double> want;
-  for (int j = 0; j < grid.local_ny(); ++j) {
-    const double t = (grid.local_y0() + j + 0.5) / static_cast<double>(ny);
+  for (int j = 0; j < grid.localNy(); ++j) {
+    const double t = (grid.localY0() + j + 0.5) / static_cast<double>(ny);
     for (int i = 0; i < nx; ++i) want.push_back(t_hot + (t_cold - t_hot) * t);
   }
   const double err = linf(dump(s.temperature()), want, std::abs(t_hot - t_cold));
   std::printf("       profile relative Linf = %.3e (tol %.1e), %d PCG iterations, "
               "||r||_V = %.3e against ||rhs||_V = %.3e\n",
-              err, kProfileTol, its, s.residual(), s.rhs_norm());
+              err, kProfileTol, its, s.residual(), s.rhsNorm());
   expect(err <= kProfileTol, "constant k and S=0 reproduce the linear profile");
   // Constant k makes the preconditioner EXACT (k0 = k, P = A), so one iteration is
   // the expected cost. More than two would mean the preconditioner is not the
@@ -260,17 +260,17 @@ void check_linear_profile() {
   // bottom value is negative and the top positive, and the integrated magnitude is
   // the flux k dT/Ly times the face measure Lx (per unit depth).
   const double q_mag = k * (t_hot - t_cold) * lx / ly;
-  const double q_top = s.boundary_heat_out(1);
-  const double q_bottom = s.boundary_heat_out(0);
+  const double q_top = s.boundaryHeatOut(1);
+  const double q_bottom = s.boundaryHeatOut(0);
   std::printf("       q_out top = %.12g   bottom = %.12g   want +/- k dT Lx/Ly = %.12g\n",
               q_top, q_bottom, q_mag);
   expect(std::abs(q_top - q_mag) <= kAlgebraTol * q_mag,
          "outward heat at the cold face is +k dT Ly... integrated: k dT Lx/Ly");
   expect(std::abs(q_bottom + q_mag) <= kAlgebraTol * q_mag,
          "the hot face carries the same heat INWARD (negative q_out), not zero");
-  expect(std::abs(q_top + q_bottom - s.source_integral()) <= kAlgebraTol * q_mag,
+  expect(std::abs(q_top + q_bottom - s.sourceIntegral()) <= kAlgebraTol * q_mag,
          "sum q_out A_face = sum S V_cell with S = 0");
-  expect(s.boundary_heat_out(2) == 0.0 && s.boundary_heat_out(3) == 0.0,
+  expect(s.boundaryHeatOut(2) == 0.0 && s.boundaryHeatOut(3) == 0.0,
          "insulated faces report exactly zero heat, not a small number");
 }
 
@@ -284,14 +284,14 @@ void check_linear_profile() {
  * that the boundary closure and the interior rule are ONE convention rather than
  * two that happen to agree in the interior.
  */
-void check_laminates() {
+void checkLaminates() {
   const int nx = 5;
   const int ny = 16;
   const double lx = 2.0;
   const double ly = 9.0;
   const double k1 = 1.0;
   const double k2 = 17.0;
-  auto grid = make_grid(nx, ny, lx, ly);
+  auto grid = makeGrid(nx, ny, lx, ly);
 
   // --- layers stacked ALONG the Dirichlet axis (the series case) --------------
   {
@@ -303,18 +303,18 @@ void check_laminates() {
     BoundaryConduction s(grid, faces);
     std::vector<double> kv;
     std::vector<double> chain;  // k per GLOBAL row, for the series resistance
-    for (int j = 0; j < grid.local_ny(); ++j) {
-      const double kj = ((grid.local_y0() + j) < ny / 2) ? k1 : k2;
+    for (int j = 0; j < grid.localNy(); ++j) {
+      const double kj = ((grid.localY0() + j) < ny / 2) ? k1 : k2;
       chain.push_back(kj);
       for (int i = 0; i < nx; ++i) kv.push_back(kj);
     }
-    alouette::Field<double> kfield("k", nx, grid.local_ny());
+    alouette::Field<double> kfield("k", nx, grid.localNy());
     fill(kfield, kv);
-    s.set_conductivity(kfield);
-    alouette::Field<double> zero("s", nx, grid.local_ny());
+    s.setConductivity(kfield);
+    alouette::Field<double> zero("s", nx, grid.localNy());
     fill(zero, std::vector<double>(kv.size(), 0.0));
-    s.set_source(zero);
-    s.solve(500, 1e-13, data_atol(nx, ny, lx, ly, k2, 0.0, faces.bottom));
+    s.setSource(zero);
+    s.solve(500, 1e-13, dataAtol(nx, ny, lx, ly, k2, 0.0, faces.bottom));
 
     // Two half-cells per interior bond, one at each end:
     //   R = (hy/2)/k_0 + sum_j[(hy/2)/k_j + (hy/2)/k_{j+1}] + (hy/2)/k_last
@@ -324,13 +324,13 @@ void check_laminates() {
     }
     // The report is INTEGRATED over the face, so the flux dT/R carries the measure.
     const double q_want = (faces.bottom - faces.top) * lx / r;
-    const double q_top = s.boundary_heat_out(1);
+    const double q_top = s.boundaryHeatOut(1);
     std::printf("       laminate q = %.12g   series prediction (x Lx) = %.12g  rel=%.2e\n",
                 q_top, q_want, std::abs(q_top - q_want) / std::abs(q_want));
     expect(std::abs(q_top - q_want) <= kAlgebraTol * std::abs(q_want),
            "normal laminate flux equals the series resistance including the two "
            "half-cell boundary resistances");
-    expect(std::abs(q_top + s.boundary_heat_out(0)) <= kAlgebraTol * std::abs(q_want),
+    expect(std::abs(q_top + s.boundaryHeatOut(0)) <= kAlgebraTol * std::abs(q_want),
            "the laminate carries one steady flux: the two faces balance");
   }
 
@@ -344,33 +344,33 @@ void check_laminates() {
     BoundaryConduction s(grid, faces);
     std::vector<double> kv;
     double ksum = 0.0;
-    for (int j = 0; j < grid.local_ny(); ++j) {
-      const double kj = ((grid.local_y0() + j) < ny / 2) ? k1 : k2;
+    for (int j = 0; j < grid.localNy(); ++j) {
+      const double kj = ((grid.localY0() + j) < ny / 2) ? k1 : k2;
       ksum += kj;
       for (int i = 0; i < nx; ++i) kv.push_back(kj);
     }
-    alouette::Field<double> kfield("k", nx, grid.local_ny());
+    alouette::Field<double> kfield("k", nx, grid.localNy());
     fill(kfield, kv);
-    s.set_conductivity(kfield);
-    alouette::Field<double> zero("s", nx, grid.local_ny());
+    s.setConductivity(kfield);
+    alouette::Field<double> zero("s", nx, grid.localNy());
     fill(zero, std::vector<double>(kv.size(), 0.0));
-    s.set_source(zero);
-    s.solve(500, 1e-13, data_atol(nx, ny, lx, ly, k2, 0.0, faces.left));
+    s.setSource(zero);
+    s.solve(500, 1e-13, dataAtol(nx, ny, lx, ly, k2, 0.0, faces.left));
 
     // Each row is an independent channel of resistance Lx/k_row, in parallel:
     // Q = <k>_arith dT Ly / Lx (per unit depth). The COMPLEMENTARY rule to the
     // harmonic one above, from the same operator.
     const double k_arith = ksum / static_cast<double>(ny);
     const double q_want = k_arith * (faces.left - faces.right) * ly / lx;
-    const double q_right = s.boundary_heat_out(3);
+    const double q_right = s.boundaryHeatOut(3);
     std::printf("       lateral q = %.12g   parallel-channel prediction = %.12g  "
                 "rel=%.2e\n",
                 q_right, q_want, std::abs(q_right - q_want) / std::abs(q_want));
     expect(std::abs(q_right - q_want) <= kAlgebraTol * std::abs(q_want),
            "lateral laminate flux equals the parallel-channel (arithmetic) mean");
-    expect(std::abs(q_right + s.boundary_heat_out(2)) <= kAlgebraTol * std::abs(q_want),
+    expect(std::abs(q_right + s.boundaryHeatOut(2)) <= kAlgebraTol * std::abs(q_want),
            "the lateral laminate's two faces balance");
-    expect(s.boundary_heat_out(0) == 0.0 && s.boundary_heat_out(1) == 0.0,
+    expect(s.boundaryHeatOut(0) == 0.0 && s.boundaryHeatOut(1) == 0.0,
            "the lateral case's insulated y faces carry no heat");
   }
 }
@@ -400,7 +400,7 @@ void check_laminates() {
  *     different things: (a) is where the lift and the `- A_hom(ell)` term have
  *     teeth, (b) is where the balance identity is intrinsically sharp.
  */
-void check_dense_oracle() {
+void checkDenseOracle() {
   const int nx = 7;
   const int ny = 11;  // 77 unknowns: the O(n^3) oracle is still cheap
   const double lx = 1.3;
@@ -417,7 +417,7 @@ void check_dense_oracle() {
   double smax = 0.0;
   for (const double v : sv) smax = std::max(smax, std::abs(v));
 
-  auto grid = make_grid(nx, ny, lx, ly);
+  auto grid = makeGrid(nx, ny, lx, ly);
   // (x-Dirichlet?, cold face equal to the hot one?)
   for (int variant = 0; variant < 4; ++variant) {
     const bool x_dirichlet = (variant % 2) == 1;
@@ -436,14 +436,14 @@ void check_dense_oracle() {
       faces.top = t_cold;
     }
     BoundaryConduction s(grid, faces);
-    alouette::Field<double> kfield("k", nx, grid.local_ny());
-    alouette::Field<double> sfield("s", nx, grid.local_ny());
+    alouette::Field<double> kfield("k", nx, grid.localNy());
+    alouette::Field<double> sfield("s", nx, grid.localNy());
     fill(kfield, kv);
     fill(sfield, sv);
-    s.set_conductivity(kfield);
-    s.set_source(sfield);
+    s.setConductivity(kfield);
+    s.setSource(sfield);
     const double atol =
-        data_atol(nx, ny, lx, ly, kmax, smax, t_hot, kAtolRelative * 1e-3);
+        dataAtol(nx, ny, lx, ly, kmax, smax, t_hot, kAtolRelative * 1e-3);
     const int its = s.solve(20000, 1e-14, atol);
 
     const std::vector<double> want =
@@ -466,9 +466,9 @@ void check_dense_oracle() {
     // it is only exact AT the converged solution, and the solve stops at its
     // floor. A flipped boundary-flux sign violates it by ~2 * the face flux, so the
     // bound has teeth; the linear-profile leg pins that convention exactly anyway.
-    const double balance = s.source_integral();
-    const double q[4] = {s.boundary_heat_out(0), s.boundary_heat_out(1),
-                         s.boundary_heat_out(2), s.boundary_heat_out(3)};
+    const double balance = s.sourceIntegral();
+    const double q[4] = {s.boundaryHeatOut(0), s.boundaryHeatOut(1),
+                         s.boundaryHeatOut(2), s.boundaryHeatOut(3)};
     const double out = q[0] + q[1] + q[2] + q[3];
     double flux_scale = 0.0;
     for (double qi : q) flux_scale = std::max(flux_scale, std::abs(qi));
@@ -507,7 +507,7 @@ void check_dense_oracle() {
  * the CONTINUUM here, never from the production operator, which is what makes the
  * refinement study a test OF the operator rather than a photograph of it.
  */
-void check_refinement() {
+void checkRefinement() {
   const double lx = 1.7;
   const double ly = 2.3;
   const double k = 3.1;
@@ -521,7 +521,7 @@ void check_refinement() {
   for (const int base : {8, 16, 32}) {
     const int nx = base;
     const int ny = 2 * base;
-    auto grid = make_grid(nx, ny, lx, ly);
+    auto grid = makeGrid(nx, ny, lx, ly);
     BoundaryData faces;
     faces.x_faces = FaceKind::Insulated;
     faces.y_faces = FaceKind::Dirichlet;
@@ -530,28 +530,28 @@ void check_refinement() {
     BoundaryConduction s(grid, faces);
 
     const double s_amp = k * a * (ky * ky + kx * kx);
-    std::vector<double> kv(static_cast<std::size_t>(nx) * grid.local_ny(), k);
-    std::vector<double> sv(static_cast<std::size_t>(nx) * grid.local_ny(), 0.0);
-    std::vector<double> want(static_cast<std::size_t>(nx) * grid.local_ny(), 0.0);
-    for (int j = 0; j < grid.local_ny(); ++j) {
-      const double y = grid.y_center(grid.local_y0() + j) - grid.y_origin();
+    std::vector<double> kv(static_cast<std::size_t>(nx) * grid.localNy(), k);
+    std::vector<double> sv(static_cast<std::size_t>(nx) * grid.localNy(), 0.0);
+    std::vector<double> want(static_cast<std::size_t>(nx) * grid.localNy(), 0.0);
+    for (int j = 0; j < grid.localNy(); ++j) {
+      const double y = grid.yCenter(grid.localY0() + j) - grid.yOrigin();
       const double sy = std::sin(ky * y);
       for (int i = 0; i < nx; ++i) {
-        const double x = grid.x_center(i) - grid.x_origin();
+        const double x = grid.xCenter(i) - grid.xOrigin();
         const std::size_t c = static_cast<std::size_t>(i) +
                               static_cast<std::size_t>(nx) * j;
         sv[c] = s_amp * sy * std::cos(kx * x);
-        const double t = (grid.local_y0() + j + 0.5) / static_cast<double>(ny);
+        const double t = (grid.localY0() + j + 0.5) / static_cast<double>(ny);
         want[c] = t_hot + (t_cold - t_hot) * t + a * sy * std::cos(kx * x);
       }
     }
-    alouette::Field<double> kfield("k", nx, grid.local_ny());
-    alouette::Field<double> sfield("s", nx, grid.local_ny());
+    alouette::Field<double> kfield("k", nx, grid.localNy());
+    alouette::Field<double> sfield("s", nx, grid.localNy());
     fill(kfield, kv);
     fill(sfield, sv);
-    s.set_conductivity(kfield);
-    s.set_source(sfield);
-    s.solve(5000, 1e-12, data_atol(nx, ny, lx, ly, k, s_amp, t_hot));
+    s.setConductivity(kfield);
+    s.setSource(sfield);
+    s.solve(5000, 1e-12, dataAtol(nx, ny, lx, ly, k, s_amp, t_hot));
     errors.push_back(linf(dump(s.temperature()), want, std::abs(a)));
   }
   const double f1 = errors[0] / errors[1];
@@ -573,10 +573,10 @@ void check_refinement() {
  * assumption. An asymmetric boundary row (a `2` where the derivation says `3`, or a
  * missing half-cell) breaks exactly this and nothing else visible.
  */
-void check_spd() {
+void checkSpd() {
   const int nx = 6;
   const int ny = 5;
-  auto grid = make_grid(nx, ny, 1.1, 0.9);
+  auto grid = makeGrid(nx, ny, 1.1, 0.9);
   BoundaryData faces;
   faces.x_faces = FaceKind::Insulated;
   faces.y_faces = FaceKind::Dirichlet;
@@ -589,22 +589,22 @@ void check_spd() {
 
   std::vector<double> kv(static_cast<std::size_t>(nx) * ny);
   for (double& v : kv) v = kdist(rng);
-  alouette::Field<double> kfield("k", nx, grid.local_ny());
+  alouette::Field<double> kfield("k", nx, grid.localNy());
   fill(kfield, kv);
-  s.set_conductivity(kfield);
+  s.setConductivity(kfield);
 
   const std::size_t n = static_cast<std::size_t>(nx) * ny;
-  const double cell = grid.cell_measure();
+  const double cell = grid.cellMeasure();
   auto dot = [cell](const std::vector<double>& a, const std::vector<double>& b) {
     double sum = 0.0;
     for (std::size_t c = 0; c < a.size(); ++c) sum += a[c] * b[c];
     return sum * cell;
   };
 
-  alouette::Field<double> u("u", nx, grid.local_ny());
-  alouette::Field<double> v("v", nx, grid.local_ny());
-  alouette::Field<double> au("au", nx, grid.local_ny());
-  alouette::Field<double> av("av", nx, grid.local_ny());
+  alouette::Field<double> u("u", nx, grid.localNy());
+  alouette::Field<double> v("v", nx, grid.localNy());
+  alouette::Field<double> au("au", nx, grid.localNy());
+  alouette::Field<double> av("av", nx, grid.localNy());
   double worst_sym = 0.0;
   double min_quad = std::numeric_limits<double>::max();
   for (int trial = 0; trial < 5; ++trial) {
@@ -613,12 +613,12 @@ void check_spd() {
     for (double& x : vv) x = nd(rng);
     fill(u, uv);
     fill(v, vv);
-    // apply_operator(a, out) computes A a INTO out, so the products go to the
+    // applyOperator(a, out) computes A a INTO out, so the products go to the
     // opposite-named buffers. Comparing <u,Au> with <v,Av> would be comparing two
     // quadratic forms: equal for an SPD operator too, and so a test that an
     // asymmetric transcription still passes.
-    s.apply_operator(v, av);  // av := A v
-    s.apply_operator(u, au);  // au := A u
+    s.applyOperator(v, av);  // av := A v
+    s.applyOperator(u, au);  // au := A u
     const std::vector<double> avd = dump(av);
     const std::vector<double> aud = dump(au);
     const double uav = dot(uv, avd);
@@ -640,10 +640,10 @@ void check_spd() {
  * leave a plausible half-iterated temperature behind, because the next phase step
  * would then evolve a state that was never solved for.
  */
-void check_refusals_and_staging() {
+void checkRefusalsAndStaging() {
   const int nx = 6, ny = 6;
   const double lx = 1.0, ly = 1.0;
-  auto grid = make_grid(nx, ny, lx, ly);
+  auto grid = makeGrid(nx, ny, lx, ly);
   BoundaryData faces;
   faces.x_faces = FaceKind::Insulated;
   faces.y_faces = FaceKind::Dirichlet;
@@ -666,19 +666,19 @@ void check_refusals_and_staging() {
 
   // --- construction -----------------------------------------------------------
   refuses("all-insulated box (singular, no gauge)", [] {
-    auto g = make_grid(4, 4, 1.0, 1.0);
+    auto g = makeGrid(4, 4, 1.0, 1.0);
     BoundaryData f;
     (void)BoundaryConduction(g, f);
   });
   refuses("Dirichlet on both axes (the lift is one-dimensional)", [] {
-    auto g = make_grid(4, 4, 1.0, 1.0);
+    auto g = makeGrid(4, 4, 1.0, 1.0);
     BoundaryData f;
     f.x_faces = FaceKind::Dirichlet;
     f.y_faces = FaceKind::Dirichlet;
     (void)BoundaryConduction(g, f);
   });
   refuses("a temperature prescribed on an insulated face", [] {
-    auto g = make_grid(4, 4, 1.0, 1.0);
+    auto g = makeGrid(4, 4, 1.0, 1.0);
     BoundaryData f;
     f.x_faces = FaceKind::Dirichlet;
     f.right = 300.0;
@@ -686,7 +686,7 @@ void check_refusals_and_staging() {
     (void)BoundaryConduction(g, f);
   });
   refuses("a non-finite face temperature", [] {
-    auto g = make_grid(4, 4, 1.0, 1.0);
+    auto g = makeGrid(4, 4, 1.0, 1.0);
     BoundaryData f;
     f.y_faces = FaceKind::Dirichlet;
     f.top = std::numeric_limits<double>::quiet_NaN();
@@ -697,7 +697,7 @@ void check_refusals_and_staging() {
     // drive (it has one rank, so `grid.size() > 1` is unreachable -- the np > 1
     // refusal is step 4's gate, and claiming it here would be a test that passes by
     // testing nothing). What IS checkable is that a one-rank box is accepted.
-    auto g = make_grid(4, 4, 1.0, 1.0);
+    auto g = makeGrid(4, 4, 1.0, 1.0);
     BoundaryData f;
     f.y_faces = FaceKind::Dirichlet;
     f.bottom = 1.0;
@@ -717,11 +717,11 @@ void check_refusals_and_staging() {
 
   // --- inputs -----------------------------------------------------------------
   BoundaryConduction s(grid, faces);
-  const std::size_t n = static_cast<std::size_t>(nx) * grid.local_ny();
+  const std::size_t n = static_cast<std::size_t>(nx) * grid.localNy();
   auto set_k = [&](const std::vector<double>& values) {
-    alouette::Field<double> kf("k", nx, grid.local_ny());
+    alouette::Field<double> kf("k", nx, grid.localNy());
     fill(kf, values);
-    s.set_conductivity(kf);
+    s.setConductivity(kf);
   };
   refuses("zero conductivity", [&] { set_k(std::vector<double>(n, 0.0)); });
   refuses("negative conductivity", [&] { set_k(std::vector<double>(n, -1.0)); });
@@ -732,60 +732,60 @@ void check_refusals_and_staging() {
     set_k(std::vector<double>(n, std::numeric_limits<double>::infinity()));
   });
   refuses("wrong-shaped conductivity", [&] {
-    alouette::Field<double> kf("k", 5, grid.local_ny());
+    alouette::Field<double> kf("k", 5, grid.localNy());
     fill(kf, std::vector<double>(kf.size(), 1.0));
-    s.set_conductivity(kf);
+    s.setConductivity(kf);
   });
   set_k(std::vector<double>(n, 2.0));
   refuses("wrong-shaped source", [&] {
-    alouette::Field<double> sf("s", nx, grid.local_ny() + 1);
+    alouette::Field<double> sf("s", nx, grid.localNy() + 1);
     fill(sf, std::vector<double>(sf.size(), 1.0));
-    s.set_source(sf);
+    s.setSource(sf);
   });
   refuses("NaN source", [&] {
-    alouette::Field<double> sf("s", nx, grid.local_ny());
+    alouette::Field<double> sf("s", nx, grid.localNy());
     fill(sf, std::vector<double>(sf.size(), std::numeric_limits<double>::quiet_NaN()));
-    s.set_source(sf);
+    s.setSource(sf);
   });
   {
     BoundaryConduction fresh(grid, faces);
-    alouette::Field<double> kf("k", nx, grid.local_ny());
+    alouette::Field<double> kf("k", nx, grid.localNy());
     fill(kf, std::vector<double>(n, 2.0));
-    fresh.set_conductivity(kf);
-    // `solve` before `set_source` (and the mirror case) is a configuration error,
+    fresh.setConductivity(kf);
+    // `solve` before `setSource` (and the mirror case) is a configuration error,
     // not something to guess a zero source for.
     refuses("solve before the source has been set", [&] { fresh.solve(10, 1e-12, 1e-9); });
   }
   {
-    alouette::Field<double> sf("s", nx, grid.local_ny());
+    alouette::Field<double> sf("s", nx, grid.localNy());
     fill(sf, std::vector<double>(n, 0.0));
     BoundaryConduction fresh(grid, faces);
-    fresh.set_source(sf);
+    fresh.setSource(sf);
     refuses("solve before the conductivity has been set",
             [&] { fresh.solve(10, 1e-12, 1e-9); });
   }
 
-  alouette::Field<double> sf("s", nx, grid.local_ny());
+  alouette::Field<double> sf("s", nx, grid.localNy());
   fill(sf, std::vector<double>(n, 0.0));
-  s.set_source(sf);
+  s.setSource(sf);
   refuses("solve with no absolute floor (atol = 0)", [&] { s.solve(10, 0.0, 0.0); });
   refuses("solve with max_iter = 0", [&] { s.solve(0, 1e-12, 1e-9); });
   refuses("solve with a negative rtol", [&] { s.solve(10, -1e-12, 1e-9); });
   refuses("solve with a NaN atol", [&] {
     s.solve(10, 1e-12, std::numeric_limits<double>::quiet_NaN());
   });
-  refuses("a heat-flow query for an unknown face", [&] { (void)s.boundary_heat_out(7); });
-  refuses("apply_operator in place", [&] {
-    alouette::Field<double> u("u", nx, grid.local_ny());
+  refuses("a heat-flow query for an unknown face", [&] { (void)s.boundaryHeatOut(7); });
+  refuses("applyOperator in place", [&] {
+    alouette::Field<double> u("u", nx, grid.localNy());
     fill(u, std::vector<double>(n, 1.0));
-    s.apply_operator(u, u);
+    s.applyOperator(u, u);
   });
   refuses("a heat-flow query before any accepted solve", [] {
     // Deliberately NOT solved: the guard is `has_solution_`, which is separate from
     // `iterations_ == 0` because a zero-iteration solve (the lift already IS the
     // answer, which happens for constant k with a linear load) is a real accepted
     // state and must not be mistaken for "nothing computed yet".
-    auto g = make_grid(4, 4, 1.0, 1.0);
+    auto g = makeGrid(4, 4, 1.0, 1.0);
     BoundaryData f;
     f.y_faces = FaceKind::Dirichlet;
     f.bottom = 2.0;
@@ -793,11 +793,11 @@ void check_refusals_and_staging() {
     BoundaryConduction fresh(g, f);
     alouette::Field<double> kf("k", 4, 4);
     fill(kf, std::vector<double>(16, 1.0));
-    fresh.set_conductivity(kf);
+    fresh.setConductivity(kf);
     alouette::Field<double> sf2("s", 4, 4);
     fill(sf2, std::vector<double>(16, 0.0));
-    fresh.set_source(sf2);
-    (void)fresh.boundary_heat_out(1);
+    fresh.setSource(sf2);
+    (void)fresh.boundaryHeatOut(1);
   });
 
   // --- staging --------------------------------------------------------------
@@ -811,11 +811,11 @@ void check_refusals_and_staging() {
     for (double& x : het) x = d(rng);
   }
   set_k(het);
-  alouette::Field<double> sf2("s", nx, grid.local_ny());
+  alouette::Field<double> sf2("s", nx, grid.localNy());
   fill(sf2, std::vector<double>(n, 150.0));
-  s.set_source(sf2);
+  s.setSource(sf2);
   const double kmax_het = *std::max_element(het.begin(), het.end());
-  s.solve(5000, 1e-12, data_atol(nx, ny, lx, ly, kmax_het, 150.0, 2025.0));
+  s.solve(5000, 1e-12, dataAtol(nx, ny, lx, ly, kmax_het, 150.0, 2025.0));
   const std::vector<double> accepted = dump(s.temperature());
   expect(accepted.size() == n, "a converged solve publishes a temperature");
   const int kept_iterations = s.iterations();
@@ -845,19 +845,19 @@ void check_refusals_and_staging() {
  */
 static int run() {
   std::printf("-- the two boundary rows section 4.1 names\n");
-  check_boundary_rows();
+  checkBoundaryRows();
   std::printf("-- constant k, no source: the linear profile and its flux\n");
-  check_linear_profile();
+  checkLinearProfile();
   std::printf("-- laminates: the discrete network as a resistor chain\n");
-  check_laminates();
+  checkLaminates();
   std::printf("-- dense oracle and the W/m balance\n");
-  check_dense_oracle();
+  checkDenseOracle();
   std::printf("-- manufactured mixed-basis field: refinement order\n");
-  check_refinement();
+  checkRefinement();
   std::printf("-- SPD of the homogeneous operator\n");
-  check_spd();
+  checkSpd();
   std::printf("-- refusals and staging\n");
-  check_refusals_and_staging();
+  checkRefusalsAndStaging();
   return failures == 0 ? 0 : 1;
 }
 

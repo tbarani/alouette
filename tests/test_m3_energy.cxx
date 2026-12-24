@@ -40,7 +40,7 @@ void check(const char* what, double got, double want, double tol) {
   }
 }
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   std::printf("  %-66s %s\n", what, ok ? "ok" : "FAIL");
   if (!ok) {
     ++failures;
@@ -51,17 +51,17 @@ void check_true(const char* what, bool ok) {
 /// perturbations have zero mean, so the perturbations do not change the
 /// composition or the mean order parameter -- the derivative is purely a shape
 /// derivative.
-double base_phi(double x, double y) {
+double basePhi(double x, double y) {
   return 0.45 + 0.08 * std::cos(x) * std::cos(y);
 }
-double base_c(double x, double y) {
+double baseC(double x, double y) {
   return 0.42 + 0.03 * std::sin(x) * std::sin(y);
 }
-double dphi_shape(double x, double y) { return std::sin(x) * std::sin(y); }
-double dc_shape(double x, double y) { return std::cos(x) * std::cos(y); }
+double dphiShape(double x, double y) { return std::sin(x) * std::sin(y); }
+double dcShape(double x, double y) { return std::cos(x) * std::cos(y); }
 
-/// Set phi = base_phi + a*dphi_shape, c = base_c + b*dc_shape.
-void set_state(alouette::StabilizedSemiImplicit& s, double a, double b) {
+/// Set phi = basePhi + a*dphiShape, c = baseC + b*dcShape.
+void setState(alouette::StabilizedSemiImplicit& s, double a, double b) {
   const alouette::SpectralGrid& g = s.grid();
   alouette::Field<double>& p = s.field(0);
   alouette::Field<double>& c = s.field(1);
@@ -69,8 +69,8 @@ void set_state(alouette::StabilizedSemiImplicit& s, double a, double b) {
     for (int i = 0; i < p.extent(0); ++i) {
       const double x = static_cast<double>(i) * g.dx;
       const double y = static_cast<double>(j) * g.dy;
-      p.host(i, j) = base_phi(x, y) + a * dphi_shape(x, y);
-      c.host(i, j) = base_c(x, y) + b * dc_shape(x, y);
+      p.host(i, j) = basePhi(x, y) + a * dphiShape(x, y);
+      c.host(i, j) = baseC(x, y) + b * dcShape(x, y);
     }
   }
 }
@@ -104,8 +104,8 @@ static int run() {
   const double dV = grid.dx * grid.dy * grid.dz;
 
   // ---- the spectral Laplacian, the same convention lyapunov() uses --------
-  auto fft = alouette::make_heffte_backend_2d_c2c(kN, kN,
-                                                  alouette::Runtime::mpi_comm());
+  auto fft = alouette::makeHeffteBackend2dC2c(kN, kN,
+                                                  alouette::Runtime::mpiComm());
   alouette::Field<std::complex<double>> that("that", kN, kN);
   alouette::Field<double> lap("lap", kN, kN);
   auto laplacian_of = [&](const alouette::Field<double>& f) {
@@ -119,7 +119,7 @@ static int run() {
   };
 
   // ---- the base state ------------------------------------------------------
-  set_state(solver, 0.0, 0.0);
+  setState(solver, 0.0, 0.0);
   const double F0 = solver.lyapunov();
   std::printf("  base state: F = %.12f\n", F0);
 
@@ -131,7 +131,7 @@ static int run() {
     for (int j = 0; j < kN; ++j) {
       for (int i = 0; i < kN; ++i) {
         mu_base[static_cast<std::size_t>(j) * kN + i] =
-            model.chemical_potential(p.host(i, j), c.host(i, j));
+            model.chemicalPotential(p.host(i, j), c.host(i, j));
       }
     }
   }
@@ -143,7 +143,7 @@ static int run() {
     for (int i = 0; i < kN; ++i) {
       const double x = static_cast<double>(i) * grid.dx;
       const double y = static_cast<double>(j) * grid.dy;
-      ref_c += mu_base[static_cast<std::size_t>(j) * kN + i] * dc_shape(x, y);
+      ref_c += mu_base[static_cast<std::size_t>(j) * kN + i] * dcShape(x, y);
     }
   }
   ref_c *= dV;
@@ -152,7 +152,7 @@ static int run() {
   double ref_p = 0.0;
   {
     const alouette::Field<double>& p = solver.field(0);
-    const double kappa = model.gradient_coeff(0);
+    const double kappa = model.gradientCoeff(0);
     for (int j = 0; j < kN; ++j) {
       for (int i = 0; i < kN; ++i) {
         const double x = static_cast<double>(i) * grid.dx;
@@ -160,11 +160,11 @@ static int run() {
         const double phi = p.host(i, j);
         const double mu = mu_base[static_cast<std::size_t>(j) * kN + i];
         const double dh = 6.0 * phi * (1.0 - phi);
-        const double dw = model.phase_grand_potential(0, mu) -
-                          model.phase_grand_potential(1, mu);
+        const double dw = model.phaseGrandPotential(0, mu) -
+                          model.phaseGrandPotential(1, mu);
         const double integrand =
-            -kappa * lap.host(i, j) + 1.0 * model.barrier_prime(phi) + dh * dw;
-        ref_p += integrand * dphi_shape(x, y);
+            -kappa * lap.host(i, j) + 1.0 * model.barrierPrime(phi) + dh * dw;
+        ref_p += integrand * dphiShape(x, y);
       }
     }
     ref_p *= dV;
@@ -179,9 +179,9 @@ static int run() {
   // Up to eps = 0.1, which keeps c in [0.29, 0.55] -- the admissible range the
   // specification asks for -- and pushes the roundoff floor down to ~1e-14.
   for (double eps : {0.1, 0.05, 0.01, 1e-3, 1e-4, 1e-5}) {
-    set_state(solver, 0.0, eps);
+    setState(solver, 0.0, eps);
     const double fp = solver.lyapunov();
-    set_state(solver, 0.0, -eps);
+    setState(solver, 0.0, -eps);
     const double fm = solver.lyapunov();
     const double dnum = (fp - fm) / (2.0 * eps);
     const double e = std::abs(dnum - ref_c);
@@ -213,7 +213,7 @@ static int run() {
     }
     std::printf("  err * eps spans [%.3e, %.3e]; one ulp of |F| = %.3e\n", lo,
                 hi, std::abs(F0) * 2.3e-16);
-    check_true("err * eps is constant to within 20x (roundoff, no truncation)",
+    checkTrue("err * eps is constant to within 20x (roundoff, no truncation)",
                hi / lo <= 20.0);
   }
 
@@ -223,9 +223,9 @@ static int run() {
   std::vector<double> errs_p;
   std::vector<double> eps_p;
   for (double eps : {1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7}) {
-    set_state(solver, eps, 0.0);
+    setState(solver, eps, 0.0);
     const double fp = solver.lyapunov();
-    set_state(solver, -eps, 0.0);
+    setState(solver, -eps, 0.0);
     const double fm = solver.lyapunov();
     const double dnum = (fp - fm) / (2.0 * eps);
     const double e = std::abs(dnum - ref_p);
@@ -240,7 +240,7 @@ static int run() {
     const double floor_p = std::abs(F0) * 2.3e-16 / eps_p[argmin];
     std::printf("  sweep minimum at eps = %.1e (interior), roundoff floor "
                 "there = %.3e\n", eps_p[argmin], floor_p);
-    check_true("the sweep minimum is interior (truncation then roundoff)",
+    checkTrue("the sweep minimum is interior (truncation then roundoff)",
                argmin > 0 && argmin + 1 < errs_p.size());
     check("dF/dphi (best over the sweep) vs the spec's bracket", best_p, 0.0,
           10.0 * floor_p);
@@ -256,12 +256,12 @@ static int run() {
       // h = 1e-3: the identity is exact, so the only error is roundoff
       // (~|omega| eps_machine / h), and a larger h lowers it.
       const double h = 1e-3;
-      const double domega = (model.phase_grand_potential(phase, mu + h) -
-                             model.phase_grand_potential(phase, mu - h)) /
+      const double domega = (model.phaseGrandPotential(phase, mu + h) -
+                             model.phaseGrandPotential(phase, mu - h)) /
                             (2.0 * h);
       worst_legendre =
           std::max(worst_legendre,
-                   std::abs(domega + model.phase_composition(phase, mu)));
+                   std::abs(domega + model.phaseComposition(phase, mu)));
     }
   }
   std::printf("\n");

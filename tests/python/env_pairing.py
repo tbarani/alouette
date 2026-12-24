@@ -29,22 +29,22 @@ except ImportError:
 
 
 class EnvPairingTest(unittest.TestCase):
-    def test_import(self):
+    def testImport(self):
         import alouette
         self.assertTrue(hasattr(alouette, 'init'))
         self.assertTrue(hasattr(alouette, 'finalize'))
         self.assertTrue(hasattr(alouette, 'rank'))
         self.assertTrue(hasattr(alouette, 'size'))
-        self.assertTrue(hasattr(alouette, 'model_names'))
+        self.assertTrue(hasattr(alouette, 'modelNames'))
 
-    def test_model_names_not_empty(self):
+    def testModelNamesNotEmpty(self):
         import alouette
-        names = alouette.model_names()
+        names = alouette.modelNames()
         self.assertIsInstance(names, list)
         self.assertGreater(len(names), 0,
-            "model_names() returned an empty list: the codegen registry is empty?")
+            "modelNames() returned an empty list: the codegen registry is empty?")
 
-    def test_numpy_round_trip(self):
+    def testNumpyRoundTrip(self):
         if not _HAS_NUMPY:
             self.skipTest("numpy not available in the env")
         import alouette
@@ -54,7 +54,7 @@ class EnvPairingTest(unittest.TestCase):
             model = alouette.Model("spinodal_ch")
             solver = alouette.Solver(grid, model, dt=0.01)
             data = np.arange(16, dtype=np.float64).reshape((1, 4, 4))
-            solver.set_field(0, data)
+            solver.setField(0, data)
             arr = solver.field(0)
             self.assertEqual(arr.shape, (1, 4, 4))
             self.assertEqual(float(arr.sum()), 120.0)

@@ -66,16 +66,16 @@ S ≥ 0.10 empirically for monotone decay. `AdamsBashforthMoulton` (Marlin's
 scheme) is available but is first order regardless of `predictor_order` (the
 backward-Euler linear term caps it) and discards its history whenever `dt` or
 the substep count changes; keep the stabilized scheme as default.
-`set_dt`/`set_substeps` exist so benchmark runners can mirror another code's
+`setDt`/`setSubsteps` exist so benchmark runners can mirror another code's
 schedule. The default legacy two-thirds filter is not exact cubic
 dealiasing; see [FFT filter details](THEORY_FFT.md#5-dealiasing).
 
 Variable coefficients (see `THEORY_FFT.md` §2) use the reference split; the
-flux hook (`Model::has_flux`/`flux_density`) carries the conservative transport.
+flux hook (`Model::has_flux`/`fluxDensity`) carries the conservative transport.
 
 ## 3. Time stepping is a choice, not physics
 
-`set_dt` changes dt between steps; `set_substeps(n)` makes each `step()` take
+`setDt` changes dt between steps; `setSubsteps(n)` makes each `step()` take
 `n` inner updates of `dt/n`. A fixed effective dt and a substepped adaptive
 schedule agree to the discretisation level (measured 7e-4 on PFHub BM1a). The
 benchmarks in `benchmarks/` (Marlin's 01 = PFHub BM1a, 02 Ostwald) are

@@ -64,7 +64,7 @@ from pathlib import Path
 import numpy as np
 
 import alouette
-from io_formats import assert_same_values, decode_u0, mosaic_pieces
+from io_formats import assertSameValues, decodeU0, mosaicPieces
 
 FORMATS = ("ascii", "binary", "hdf5")
 NX = 16
@@ -94,7 +94,7 @@ XDMF_TRUNCATED_ENTRY = XDMF_TRUNCATED_COLLECTION + (
 )
 
 
-def make_ic():
+def makeIc():
     """The hand-derived global initial state: deterministic and non-uniform.
 
     Non-uniform on purpose: a decoded comparison over a constant field could
@@ -104,30 +104,30 @@ def make_ic():
     return IC_FILL + 0.001 * ramp
 
 
-def frame_suffix(token, nranks):
-    """Suffix of frame_path() and of the file name a collector records."""
+def frameSuffix(token, nranks):
+    """Suffix of framePath() and of the file name a collector records."""
     if token == "hdf5":
         return ".h5"
     return ".pvti" if nranks > 1 else ".vti"
 
 
-def collector_suffix(token):
+def collectorSuffix(token):
     return ".xmf" if token == "hdf5" else ".pvd"
 
 
-def expected_frame_path(directory, label, index, token, nranks):
-    return f"{directory}/{label}_{index:06d}{frame_suffix(token, nranks)}"
+def expectedFramePath(directory, label, index, token, nranks):
+    return f"{directory}/{label}_{index:06d}{frameSuffix(token, nranks)}"
 
 
-def expected_collector_path(directory, label, token):
-    return f"{directory}/{label}{collector_suffix(token)}"
+def expectedCollectorPath(directory, label, token):
+    return f"{directory}/{label}{collectorSuffix(token)}"
 
 
-def expected_tree_files(label, indices, token, nranks):
+def expectedTreeFiles(label, indices, token, nranks):
     """Hand-derived relative file set of one series directory."""
-    files = [f"{label}{collector_suffix(token)}"]
+    files = [f"{label}{collectorSuffix(token)}"]
     for index in indices:
-        files.append(f"{label}_{index:06d}{frame_suffix(token, nranks)}")
+        files.append(f"{label}_{index:06d}{frameSuffix(token, nranks)}")
         if nranks > 1 and token != "hdf5":
             for r in range(nranks):
                 files.append(f"{label}_{index:06d}_r{r}.vti")
@@ -139,7 +139,7 @@ def barrier(solver):
     solver.gather(0)
 
 
-def open_series(directory, label, solver, token, nranks, **kwargs):
+def openSeries(directory, label, solver, token, nranks, **kwargs):
     """Construct a series, register u0, and pin the collector path.
 
     The binding-reported paths are checked against the hand-derived ones on
@@ -150,11 +150,11 @@ def open_series(directory, label, solver, token, nranks, **kwargs):
                                    format=token, **kwargs)
     try:
         series.add(FIELD, 0)
-        want = expected_collector_path(str(directory), label, token)
-        got = series.collector_path()
+        want = expectedCollectorPath(str(directory), label, token)
+        got = series.collectorPath()
         if got != want:
             raise AssertionError(
-                f"collector_path() = {got!r}, expected {want!r}")
+                f"collectorPath() = {got!r}, expected {want!r}")
     except BaseException:
         # Release before the frame joins a traceback: the strict finalize()
         # refuses while any series is alive.
@@ -163,17 +163,17 @@ def open_series(directory, label, solver, token, nranks, **kwargs):
     return series
 
 
-def pin_frame_path(series, directory, label, index, token, nranks):
-    want = expected_frame_path(str(directory), label, index, token, nranks)
-    got = series.frame_path(index)
+def pinFramePath(series, directory, label, index, token, nranks):
+    want = expectedFramePath(str(directory), label, index, token, nranks)
+    got = series.framePath(index)
     if got != want:
-        raise AssertionError(f"frame_path({index}) = {got!r}, expected {want!r}")
+        raise AssertionError(f"framePath({index}) = {got!r}, expected {want!r}")
 
 
-def expect_frame_count(series, want, what):
-    got = series.frame_count()
+def expectFrameCount(series, want, what):
+    got = series.frameCount()
     if got != want:
-        raise AssertionError(f"{what}: frame_count() = {got}, expected {want}")
+        raise AssertionError(f"{what}: frameCount() = {got}, expected {want}")
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +181,7 @@ def expect_frame_count(series, want, what):
 # production parsers in src/io/pvd.cxx and src/io/xdmf.cxx).
 # ---------------------------------------------------------------------------
 
-def read_pvd_entries(path):
+def readPvdEntries(path):
     """Return [(time, file)] for every <DataSet> of a .pvd, in document order."""
     text = Path(path).read_bytes().decode("ascii")
     entries = []
@@ -195,7 +195,7 @@ def read_pvd_entries(path):
     return entries
 
 
-def read_xmf_entries(path):
+def readXmfEntries(path):
     """Return [(time, h5 file)] for every Uniform grid of an .xmf, in order."""
     text = Path(path).read_bytes().decode("ascii")
     entries = []
@@ -212,13 +212,13 @@ def read_xmf_entries(path):
     return entries
 
 
-def read_collector_entries(path, token):
+def readCollectorEntries(path, token):
     if token == "hdf5":
-        return read_xmf_entries(path)
-    return read_pvd_entries(path)
+        return readXmfEntries(path)
+    return readPvdEntries(path)
 
 
-def expect_entries(entries, expected, what):
+def expectEntries(entries, expected, what):
     """Exact count, exact times, exact recorded file names."""
     if len(entries) != len(expected):
         raise AssertionError(
@@ -233,7 +233,7 @@ def expect_entries(entries, expected, what):
                 f"{what}: entry {index} file {got[1]!r}, expected {want[1]!r}")
 
 
-def is_valid_empty_collector(data, token):
+def isValidEmptyCollector(data, token):
     """Mirror of the C++ anchor's valid-empty document check."""
     text = data.decode("ascii")
     if token == "hdf5":
@@ -252,7 +252,7 @@ def is_valid_empty_collector(data, token):
 # Collective scenarios (executed identically on every rank).
 # ---------------------------------------------------------------------------
 
-def scenario_default_identity(solver, base, token, nranks):
+def scenarioDefaultIdentity(solver, base, token, nranks):
     """Default construction vs explicit append=False, restart_time=NaN."""
     root = base / token / "default_identity"
     dir_a = root / "default"
@@ -261,156 +261,156 @@ def scenario_default_identity(solver, base, token, nranks):
     series_a = None
     series_b = None
     try:
-        series_a = open_series(dir_a, label, solver, token, nranks)
-        series_b = open_series(dir_b, label, solver, token, nranks,
+        series_a = openSeries(dir_a, label, solver, token, nranks)
+        series_b = openSeries(dir_b, label, solver, token, nranks,
                                append=False, restart_time=NAN)
         for series in (series_a, series_b):
             for time in (0.0, 0.5):
                 series.write(time)
         for series, directory in ((series_a, dir_a), (series_b, dir_b)):
-            expect_frame_count(series, 2, f"[{token}] default identity {directory}")
+            expectFrameCount(series, 2, f"[{token}] default identity {directory}")
             for index in (0, 1):
-                pin_frame_path(series, directory, label, index, token, nranks)
+                pinFramePath(series, directory, label, index, token, nranks)
     finally:
         series_a = None
         series_b = None
 
 
-def scenario_truncate(solver, base, token, nranks):
+def scenarioTruncate(solver, base, token, nranks):
     """append=False with a finite restart_time truncates and resets to frame 0."""
     root = base / token / "truncate"
     label = "trunc"
     series = None
     try:
-        series = open_series(root, label, solver, token, nranks)
+        series = openSeries(root, label, solver, token, nranks)
         for time in (0.0, 0.5, 1.0):
             series.write(time)
-        expect_frame_count(series, 3, f"[{token}] truncate initial run")
+        expectFrameCount(series, 3, f"[{token}] truncate initial run")
         series = None
         barrier(solver)
         # Reopen WITHOUT appending but WITH a finite cutoff. The collector is
         # truncated and the series restarts at frame zero; the t=0.0 entry
         # (below the 0.5 cutoff) must NOT be retained, because the cutoff
         # applies only when appending.
-        series = open_series(root, label, solver, token, nranks,
+        series = openSeries(root, label, solver, token, nranks,
                              append=False, restart_time=0.5)
-        expect_frame_count(series, 0, f"[{token}] truncate reopen (reset)")
+        expectFrameCount(series, 0, f"[{token}] truncate reopen (reset)")
         series.write(2.0)
-        expect_frame_count(series, 1, f"[{token}] truncate after write")
-        pin_frame_path(series, root, label, 0, token, nranks)
+        expectFrameCount(series, 1, f"[{token}] truncate after write")
+        pinFramePath(series, root, label, 0, token, nranks)
     finally:
         series = None
 
 
-def scenario_append_nan(solver, base, token, nranks):
+def scenarioAppendNan(solver, base, token, nranks):
     """append=True with NaN preserves every entry and resumes numbering."""
     root = base / token / "append_nan"
     label = "seqn"
     series = None
     try:
-        series = open_series(root, label, solver, token, nranks)
+        series = openSeries(root, label, solver, token, nranks)
         for time in (0.0, 0.5, 1.0):
             series.write(time)
         series = None
         barrier(solver)
-        series = open_series(root, label, solver, token, nranks,
+        series = openSeries(root, label, solver, token, nranks,
                              append=True, restart_time=NAN)
-        expect_frame_count(series, 3, f"[{token}] append/NaN resume")
+        expectFrameCount(series, 3, f"[{token}] append/NaN resume")
         series.write(1.5)
-        expect_frame_count(series, 4, f"[{token}] append/NaN after write")
+        expectFrameCount(series, 4, f"[{token}] append/NaN after write")
         for index in range(4):
-            pin_frame_path(series, root, label, index, token, nranks)
+            pinFramePath(series, root, label, index, token, nranks)
     finally:
         series = None
 
 
-def scenario_append_inf(solver, base, token, nranks):
+def scenarioAppendInf(solver, base, token, nranks):
     """append=True with math.inf also imposes no cutoff (non-finite)."""
     root = base / token / "append_inf"
     label = "seqi"
     series = None
     try:
-        series = open_series(root, label, solver, token, nranks)
+        series = openSeries(root, label, solver, token, nranks)
         for time in (0.0, 0.5):
             series.write(time)
         series = None
         barrier(solver)
-        series = open_series(root, label, solver, token, nranks,
+        series = openSeries(root, label, solver, token, nranks,
                              append=True, restart_time=math.inf)
-        expect_frame_count(series, 2, f"[{token}] append/inf resume")
+        expectFrameCount(series, 2, f"[{token}] append/inf resume")
         series.write(1.0)
-        expect_frame_count(series, 3, f"[{token}] append/inf after write")
+        expectFrameCount(series, 3, f"[{token}] append/inf after write")
         for index in range(3):
-            pin_frame_path(series, root, label, index, token, nranks)
+            pinFramePath(series, root, label, index, token, nranks)
     finally:
         series = None
 
 
-def scenario_cutoff(solver, base, token, nranks):
+def scenarioCutoff(solver, base, token, nranks):
     """A finite cutoff drops entries at/after it; the resume must not collide."""
     root = base / token / "cutoff"
     label = "cut"
     series = None
     try:
-        series = open_series(root, label, solver, token, nranks)
+        series = openSeries(root, label, solver, token, nranks)
         for time in (0.0, 0.5, 1.0, 1.5):
             series.write(time)
         series = None
         barrier(solver)
         # Cutoff 0.5: only t=0.0 survives; the next frame index is 1, which
         # must not collide with the retained suffix (frame 0).
-        series = open_series(root, label, solver, token, nranks,
+        series = openSeries(root, label, solver, token, nranks,
                              append=True, restart_time=0.5)
-        expect_frame_count(series, 1, f"[{token}] cutoff resume")
+        expectFrameCount(series, 1, f"[{token}] cutoff resume")
         series.write(0.75)
-        expect_frame_count(series, 2, f"[{token}] cutoff after write")
+        expectFrameCount(series, 2, f"[{token}] cutoff after write")
         for index in (0, 1):
-            pin_frame_path(series, root, label, index, token, nranks)
+            pinFramePath(series, root, label, index, token, nranks)
     finally:
         series = None
 
 
-def scenario_missing(solver, base, token, nranks):
+def scenarioMissing(solver, base, token, nranks):
     """A missing collector with append=True starts a new series at frame 0."""
     root = base / token / "missing"
     label = "miss"
     series = None
     try:
-        series = open_series(root, label, solver, token, nranks,
+        series = openSeries(root, label, solver, token, nranks,
                              append=True, restart_time=NAN)
-        expect_frame_count(series, 0, f"[{token}] missing collector resume")
+        expectFrameCount(series, 0, f"[{token}] missing collector resume")
         series.write(0.25)
-        expect_frame_count(series, 1, f"[{token}] missing collector after write")
-        pin_frame_path(series, root, label, 0, token, nranks)
+        expectFrameCount(series, 1, f"[{token}] missing collector after write")
+        pinFramePath(series, root, label, 0, token, nranks)
     finally:
         series = None
 
 
-def scenario_empty(solver, base, token, nranks, rank, captured):
+def scenarioEmpty(solver, base, token, nranks, rank, captured):
     """A valid EMPTY collector (written with no frames) resumes at frame 0."""
     root = base / token / "empty"
     label = "empty"
     series = None
     try:
-        series = open_series(root, label, solver, token, nranks)
+        series = openSeries(root, label, solver, token, nranks)
         # No write(): the collector on disk is a valid, empty document.
         series = None
         barrier(solver)
         if rank == 0:
-            collector = Path(expected_collector_path(str(root), label, token))
+            collector = Path(expectedCollectorPath(str(root), label, token))
             captured["empty_bytes"][token] = collector.read_bytes()
         barrier(solver)
-        series = open_series(root, label, solver, token, nranks,
+        series = openSeries(root, label, solver, token, nranks,
                              append=True, restart_time=NAN)
-        expect_frame_count(series, 0, f"[{token}] valid-empty resume")
+        expectFrameCount(series, 0, f"[{token}] valid-empty resume")
         series.write(0.5)
-        expect_frame_count(series, 1, f"[{token}] valid-empty after write")
-        pin_frame_path(series, root, label, 0, token, nranks)
+        expectFrameCount(series, 1, f"[{token}] valid-empty after write")
+        pinFramePath(series, root, label, 0, token, nranks)
     finally:
         series = None
 
 
-def malformed_cases(token):
+def malformedCases(token):
     """(scenario, label, planted bytes, check_message) per collector type.
 
     check_message mirrors the C++ anchor: the arbitrary-text defect cases pin
@@ -425,12 +425,12 @@ def malformed_cases(token):
             ("truncated", "trunc", PVD_TRUNCATED, False))
 
 
-def scenario_malformed(solver, base, token, nranks, rank):
+def scenarioMalformed(solver, base, token, nranks, rank):
     """Arbitrary/truncated collectors: RuntimeError on EVERY rank, no rewrite."""
     writer = "XdmfWriter" if token == "hdf5" else "PvdWriter"
-    for scenario, label, payload, check_message in malformed_cases(token):
+    for scenario, label, payload, check_message in malformedCases(token):
         root = base / token / f"malformed_{scenario}"
-        collector = root / f"{label}{collector_suffix(token)}"
+        collector = root / f"{label}{collectorSuffix(token)}"
         if rank == 0:
             root.mkdir(parents=True, exist_ok=True)
             collector.write_bytes(payload)
@@ -467,7 +467,7 @@ def scenario_malformed(solver, base, token, nranks, rank):
 # strict finalization.
 # ---------------------------------------------------------------------------
 
-def compare_trees(dir_a, dir_b, what, expected_files):
+def compareTrees(dir_a, dir_b, what, expected_files):
     """Default vs explicit-default tree comparison.
 
     The relative file sets must be identical (and match the hand-derived
@@ -480,7 +480,7 @@ def compare_trees(dir_a, dir_b, what, expected_files):
     Their equality is required semantically instead -- decoded frame values
     for every frame index (the collective .h5 carries all ranks' slabs, so
     every rank piece is covered) and independent collector-entry equality --
-    by the checks in rank0_file_checks.
+    by the checks in rank0FileChecks.
     """
     dir_a = Path(dir_a)
     dir_b = Path(dir_b)
@@ -509,32 +509,32 @@ def compare_trees(dir_a, dir_b, what, expected_files):
     return files_a
 
 
-def decoded_frame_values(directory, label, index, token, nranks):
+def decodedFrameValues(directory, label, index, token, nranks):
     """Decode u0 from one frame; returns a list of value arrays (pieces)."""
     stem = f"{label}_{index:06d}"
     directory = Path(directory)
     if token == "hdf5":
-        values, _shape, _whole, _piece = decode_u0(
+        values, _shape, _whole, _piece = decodeU0(
             directory / f"{stem}.h5", token)
         return [values]
     if nranks == 1:
-        values, _shape, _whole, _piece = decode_u0(
+        values, _shape, _whole, _piece = decodeU0(
             directory / f"{stem}.vti", token)
         return [values]
     arrays = []
-    for _box, source in mosaic_pieces(directory / f"{stem}.pvti"):
+    for _box, source in mosaicPieces(directory / f"{stem}.pvti"):
         if not source.endswith(".vti"):
             raise AssertionError(f"mosaic piece source {source!r} lacks .vti")
         if not (directory / source).is_file():
             raise AssertionError(f"mosaic piece {source!r} is missing")
-        values, _shape, _whole, _piece = decode_u0(directory / source, token)
+        values, _shape, _whole, _piece = decodeU0(directory / source, token)
         arrays.append(values)
     if not arrays:
         raise AssertionError(f"no pieces decoded from {directory}/{stem}.pvti")
     return arrays
 
 
-def rank0_file_checks(base, nranks, captured):
+def rank0FileChecks(base, nranks, captured):
     # Stale-output probe: the sentinel tree was removed before the solver
     # existed; nothing stale may satisfy (or survive into) this run.
     if (base / "SENTINEL_STALE").exists():
@@ -544,9 +544,9 @@ def rank0_file_checks(base, nranks, captured):
     if not base.is_dir():
         raise AssertionError("no fresh output tree was written")
 
-    ic = make_ic()
+    ic = makeIc()
     for token in FORMATS:
-        ref = frame_suffix(token, nranks)
+        ref = frameSuffix(token, nranks)
         tag = f"[{token}]"
 
         # --- default vs explicit append=False, restart_time=NaN ------------
@@ -556,76 +556,76 @@ def rank0_file_checks(base, nranks, captured):
         what = f"{tag} default identity"
         # Identical relative file sets, and byte equality for every
         # deterministic file (.h5 frames are skipped there -- see
-        # compare_trees; their equality is required below, semantically).
-        compare_trees(dir_a, dir_b, what,
-                      expected_tree_files("f1", (0, 1), token, nranks))
+        # compareTrees; their equality is required below, semantically).
+        compareTrees(dir_a, dir_b, what,
+                      expectedTreeFiles("f1", (0, 1), token, nranks))
         # Decoded frame values for every frame index and every rank piece
         # (for .h5 this decoded equality is the REQUIRED check, not a
         # supplement; the collective .h5 carries all ranks' slabs), plus
         # independent collector-entry equality for both trees.
         for index in (0, 1):
-            values_a = decoded_frame_values(dir_a, "f1", index, token, nranks)
-            values_b = decoded_frame_values(dir_b, "f1", index, token, nranks)
+            values_a = decodedFrameValues(dir_a, "f1", index, token, nranks)
+            values_b = decodedFrameValues(dir_b, "f1", index, token, nranks)
             if len(values_a) != len(values_b):
                 raise AssertionError(f"{what}: decoded piece counts differ")
             for k, (va, vb) in enumerate(zip(values_a, values_b)):
-                assert_same_values(va, vb, f"{what} frame {index} piece {k}")
+                assertSameValues(va, vb, f"{what} frame {index} piece {k}")
                 if np.all(va == va.flat[0]):
                     raise AssertionError(
                         f"{what}: decoded frame {index} piece {k} is constant; "
                         "the comparison would not see a stale buffer")
             if nranks == 1:
-                assert_same_values(values_a[0], ic.ravel(),
+                assertSameValues(values_a[0], ic.ravel(),
                                    f"{what} frame {index} vs hand-derived IC")
-        entries_a = read_collector_entries(
-            expected_collector_path(str(dir_a), "f1", token), token)
-        entries_b = read_collector_entries(
-            expected_collector_path(str(dir_b), "f1", token), token)
+        entries_a = readCollectorEntries(
+            expectedCollectorPath(str(dir_a), "f1", token), token)
+        entries_b = readCollectorEntries(
+            expectedCollectorPath(str(dir_b), "f1", token), token)
         expected_entries = [(0.0, f"f1_000000{ref}"), (0.5, f"f1_000001{ref}")]
-        expect_entries(entries_a, expected_entries, f"{what} collector A")
-        expect_entries(entries_b, expected_entries, f"{what} collector B")
+        expectEntries(entries_a, expected_entries, f"{what} collector A")
+        expectEntries(entries_b, expected_entries, f"{what} collector B")
 
         # --- truncate: append=False + finite cutoff resets to frame zero ---
         root = base / token / "truncate"
-        collector = expected_collector_path(str(root), "trunc", token)
-        expect_entries(read_collector_entries(collector, token),
+        collector = expectedCollectorPath(str(root), "trunc", token)
+        expectEntries(readCollectorEntries(collector, token),
                        [(2.0, f"trunc_000000{ref}")],
                        f"{tag} truncate collector")
-        if not Path(expected_frame_path(str(root), "trunc", 0, token,
+        if not Path(expectedFramePath(str(root), "trunc", 0, token,
                                         nranks)).is_file():
             raise AssertionError(f"{tag} truncate: frame 0 was not written")
 
         # --- append/NaN: entries preserved, numbering resumed --------------
         root = base / token / "append_nan"
-        collector = expected_collector_path(str(root), "seqn", token)
-        expect_entries(read_collector_entries(collector, token),
+        collector = expectedCollectorPath(str(root), "seqn", token)
+        expectEntries(readCollectorEntries(collector, token),
                        [(0.0, f"seqn_000000{ref}"), (0.5, f"seqn_000001{ref}"),
                         (1.0, f"seqn_000002{ref}"), (1.5, f"seqn_000003{ref}")],
                        f"{tag} append/NaN collector")
         for index in range(4):
-            if not Path(expected_frame_path(str(root), "seqn", index, token,
+            if not Path(expectedFramePath(str(root), "seqn", index, token,
                                             nranks)).is_file():
                 raise AssertionError(
                     f"{tag} append/NaN: frame {index} was not written")
 
         # --- append/inf: non-finite cutoff preserves entries too -----------
         root = base / token / "append_inf"
-        collector = expected_collector_path(str(root), "seqi", token)
-        expect_entries(read_collector_entries(collector, token),
+        collector = expectedCollectorPath(str(root), "seqi", token)
+        expectEntries(readCollectorEntries(collector, token),
                        [(0.0, f"seqi_000000{ref}"), (0.5, f"seqi_000001{ref}"),
                         (1.0, f"seqi_000002{ref}")],
                        f"{tag} append/inf collector")
         for index in range(3):
-            if not Path(expected_frame_path(str(root), "seqi", index, token,
+            if not Path(expectedFramePath(str(root), "seqi", index, token,
                                             nranks)).is_file():
                 raise AssertionError(
                     f"{tag} append/inf: frame {index} was not written")
 
         # --- cutoff: entries at/after 0.5 dropped, no suffix collision -----
         root = base / token / "cutoff"
-        collector = expected_collector_path(str(root), "cut", token)
-        entries = read_collector_entries(collector, token)
-        expect_entries(entries,
+        collector = expectedCollectorPath(str(root), "cut", token)
+        entries = readCollectorEntries(collector, token)
+        expectEntries(entries,
                        [(0.0, f"cut_000000{ref}"), (0.75, f"cut_000001{ref}")],
                        f"{tag} cutoff collector")
         for time, _fn in entries:
@@ -633,17 +633,17 @@ def rank0_file_checks(base, nranks, captured):
                 raise AssertionError(
                     f"{tag} cutoff: dropped entry at {time} survives")
         for index in (0, 1):
-            if not Path(expected_frame_path(str(root), "cut", index, token,
+            if not Path(expectedFramePath(str(root), "cut", index, token,
                                             nranks)).is_file():
                 raise AssertionError(f"{tag} cutoff: frame {index} missing")
 
         # --- missing collector resumes at frame zero -----------------------
         root = base / token / "missing"
-        collector = expected_collector_path(str(root), "miss", token)
-        expect_entries(read_collector_entries(collector, token),
+        collector = expectedCollectorPath(str(root), "miss", token)
+        expectEntries(readCollectorEntries(collector, token),
                        [(0.25, f"miss_000000{ref}")],
                        f"{tag} missing collector")
-        if not Path(expected_frame_path(str(root), "miss", 0, token,
+        if not Path(expectedFramePath(str(root), "miss", 0, token,
                                         nranks)).is_file():
             raise AssertionError(f"{tag} missing: frame 0 was not written")
 
@@ -652,21 +652,21 @@ def rank0_file_checks(base, nranks, captured):
         empty_bytes = captured["empty_bytes"].get(token)
         if empty_bytes is None:
             raise AssertionError(f"{tag} valid-empty bytes were not captured")
-        if not is_valid_empty_collector(empty_bytes, token):
+        if not isValidEmptyCollector(empty_bytes, token):
             raise AssertionError(
                 f"{tag} the no-write collector is not a valid empty document")
-        collector = expected_collector_path(str(root), "empty", token)
-        expect_entries(read_collector_entries(collector, token),
+        collector = expectedCollectorPath(str(root), "empty", token)
+        expectEntries(readCollectorEntries(collector, token),
                        [(0.5, f"empty_000000{ref}")],
                        f"{tag} valid-empty collector")
-        if not Path(expected_frame_path(str(root), "empty", 0, token,
+        if not Path(expectedFramePath(str(root), "empty", 0, token,
                                         nranks)).is_file():
             raise AssertionError(f"{tag} valid-empty: frame 0 was not written")
 
         # --- malformed collectors: bytes untouched, no new frame -----------
-        for scenario, label, payload, _check in malformed_cases(token):
+        for scenario, label, payload, _check in malformedCases(token):
             root = base / token / f"malformed_{scenario}"
-            collector = root / f"{label}{collector_suffix(token)}"
+            collector = root / f"{label}{collectorSuffix(token)}"
             if not collector.is_file():
                 raise AssertionError(f"{tag} {scenario}: collector is missing")
             if collector.read_bytes() != payload:
@@ -674,7 +674,7 @@ def rank0_file_checks(base, nranks, captured):
                     f"{tag} {scenario}: the malformed collector bytes changed "
                     "(refusal happened after truncation)")
             files = sorted(p.name for p in root.iterdir() if p.is_file())
-            if files != [f"{label}{collector_suffix(token)}"]:
+            if files != [f"{label}{collectorSuffix(token)}"]:
                 raise AssertionError(
                     f"{tag} {scenario}: unexpected files {files}; a new frame "
                     "was written despite the refusal")
@@ -711,23 +711,23 @@ def main():
         # Cleanup barrier, following solver construction: no rank can write
         # an output before rank 0 has removed the stale tree.
         barrier(solver)
-        solver.set_field(0, make_ic())
+        solver.setField(0, makeIc())
         for token in FORMATS:
-            scenario_default_identity(solver, base, token, nranks)
+            scenarioDefaultIdentity(solver, base, token, nranks)
             barrier(solver)
-            scenario_truncate(solver, base, token, nranks)
+            scenarioTruncate(solver, base, token, nranks)
             barrier(solver)
-            scenario_append_nan(solver, base, token, nranks)
+            scenarioAppendNan(solver, base, token, nranks)
             barrier(solver)
-            scenario_append_inf(solver, base, token, nranks)
+            scenarioAppendInf(solver, base, token, nranks)
             barrier(solver)
-            scenario_cutoff(solver, base, token, nranks)
+            scenarioCutoff(solver, base, token, nranks)
             barrier(solver)
-            scenario_missing(solver, base, token, nranks)
+            scenarioMissing(solver, base, token, nranks)
             barrier(solver)
-            scenario_empty(solver, base, token, nranks, rank, captured)
+            scenarioEmpty(solver, base, token, nranks, rank, captured)
             barrier(solver)
-            scenario_malformed(solver, base, token, nranks, rank)
+            scenarioMalformed(solver, base, token, nranks, rank)
             barrier(solver)
     finally:
         # Release every binding before the strict finalize().
@@ -737,7 +737,7 @@ def main():
         alouette.finalize()
     if rank != 0:
         return 0
-    rank0_file_checks(base, nranks, captured)
+    rank0FileChecks(base, nranks, captured)
     print("PASS: Python OutputSeries append/restart matches the C++ collector "
           f"contract (np={nranks}, ascii + binary + hdf5; default vs "
           "explicit-default trees: identical file sets, byte-identical "

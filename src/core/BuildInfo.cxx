@@ -12,9 +12,9 @@
 #include <nlohmann/json.hpp>
 
 namespace alouette {
-std::string build_info_json() {
+std::string buildInfoJson() {
   return nlohmann::json{
-      {"schema_version", 1}, {"project_version", build_stamp::version},
+      {"schemaVersion", 1}, {"project_version", build_stamp::version},
       {"source", {{"revision", build_stamp::revision},
           {"tracked_dirty", build_stamp::git_available ?
               nlohmann::json(build_stamp::tracked_dirty) : nlohmann::json(nullptr)},
@@ -27,7 +27,7 @@ std::string build_info_json() {
       {"configured_dependencies", {{"kokkos", build_stamp::kokkos_version},
           {"heffte", build_stamp::heffte_version}, {"hdf5", build_stamp::hdf5_version}}},
       {"features", {{"mgis", build_stamp::mgis},
-          {"cuda_execution", cuda_execution_compiled()},
+          {"cudaExecution", cudaExecutionCompiled()},
           {"python_bindings_requested", build_stamp::python}}},
       {"binary_digest", nullptr}, {"reproducible_build_certified", false}}.dump();
 }

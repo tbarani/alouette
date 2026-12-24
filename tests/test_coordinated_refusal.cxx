@@ -49,13 +49,13 @@ constexpr const char* kSelfPrefix =
 constexpr const char* kWorldPrefix =
     "rank 1: rank 0: fission-gas: a cell was refused by the pointwise kernel (";
 
-int world_rank() {
+int worldRank() {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   return rank;
 }
 
-int world_size() {
+int worldSize() {
   int size = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &size);
   return size;
@@ -85,7 +85,7 @@ void say(int rank, const std::string& text) {
 }
 
 /// True when `text` begins with `prefix`.
-bool starts_with(const std::string& text, const std::string& prefix) {
+bool startsWith(const std::string& text, const std::string& prefix) {
   return text.rfind(prefix, 0) == 0;
 }
 
@@ -94,7 +94,7 @@ bool starts_with(const std::string& text, const std::string& prefix) {
  *
  * \return The parameter set (the bubble and one grain).
  */
-alouette::FissionGasParams make_params() {
+alouette::FissionGasParams makeParams() {
   alouette::FissionGasParams params;
   params.phases = 2;
   params.barrier_coeff = 1.0;
@@ -125,8 +125,8 @@ alouette::FissionGasParams make_params() {
  * \param solver The SELF-comm solver (a whole-cell slab).
  * \param n_eta  The model's number of non-conserved fields.
  */
-void fill_healthy(alouette::StabilizedSemiImplicit& solver, int n_eta) {
-  const int n_conserved = solver.n_fields() - n_eta;
+void fillHealthy(alouette::StabilizedSemiImplicit& solver, int n_eta) {
+  const int n_conserved = solver.nFields() - n_eta;
   for (int i = 0; i < kN; ++i) {
     for (int j = 0; j < kN; ++j) {
       solver.field(0).host(i, j) = kBubblePhase;
@@ -144,8 +144,8 @@ void fill_healthy(alouette::StabilizedSemiImplicit& solver, int n_eta) {
  * \param solver The SELF-comm solver (a whole-cell slab).
  * \param n_eta  The model's number of non-conserved fields.
  */
-void fill_refused(alouette::StabilizedSemiImplicit& solver, int n_eta) {
-  const int n_conserved = solver.n_fields() - n_eta;
+void fillRefused(alouette::StabilizedSemiImplicit& solver, int n_eta) {
+  const int n_conserved = solver.nFields() - n_eta;
   for (int i = 0; i < kN; ++i) {
     for (int j = 0; j < kN; ++j) {
       for (int p = 0; p < n_eta; ++p) {
@@ -168,8 +168,8 @@ void fill_refused(alouette::StabilizedSemiImplicit& solver, int n_eta) {
  */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
-  const int rank = world_rank();
-  const int np = world_size();
+  const int rank = worldRank();
+  const int np = worldSize();
 
   int local_rc = 0;
   if (np != 2) {
@@ -192,8 +192,8 @@ int main(int argc, char** argv) {
 
     {
       try {
-        alouette::FissionGas model(make_params());
-        model.set_mpi_comm(self_comm);  // the S0 hook: guards reduce on SELF
+        alouette::FissionGas model(makeParams());
+        model.setMpiComm(self_comm);  // the S0 hook: guards reduce on SELF
 
         const alouette::SpectralGrid grid(kN, kN, kTwoPi, kTwoPi);
         auto solver = std::make_unique<alouette::StabilizedSemiImplicit>(
@@ -207,27 +207,27 @@ int main(int argc, char** argv) {
                     solver->field(0).extent(1) == kN &&
                     solver->field(0).extent(2) == 1,
                 "a MPI_COMM_SELF solver was handed a decomposed slab");
-        require(solver->local_x0() == 0 && solver->local_y0() == 0,
+        require(solver->localX0() == 0 && solver->localY0() == 0,
                 "a MPI_COMM_SELF solver has a non-zero pencil origin");
 
         if (rank == 1) {
-          fill_refused(*solver, model.n_nonconserved());
+          fillRefused(*solver, model.nNonconserved());
           try {
             solver->step();
           } catch (const std::exception& error) {
             local_message = error.what();
           }
           refusal_ok =
-              !local_message.empty() && starts_with(local_message, kSelfPrefix);
+              !local_message.empty() && startsWith(local_message, kSelfPrefix);
           say(rank, "SELF-comm refusal: " +
                         (local_message.empty() ? std::string("DID NOT THROW")
                                                : local_message));
         } else {
-          fill_healthy(*solver, model.n_nonconserved());
+          fillHealthy(*solver, model.nNonconserved());
           for (int step = 0; step < kHealthySteps; ++step) {
             solver->step();
           }
-          // A third guarded hook on a healthy state: `bulk_density` through
+          // A third guarded hook on a healthy state: `bulkDensity` through
           // the Lyapunov reduction, also a collective over the SELF comm.
           const double free_energy = solver->lyapunov();
           healthy_ok = std::isfinite(free_energy);
@@ -264,12 +264,12 @@ int main(int argc, char** argv) {
       message = unexpected;
     }
 
-    const std::string coordinated = alouette::core::collective_failure(
-        local_ok, message, alouette::Runtime::mpi_comm());
+    const std::string coordinated = alouette::core::collectiveFailure(
+        local_ok, message, alouette::Runtime::mpiComm());
 
     local_rc |= check(!coordinated.empty(),
                       "the world coordination returned no refusal", rank);
-    local_rc |= check(starts_with(coordinated, kWorldPrefix),
+    local_rc |= check(startsWith(coordinated, kWorldPrefix),
                       "the coordinated refusal is not the SELF text wrapped by "
                       "the world reduction",
                       rank);
@@ -317,7 +317,7 @@ int main(int argc, char** argv) {
     int failing_total = 0;
     MPI_Allreduce(&failing, &failing_total, 1, MPI_INT, MPI_SUM,
                   MPI_COMM_WORLD);
-    local_rc |= gold::check_abs("coordinated_refusal.failing_ranks",
+    local_rc |= gold::checkAbs("coordinated_refusal.failing_ranks",
                                 static_cast<double>(failing_total), 1.0, 0.0);
 
     // The world still works after the refusal: the barrier must complete.

@@ -27,7 +27,7 @@ namespace alouette {
 namespace {
 
 // Shared validation for the slab writers.
-void check_slab(const std::vector<NamedField>& fields, int global_nx,
+void checkSlab(const std::vector<NamedField>& fields, int global_nx,
                 int global_ny, int global_nz, int slab_x0, int slab_y0,
                 int slab_z0) {
   if (global_nx <= 0 || global_ny <= 0 || global_nz <= 0) {
@@ -71,7 +71,7 @@ constexpr std::size_t kValuesPerLine = 12;
 constexpr char kBase64Alphabet[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-void pack_le_u64(std::uint64_t value, unsigned char* dst) {
+void packLeU64(std::uint64_t value, unsigned char* dst) {
   if constexpr (std::endian::native == std::endian::little) {
     std::memcpy(dst, &value, sizeof(value));
   } else {
@@ -88,7 +88,7 @@ constexpr std::size_t kB64ChunkChars = 4 * kBase64ChunkTriples;
 static_assert(kRawChunkBytes % 3 == 0);
 static_assert(kRawChunkBytes % sizeof(double) == 0);
 
-void write_base64_chunk(std::ostream& out, const unsigned char* raw,
+void writeBase64Chunk(std::ostream& out, const unsigned char* raw,
                         std::size_t len,
                         std::array<char, kB64ChunkChars>& b64_chunk) {
   std::size_t in_pos = 0;
@@ -125,7 +125,7 @@ void write_base64_chunk(std::ostream& out, const unsigned char* raw,
   }
 }
 
-void write_base64_vti_payload(std::ostream& out, const double* data,
+void writeBase64VtiPayload(std::ostream& out, const double* data,
                               std::size_t count) {
   if (count > (std::numeric_limits<std::uint64_t>::max() - sizeof(std::uint64_t)) /
                   sizeof(double)) {
@@ -138,14 +138,14 @@ void write_base64_vti_payload(std::ostream& out, const double* data,
   std::array<unsigned char, kRawChunkBytes> raw_chunk;
   std::array<char, kB64ChunkChars> b64_chunk;
 
-  pack_le_u64(byte_len, raw_chunk.data());
+  packLeU64(byte_len, raw_chunk.data());
   std::size_t raw_fill = sizeof(std::uint64_t);
 
   if constexpr (std::endian::native == std::endian::little) {
     std::size_t pos = 0;
     while (pos < count) {
       if (raw_fill == raw_chunk.size()) {
-        write_base64_chunk(out, raw_chunk.data(), raw_fill, b64_chunk);
+        writeBase64Chunk(out, raw_chunk.data(), raw_fill, b64_chunk);
         raw_fill = 0;
       }
       const std::size_t avail_elems =
@@ -159,29 +159,29 @@ void write_base64_vti_payload(std::ostream& out, const double* data,
   } else {
     for (std::size_t k = 0; k < count; ++k) {
       if (raw_fill == raw_chunk.size()) {
-        write_base64_chunk(out, raw_chunk.data(), raw_fill, b64_chunk);
+        writeBase64Chunk(out, raw_chunk.data(), raw_fill, b64_chunk);
         raw_fill = 0;
       }
-      pack_le_u64(std::bit_cast<std::uint64_t>(data[k]),
+      packLeU64(std::bit_cast<std::uint64_t>(data[k]),
                   raw_chunk.data() + raw_fill);
       raw_fill += sizeof(double);
     }
   }
 
   if (raw_fill > 0) {
-    write_base64_chunk(out, raw_chunk.data(), raw_fill, b64_chunk);
+    writeBase64Chunk(out, raw_chunk.data(), raw_fill, b64_chunk);
   }
 }
 
 }  // namespace
 
-void write_vti_slab_arrays(const std::string& path,
+void writeVtiSlabArrays(const std::string& path,
                            const std::vector<NamedField>& fields, int global_nx,
                            int global_ny, int global_nz, int slab_x0,
                            int slab_y0, int slab_z0, double origin_x,
                            double origin_y, double origin_z, double dx,
                            double dy, double dz, VtiEncoding encoding) {
-  check_slab(fields, global_nx, global_ny, global_nz, slab_x0, slab_y0,
+  checkSlab(fields, global_nx, global_ny, global_nz, slab_x0, slab_y0,
              slab_z0);
   const int lnx = fields.front().data->extent(0);
   const int lny = fields.front().data->extent(1);
@@ -223,7 +223,7 @@ void write_vti_slab_arrays(const std::string& path,
       out << "        <DataArray type=\"Float64\" Name=\"" << f.name
           << "\" format=\"binary\" NumberOfComponents=\"1\">\n";
       out << "          ";
-      write_base64_vti_payload(out, data, count);
+      writeBase64VtiPayload(out, data, count);
       out << "\n        </DataArray>\n";
     }
   } else {
@@ -258,30 +258,30 @@ void write_vti_slab_arrays(const std::string& path,
   }
 }
 
-void write_vti_2d_slab_arrays(const std::string& path,
+void writeVti2dSlabArrays(const std::string& path,
                               const std::vector<NamedField>& fields,
                               int global_nx, int global_ny, int slab_x0,
                               int slab_y0, double origin_x, double origin_y,
                               double dx, double dy, VtiEncoding encoding) {
-  write_vti_slab_arrays(path, fields, global_nx, global_ny, 1, slab_x0, slab_y0,
+  writeVtiSlabArrays(path, fields, global_nx, global_ny, 1, slab_x0, slab_y0,
                         0, origin_x, origin_y, 0.0, dx, dy, 1.0, encoding);
 }
 
-void write_vti_2d_slab(const std::string& path, const std::string& array_name,
+void writeVti2dSlab(const std::string& path, const std::string& array_name,
                        const Field<double>& field, int global_nx, int global_ny,
                        int slab_x0, int slab_y0, double origin_x,
                        double origin_y, double dx, double dy,
                        VtiEncoding encoding) {
   const std::vector<NamedField> fields{{array_name, &field}};
-  write_vti_2d_slab_arrays(path, fields, global_nx, global_ny, slab_x0, slab_y0,
+  writeVti2dSlabArrays(path, fields, global_nx, global_ny, slab_x0, slab_y0,
                            origin_x, origin_y, dx, dy, encoding);
 }
 
-void write_vti_2d(const std::string& path, const std::string& array_name,
+void writeVti2d(const std::string& path, const std::string& array_name,
                   const Field<double>& field, double origin_x, double origin_y,
                   double dx, double dy, VtiEncoding encoding) {
   // Single-rank form: the field is the whole grid and the slab starts at 0,0.
-  write_vti_2d_slab(path, array_name, field, field.extent(0), field.extent(1),
+  writeVti2dSlab(path, array_name, field, field.extent(0), field.extent(1),
                     0, 0, origin_x, origin_y, dx, dy, encoding);
 }
 

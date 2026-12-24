@@ -36,13 +36,13 @@ void require(bool value, const char* name) {
 }
 
 /// The switching weight of a state, transcribed from Kim's Eq. (8).
-double switching_weight(double bubble, double grain) {
+double switchingWeight(double bubble, double grain) {
   const double q = bubble * bubble + grain * grain;
   return bubble * bubble / q;
 }
 
 /// The stage-5 nondimensional parameter set (docs/DESIGN_STAGE5_MULTID.md).
-alouette::FissionGasParams stage5_params(std::size_t phases, double mobility) {
+alouette::FissionGasParams stage5Params(std::size_t phases, double mobility) {
   alouette::FissionGasParams params;
   params.phases = phases;
   params.barrier_coeff = 1.0;
@@ -72,7 +72,7 @@ alouette::FissionGasParams stage5_params(std::size_t phases, double mobility) {
 double kink(double x, double x0, double xi) {
   return 1.0 / (1.0 + std::exp((x - x0) / xi));
 }
-double kink_second(double x, double x0, double xi) {
+double kinkSecond(double x, double x0, double xi) {
   const double s = (x - x0) / xi;
   const double e = std::exp(s);
   if (!std::isfinite(e)) return 0.0;
@@ -80,13 +80,13 @@ double kink_second(double x, double x0, double xi) {
 }
 
 /// The exact two-interface profile at the global x, returning eta_1.
-double exact_eta1(double x, double x1, double x2, double xi) {
+double exactEta1(double x, double x1, double x2, double xi) {
   return kink(x, x1, xi) + (1.0 - kink(x, x2, xi));
 }
 
 /// The maximum deviation of field 2 from the prescribed 3D manufactured
 /// solution after the run, over the whole local slab.
-double mms3d_error(const alouette::FissionGasParams& params,
+double mms3dError(const alouette::FissionGasParams& params,
                    const alouette::SpectralGrid& grid, double dt, int steps,
                    double amplitude, double decay) {
   alouette::FissionGas model(params);
@@ -150,13 +150,13 @@ int main(int argc, char** argv) {
       const double dt = 0.01;
       const int steps = 40;
 
-      alouette::FissionGasParams params = stage5_params(2, 0.0);
+      alouette::FissionGasParams params = stage5Params(2, 0.0);
       // The manufactured source, in the mu form and converted to the c
       // form exactly as the 2D stage-3 check does. With the uniform switching
-      // weight h = switching_weight(0.3, 0.7):
+      // weight h = switchingWeight(0.3, 0.7):
       //   H = (1-h)/k_m + h/k_b,  c_eq = (1-h) c_ms + h c_bs,
       //   mu = Va (c - c_eq)/H,   chi = H/Va^2,   S_c = Va chi S_mu.
-      const double h = switching_weight(0.3, 0.7);
+      const double h = switchingWeight(0.3, 0.7);
       const double H = (1.0 - h) / 1.0 + h / 4.0;
       const double c_eq = (1.0 - h) * 0.0 + h * 0.5;
       const double chi = H / 1.0;  // Va = 1
@@ -176,15 +176,15 @@ int main(int argc, char** argv) {
             return true;
           };
 
-      const double worst = mms3d_error(params, grid, dt, steps, amplitude, decay);
+      const double worst = mms3dError(params, grid, dt, steps, amplitude, decay);
       require(std::isfinite(worst), "3D MMS error is finite");
       require(worst < 5e-3, "3D MMS reproduced (worst < 5e-3)");
       const double half_error =
-          mms3d_error(params, grid, dt * 0.5, 2 * steps, amplitude, decay);
+          mms3dError(params, grid, dt * 0.5, 2 * steps, amplitude, decay);
       const double ratio = worst / half_error;
       require(ratio > 1.6 && ratio < 2.5,
               "3D MMS first order: the error must halve when dt halves");
-      std::cout << "GOLD fission_gas.mms3d_error computed=" << worst
+      std::cout << "GOLD fission_gas.mms3dError computed=" << worst
                 << " order_ratio=" << ratio << std::endl;
     }
 
@@ -200,7 +200,7 @@ int main(int argc, char** argv) {
       // uniform, which is the point: the 3D transform must reproduce the 1D
       // result exactly.
       const int nx = 2048, ny = 4, nz = 4;
-      alouette::FissionGasParams params = stage5_params(3, 1.0);
+      alouette::FissionGasParams params = stage5Params(3, 1.0);
       params.stabilization = 2.0;
       params.diffusivity_gas = 0.0;
       params.diffusivity_vacancy = 0.0;
@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
       const double x2 = 0.75 * grid.Lx;
       for (int i = 0; i < nx; ++i) {
         const double x = grid.dx * (grid.ox0 + i);
-        const double eta1 = exact_eta1(x, x1, x2, xi);
+        const double eta1 = exactEta1(x, x1, x2, xi);
         for (int j = 0; j < ny; ++j)
           for (int k = 0; k < nz; ++k) {
             solver.field(0).host(i, j, k) = 0.0;  // the bubble field is empty
@@ -240,14 +240,14 @@ int main(int argc, char** argv) {
         alouette::FieldDerivatives derivatives;
         derivatives.n_fields = 5;
         derivatives.dim = 3;  // the density path uses none of them
-        model.explicit_rhs(u, derivatives, n_out);
+        model.explicitRhs(u, derivatives, n_out);
         double worst_force = 0.0;
         double force_scale = 0.0;
         for (int i = 0; i < nx; ++i) {
           const double x = grid.dx * (grid.ox0 + i);
           const double expected =
               params.kappa *
-              (kink_second(x, x1, xi) - kink_second(x, x2, xi));
+              (kinkSecond(x, x1, xi) - kinkSecond(x, x2, xi));
           for (int j = 0; j < ny; ++j)
             for (int k = 0; k < nz; ++k) {
               const double force = -probes[1].host(i, j, k) / params.mobility;
@@ -274,7 +274,7 @@ int main(int argc, char** argv) {
       double worst_step = 0.0;
       for (int i = 0; i < nx; ++i) {
         const double x = grid.dx * (grid.ox0 + i);
-        const double eta1 = exact_eta1(x, x1, x2, xi);
+        const double eta1 = exactEta1(x, x1, x2, xi);
         for (int j = 0; j < ny; ++j)
           for (int k = 0; k < nz; ++k) {
             worst_step =

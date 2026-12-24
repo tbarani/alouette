@@ -49,13 +49,13 @@ constexpr int kLyapunovEvery1 = 600;
 /// The perturbation applied between save and load; it must be visible.
 constexpr double kPerturbation = 0.5;
 
-int world_rank() {
+int worldRank() {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   return rank;
 }
 
-int world_size() {
+int worldSize() {
   int size = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &size);
   return size;
@@ -68,7 +68,7 @@ void require(bool value, const char* what) {
 }
 
 /// sigma(k) = -M k^2 (f'' + kappa k^2) at phi0 = 0 (f'' = -1), M = 1.
-double analytic_rate(int mode) {
+double analyticRate(int mode) {
   const double k2 = static_cast<double>(mode) * static_cast<double>(mode);
   return k2 * (1.0 - kKappa * k2);
 }
@@ -77,14 +77,14 @@ double analytic_rate(int mode) {
  * \brief The amplitude of the x-mode of a y-uniform field on the WHOLE cell.
  *
  * Valid here because a SELF-communicator solver holds the entire cell (the
- * assertion in run_case pins that). Same projection as the m1 check.
+ * assertion in runCase pins that). Same projection as the m1 check.
  *
  * \param f    The field (local slab == whole cell).
  * \param n    Cell extent along both axes.
  * \param mode Mode index to project onto.
  * \return The cosine coefficient of that mode.
  */
-double mode_amplitude(const alouette::Field<double>& f, int n, int mode) {
+double modeAmplitude(const alouette::Field<double>& f, int n, int mode) {
   double sum = 0.0;
   for (int j = 0; j < n; ++j) {
     for (int i = 0; i < n; ++i) {
@@ -107,7 +107,7 @@ double mode_amplitude(const alouette::Field<double>& f, int n, int mode) {
  *                       the end. The count differs per rank on purpose.
  * \return The solver (owned by the caller), with `sigma` written by reference.
  */
-std::unique_ptr<alouette::StabilizedSemiImplicit> run_case(
+std::unique_ptr<alouette::StabilizedSemiImplicit> runCase(
     const alouette::Model& model, const alouette::SpectralGrid2D& grid,
     void* self_comm, int rank, int mode, int steps, int lyapunov_every,
     double& sigma) {
@@ -123,7 +123,7 @@ std::unique_ptr<alouette::StabilizedSemiImplicit> run_case(
   alouette::Field<double>& phi = solver->field(0);
   require(phi.extent(0) == n && phi.extent(1) == n && phi.extent(2) == 1,
           "a MPI_COMM_SELF solver was handed a decomposed slab");
-  require(solver->local_x0() == 0 && solver->local_y0() == 0,
+  require(solver->localX0() == 0 && solver->localY0() == 0,
           "a MPI_COMM_SELF solver has a non-zero pencil origin");
 
   for (int j = 0; j < n; ++j) {
@@ -142,20 +142,20 @@ std::unique_ptr<alouette::StabilizedSemiImplicit> run_case(
     }
   }
 
-  const double amplitude = mode_amplitude(phi, n, mode);
+  const double amplitude = modeAmplitude(phi, n, mode);
   require(amplitude > 0.0, "the seeded mode decayed to a non-positive value");
   sigma = std::log(amplitude / kEps) / (static_cast<double>(steps) * kDt);
   return solver;
 }
 
 /// Byte-exact copy of one field's (whole-cell) storage.
-std::vector<double> slab_copy(const alouette::Field<double>& f) {
+std::vector<double> slabCopy(const alouette::Field<double>& f) {
   const std::size_t cells = static_cast<std::size_t>(f.extent(0)) *
                             static_cast<std::size_t>(f.extent(1)) *
                             static_cast<std::size_t>(f.extent(2));
   std::vector<double> slab(cells);
   if (cells > 0) {
-    std::memcpy(slab.data(), f.host_data(), cells * sizeof(double));
+    std::memcpy(slab.data(), f.hostData(), cells * sizeof(double));
   }
   return slab;
 }
@@ -173,16 +173,16 @@ std::vector<double> slab_copy(const alouette::Field<double>& f) {
  * \param path   Per-rank checkpoint path.
  * \return 0 when the reload is byte-exact and the clock is restored.
  */
-int checkpoint_round_trip(alouette::StabilizedSemiImplicit& solver,
+int checkpointRoundTrip(alouette::StabilizedSemiImplicit& solver,
                           const std::string& path) {
-  const int nf = solver.n_fields();
+  const int nf = solver.nFields();
   std::vector<std::vector<double>> saved;
   saved.reserve(static_cast<std::size_t>(nf));
   for (int a = 0; a < nf; ++a) {
-    saved.push_back(slab_copy(solver.field(a)));
+    saved.push_back(slabCopy(solver.field(a)));
   }
   const double saved_time = solver.time();
-  solver.save_checkpoint(path);
+  solver.saveCheckpoint(path);
 
   // Perturb every cell of every field; the load must undo ALL of it.
   long long perturbed = 0;
@@ -193,7 +193,7 @@ int checkpoint_round_trip(alouette::StabilizedSemiImplicit& solver,
         f.host(i, j) += kPerturbation;
       }
     }
-    const std::vector<double> now = slab_copy(f);
+    const std::vector<double> now = slabCopy(f);
     for (std::size_t c = 0; c < now.size(); ++c) {
       if (now[c] != saved[static_cast<std::size_t>(a)][c]) {
         ++perturbed;
@@ -202,11 +202,11 @@ int checkpoint_round_trip(alouette::StabilizedSemiImplicit& solver,
   }
   require(perturbed > 0, "the perturbation before the reload was not visible");
 
-  solver.load_checkpoint(path);
+  solver.loadCheckpoint(path);
 
   long long differing = 0;
   for (int a = 0; a < nf; ++a) {
-    const std::vector<double> now = slab_copy(solver.field(a));
+    const std::vector<double> now = slabCopy(solver.field(a));
     require(now.size() == saved[static_cast<std::size_t>(a)].size(),
             "the reloaded slab changed shape");
     for (std::size_t c = 0; c < now.size(); ++c) {
@@ -218,9 +218,9 @@ int checkpoint_round_trip(alouette::StabilizedSemiImplicit& solver,
   const bool clock_ok = (solver.time() == saved_time);
 
   int rc = 0;
-  rc |= gold::check_abs("comm_isolation.checkpoint_bytes", 
+  rc |= gold::checkAbs("comm_isolation.checkpoint_bytes", 
                         static_cast<double>(differing), 0.0, 0.0);
-  rc |= gold::check_abs("comm_isolation.checkpoint_time",
+  rc |= gold::checkAbs("comm_isolation.checkpoint_time",
                         solver.time(), saved_time, 0.0);
   if (differing != 0 || !clock_ok) {
     std::fprintf(stderr,
@@ -233,7 +233,7 @@ int checkpoint_round_trip(alouette::StabilizedSemiImplicit& solver,
 }
 
 /// One rank's asymmetric workload. Throws only through `require`.
-int run_rank(int rank, void* self_comm, const alouette::Model& model) {
+int runRank(int rank, void* self_comm, const alouette::Model& model) {
   int rc = 0;
   if (rank == 0) {
     alouette::SpectralGrid2D grid(kN0, kN0, kL, kL);
@@ -241,7 +241,7 @@ int run_rank(int rank, void* self_comm, const alouette::Model& model) {
     std::vector<double> rates;
     for (int which = 0; which < 3; ++which) {
       double sigma = 0.0;
-      solvers.push_back(run_case(model, grid, self_comm, rank, kModes0[which],
+      solvers.push_back(runCase(model, grid, self_comm, rank, kModes0[which],
                                  kSteps0[which], 0, sigma));
       rates.push_back(sigma);
     }
@@ -251,7 +251,7 @@ int run_rank(int rank, void* self_comm, const alouette::Model& model) {
       std::printf("  rank 0: lyapunov t=%.4f F=%.12g\n", s->time(), f);
     }
     for (int which = 0; which < 3; ++which) {
-      const double analytic = analytic_rate(kModes0[which]);
+      const double analytic = analyticRate(kModes0[which]);
       const double rel = std::abs(rates[which] - analytic) / std::abs(analytic);
       const std::string name =
           "comm_isolation.rank0_case" + std::to_string(which) + "_sigma";
@@ -267,13 +267,13 @@ int run_rank(int rank, void* self_comm, const alouette::Model& model) {
   } else {
     alouette::SpectralGrid2D grid(kN1, kN1, kL, kL);
     double sigma = 0.0;
-    auto solver = run_case(model, grid, self_comm, rank, kMode1, kSteps1,
+    auto solver = runCase(model, grid, self_comm, rank, kMode1, kSteps1,
                            kLyapunovEvery1, sigma);
     // A fourth call, so even the end-of-run point differs from rank 0's.
     const double f = solver->lyapunov();
     std::printf("  rank 1: lyapunov t=%.4f F=%.12g\n", solver->time(), f);
 
-    const double analytic = analytic_rate(kMode1);
+    const double analytic = analyticRate(kMode1);
     const double rel = std::abs(sigma - analytic) / std::abs(analytic);
     rc |= gold::check("comm_isolation.rank1_sigma", sigma, analytic, kRateTol);
     if (rel > kRateTol) {
@@ -286,7 +286,7 @@ int run_rank(int rank, void* self_comm, const alouette::Model& model) {
 
     const std::string path =
         "comm_isolation_r" + std::to_string(rank) + ".h5";
-    rc |= checkpoint_round_trip(*solver, path);
+    rc |= checkpointRoundTrip(*solver, path);
     std::printf("  rank 1: checkpoint round trip on MPI_COMM_SELF -> %s\n",
                 path.c_str());
   }
@@ -305,12 +305,12 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
 
   int local_rc = 0;
-  if (world_size() != 2) {
-    if (world_rank() == 0) {
+  if (worldSize() != 2) {
+    if (worldRank() == 0) {
       std::fprintf(stderr,
                    "FAIL: this check needs exactly 2 ranks (got %d); the "
                    "asymmetry is the point\n",
-                   world_size());
+                   worldSize());
     }
     local_rc = 1;
   } else {
@@ -322,18 +322,18 @@ int main(int argc, char** argv) {
     void* self_comm = reinterpret_cast<void*>(MPI_COMM_SELF);
 
     try {
-      local_rc = run_rank(world_rank(), self_comm, model);
+      local_rc = runRank(worldRank(), self_comm, model);
     } catch (const std::exception& e) {
       // Do NOT let an assertion failure skip the world reduction: the peer
       // must reach it too, or a clean FAIL becomes a hang.
-      std::fprintf(stderr, "FAIL: rank %d: %s\n", world_rank(), e.what());
+      std::fprintf(stderr, "FAIL: rank %d: %s\n", worldRank(), e.what());
       local_rc = 1;
     }
   }
 
   int rc = 0;
   MPI_Allreduce(&local_rc, &rc, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
-  if (world_rank() == 0) {
+  if (worldRank() == 0) {
     if (rc == 0) {
       std::printf(
           "PASS: communicator isolation (3+1 asymmetric SELF-comm solvers, "

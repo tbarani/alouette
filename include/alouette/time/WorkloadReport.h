@@ -50,9 +50,9 @@ struct SolverWorkload {
   int n_fields = 0;
   /// Derivative dimension the solver would use (2 for a 2D grid, 3 for 3D).
   int derivative_dim = 0;
-  /// Whether the model declared `needs_gradients()` and the slabs exist.
+  /// Whether the model declared `needsGradients()` and the slabs exist.
   bool needs_gradients = false;
-  /// Number of fields that declare `has_flux()`.
+  /// Number of fields that declare `hasFlux()`.
   int flux_fields = 0;
   /// Inner updates per outer `step()` (never zero; 0 is treated as 1).
   int substeps = 1;
@@ -80,7 +80,7 @@ struct SolverWorkload {
   std::size_t scheme_history_bytes = 0;
   /// Solver field residency ("host" or "cuda").
   std::string execution = "host";
-  /// Explicit CUDA FFT scratch and workspace, separate from total_bytes().
+  /// Explicit CUDA FFT scratch and workspace, separate from totalBytes().
   std::size_t cuda_fft_workspace_bytes = 0;
   /// Logical bytes in all live state fields, or one full-state transfer on CUDA.
   std::size_t state_payload_bytes = 0;
@@ -108,17 +108,17 @@ struct SolverWorkload {
    * \brief Total solver-owned bytes, the sum of the six byte categories.
    * \return The sum in bytes.
    */
-  std::size_t total_bytes() const;
+  std::size_t totalBytes() const;
   /**
    * \brief Transforms in one `advance()` call, without corrector iterations.
    * \return The sum of the transform categories.
    */
-  std::size_t transforms_per_advance() const;
+  std::size_t transformsPerAdvance() const;
   /**
    * \brief Transforms in one outer `step()`, including substeps and correctors.
-   * \return `substeps * (1 + corrector_steps) * transforms_per_advance()`.
+   * \return `substeps * (1 + corrector_steps) * transformsPerAdvance()`.
    */
-  std::size_t transforms_per_step() const;
+  std::size_t transformsPerStep() const;
 };
 
 /**
@@ -130,7 +130,7 @@ struct SolverWorkload {
  * \param report The report to render.
  * \return The text, ending in a newline.
  */
-std::string format_workload_report(const SolverWorkload& report);
+std::string formatWorkloadReport(const SolverWorkload& report);
 
 /**
  * \brief Render the report as deterministic JSON.
@@ -141,6 +141,6 @@ std::string format_workload_report(const SolverWorkload& report);
  * \param report The report to render.
  * \return The JSON text, without a trailing newline.
  */
-std::string workload_report_json(const SolverWorkload& report);
+std::string workloadReportJson(const SolverWorkload& report);
 
 }  // namespace alouette

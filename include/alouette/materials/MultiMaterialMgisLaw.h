@@ -49,7 +49,7 @@ struct MgisPhaseSpec {
  * stresses and 36-component tangents back into the full local slab.
  *
  * Compatible with both `MechanicsCell::solve()` and heterogeneous
- * `MechanicsCell::solve_newton()`.
+ * `MechanicsCell::solveNewton()`.
  */
 class MultiMaterialMgisLaw : public homogenization::mechanics::LocalLaw {
  public:
@@ -86,7 +86,7 @@ class MultiMaterialMgisLaw : public homogenization::mechanics::LocalLaw {
    * \param dt Positive finite pseudo-time step.
    * \throws std::invalid_argument If `dt` is non-positive or non-finite.
    */
-  void set_time_step(double dt);
+  void setTimeStep(double dt);
 
   /**
    * \brief Commit `s0 <- s1` across all active phase managers.
@@ -101,7 +101,7 @@ class MultiMaterialMgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument If `temperature` is non-finite.
    * \throws std::runtime_error If any phase declares no `Temperature` ESV.
    */
-  void set_temperature(double temperature, bool update_s0 = false);
+  void setTemperature(double temperature, bool update_s0 = false);
 
   /**
    * \brief Set a per-voxel temperature field, gathered compactly per phase.
@@ -111,7 +111,7 @@ class MultiMaterialMgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument On shape mismatch, non-Host residency, or non-finite values.
    * \throws std::runtime_error If any phase declares no `Temperature` ESV.
    */
-  void set_temperature(const Field<double>& temperature, bool update_s0 = false);
+  void setTemperature(const Field<double>& temperature, bool update_s0 = false);
 
   /**
    * \brief Set a uniform scalar external state variable across all phases.
@@ -122,7 +122,7 @@ class MultiMaterialMgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument If `value` is non-finite or the ESV is non-scalar.
    * \throws std::runtime_error If any phase does not declare `name`.
    */
-  void set_external_state_variable(const std::string& name, double value,
+  void setExternalStateVariable(const std::string& name, double value,
                                    bool update_s0 = false);
 
   /**
@@ -134,7 +134,7 @@ class MultiMaterialMgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument On shape mismatch, non-Host residency, non-finite values, or non-scalar ESV.
    * \throws std::runtime_error If any phase does not declare `name`.
    */
-  void set_external_state_variable(const std::string& name,
+  void setExternalStateVariable(const std::string& name,
                                    const Field<double>& field,
                                    bool update_s0 = false);
 
@@ -152,7 +152,7 @@ class MultiMaterialMgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument If `phase_id` or `name` is unknown.
    * \throws std::out_of_range If `component` is out of bounds.
    */
-  Field<double> internal_state_variable(int phase_id, const std::string& name,
+  Field<double> internalStateVariable(int phase_id, const std::string& name,
                                         int component = 0,
                                         bool committed = false) const;
 
@@ -162,15 +162,15 @@ class MultiMaterialMgisLaw : public homogenization::mechanics::LocalLaw {
    * \return Local voxel count (may be 0 on an MPI rank whose slab lacks `phase_id`).
    * \throws std::invalid_argument If `phase_id` is not registered.
    */
-  std::size_t phase_voxel_count(int phase_id) const;
+  std::size_t phaseVoxelCount(int phase_id) const;
 
   /**
    * \brief Read-only access to the compact `MaterialDataManager` for `phase_id`.
    * \param phase_id Target phase identifier.
-   * \return Pointer to the compact manager, or `nullptr` if `phase_voxel_count(phase_id) == 0`.
+   * \return Pointer to the compact manager, or `nullptr` if `phaseVoxelCount(phase_id) == 0`.
    * \throws std::invalid_argument If `phase_id` is not registered.
    */
-  const mgis::behaviour::MaterialDataManager* phase_manager(int phase_id) const;
+  const mgis::behaviour::MaterialDataManager* phaseManager(int phase_id) const;
 
   /**
    * \brief Evaluate per-voxel stress across all phases (gather, integrate, scatter).
@@ -187,7 +187,7 @@ class MultiMaterialMgisLaw : public homogenization::mechanics::LocalLaw {
    * \brief Consistent tangent is supported across all phases.
    * \return Always true.
    */
-  bool supports_tangent() const override { return true; }
+  bool supportsTangent() const override { return true; }
 
   /**
    * \brief Evaluate per-voxel stress and 36-component tangent across all phases.
@@ -198,7 +198,7 @@ class MultiMaterialMgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument On wrong buffer count or shape mismatch.
    * \throws std::runtime_error On non-finite strain/output, PlaneStrain violation, or failed integration.
    */
-  void stress_and_tangent(const std::vector<Field<double>>& strain,
+  void stressAndTangent(const std::vector<Field<double>>& strain,
                           std::vector<Field<double>>& sigma,
                           std::vector<Field<double>>& tangent) override;
 
@@ -221,13 +221,13 @@ class MultiMaterialMgisLaw : public homogenization::mechanics::LocalLaw {
 
   void initialize(const std::vector<int>& phase_ids,
                   const std::vector<MgisPhaseSpec>& specs);
-  const PhaseState& find_phase(int phase_id) const;
+  const PhaseState& findPhase(int phase_id) const;
 
-  void pack_phase_gradients(const PhaseState& phase,
+  void packPhaseGradients(const PhaseState& phase,
                             const std::vector<Field<double>>& strain) const;
-  void unpack_phase_forces(const PhaseState& phase,
+  void unpackPhaseForces(const PhaseState& phase,
                            std::vector<Field<double>>& sigma) const;
-  void unpack_phase_tangent(const PhaseState& phase,
+  void unpackPhaseTangent(const PhaseState& phase,
                             std::vector<Field<double>>& tangent) const;
 
   int nx_, ny_, nz_;

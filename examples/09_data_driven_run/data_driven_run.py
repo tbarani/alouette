@@ -24,7 +24,7 @@ GENERIC_AMPLITUDE = 0.1                    # mirroring the C++ example.
 TARGET_SNAPSHOTS = 20
 
 
-def load_spec(path):
+def loadSpec(path):
     """Read the declaration's JSON.
 
     \\param path Path to a free-energy declaration.
@@ -34,7 +34,7 @@ def load_spec(path):
         return json.load(fh)
 
 
-def spec_field_names(spec, n_model):
+def specFieldNames(spec, n_model):
     """Extract ordered field names from a model declaration.
 
     \\param spec Parsed JSON declaration.
@@ -45,18 +45,18 @@ def spec_field_names(spec, n_model):
     names = list(spec.get("nonconserved", [])) + list(spec.get("conserved", []))
     if len(names) != n_model:
         raise ValueError(
-            "initial_condition: the declaration lists "
+            "initialCondition: the declaration lists "
             f"{len(names)} field names but the model has {n_model} fields"
         )
     return names
 
 
-def init_from_spec(state, names, spec, seed):
-    """Seed FieldState entries from the declaration's `initial_condition` block.
+def initFromSpec(state, names, spec, seed):
+    """Seed FieldState entries from the declaration's `initialCondition` block.
 
     Schema, per field name::
 
-        "initial_condition": {
+        "initialCondition": {
           "phi": {"kind": "noise",   "mean": 0.5, "amplitude": 0.05},
           "c":   {"kind": "uniform", "value": 0.75}
         }
@@ -67,9 +67,9 @@ def init_from_spec(state, names, spec, seed):
     \\param seed Deterministic hash seed for the `noise` kind.
     \\raises ValueError On an unknown initial-condition kind.
     """
-    ic = spec.get("initial_condition", {})
+    ic = spec.get("initialCondition", {})
     for fname in names:
-        state.add_field(fname, with_history=True)
+        state.addField(fname, with_history=True)
         entry = ic.get(fname, {})
         kind = entry.get("kind", "noise")
         if kind == "uniform":
@@ -80,10 +80,10 @@ def init_from_spec(state, names, spec, seed):
             coeff = alouette.NoiseCoefficient(mean, amplitude, seed)
         else:
             raise ValueError(
-                f"initial_condition for '{fname}': unknown kind '{kind}' "
+                f"initialCondition for '{fname}': unknown kind '{kind}' "
                 "(expected 'noise' or 'uniform')"
             )
-        state.initialize_field(fname, coeff, 0.0)
+        state.initializeField(fname, coeff, 0.0)
 
 
 def _run_body(steps, spec_path):
@@ -101,7 +101,7 @@ def _run_body(steps, spec_path):
     if not os.path.exists(spec_path):
         print(f"cannot open model JSON {spec_path}", file=sys.stderr)
         return 2
-    spec = load_spec(spec_path)
+    spec = loadSpec(spec_path)
 
     # ---- 1. model: resolved by NAME through the physics registry -----------
     name = spec.get("name", "")
@@ -120,18 +120,18 @@ def _run_body(steps, spec_path):
     grid = alouette.Grid(nx=nx, ny=ny, lx=lx, ly=ly)
 
     params = alouette.Parameters()
-    params.set_str("fft", "r2c")
-    params.set_double("dt", DT)
+    params.setStr("fft", "r2c")
+    params.setDouble("dt", DT)
 
     # ---- 3. FieldState matched to heFFTe's r2c pencil layout ---------------
     state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    field_names = spec_field_names(spec, model.n_fields())
-    init_from_spec(state, field_names, spec, SEED)
+    field_names = specFieldNames(spec, model.nFields())
+    initFromSpec(state, field_names, spec, SEED)
 
     # ---- 4. evolution problem ----------------------------------------------
     problem = alouette.SpectralEvolutionProblem(name, grid)
-    problem.set_model(name, field_names)
-    problem.set_time_integrator("StabilizedSemiImplicit", params)
+    problem.setModel(name, field_names)
+    problem.setTimeIntegrator("StabilizedSemiImplicit", params)
     problem.initialize(state)
 
     # ---- 5. post-processing (VTI/PVTI snapshots of FieldState fields) ------

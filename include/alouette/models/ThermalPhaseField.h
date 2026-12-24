@@ -50,11 +50,11 @@ struct ThermalPhaseFieldParams {
  *
  * Field 0 is the non-conserved order parameter `phi`; field 1 is the conserved
  * enthalpy `H`. The temperature is NOT a field -- it is recovered pointwise as
- * `T = (H + S_L h(phi)) / c_p` and is available through `derived_field("T")`,
- * along with `derived_field("alpha")` for the conductivity actually in force.
+ * `T = (H + S_L h(phi)) / c_p` and is available through `derivedField("T")`,
+ * along with `derivedField("alpha")` for the conductivity actually in force.
  *
  * The enthalpy's transport `div(alpha(phi) grad T)` is carried as a FLUX
- * DIVERGENCE (`has_flux(1)`): the density is `-A lap H` (the reference split's
+ * DIVERGENCE (`hasFlux(1)`): the density is `-A lap H` (the reference split's
  * explicit half) and the flux is `J_H = alpha(phi) grad T`. That is the F02
  * conversion; the file header above derives why the expanded pointwise form is
  * not discretely conservative and this one is.
@@ -73,30 +73,30 @@ class ThermalPhaseField : public Model {
    * \brief Number of non-conserved fields.
    * \return 1: the order parameter `phi`.
    */
-  int n_nonconserved() const override;
+  int nNonconserved() const override;
   /**
    * \brief Number of conserved fields.
    * \return 1: the enthalpy `H`.
    */
-  int n_conserved() const override;
+  int nConserved() const override;
   /**
    * \brief Whether this model wants the fields' gradients and Laplacians.
    * \return Always true: the flux `J_H = alpha(phi) grad T` is built from the
    *         fields' first derivatives, and the file header explains why the
    *         variable-coefficient transport cannot be a diagonal symbol.
    */
-  bool needs_gradients() const override;
+  bool needsGradients() const override;
 
-  void linear_symbol(int field, const SpectralGrid2D& grid,
+  void linearSymbol(int field, const SpectralGrid2D& grid,
                      Field<std::complex<double>>& L) const override;
-  void nonlinear_symbol(int field, const SpectralGrid2D& grid,
+  void nonlinearSymbol(int field, const SpectralGrid2D& grid,
                         Field<std::complex<double>>& P) const override;
   double stabilization(int field) const override;
-  void bulk_density(const ConstFields& u, Field<double>& out) const override;
-  double gradient_coeff(int field) const override;
-  bool conserves_mass(int field) const override;
-  void explicit_rhs(const ConstFields& u, const Fields& N) const override;
-  void explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
+  void bulkDensity(const ConstFields& u, Field<double>& out) const override;
+  double gradientCoeff(int field) const override;
+  bool conservesMass(int field) const override;
+  void explicitRhs(const ConstFields& u, const Fields& N) const override;
+  void explicitRhs(const ConstFields& u, const FieldDerivatives& d,
                     const Fields& N) const override;
 
   /**
@@ -111,7 +111,7 @@ class ThermalPhaseField : public Model {
    * \param field Index of the order parameter in the fixed field layout.
    * \return True for field 1, false for field 0 (and out-of-range indices).
    */
-  bool has_flux(int field) const override;
+  bool hasFlux(int field) const override;
   /**
    * \brief The enthalpy flux `J_{1,c} = alpha(phi) gT_c`, per axis.
    *
@@ -131,15 +131,15 @@ class ThermalPhaseField : public Model {
    * \param J Output: flux densities in the `a * dim + c` layout.
    * \throws std::logic_error Never: this model always provides its flux.
    */
-  void flux_density(const ConstFields& u, const FieldDerivatives& d,
+  void fluxDensity(const ConstFields& u, const FieldDerivatives& d,
                     Fields& J) const override;
-  bool derived_field(const std::string& name, const ConstFields& u,
+  bool derivedField(const std::string& name, const ConstFields& u,
                      Field<double>& out) const override;
   std::string name() const override;
   /** \brief Versioned formulation and all runtime coefficients.
    * \return Canonical physics identity JSON; non-finite coefficients refuse.
    */
-  std::string physics_definition() const override;
+  std::string physicsDefinition() const override;
 
   // ---- the model's own thermodynamics, callable --------------------------
   // The verification suite must evaluate these directly; inlined into the
@@ -156,7 +156,7 @@ class ThermalPhaseField : public Model {
    * \param phi The order parameter.
    * \return The derivative.
    */
-  static double interpolation_prime(double phi);
+  static double interpolationPrime(double phi);
   /**
    * \brief alpha(phi), the conductivity in force.
    * \param phi The order parameter.
@@ -180,7 +180,7 @@ class ThermalPhaseField : public Model {
    * term is MINUS S_L h, i.e. the solid has the lower energy and freezing
    * RELEASES latent heat. The conserved variable the heat equation evolves has
    * to be that energy, so `H = c_p T - S_L h(phi)` (up to the approximations
-   * internal_energy() documents) and recovering T carries PLUS. The opposite
+   * internalEnergy() documents) and recovering T carries PLUS. The opposite
    * sign is not a convention: it makes freezing COOL the system, which raises
    * the driving force, which freezes harder -- a positive feedback. See
    * docs/DESIGN_THERMAL_LATENT_SIGN.md.
@@ -214,7 +214,7 @@ class ThermalPhaseField : public Model {
    * \param phi The order parameter.
    * \return The second derivative.
    */
-  static double interpolation_double_prime(double phi);
+  static double interpolationDoublePrime(double phi);
 
   /**
    * \brief The Helmholtz free energy density f(phi, T).
@@ -230,7 +230,7 @@ class ThermalPhaseField : public Model {
    * \param T The temperature.
    * \return The free energy density.
    */
-  double free_energy(double phi, double T) const;
+  double freeEnergy(double phi, double T) const;
 
   /**
    * \brief The internal energy density e = f - T df/dT.
@@ -247,7 +247,7 @@ class ThermalPhaseField : public Model {
    * \param T The temperature.
    * \return The internal energy density.
    */
-  double internal_energy(double phi, double T) const;
+  double internalEnergy(double phi, double T) const;
   /**
    * \brief df/dphi at FIXED T.
    *
@@ -268,7 +268,7 @@ class ThermalPhaseField : public Model {
    * \return The reference diffusivity used by the implicit part (the symbol acts
    *         on H, so the c_p scaling of T = H/c_p is folded in here).
    */
-  double reference_diffusivity() const;
+  double referenceDiffusivity() const;
   /**
    * \brief The parameters this model was built with.
    * \return A const reference to the parameters.

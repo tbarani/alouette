@@ -130,7 +130,7 @@ std::istringstream tokenize(const std::string& line,
  * \param keyword The exact token expected.
  * \param where   The location, for messages.
  */
-void require_keyword(std::istringstream& stream, const char* keyword,
+void requireKeyword(std::istringstream& stream, const char* keyword,
                      const std::string& where) {
   std::string token;
   if (!(stream >> token)) {
@@ -148,7 +148,7 @@ void require_keyword(std::istringstream& stream, const char* keyword,
  * \param what   The field's name, for messages.
  * \return The value.
  */
-double require_double(std::istringstream& stream, const std::string& where,
+double requireDouble(std::istringstream& stream, const std::string& where,
                       const char* what) {
   double value = 0.0;
   if (!(stream >> value)) {
@@ -168,7 +168,7 @@ double require_double(std::istringstream& stream, const std::string& where,
  * \param what   The field's name, for messages.
  * \return The value.
  */
-int require_int(std::istringstream& stream, const std::string& where,
+int requireInt(std::istringstream& stream, const std::string& where,
                 const char* what) {
   long long value = 0;
   if (!(stream >> value)) {
@@ -189,7 +189,7 @@ int require_int(std::istringstream& stream, const std::string& where,
  * \param stream The line's tokens.
  * \param where  The location, for messages.
  */
-void require_end(std::istringstream& stream, const std::string& where) {
+void requireEnd(std::istringstream& stream, const std::string& where) {
   std::string extra;
   if (stream >> extra) {
     fail(where + ": unexpected trailing token '" + extra + "'");
@@ -249,7 +249,7 @@ struct MacroDump {
  * \param path The file.
  * \return The dump; every refusal names the offending line.
  */
-MacroDump parse_dump(const std::string& path) {
+MacroDump parseDump(const std::string& path) {
   LineReader reader(path);
   MacroDump dump;
 
@@ -267,9 +267,9 @@ MacroDump parse_dump(const std::string& path) {
   {
     std::istringstream stream = next_or_fail("the format tag");
     const std::string where = reader.where();
-    require_keyword(stream, kDumpTag, where);
-    const int version = require_int(stream, where, "version");
-    require_end(stream, where);
+    requireKeyword(stream, kDumpTag, where);
+    const int version = requireInt(stream, where, "version");
+    requireEnd(stream, where);
     if (version != kFormatVersion) {
       fail(where + ": " + kDumpTag + " version " + std::to_string(version) +
            " is not the version this batch reads (" +
@@ -280,9 +280,9 @@ MacroDump parse_dump(const std::string& path) {
   {
     std::istringstream stream = next_or_fail("'dim'");
     const std::string where = reader.where();
-    require_keyword(stream, "dim", where);
-    dump.dim = require_int(stream, where, "dim");
-    require_end(stream, where);
+    requireKeyword(stream, "dim", where);
+    dump.dim = requireInt(stream, where, "dim");
+    requireEnd(stream, where);
     if (dump.dim != kS1Dim) {
       fail(where + ": dim " + std::to_string(dump.dim) +
            " is refused: S1 is 2D only (a 3D dump is S2 scope)");
@@ -292,11 +292,11 @@ MacroDump parse_dump(const std::string& path) {
   {
     std::istringstream stream = next_or_fail("'extent'");
     const std::string where = reader.where();
-    require_keyword(stream, "extent", where);
-    dump.extent[0] = require_double(stream, where, "extent x");
-    dump.extent[1] = require_double(stream, where, "extent y");
-    dump.extent[2] = require_double(stream, where, "extent z");
-    require_end(stream, where);
+    requireKeyword(stream, "extent", where);
+    dump.extent[0] = requireDouble(stream, where, "extent x");
+    dump.extent[1] = requireDouble(stream, where, "extent y");
+    dump.extent[2] = requireDouble(stream, where, "extent z");
+    requireEnd(stream, where);
     for (int axis = 0; axis < 3; ++axis) {
       if (!(dump.extent[axis] > 0.0)) {
         fail(where + ": extent component " + std::to_string(axis) +
@@ -309,9 +309,9 @@ MacroDump parse_dump(const std::string& path) {
   {
     std::istringstream stream = next_or_fail("'n_steps'");
     const std::string where = reader.where();
-    require_keyword(stream, "n_steps", where);
-    n_steps = require_int(stream, where, "n_steps");
-    require_end(stream, where);
+    requireKeyword(stream, "n_steps", where);
+    n_steps = requireInt(stream, where, "n_steps");
+    requireEnd(stream, where);
     if (n_steps < 1) {
       fail(where + ": n_steps must be at least 1");
     }
@@ -320,10 +320,10 @@ MacroDump parse_dump(const std::string& path) {
   {
     std::istringstream stream = next_or_fail("'n_material_points'");
     const std::string where = reader.where();
-    require_keyword(stream, "n_material_points", where);
+    requireKeyword(stream, "n_material_points", where);
     dump.n_material_points =
-        require_int(stream, where, "n_material_points");
-    require_end(stream, where);
+        requireInt(stream, where, "n_material_points");
+    requireEnd(stream, where);
     if (dump.n_material_points < 1) {
       fail(where + ": n_material_points must be at least 1");
     }
@@ -332,9 +332,9 @@ MacroDump parse_dump(const std::string& path) {
   {
     std::istringstream stream = next_or_fail("'n_qp'");
     const std::string where = reader.where();
-    require_keyword(stream, "n_qp", where);
-    dump.n_qp = require_int(stream, where, "n_qp");
-    require_end(stream, where);
+    requireKeyword(stream, "n_qp", where);
+    dump.n_qp = requireInt(stream, where, "n_qp");
+    requireEnd(stream, where);
     if (dump.n_qp < 1) {
       fail(where + ": n_qp must be at least 1");
     }
@@ -354,13 +354,13 @@ MacroDump parse_dump(const std::string& path) {
     {
       std::istringstream stream = next_or_fail("a 'step' line");
       const std::string where = reader.where();
-      require_keyword(stream, "step", where);
-      const int index = require_int(stream, where, "step index");
-      require_keyword(stream, "time", where);
-      step.time = require_double(stream, where, "time");
-      require_keyword(stream, "dt", where);
-      step.dt = require_double(stream, where, "dt");
-      require_end(stream, where);
+      requireKeyword(stream, "step", where);
+      const int index = requireInt(stream, where, "step index");
+      requireKeyword(stream, "time", where);
+      step.time = requireDouble(stream, where, "time");
+      requireKeyword(stream, "dt", where);
+      step.dt = requireDouble(stream, where, "dt");
+      requireEnd(stream, where);
       if (index != s) {
         fail(where + ": step index " + std::to_string(index) +
              " is out of order (expected " + std::to_string(s) + ")");
@@ -375,18 +375,18 @@ MacroDump parse_dump(const std::string& path) {
     for (std::size_t r = 0; r < samples_per_step; ++r) {
       std::istringstream stream = next_or_fail("a 'qp' row");
       const std::string where = reader.where();
-      require_keyword(stream, "qp", where);
+      requireKeyword(stream, "qp", where);
       MacroSample sample;
-      sample.element = require_int(stream, where, "element");
-      sample.qp = require_int(stream, where, "qp");
-      sample.x = require_double(stream, where, "x");
-      sample.y = require_double(stream, where, "y");
-      sample.z = require_double(stream, where, "z");
-      sample.gradient[0] = require_double(stream, where, "gradient x");
-      sample.gradient[1] = require_double(stream, where, "gradient y");
-      sample.gradient[2] = require_double(stream, where, "gradient z");
-      sample.temperature = require_double(stream, where, "temperature");
-      require_end(stream, where);
+      sample.element = requireInt(stream, where, "element");
+      sample.qp = requireInt(stream, where, "qp");
+      sample.x = requireDouble(stream, where, "x");
+      sample.y = requireDouble(stream, where, "y");
+      sample.z = requireDouble(stream, where, "z");
+      sample.gradient[0] = requireDouble(stream, where, "gradient x");
+      sample.gradient[1] = requireDouble(stream, where, "gradient y");
+      sample.gradient[2] = requireDouble(stream, where, "gradient z");
+      sample.temperature = requireDouble(stream, where, "temperature");
+      requireEnd(stream, where);
       // The documented row order is (element, qp) row-major. Enforcing it is
       // what makes "a row is missing" detectable at all: a coverage set would
       // accept a file that repeats one point and drops another.
@@ -438,7 +438,7 @@ struct BatchOptions {
  * \brief Print the batch's usage and the format's identity.
  * \param program `argv[0]`.
  */
-void print_usage(const char* program) {
+void printUsage(const char* program) {
   std::printf(
       "usage: %s --in <dump> --out <table> --lambda <below> <above>\n"
       "          --interface <position> --layer-axis <x|y|z>\n"
@@ -464,7 +464,7 @@ void print_usage(const char* program) {
  * \param flag  The flag's spelling, for messages.
  * \return The first value's index.
  */
-int require_values(int argc, int* index, int count, const char* flag) {
+int requireValues(int argc, int* index, int count, const char* flag) {
   if (*index + count >= argc) {
     fail(std::string("the option ") + flag + " takes " +
          std::to_string(count) + " value(s)");
@@ -480,7 +480,7 @@ int require_values(int argc, int* index, int count, const char* flag) {
  * \param flag The flag's spelling, for messages.
  * \return The value.
  */
-double parse_argument_double(const char* text, const char* flag) {
+double parseArgumentDouble(const char* text, const char* flag) {
   char* end = nullptr;
   const double value = std::strtod(text, &end);
   if (end == text || *end != '\0') {
@@ -499,7 +499,7 @@ double parse_argument_double(const char* text, const char* flag) {
  * \param flag The flag's spelling, for messages.
  * \return The value.
  */
-int parse_argument_int(const char* text, const char* flag) {
+int parseArgumentInt(const char* text, const char* flag) {
   char* end = nullptr;
   const long value = std::strtol(text, &end, 10);
   if (end == text || *end != '\0') {
@@ -518,7 +518,7 @@ int parse_argument_int(const char* text, const char* flag) {
  * \param argv The arguments.
  * \return The options; a refusal names the offending flag.
  */
-BatchOptions parse_options(int argc, char** argv) {
+BatchOptions parseOptions(int argc, char** argv) {
   BatchOptions options;
   bool have_input = false;
   bool have_output = false;
@@ -528,30 +528,30 @@ BatchOptions parse_options(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string flag = argv[i];
     if (flag == "--help" || flag == "-h") {
-      print_usage(argv[0]);
+      printUsage(argv[0]);
       std::exit(0);
     } else if (flag == "--in") {
-      const int first = require_values(argc, &i, 1, "--in");
+      const int first = requireValues(argc, &i, 1, "--in");
       options.input = argv[first];
       have_input = true;
     } else if (flag == "--out") {
-      const int first = require_values(argc, &i, 1, "--out");
+      const int first = requireValues(argc, &i, 1, "--out");
       options.output = argv[first];
       have_output = true;
     } else if (flag == "--lambda") {
-      const int first = require_values(argc, &i, 2, "--lambda");
+      const int first = requireValues(argc, &i, 2, "--lambda");
       options.lambda_below =
-          parse_argument_double(argv[first], "--lambda");
+          parseArgumentDouble(argv[first], "--lambda");
       options.lambda_above =
-          parse_argument_double(argv[first + 1], "--lambda");
+          parseArgumentDouble(argv[first + 1], "--lambda");
       have_lambda = true;
     } else if (flag == "--interface") {
-      const int first = require_values(argc, &i, 1, "--interface");
+      const int first = requireValues(argc, &i, 1, "--interface");
       options.interface =
-          parse_argument_double(argv[first], "--interface");
+          parseArgumentDouble(argv[first], "--interface");
       have_interface = true;
     } else if (flag == "--layer-axis") {
-      const int first = require_values(argc, &i, 1, "--layer-axis");
+      const int first = requireValues(argc, &i, 1, "--layer-axis");
       const std::string axis = argv[first];
       if (axis == "x") {
         options.axis = 0;
@@ -564,15 +564,15 @@ BatchOptions parse_options(int argc, char** argv) {
       }
       have_axis = true;
     } else if (flag == "--cell") {
-      const int first = require_values(argc, &i, 2, "--cell");
-      options.cell[0] = parse_argument_int(argv[first], "--cell");
-      options.cell[1] = parse_argument_int(argv[first + 1], "--cell");
+      const int first = requireValues(argc, &i, 2, "--cell");
+      options.cell[0] = parseArgumentInt(argv[first], "--cell");
+      options.cell[1] = parseArgumentInt(argv[first + 1], "--cell");
     } else if (flag == "--cell-size") {
-      const int first = require_values(argc, &i, 2, "--cell-size");
+      const int first = requireValues(argc, &i, 2, "--cell-size");
       options.cell_size[0] =
-          parse_argument_double(argv[first], "--cell-size");
+          parseArgumentDouble(argv[first], "--cell-size");
       options.cell_size[1] =
-          parse_argument_double(argv[first + 1], "--cell-size");
+          parseArgumentDouble(argv[first + 1], "--cell-size");
       if (!(options.cell_size[0] > 0.0) || !(options.cell_size[1] > 0.0)) {
         fail("--cell-size must be positive on both axes");
       }
@@ -614,7 +614,7 @@ BatchOptions parse_options(int argc, char** argv) {
  * \param options   The command line (axis, interface, both conductivities).
  * \return One conductivity per material point.
  */
-std::vector<double> derive_lambdas(const MacroDump& dump,
+std::vector<double> deriveLambdas(const MacroDump& dump,
                                    const BatchOptions& options) {
   const int axis = options.axis;
   const double extent = dump.extent[axis];
@@ -680,15 +680,15 @@ class RuntimeGuard {
  public:
   /// Bring the runtime up; a refusal is fatal for the batch.
   RuntimeGuard() {
-    if (alouette_micro_init() != AL_MICRO_OK) {
-      fail("alouette_micro_init refused: the runtime is not usable");
+    if (alouetteMicroInit() != AL_MICRO_OK) {
+      fail("alouetteMicroInit refused: the runtime is not usable");
     }
   }
   /// Tear down only what alouette owns. Every handle must be gone by now.
   ~RuntimeGuard() {
-    if (alouette_micro_finalize() != AL_MICRO_OK) {
+    if (alouetteMicroFinalize() != AL_MICRO_OK) {
       std::fprintf(stderr,
-                   "alouette_offline_batch: alouette_micro_finalize refused "
+                   "alouette_offline_batch: alouetteMicroFinalize refused "
                    "(a handle was still live)\n");
     }
   }
@@ -707,7 +707,7 @@ struct HandleDeleter {
    * \param handle The handle; NULL is the ABI's documented no-op.
    */
   void operator()(alouette_micro* handle) const {
-    alouette_micro_destroy(handle);
+    alouetteMicroDestroy(handle);
   }
 };
 
@@ -719,9 +719,9 @@ using HandlePtr = std::unique_ptr<alouette_micro, HandleDeleter>;
  * \param handle The handle.
  * \return The message, or an empty string.
  */
-std::string handle_error(alouette_micro* handle) {
+std::string handleError(alouette_micro* handle) {
   char buffer[kErrorBuffer] = {0};
-  alouette_micro_last_error(handle, buffer, sizeof(buffer));
+  alouetteMicroLastError(handle, buffer, sizeof(buffer));
   return std::string(buffer);
 }
 
@@ -732,7 +732,7 @@ std::string handle_error(alouette_micro* handle) {
  * \param element The material point's index (also the ABI seed).
  * \return The handle.
  */
-HandlePtr make_handle(const BatchOptions& options, double lambda,
+HandlePtr makeHandle(const BatchOptions& options, double lambda,
                       int element) {
   alouette_micro_config config{};
   config.kind = AL_MICRO_THERMAL;
@@ -761,9 +761,9 @@ HandlePtr make_handle(const BatchOptions& options, double lambda,
   config.case_selector = AL_MICRO_CASE_T0;
   char error[kErrorBuffer] = {0};
   alouette_micro* raw =
-      alouette_micro_create(&config, nullptr, error, sizeof(error));
+      alouetteMicroCreate(&config, nullptr, error, sizeof(error));
   if (raw == nullptr) {
-    fail("alouette_micro_create refused material point " +
+    fail("alouetteMicroCreate refused material point " +
          std::to_string(element) + ": " + error);
   }
   return HandlePtr(raw);
@@ -776,17 +776,17 @@ HandlePtr make_handle(const BatchOptions& options, double lambda,
  * \param lambda The uniform value.
  * \param element The material point, for messages.
  */
-void set_uniform(HandlePtr& handle, const BatchOptions& options,
+void setUniform(HandlePtr& handle, const BatchOptions& options,
                  double lambda, int element) {
   const std::size_t count = static_cast<std::size_t>(options.cell[0]) *
                             static_cast<std::size_t>(options.cell[1]);
   std::vector<double> field(count, lambda);
   const int dims[2] = {options.cell[1], options.cell[0]};
   const int status =
-      alouette_micro_set_microstructure(handle.get(), field.data(), 2, dims);
+      alouetteMicroSetMicrostructure(handle.get(), field.data(), 2, dims);
   if (status != AL_MICRO_OK) {
-    fail("alouette_micro_set_microstructure refused material point " +
-         std::to_string(element) + ": " + handle_error(handle.get()));
+    fail("alouetteMicroSetMicrostructure refused material point " +
+         std::to_string(element) + ": " + handleError(handle.get()));
   }
 }
 
@@ -795,10 +795,10 @@ void set_uniform(HandlePtr& handle, const BatchOptions& options,
  * \param handle The handle.
  * \param element The material point, for messages.
  */
-void solve_cell(HandlePtr& handle, int element) {
-  if (alouette_micro_solve(handle.get()) != AL_MICRO_OK) {
-    fail("alouette_micro_solve refused material point " +
-         std::to_string(element) + ": " + handle_error(handle.get()));
+void solveCell(HandlePtr& handle, int element) {
+  if (alouetteMicroSolve(handle.get()) != AL_MICRO_OK) {
+    fail("alouetteMicroSolve refused material point " +
+         std::to_string(element) + ": " + handleError(handle.get()));
   }
 }
 
@@ -818,7 +818,7 @@ struct Response {
  * \param dump      The parsed dump (the header's counts and clocks).
  * \param responses The responses, `[step][element]`.
  */
-void write_table(const std::string& path, const MacroDump& dump,
+void writeTable(const std::string& path, const MacroDump& dump,
                  const std::vector<std::vector<Response>>& responses) {
   const std::string temporary = path + ".tmp";
   try {
@@ -864,17 +864,17 @@ void write_table(const std::string& path, const MacroDump& dump,
  * \param options The command line.
  */
 void run(const BatchOptions& options) {
-  const MacroDump dump = parse_dump(options.input);
-  const std::vector<double> lambda = derive_lambdas(dump, options);
+  const MacroDump dump = parseDump(options.input);
+  const std::vector<double> lambda = deriveLambdas(dump, options);
 
   RuntimeGuard runtime;
   std::vector<HandlePtr> handles;
   handles.reserve(lambda.size());
   for (std::size_t e = 0; e < lambda.size(); ++e) {
-    handles.push_back(make_handle(
+    handles.push_back(makeHandle(
         options, lambda[e], static_cast<int>(e)));
-    set_uniform(handles.back(), options, lambda[e], static_cast<int>(e));
-    solve_cell(handles.back(), static_cast<int>(e));
+    setUniform(handles.back(), options, lambda[e], static_cast<int>(e));
+    solveCell(handles.back(), static_cast<int>(e));
   }
 
   std::vector<std::vector<Response>> responses(
@@ -904,33 +904,33 @@ void run(const BatchOptions& options) {
       state.gradient[0] = mean[0];
       state.gradient[1] = mean[1];
       state.gradient[2] = mean[2];
-      // ABI T0 invariant: make_handle() selects AL_MICRO_CASE_T0 (isothermal),
+      // ABI T0 invariant: makeHandle() selects AL_MICRO_CASE_T0 (isothermal),
       // which refuses any non-zero state.temperature even when the S1 dump
       // carries a nominal column (e.g. 300 K).
       state.temperature = 0.0;
       state.time = step.time;
       state.dt = step.dt;
       alouette_micro* handle = handles[static_cast<std::size_t>(e)].get();
-      if (alouette_micro_set_macro_state(handle, &state) != AL_MICRO_OK) {
-        fail("alouette_micro_set_macro_state refused material point " +
+      if (alouetteMicroSetMacroState(handle, &state) != AL_MICRO_OK) {
+        fail("alouetteMicroSetMacroState refused material point " +
              std::to_string(e) + " at step " + std::to_string(s) + ": " +
-             handle_error(handle));
+             handleError(handle));
       }
       Response& response = responses[s][static_cast<std::size_t>(e)];
-      if (alouette_micro_effective(handle, response.lambda) != AL_MICRO_OK) {
-        fail("alouette_micro_effective refused material point " +
+      if (alouetteMicroEffective(handle, response.lambda) != AL_MICRO_OK) {
+        fail("alouetteMicroEffective refused material point " +
              std::to_string(e) + " at step " + std::to_string(s) + ": " +
-             handle_error(handle));
+             handleError(handle));
       }
-      if (alouette_micro_flux(handle, response.current) != AL_MICRO_OK) {
-        fail("alouette_micro_flux refused material point " +
+      if (alouetteMicroFlux(handle, response.current) != AL_MICRO_OK) {
+        fail("alouetteMicroFlux refused material point " +
              std::to_string(e) + " at step " + std::to_string(s) + ": " +
-             handle_error(handle));
+             handleError(handle));
       }
     }
   }
 
-  write_table(options.output, dump, responses);
+  writeTable(options.output, dump, responses);
   // The handles own FFT plans and cells: destroy them while the runtime is
   // still up (the ABI's ordered lifecycle).
   handles.clear();
@@ -946,7 +946,7 @@ void run(const BatchOptions& options) {
  */
 int main(int argc, char** argv) {
   try {
-    const BatchOptions options = parse_options(argc, argv);
+    const BatchOptions options = parseOptions(argc, argv);
     run(options);
   } catch (const std::exception& error) {
     std::fprintf(stderr, "alouette_offline_batch: %s\n", error.what());

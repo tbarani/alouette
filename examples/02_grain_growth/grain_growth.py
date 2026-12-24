@@ -26,7 +26,7 @@ GRAIN_FIELDS = ["phi0", "phi1", "phi2", "phi3"]
 VTI_FIELDS = ["phi0", "phi1", "phi2", "phi3", "sumsq"]
 
 
-def init_grains(state):
+def initGrains(state):
     """Fill the four grain fields with analytic TanhCircleCoefficient ICs.
 
     \\param state FieldState holding `phi0..phi3`.
@@ -37,19 +37,19 @@ def init_grains(state):
                (0.25 * KL, 0.75 * KL), (0.75 * KL, 0.75 * KL))
     for name, (cx, cy) in zip(GRAIN_FIELDS, centers):
         ic = alouette.TanhCircleCoefficient(cx, cy, radius, width, 1.0, 0.0)
-        state.initialize_field(name, ic)
+        state.initializeField(name, ic)
 
 
-def refresh_sumsq(state):
+def refreshSumsq(state):
     """Refresh the derived `sumsq = sum_a phi_a^2` field on this rank's slab.
 
     \\param state FieldState holding `phi0..phi3` and `sumsq`.
     """
     acc = None
     for name in GRAIN_FIELDS:
-        v = state.field_snapshot(name)
+        v = state.fieldSnapshot(name)
         acc = v * v if acc is None else acc + v * v
-    state.set_field_local("sumsq", acc)
+    state.setFieldLocal("sumsq", acc)
 
 
 def _run_body(steps):
@@ -64,20 +64,20 @@ def _run_body(steps):
     grid = alouette.Grid(nx=KN, ny=KN, lx=KL, ly=KL)
     state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
     for name in GRAIN_FIELDS:
-        state.add_field(name, with_history=True)
-    state.add_field("sumsq", with_history=False)
+        state.addField(name, with_history=True)
+    state.addField("sumsq", with_history=False)
 
     # ---- 2. initial state --------------------------------------------------
-    init_grains(state)
-    refresh_sumsq(state)
+    initGrains(state)
+    refreshSumsq(state)
 
     # ---- 3. model and SpectralEvolutionProblem -----------------------------
     model = alouette.Model("grain_growth")
     problem = alouette.SpectralEvolutionProblem("grain_growth", grid)
-    problem.set_model(model, GRAIN_FIELDS)
+    problem.setModel(model, GRAIN_FIELDS)
     integrator_params = alouette.Parameters()
-    integrator_params.set_str("fft", "r2c")
-    problem.set_time_integrator("StabilizedSemiImplicit", integrator_params)
+    integrator_params.setStr("fft", "r2c")
+    problem.setTimeIntegrator("StabilizedSemiImplicit", integrator_params)
 
     # ---- 4. post-processing ------------------------------------------------
     vti_pp = alouette.VtiPostProcessing(
@@ -98,9 +98,9 @@ def _run_body(steps):
         state.update()
         t += KDT
         if n % KSNAP_EVERY == 0:
-            refresh_sumsq(state)
+            refreshSumsq(state)
             vti_pp.execute(state, t, KDT, report.metrics)  # collective
-            F_now = report.metrics.get_double("lyapunov")
+            F_now = report.metrics.getDouble("lyapunov")
             if alouette.rank() == 0:
                 print(f"  t={t:7.3f}  F={F_now:.10g}")
 

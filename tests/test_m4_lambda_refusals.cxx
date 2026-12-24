@@ -11,7 +11,7 @@
  * WHY THESE CHECKS EXIST. The constructor used to validate only the
  * reference: with an explicit positive `lambda_ref` a uniform `lambda = -2`
  * built a cell that solved and reported `effective(0,0) = -2.0` as converged.
- * The midpoint path was blind too: `global_minmax` compares with `<` / `>`,
+ * The midpoint path was blind too: `globalMinmax` compares with `<` / `>`,
  * and every comparison against NaN is false, so a NaN voxel was excluded
  * from the extents and then poisoned the solve. The fix scans the local slab
  * for `isfinite(v) && v > 0` before the first reduction and coordinates the
@@ -68,11 +68,11 @@ struct Slab {
  * \param comm The communicator (the house's opaque `void*`).
  * \return The local slab.
  */
-Slab local_slab(const alouette::SpectralGrid& grid, void* comm) {
+Slab localSlab(const alouette::SpectralGrid& grid, void* comm) {
   const std::unique_ptr<alouette::FftBackend> backend =
-      alouette::make_heffte_backend_c2c(grid.Nx, grid.Ny, grid.Nz, comm);
-  const std::array<int, 3> low = backend->inbox_low();
-  const std::array<int, 3> high = backend->inbox_high();
+      alouette::makeHeffteBackendC2c(grid.Nx, grid.Ny, grid.Nz, comm);
+  const std::array<int, 3> low = backend->inboxLow();
+  const std::array<int, 3> high = backend->inboxHigh();
   Slab slab;
   slab.nx = high[0] - low[0] + 1;
   slab.ny = high[1] - low[1] + 1;
@@ -145,7 +145,7 @@ bool contains(const std::string& haystack, const std::string& needle) {
  * \param text The message.
  * \return Its 64-bit hash.
  */
-unsigned long long message_hash(const std::string& text) {
+unsigned long long messageHash(const std::string& text) {
   unsigned long long hash = 1469598103934665603ull;
   for (const char raw : text) {
     hash ^= static_cast<unsigned char>(raw);
@@ -159,8 +159,8 @@ unsigned long long message_hash(const std::string& text) {
  * \param text The locally caught message.
  * \return 1 when the ranks disagree, 0 otherwise.
  */
-int ranks_disagree(const std::string& text) {
-  const unsigned long long local = message_hash(text);
+int ranksDisagree(const std::string& text) {
+  const unsigned long long local = messageHash(text);
   unsigned long long minimum = 0;
   unsigned long long maximum = 0;
   MPI_Allreduce(&local, &minimum, 1, MPI_UNSIGNED_LONG_LONG, MPI_MIN,
@@ -201,12 +201,12 @@ int check(bool ok, const std::string& what, int rank) {
  * \param rank This rank (for the messages).
  * \return The number of failed checks on this rank.
  */
-int run_negative(int rank) {
+int runNegative(int rank) {
   const alouette::SpectralGrid grid(kN, kN, kL, kLy);
   Field<double> lambda("lambda", kN, kN);
   fill(lambda, -2.0);
   const Refusal outcome =
-      construct(grid, alouette::Runtime::mpi_comm(), lambda);
+      construct(grid, alouette::Runtime::mpiComm(), lambda);
   int failures = check(outcome.threw && outcome.invalid,
                        "a uniform lambda = -2 did not refuse with "
                        "std::invalid_argument",
@@ -227,12 +227,12 @@ int run_negative(int rank) {
  * \param rank This rank (for the messages).
  * \return The number of failed checks on this rank.
  */
-int run_zero(int rank) {
+int runZero(int rank) {
   const alouette::SpectralGrid grid(kN, kN, kL, kLy);
   Field<double> lambda("lambda", kN, kN);
   fill(lambda, 0.0);
   const Refusal outcome =
-      construct(grid, alouette::Runtime::mpi_comm(), lambda);
+      construct(grid, alouette::Runtime::mpiComm(), lambda);
   int failures = check(outcome.threw && outcome.invalid,
                        "a uniform lambda = 0 did not refuse with "
                        "std::invalid_argument",
@@ -253,13 +253,13 @@ int run_zero(int rank) {
  * \param rank This rank (for the messages).
  * \return The number of failed checks on this rank.
  */
-int run_nan(int rank) {
+int runNan(int rank) {
   const alouette::SpectralGrid grid(kN, kN, kL, kLy);
   Field<double> lambda("lambda", kN, kN);
   fill(lambda, kGoodLambda);
   lambda.host(1, 1, 0) = std::numeric_limits<double>::quiet_NaN();
   const Refusal outcome =
-      construct(grid, alouette::Runtime::mpi_comm(), lambda);
+      construct(grid, alouette::Runtime::mpiComm(), lambda);
   int failures = check(outcome.threw && outcome.invalid,
                        "a single NaN voxel did not refuse with "
                        "std::invalid_argument",
@@ -279,14 +279,14 @@ int run_nan(int rank) {
  * \brief Mode `nan-mpi`: the NaN lives on rank 1's slab only.
  *
  * The scan reads rank-local data, so the refusal is coordinated before the
- * constructor's first reduction (global_minmax). Every rank must throw, with
+ * constructor's first reduction (globalMinmax). Every rank must throw, with
  * the byte-identical message naming rank 1 and its LOCAL voxel.
  *
  * \param rank This rank.
  * \param np   The rank count (the entry is registered at np = 2).
  * \return The number of failed checks on this rank.
  */
-int run_nan_mpi(int rank, int np) {
+int runNanMpi(int rank, int np) {
   if (np < 2) {
     std::fprintf(stderr,
                  "FAIL: nan-mpi needs np >= 2 (the rank-local fault); got "
@@ -295,7 +295,7 @@ int run_nan_mpi(int rank, int np) {
     return 1;
   }
   const alouette::SpectralGrid grid(kN, kN, kL, kLy);
-  const Slab slab = local_slab(grid, alouette::Runtime::mpi_comm());
+  const Slab slab = localSlab(grid, alouette::Runtime::mpiComm());
   Field<double> lambda("lambda", slab.nx, slab.ny, slab.nz);
   fill(lambda, kGoodLambda);
   constexpr int kFailRank = 1;
@@ -303,7 +303,7 @@ int run_nan_mpi(int rank, int np) {
     lambda.host(0, 0, 0) = std::numeric_limits<double>::quiet_NaN();
   }
   const Refusal outcome =
-      construct(grid, alouette::Runtime::mpi_comm(), lambda);
+      construct(grid, alouette::Runtime::mpiComm(), lambda);
   int failures = check(outcome.threw && outcome.invalid,
                        "a rank-1 NaN voxel did not refuse on every rank",
                        rank);
@@ -312,7 +312,7 @@ int run_nan_mpi(int rank, int np) {
                "rank 1: ThermalCell: lambda_voxels(0, 0, 0) = nan is not "
                "positive and finite"),
       "the message does not name rank 1 and its local NaN voxel", rank);
-  failures += ranks_disagree(outcome.message);
+  failures += ranksDisagree(outcome.message);
   say(rank, "nan-mpi: " +
                 std::string(outcome.threw ? "caught: " : "DID NOT THROW: ") +
                 outcome.message);
@@ -341,13 +341,13 @@ int main(int argc, char** argv) {
 
   int failures = 0;
   if (mode == "negative") {
-    failures = run_negative(rank);
+    failures = runNegative(rank);
   } else if (mode == "zero") {
-    failures = run_zero(rank);
+    failures = runZero(rank);
   } else if (mode == "nan") {
-    failures = run_nan(rank);
+    failures = runNan(rank);
   } else if (mode == "nan-mpi") {
-    failures = run_nan_mpi(rank, np);
+    failures = runNanMpi(rank, np);
   } else {
     if (rank == 0) {
       std::fprintf(stderr, "usage: %s [negative|zero|nan|nan-mpi]\n",

@@ -120,8 +120,8 @@ require it because the payload boundary is defined as its newline).
    paths; the *value's meaning* is path-dependent (recorded): in the segmented /
    AMITEX path the values are the phase coefficients (`ConvertGrix.ixx:78-116`); in
    the `removeUnusedPhase` path they are an id map (`phaseValues[i] = i`,
-   `ConvertGrix.ixx:119-126`). `from_coeffs` implements the indexing and takes the
-   values as λ; a `removeUnusedPhase` file must be consumed through `from_json`
+   `ConvertGrix.ixx:119-126`). `fromCoeffs` implements the indexing and takes the
+   values as λ; a `removeUnusedPhase` file must be consumed through `fromJson`
    pairs instead (documented in the example).
 7. **Ids are opaque.** Mérope writes phase indices (its convention: `i = 0` is the
    matrix phase), but nothing in the file distinguishes a phase id from a grain id.
@@ -144,9 +144,9 @@ far from the file); `ORIGIN` ≠ 0 (Mérope writes 0; a nonzero origin is not th
 format's meaning of spacing); unknown dtype token; truncated payload; **payload
 longer than CELL_DATA** (trailing bytes mean the file contradicts its own header,
 MEROPÉ's reader silently ignores them, `VTKRead.ixx:14-28`; we refuse); missing
-`LOOKUP_TABLE` line; for `fill_local`: a `VoxelStructure` whose payload length
-disagrees with its declared voxel count (a corrupt structure, `read_structure`
-never produces one, but the struct is buildable by hand, and `fill_local` indexes
+`LOOKUP_TABLE` line; for `fillLocal`: a `VoxelStructure` whose payload length
+disagrees with its declared voxel count (a corrupt structure, `readStructure`
+never produces one, but the struct is buildable by hand, and `fillLocal` indexes
 the payload directly, so without the guard it would be an out-of-bounds read,
 not a refusal); box ⊄ structure; extents disagreeing with the field.
 
@@ -155,7 +155,7 @@ not a refusal); box ⊄ structure; extents disagreeing with the field.
 `include/alouette/io/voxel.h` + `src/io/voxel.cxx`, namespace **`alouette::voxel`**
 (one level, every `io/` header is flat `namespace alouette`; a nested
 `alouette::io::voxel` would invent a convention the module does not have, and
-`read_structure`/`fill_local` are too generic for the flat namespace). No MPI
+`readStructure`/`fillLocal` are too generic for the flat namespace). No MPI
 anywhere in the module (D1); no Kokkos types in the interface beyond `Field`.
 
 ```cpp
@@ -167,18 +167,18 @@ struct VoxelStructure {
   bool integral;           ///< true: `ids` (uint16); false: `values` (double)
   std::vector<std::uint16_t> ids;    ///< payload, x-fastest C order (p -> (x,y,z), 2.3)
   std::vector<double> values;        ///< payload (float|double SCALARS)
-  std::size_t voxel_count() const;   ///< == ids.size() xor values.size() (invariant)
+  std::size_t voxelCount() const;   ///< == ids.size() xor values.size() (invariant)
 };
 
 /// Read a file (BINARY or ASCII). Serial: any rank may call it (D1).
 /// \throw std::runtime_error on a malformed file, with the reason.
-VoxelStructure read_structure(const std::string& path);
+VoxelStructure readStructure(const std::string& path);
 
 /// The id -> lambda table.
 struct PhaseMap {
   std::map<std::uint16_t, double> table;
-  static PhaseMap from_coeffs(const std::string& path);  ///< Coeffs.txt: line i = phase i (2.6)
-  static PhaseMap from_json(const std::string& path);   ///< {"phases":[{"id":0,"lambda":1.5},...]}
+  static PhaseMap fromCoeffs(const std::string& path);  ///< Coeffs.txt: line i = phase i (2.6)
+  static PhaseMap fromJson(const std::string& path);   ///< {"phases":[{"id":0,"lambda":1.5},...]}
   void define(std::uint16_t id, double lambda);
   double at(std::uint16_t id) const;  ///< THROWS on an unmapped id (D2)
   bool covers(std::uint16_t id) const;
@@ -191,9 +191,9 @@ struct PhaseMap {
 /// PhaseMap overload, EVERY id in the box must be mapped (D2 -- the refusal
 /// fires on the production path, not just at PhaseMap::at()).
 /// `integral` structures go through the map; real-valued structures fill 1:1.
-void fill_local(const VoxelStructure& s, const PhaseMap& m,
+void fillLocal(const VoxelStructure& s, const PhaseMap& m,
                 int ox, int oy, int oz, Field<double>& out);
-void fill_local(const VoxelStructure& s,
+void fillLocal(const VoxelStructure& s,
                 int ox, int oy, int oz, Field<double>& out);
 ```
 
@@ -205,7 +205,7 @@ precedent's refusal of `np ∤ Ny` (`test_m4_rank_invariance.cxx:963-975`) rathe
 than asking the backend.
 
 The example `examples/12_thermal_cell` gains the input path, its README's own
-stated extension point ("A different microstructure, replace `fill_disk`"):
+stated extension point ("A different microstructure, replace `fillDisk`"):
 `thermal_cell [--structure Zone.vtk [--coeffs Coeffs.txt | --phase-map map.json]]`.
 The grid is built **from the file**: `L = n·dx` per axis (SPACING is written at
 6-significant-digit ostream precision, `VTKStream.cxx:57`, so the file is the
@@ -215,8 +215,8 @@ examples, not CLI).
 ## 4. Decisions
 
 - **D1: the reader is serial and MPI-free; distribution is explicit.** Any rank
-  calls `read_structure`; `fill_local` takes an explicit box origin. Rationale:
-  (a) it mirrors the M8 `set_field` convention (the same global array notion on
+  calls `readStructure`; `fillLocal` takes an explicit box origin. Rationale:
+  (a) it mirrors the M8 `setField` convention (the same global array notion on
   every rank, sliced per rank); (b) `io/` public headers stay free of `mpi.h` (the
   house boundary rule); (c) the np=1 checks exercise the reader with no MPI at
   all. Memory note, stated not hidden: a global buffer per rank costs
@@ -226,9 +226,9 @@ examples, not CLI).
 - **D2: an unmapped id throws, on the production path.** A silent default
   (`lambda = 0` or anything else) would poison the cell solve invisibly: a
   zero-conductivity voxel makes the network solution singular, a wrong default
-  shifts `lambda*` with no trace. The refusal fires inside `fill_local` (which
+  shifts `lambda*` with no trace. The refusal fires inside `fillLocal` (which
   walks the ids), not only at `PhaseMap::at()`, and the check pins it through
-  `fill_local` as a negative control. (The same rule as the OutputSeries name
+  `fillLocal` as a negative control. (The same rule as the OutputSeries name
   refusal: refuse up front, not wrong for the whole run.)
 - **D3: voxel-vs-node semantics are cross-checked, never trusted.** We store
   VOXELS; `DIMENSIONS` are nodes; `CELL_DATA` must equal
@@ -263,7 +263,7 @@ examples, not CLI).
   but NOT decoded); the `FIELD` vector form (M5, §2.8); `.vti`/XML *reading* (we
   write those; reading them is a different reader for a different need); MPI-IO
   (D1's follow-up); the CLI; any Mérope-side generation. **Amended by user
-  direction (see §10): the Python exposure IS in scope**, `read_structure`,
+  direction (see §10): the Python exposure IS in scope**, `readStructure`,
   `PhaseMap`, the λ assembly and `ThermalCell` itself are bound, and the
   "no Python in the exit check" clause is overturned.
 
@@ -276,7 +276,7 @@ byte-identical; the m4 disk fixture varies along both axes for exactly this
 reason). **(b) `voxel.thermal_cell` is a value/semantics check, not an assembly
 check**: both laminate directions' exact answers are invariant under any translation
 of the layers, and a y-invariant laminate is invariant under wrong y-slicing. An
-offset bug in `fill_local` is INVISIBLE to it. The offset teeth live entirely in
+offset bug in `fillLocal` is INVISIBLE to it. The offset teeth live entirely in
 the fill-level memcmp checks; the physics check proves the pipeline's values.
 
 | ctest | what it pins |
@@ -284,10 +284,10 @@ the fill-level memcmp checks; the physics check proves the pipeline's values.
 | `voxel.read_binary` | a hand-authored BINARY uint16 fixture (3D, small, a known id pattern varying along all axes, non-palindromic ids): exact ids (full-array equality + histogram), voxel dims, spacing, scalar name |
 | `voxel.read_ascii` | the SAME structure as ASCII (17-digit exact round-trips) → an identical `VoxelStructure` (the two parsers compared, the mirror rule); a second single-space/CRLF fixture pins the tokenizer |
 | `voxel.merope_semantics` | the +1 trap (a file whose DIMENSIONS would have to be voxels is refused by the cross-check); the 2D z-rule (a `DIMENSIONS x y 1` file reads as `(x, y, 1)` voxels); `float` and `double` SCALARS read exactly; the refusals, each expect-thrown with the reason named: `CELL_DATA == 0` / non-positive voxel counts, truncated payload, over-long payload, unknown dtype token, `ORIGIN ≠ 0`, non-finite and non-positive SPACING; missing `LOOKUP_TABLE` refused, any table name accepted; an empty title line accepted |
-| `voxel.phase_map` | `from_coeffs` line-index semantics (line i ↔ phase i); `from_json` pairs; duplicate/negative id and non-positive lambda refused; `at()` on an unmapped id THROWS |
-| `voxel.fill_local` | np=1 full box == the global payload order (full-array memcmp); a y-split box pair reassembles to the global (the `m4.rank_invariance` pattern at id level, on a non-degenerate fixture); box ⊄ structure refused (each axis, both ends); the **unmapped-id refusal checked THROUGH `fill_local`** (the production path, D2, negative control, with two positive controls bounding it: a box excluding the unmapped voxel fills, a covering map fills); a real-valued structure fills 1:1, non-physical values refused at the cause |
-| `voxel.fill_local` | np=1 full box == the global payload order (full-array memcmp); a y-split box pair reassembles to the global (the `m4.rank_invariance` pattern at id level, on a non-degenerate fixture); box ⊄ structure refused; extents-vs-field disagreement refused; a real-valued structure fills 1:1 |
-| `voxel.thermal_cell` | **the pipeline check**: a Mérope-format file encoding the two-layer laminate (voxel-aligned, the `m4.laminate_2d` fixture values) + `Coeffs.txt` → `fill_local` → `ThermalCell` solve → **BOTH directions on the SAME pinned analytic values at the same 1e-8 margin**: series = the voxel harmonic mean, parallel = the arithmetic mean, with the NOISY-ITERATE discipline inherited from `m4.laminate_2d` (the parallel laminate's exact solution is `eps = E`; a clean start sits on the answer and passes vacuously, `test_m4_laminate_2d.cxx:29-33, 228-240`, `ThermalCell.h:174-185`). Plus a sphere/disk file → `lambda*` inside the HS bounds at the measured voxel fraction |
+| `voxel.phase_map` | `fromCoeffs` line-index semantics (line i ↔ phase i); `fromJson` pairs; duplicate/negative id and non-positive lambda refused; `at()` on an unmapped id THROWS |
+| `voxel.fillLocal` | np=1 full box == the global payload order (full-array memcmp); a y-split box pair reassembles to the global (the `m4.rank_invariance` pattern at id level, on a non-degenerate fixture); box ⊄ structure refused (each axis, both ends); the **unmapped-id refusal checked THROUGH `fillLocal`** (the production path, D2, negative control, with two positive controls bounding it: a box excluding the unmapped voxel fills, a covering map fills); a real-valued structure fills 1:1, non-physical values refused at the cause |
+| `voxel.fillLocal` | np=1 full box == the global payload order (full-array memcmp); a y-split box pair reassembles to the global (the `m4.rank_invariance` pattern at id level, on a non-degenerate fixture); box ⊄ structure refused; extents-vs-field disagreement refused; a real-valued structure fills 1:1 |
+| `voxel.thermal_cell` | **the pipeline check**: a Mérope-format file encoding the two-layer laminate (voxel-aligned, the `m4.laminate_2d` fixture values) + `Coeffs.txt` → `fillLocal` → `ThermalCell` solve → **BOTH directions on the SAME pinned analytic values at the same 1e-8 margin**: series = the voxel harmonic mean, parallel = the arithmetic mean, with the NOISY-ITERATE discipline inherited from `m4.laminate_2d` (the parallel laminate's exact solution is `eps = E`; a clean start sits on the answer and passes vacuously, `test_m4_laminate_2d.cxx:29-33, 228-240`, `ThermalCell.h:174-185`). Plus a sphere/disk file → `lambda*` inside the HS bounds at the measured voxel fraction |
 | `voxel.vtk_cross_read` | the REAL VTK legacy reader (`vtkStructuredPointsReader`, `/usr/bin/python3` + system VTK, outside the spack env, the `verify_vti.sh` precedent) reads our BINARY fixture: same dims, same scalar name, **the FULL id array compared** (not samples), reading the **cell data** (`GetCellData().GetScalars()`, legacy structured-points voxel data is CELL data; the `verify_vti.sh` precedent reads point data and must not be copied verbatim). The independent-reader check on fixtures AND reader; the fixtures' endianness oracle (D6) |
 | `voxel.fill_local_mpi_{2,4}` | `LABELS mpi`: np=2/4, boxes per the single-axis convention, full-array reassembly memcmp vs np=1 (non-degenerate fixture) |
 
@@ -302,8 +302,8 @@ introduced anywhere without a measured floor under it.
 The same reader, the same `VoxelStructure`, plus: the `FIELD FieldData 1` vector
 payload (§2.8, orientations), and a `grain id → elasticity tensor` map (the tensor
 analogue of `PhaseMap`, same refusal rule). Nothing in v1's API needs to change for
-that; `fill_local`'s real-valued overload is the template for the tensor fill.
-**The Python exposure (§10) extends the same way**: the bound `to_lambda` is the
+that; `fillLocal`'s real-valued overload is the template for the tensor fill.
+**The Python exposure (§10) extends the same way**: the bound `toLambda` is the
 template for a `to_tensors` once M5's map exists.
 
 ## 7. Open questions: review verdicts applied
@@ -311,7 +311,7 @@ template for a `to_tensors` once M5's map exists.
 1. **Home and namespace:** `include/alouette/io/voxel.h` is the right file;
    the namespace is `alouette::voxel` (one level, the flat-`alouette`
    convention of every io/ header, plus one discriminating level because
-   `read_structure`/`fill_local` are too generic for the flat namespace).
+   `readStructure`/`fillLocal` are too generic for the flat namespace).
 2. **Dtype tolerance:** refused at v1, and the premise corrected: MEROPÉ's
    `PhaseType` is `long`; the file dtype is the *printer's* `unsigned_short`;
    MEROPÉ's own reader accepts a different set and refuses float/double, so
@@ -328,7 +328,7 @@ independently re-derived from the MEROPÉ source before approval. Applied:
 1. The payload-order derivation written down (§2.3): the note's v1 stated the
    conclusion but not the permutation trace, and a fixer could not have
    reconstructed which loop variable was x.
-2. `fill_local` signature fixed: extents derived from `out.shape3()` (not
+2. `fillLocal` signature fixed: extents derived from `out.shape3()` (not
    duplicated as arguments), guards mandated: `host(i,j,k)` is unchecked
    pointer arithmetic, so an unchecked disagreement is UB, not an exception;
    `size_t` index arithmetic mandated.
@@ -336,7 +336,7 @@ independently re-derived from the MEROPÉ source before approval. Applied:
    the exact answer is translation- and y-slicing-invariant, the same
    "uniform-state test" pattern as the house's costliest bugs. Both directions
    + the noisy-iterate discipline now required; the `vtk_cross_read` full-array
-   + cell-data fix; the unmapped-id refusal checked through `fill_local`.
+   + cell-data fix; the unmapped-id refusal checked through `fillLocal`.
 4. Namespace corrected to `alouette::voxel`.
 5. §7.2's false premise (`PhaseType`) corrected, the refusal argument is now
    grounded in the writer's dtype set, not a wrong fact.
@@ -370,11 +370,11 @@ The measured checks:
 |---|---|
 | `read_binary` / `read_ascii` | the full id array exact against the authored pattern (histogram included); the ASCII and BINARY parsers produce IDENTICAL structures on the same content; a single-space/CRLF fixture pins the tokenizer |
 | `merope_semantics` | every refusal fires with the reason named (the +1 trap, the 2D z-rule, dtype set, CELL_DATA == 0, LOOKUP_TABLE, ORIGIN, SPACING, truncated AND over-long payloads) |
-| `phase_map` / `fill_local` | the Coeffs line-index contract exact; box refusals per axis at both ends; the unmapped-id refusal fires INSIDE `fill_local` (out_of_range naming the id), bounded by two positive controls; the real path 1:1 with non-physical values refused |
+| `phase_map` / `fillLocal` | the Coeffs line-index contract exact; box refusals per axis at both ends; the unmapped-id refusal fires INSIDE `fillLocal` (out_of_range naming the id), bounded by two positive controls; the real path 1:1 with non-physical values refused |
 | `fill_local_mpi_{2,4}` | per-rank slabs verify against direct global indexing; the y-split pair reassembles |
 | `thermal_cell` | the WHOLE pipeline: file bytes → reader → Coeffs.txt → fill → solve → BOTH laminate directions on the same pinned values at the same 1e-8 (series = the harmonic mean, parallel = the arithmetic mean, noisy-iterate discipline); the disk inside the Wiener bracket at the measured voxel fraction |
-| `vtk_cross_read` | the REAL `vtkStructuredPointsReader` (cell data) agrees with `read_structure` on the FULL array; the little-endian mis-authored twin reads back byte-swapped (ids 1 → 256), the endianness oracle |
-| `python_binding` | 76 checks green: shapes/dtypes, owned-copy semantics (mutating `ids` does not change `to_lambda`), the live `gradient` view (a write is read back), every refusal through the binding, and the laminate pipeline from Python on the same pinned values |
+| `vtk_cross_read` | the REAL `vtkStructuredPointsReader` (cell data) agrees with `readStructure` on the FULL array; the little-endian mis-authored twin reads back byte-swapped (ids 1 → 256), the endianness oracle |
+| `python_binding` | 76 checks green: shapes/dtypes, owned-copy semantics (mutating `ids` does not change `toLambda`), the live `gradient` view (a write is read back), every refusal through the binding, and the laminate pipeline from Python on the same pinned values |
 | `python_rank_invariance_{1,2,4}` | λ\* within 1e-12·scale of the np=1 anchor at np=2/4 under the plain-scheme fixed-schedule recipe, **the binding's slice proof** (D9) |
 | `m4.anisotropic_monitor` | see the postscript below, the monitor fix's cover |
 
@@ -404,8 +404,8 @@ The review catches (each credited at its site):
    in the note.
 4. **The payload-length invariant gap (the impl fixer, reported).** A
    hand-built `VoxelStructure` with a payload shorter than its dims would be
-   an out-of-bounds read in `fill_local` (UB, not a refusal). Closed in
-   `require_box`: the invariant is checked before any write.
+   an out-of-bounds read in `fillLocal` (UB, not a refusal). Closed in
+   `requireBox`: the invariant is checked before any write.
 5. **The build caught what a vacuous syntax check missed (the pipeline check).**
    Two compile errors survived the fixer's check because the single-occurrence
    `${CMD/old/new}` substitution silently checked the WRONG FILE (the
@@ -416,7 +416,7 @@ The review catches (each credited at its site):
    recipe.
 6. **The exception-class reconciliation (the two Python fixers, disagreeing
    correctly).** The note said ValueError for a bad axis; the binding used
-   IndexError (the `set_field` field-index precedent). The binding was right;
+   IndexError (the `setField` field-index precedent). The binding was right;
    the check and D12 were corrected to the precise mapping: value-shaped
    refusals → ValueError, index-shaped → IndexError, out_of_range from the
    core → IndexError naming the id.
@@ -443,9 +443,9 @@ hand-authored fixture proves the reader against the SPEC, the real file
 proves it against the WRITER. Measured: Mérope's header bytes matched §2
 exactly (`DIMENSIONS 65 65 65`, the +1 trap, real; the two-space ORIGIN;
 `CELL_DATA 262144`; big-endian payload); the real VTK legacy reader and
-`read_structure` agree on **all 262 144 voxels**; the sphere count 18 121 is
+`readStructure` agree on **all 262 144 voxels**; the sphere count 18 121 is
 pinned as the file's identity; and the pipeline from Python
-(`read_structure` → `from_coeffs` → `to_lambda` → `alouette.ThermalCell`)
+(`readStructure` → `fromCoeffs` → `toLambda` → `alouette.ThermalCell`)
 converged on all three loads (η ≈ 9e-11, ~130 iterations) with
 λ\* = diag(1.208, 1.218, 1.215) inside the Wiener bracket, near-isotropic as
 the random-sphere RVE requires, symmetry 1.6e-13.
@@ -572,8 +572,8 @@ the same summary with numpy (`bincount` + a descending sort); no binding
 helper is added (four lines of numpy, and the binding surface stays the
 format-blind reader).
 
-**Frontends:** `alouette::voxel::read_png_gray` (C++),
-`alouette.read_png_gray` (Python, a one-function binding returning the same
+**Frontends:** `alouette::voxel::readPngGray` (C++),
+`alouette.readPngGray` (Python, a one-function binding returning the same
 `VoxelStructure`), and the example's `--structure` accepts `.png` as well as
 `.vtk` (dispatched by extension, case-insensitively; anything else refused
 naming both readers, the two readers produce the same structure, so the
@@ -582,11 +582,11 @@ whole downstream path is shared). The checks:
 | ctest | what it pins |
 |---|---|
 | `voxel.png_read` | the checked-in fixtures (`tests/reference/png/`, PIL-based generator as provenance): the 8-bit 0/255 laminate and the 16-bit multi-label pattern read EXACTLY (full array vs the generator's intent, histogram included); **all five filters exercised** (planted by the generator: filters 0/3/4 on hand-authored IDATs, incl. a 16-bit bpp=2 row; the check asserts the union across fixtures is {0,1,2,3,4}); the multi-IDAT fixture equals its single-IDAT twin (the two-paths precedent); the ancillary-chunk fixture (pHYs/tEXt) reads correctly; **the full `VoxelStructure` pinned** (dims, `nz=1`, spacing (1,1,1), `integral`, `scalar_name` = Gray8/Gray16); the **gray=id negative control** ({0,1}-map on the 0/255 fixture refuses naming 255); an independent PIL re-read compared full-array (out of process, `scripts/verify_png_gray.py`); the refusals, each expect-thrown with the reason named: color, palette, 1-bit, interlaced, **filter byte 5**, **zero extents**, truncated chunk framing, **shortened zlib stream**, CRC-mismatched |
-| `voxel.png_thermal_cell` | the pipeline: the 8-bit laminate fixture → `read_png_gray` → `PhaseMap` (`0=1.0, 255=10.0`, the m4 two-layer contrast with the same 64x64 geometry, so the anchors are m4's own: series = 1.8181818…, parallel = 5.5) → `fill_local` → `ThermalCell` → those pinned values at the m4 1e-8 margin, noisy-iterate discipline |
-| `voxel.python_binding` (extended) | the bound `read_png_gray` on the laminate fixture: the same full array / dims / scalar_name as the C++ read (the when-you-add-a-callable rule) |
+| `voxel.png_thermal_cell` | the pipeline: the 8-bit laminate fixture → `readPngGray` → `PhaseMap` (`0=1.0, 255=10.0`, the m4 two-layer contrast with the same 64x64 geometry, so the anchors are m4's own: series = 1.8181818…, parallel = 5.5) → `fillLocal` → `ThermalCell` → those pinned values at the m4 1e-8 margin, noisy-iterate discipline |
+| `voxel.python_binding` (extended) | the bound `readPngGray` on the laminate fixture: the same full array / dims / scalar_name as the C++ read (the when-you-add-a-callable rule) |
 
 Margins: inherited (the laminate's 1e-8); everything else is integer
-equality. No PNG MPI check: `fill_local` is format-blind and the offset teeth
+equality. No PNG MPI check: `fillLocal` is format-blind and the offset teeth
 live in the VTK fixtures (D13); these entries are serial.
 
 **Fixture provenance:** `tests/reference/png/generate.py` (PIL 10.2.0, the
@@ -601,7 +601,7 @@ claim of the first draft was wrong and is corrected here).
 `scripts/verify_png_gray.py` follows the `verify_voxel_vtk.sh` discipline
 (env-scrub for the system Python; canonical dump) and is **self-tested inside
 `voxel.png_read`**: the check must see it accept the valid fixtures and reject
-`corrupt_crc.png`, a verifier that cries wolf gets ignored, and a verifier
+`corruptCrc.png`, a verifier that cries wolf gets ignored, and a verifier
 that swallows errors makes the cross-read vacuous.
 
 **The close-out checklist** (the §9 pattern): `docs/README.md` authority
@@ -611,7 +611,7 @@ legacy" sentence extended to PNG; the suite count line; the example README's
 view's zlib is zlib-ng compat, measured). **All done (2026-10-16): the suite
 is 119/119 with `voxel.png_read` + `voxel.png_thermal_cell` green (the
 planted-filter fixtures, the multi-IDAT and ancillary twins, the PIL
-cross-read self-tested against `corrupt_crc.png`, the nine named refusals
+cross-read self-tested against `corruptCrc.png`, the nine named refusals
 plus the missing-file and non-PNG ones, the gray=id negative control, and the
 m4 laminate anchors: series 1.81818181819 at rel 3.1e-12, parallel 5.5 at
 6.5e-16). The characteristics summary prints identically from the C++ example

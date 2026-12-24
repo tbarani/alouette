@@ -24,7 +24,7 @@ unambiguous at 450 dpi:
 * **Eq. (1) of the 2019 original** is
   `Omega = int_V ( m [ sum_alpha sum_i (eta^4/4 - eta^2/2) + sum_alpha sum_i
   ( sum_beta sum_j (gamma/2) eta^2 eta^2 ) + 1/4 ] + (kappa/2) sum |grad
-  eta|^2 + sum_alpha h_alpha omega_alpha ) dV`.
+  eta|^2 + sum_alpha hAlpha omega_alpha ) dV`.
   The `[` opens after `m` and closes after the `1/4`; the pair sum is
   INSIDE the `m` bracket, the `1/4` is `m/4`, and the paper's own prose says
   so: "the first and second terms ensure that a minimum in the free energy
@@ -112,13 +112,13 @@ table `gamma` [dimensionless]. The ordered-pair form of Kim with `gamma/2`
 is the same as the unordered-once form for a symmetric table, so the table
 stays unordered-once.
 
-The generated kernel's signature changes from `const double* barrier_coeff`
+The generated kernel's signature changes from `const double* barrierCoeff`
 to `double barrier_coeff`, and the accumulation emits `m * (...)` around the
 inner barrier sum (the `dbarrier_deta` buffer keeps its assign semantics:
 the single-term pass assigns, the pair pass accumulates). The model's
 `FissionGasParams` gets `double barrier_coeff`, `double kappa` and
 `std::size_t phases` (the order-parameter count, bubble included, which used
-to be the length of `barrier_coeff`). `kim_parameters(grains)` sets
+to be the length of `barrier_coeff`). `kimParameters(grains)` sets
 `m = 6 sigma_GB/l = 1.875e7 J/m^3` and `kappa = (3/4) sigma_GB l = 5.4e-7
 J/m` from `sigma_GB = 1.5 J/m^2`, `l = 480 nm`.
 
@@ -210,7 +210,7 @@ is tied to a measured discretisation level, not to comfort.
 
 ### `fission_gas.interface` (`tests/test_fission_gas_interface.cxx`)
 
-The check runs in SI with `kim_parameters`, because the point is the
+The check runs in SI with `kimParameters`, because the point is the
 material's own interface energy: `kappa = 5.4e-7 J/m`,
 `m = 1.875e7 J/m^3`, `sqrt(kappa m) = 3.18198 J/m^2`. The `sigma_mm = 1.5`
 anchor is EXACT by construction: Eqs. (16)-(17) give
@@ -225,7 +225,7 @@ defensible gold reference rather than a measured one.
    interact, and the measured `lyapunov()` is twice the interface energy.
    The species fields are the matrix coexistence values `c_g = c_v = 0`
    (`h = 0` everywhere, the species Helmholtz is zero). Checks: (a) the
-   model's force, recovered from `explicit_rhs` and divided by `-L`, equals
+   model's force, recovered from `explicitRhs` and divided by `-L`, equals
    `kappa eta''` analytically at every cell to `1e-10` relative; (b)
    `lyapunov()/2` equals `sigma_GB = 1.5 J/m^2` to `1e-9` relative (the
    tails and the spectral roundoff put the floor there at 2048 points);
@@ -360,7 +360,7 @@ check runs at `gamma = 0.922` only).
    expression is corrected).
 2. `include/alouette/models/FissionGas.h` and `src/models/FissionGas.cxx`:
    the scalar `m`, the scalar `kappa`, the explicit phase count, the
-   `kim_parameters` values, and the five call sites.
+   `kimParameters` values, and the five call sites.
 3. `tests/fission_gas/test_interpolation.cxx`: the hand reference to the
    source's form, the pure-phase pin becomes `B = 0` exactly (every phase,
    any `gamma`), and the G3 pair anchor to the `m gamma` product. The G1/G2

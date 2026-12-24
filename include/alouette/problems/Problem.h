@@ -70,7 +70,7 @@ class Problem {
    * \brief Merge solver parameter overrides into `solver_params_`.
    * \param params Solver configuration overrides.
    */
-  virtual void set_solver_parameters(const Parameters& params);
+  virtual void setSolverParameters(const Parameters& params);
 
   /**
    * \brief Advance or evaluate this problem on `state` over `[t, t + dt]`.
@@ -98,7 +98,7 @@ class Problem {
    * \param pp Non-null post-processing instance.
    * \throws std::invalid_argument If `pp` is null.
    */
-  void add_post_processing(std::unique_ptr<PostProcessing> pp);
+  void addPostProcessing(std::unique_ptr<PostProcessing> pp);
 
   /**
    * \brief Execute all attached post-processing observers using `last_report_.metrics`.
@@ -106,13 +106,13 @@ class Problem {
    * \param t     Current simulation time.
    * \param dt    Current time-step size.
    */
-  void execute_post_processings(const FieldState& state, double t, double dt);
+  void executePostProcessings(const FieldState& state, double t, double dt);
 
   /**
    * \brief Retrieve the report produced by the most recent solve.
    * \return Const reference to `last_report_`.
    */
-  const SolveReport& last_report() const noexcept;
+  const SolveReport& lastReport() const noexcept;
 
   /**
    * \brief Return a canonical JSON string identifying this problem configuration.

@@ -42,7 +42,7 @@ def _run_body(steps):
     nranks = alouette.size()
 
     # ---- 1. physics registry -----------------------------------------------
-    names = alouette.registered_physics_names()
+    names = alouette.registeredPhysicsNames()
     if rank == 0:
         print(
             f"python_bindings: {nranks} rank(s); "
@@ -53,43 +53,43 @@ def _run_body(steps):
     # ---- 2. Grid and typed Parameters --------------------------------------
     grid = alouette.Grid(nx=NX, ny=NY, lx=LX, ly=LY)
     evo_params = alouette.Parameters()
-    evo_params.set_str("fft", "r2c")
-    evo_params.set_double("dt", DT)
+    evo_params.setStr("fft", "r2c")
+    evo_params.setDouble("dt", DT)
 
     hom_params = alouette.Parameters()
-    hom_params.set_str("fft", "r2c")
-    hom_params.set_int("max_iter", 200)
-    hom_params.set_double("eta_tol", 1e-6)
+    hom_params.setStr("fft", "r2c")
+    hom_params.setInt("max_iter", 200)
+    hom_params.setDouble("eta_tol", 1e-6)
 
     # ---- 3. decomposition-matched FieldState + Coefficients ----------------
     state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    state.add_field("phi", with_history=True)
-    state.add_field("c", with_history=True)
-    state.initialize_field("phi", alouette.NoiseCoefficient(0.5, 0.05, SEED))
-    state.initialize_field("c", alouette.ConstantCoefficient(C0))
+    state.addField("phi", with_history=True)
+    state.addField("c", with_history=True)
+    state.initializeField("phi", alouette.NoiseCoefficient(0.5, 0.05, SEED))
+    state.initializeField("c", alouette.ConstantCoefficient(C0))
 
     if rank == 0:
         print(
-            f"  local slab: shape {state.local_shape()}, "
-            f"origin {state.local_origin()}"
+            f"  local slab: shape {state.localShape()}, "
+            f"origin {state.localOrigin()}"
         )
 
     # ---- 4. evolution and homogenization problems --------------------------
     gp_model = alouette.Model(MODEL)
     evolution = alouette.SpectralEvolutionProblem("gp_tour", grid)
-    evolution.set_model(gp_model, ["phi", "c"])
-    evolution.set_time_integrator("StabilizedSemiImplicit", evo_params)
+    evolution.setModel(gp_model, ["phi", "c"])
+    evolution.setTimeIntegrator("StabilizedSemiImplicit", evo_params)
     evolution.initialize(state)
 
     homogenization = alouette.HomogenizationProblem(
         "thermal_hom", grid, alouette.HomogenizationKind.Thermal
     )
-    homogenization.set_phase_field("phi", 0.0, 1.0)
-    homogenization.set_scalar_map(
+    homogenization.setPhaseField("phi", 0.0, 1.0)
+    homogenization.setScalarMap(
         alouette.ScalarMap.HInterpolation, COND_ALPHA, COND_BETA
     )
-    homogenization.set_cadence(max(1, steps))
-    homogenization.set_solver_parameters(hom_params)
+    homogenization.setCadence(max(1, steps))
+    homogenization.setSolverParameters(hom_params)
     homogenization.initialize(state)
 
     # ---- 5. post-processing observers --------------------------------------
@@ -99,7 +99,7 @@ def _run_body(steps):
     )
 
     init_metrics = alouette.Parameters()
-    init_metrics.set_double("lyapunov", evolution.lyapunov())
+    init_metrics.setDouble("lyapunov", evolution.lyapunov())
     vti.execute(state, 0.0, DT, init_metrics)
     csv_pp.execute(state, 0.0, DT, init_metrics)
 
@@ -113,7 +113,7 @@ def _run_body(steps):
         metrics.merge(evo_report.metrics)
         if (
             hom_report.metrics.contains("skipped")
-            and not hom_report.metrics.get_bool("skipped")
+            and not hom_report.metrics.getBool("skipped")
         ):
             metrics.merge(hom_report.metrics)
         csv_pp.execute(state, t, DT, metrics)
@@ -122,8 +122,8 @@ def _run_body(steps):
 
     # ---- 7. diagnostics ----------------------------------------------------
     energy = evolution.lyapunov()  # collective
-    phi_slab = state.field_snapshot("phi")
-    k_eff = homogenization.last_effective_tensor()
+    phi_slab = state.fieldSnapshot("phi")
+    k_eff = homogenization.lastEffectiveTensor()
     if rank == 0:
         print(f"  t = {t:.3f}")
         print(f"  F = {energy:.10g}  (collective: same value on every rank)")
@@ -137,9 +137,9 @@ def _run_body(steps):
             )
 
     # ---- 8. derived `mu` recovery on gp_fixture ----------------------------
-    # Model.derived_field(name, state, fields) recovers pointwise quantities
+    # Model.derivedField(name, state, fields) recovers pointwise quantities
     # such as `mu` directly from the evolved FieldState.
-    mu = gp_model.derived_field("mu", state, ["phi", "c"])
+    mu = gp_model.derivedField("mu", state, ["phi", "c"])
     if rank == 0:
         print(
             f"  derived mu (from evolved state): "

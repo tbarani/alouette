@@ -23,12 +23,12 @@ namespace alouette {
 
 namespace detail {
 
-void run_3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx) {
+void run3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx) {
   if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
     return;
   }
   Kokkos::parallel_for(
-      "alouette::run_3d",
+      "alouette::run3d",
       Kokkos::MDRangePolicy<Kokkos::DefaultHostExecutionSpace, Kokkos::Rank<3>>(
           {0, 0, 0}, {Nx, Ny, Nz}),
       [kernel, ctx](int i, int j, int k) { kernel(i, j, k, ctx); });
@@ -73,14 +73,14 @@ class NodeComm {
 #endif
 }  // namespace
 
-Runtime::DevicePlacement Runtime::configure_device(void* mpi_comm, bool allow_shared) {
+Runtime::DevicePlacement Runtime::configureDevice(void* mpi_comm, bool allow_shared) {
 #ifdef ALOUETTE_HAVE_GPU
-  if (!mpi_comm) throw std::invalid_argument("configure_device: MPI communicator required");
+  if (!mpi_comm) throw std::invalid_argument("configureDevice: MPI communicator required");
   // Sanctioned opaque MPI boundary.
-  const auto comm = core::to_mpi_comm(mpi_comm);
-  core::collective_guard(mpi_comm, "device placement", [&] {
+  const auto comm = core::toMpiComm(mpi_comm);
+  core::collectiveGuard(mpi_comm, "device placement", [&] {
     if (Kokkos::is_initialized() || Kokkos::is_finalized())
-      throw std::invalid_argument("configure_device must precede Kokkos initialization");
+      throw std::invalid_argument("configureDevice must precede Kokkos initialization");
   });
   NodeComm node(comm);
   DevicePlacement placement;
@@ -88,8 +88,8 @@ Runtime::DevicePlacement Runtime::configure_device(void* mpi_comm, bool allow_sh
   int local_size = 0;
   MPI_Comm_size(node.comm, &local_size);
   std::vector<decltype(placement.uuid)> uuids;
-  core::collective_guard(mpi_comm, "device placement", [&] {
-    const int count = detail::DeviceRuntime::device_count();
+  core::collectiveGuard(mpi_comm, "device placement", [&] {
+    const int count = detail::DeviceRuntime::deviceCount();
     if (count <= 0)
       throw std::invalid_argument("execution device requires a visible GPU device");
     // A scheduler may expose only one device per process. Ordinal zero then
@@ -97,43 +97,43 @@ Runtime::DevicePlacement Runtime::configure_device(void* mpi_comm, bool allow_sh
     if (!allow_shared && count > 1 && placement.local_rank >= count)
       throw std::invalid_argument("not enough visible GPU devices for local ranks");
     placement.ordinal = placement.local_rank % count;
-    detail::DeviceRuntime::read_uuid(placement.ordinal, placement.uuid);
+    detail::DeviceRuntime::readUuid(placement.ordinal, placement.uuid);
     uuids.resize(static_cast<std::size_t>(local_size));
   });
   const int bytes = static_cast<int>(placement.uuid.size());
   MPI_Allgather(placement.uuid.data(), bytes, MPI_UNSIGNED_CHAR, uuids.data(),
                 bytes, MPI_UNSIGNED_CHAR, node.comm);
-  core::collective_guard(mpi_comm, "device placement", [&] {
+  core::collectiveGuard(mpi_comm, "device placement", [&] {
     if (!allow_shared && std::count(uuids.begin(), uuids.end(), placement.uuid) != 1)
       throw std::invalid_argument("GPU device already assigned on this node; "
                                   "shared-device testing must be explicitly enabled");
-    detail::DeviceRuntime::set_device(placement.ordinal);
+    detail::DeviceRuntime::setDevice(placement.ordinal);
   });
   g_device = placement;
   return placement;
 #else
   (void)mpi_comm;
   (void)allow_shared;
-  throw std::invalid_argument("configure_device requires ALOUETTE_WITH_GPU=ON");
+  throw std::invalid_argument("configureDevice requires ALOUETTE_WITH_GPU=ON");
 #endif
 }
 
-bool Runtime::device_configured() noexcept { return g_device.ordinal >= 0; }
+bool Runtime::deviceConfigured() noexcept { return g_device.ordinal >= 0; }
 
-int Runtime::device_count() {
-  return detail::DeviceRuntime::device_count();
+int Runtime::deviceCount() {
+  return detail::DeviceRuntime::deviceCount();
 }
 
-Runtime::DevicePlacement Runtime::device_placement() {
+Runtime::DevicePlacement Runtime::devicePlacement() {
 #ifdef ALOUETTE_HAVE_GPU
   auto result = g_device;
-  result.ordinal = detail::DeviceRuntime::current_device();
-  if (device_configured() && result.ordinal != g_device.ordinal)
+  result.ordinal = detail::DeviceRuntime::currentDevice();
+  if (deviceConfigured() && result.ordinal != g_device.ordinal)
     throw std::runtime_error("current GPU device disagrees with Runtime placement");
-  detail::DeviceRuntime::read_uuid(result.ordinal, result.uuid);
+  detail::DeviceRuntime::readUuid(result.ordinal, result.uuid);
   return result;
 #else
-  throw std::invalid_argument("device_placement requires ALOUETTE_WITH_GPU=ON");
+  throw std::invalid_argument("devicePlacement requires ALOUETTE_WITH_GPU=ON");
 #endif
 }
 
@@ -176,7 +176,7 @@ void Runtime::init(int& argc, char**& argv) {
     g_owns_mpi = true;
   }
   if (!Kokkos::is_initialized()) {
-    if (device_configured()) {
+    if (deviceConfigured()) {
       Kokkos::InitializationSettings settings;
       settings.set_device_id(g_device.ordinal);
       Kokkos::initialize(settings);
@@ -225,9 +225,9 @@ bool Runtime::usable() {
   return up != 0 && done == 0 && Kokkos::is_initialized();
 }
 
-void* Runtime::mpi_comm() {
+void* Runtime::mpiComm() {
   // Documented MPI_Comm <-> void* boundary keeping mpi.h out of public headers.
-  return core::from_mpi_comm(MPI_COMM_WORLD);
+  return core::fromMpiComm(MPI_COMM_WORLD);
 }
 
 }  // namespace alouette

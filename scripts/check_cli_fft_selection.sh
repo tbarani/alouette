@@ -41,7 +41,7 @@ MPI_LAUNCHER=${MPI_LAUNCHER:-mpirun -x OMP_NUM_THREADS=1}
 MPI_LAUNCHER="${MPI_LAUNCHER//;/ }"
 read -ra LAUNCH <<< "$MPI_LAUNCHER"
 
-run_mpi4() { "${LAUNCH[@]}" -np 4 "$@"; }
+runMpi4() { "${LAUNCH[@]}" -np 4 "$@"; }
 
 rm -rf "$WORK/cli_fft_selection"
 mkdir -p "$WORK/cli_fft_selection"
@@ -56,7 +56,7 @@ cat > pf_4x8.json <<'EOF'
   "conserved": ["phi"],
   "parameters": {"kappa": 0.125, "M": 1.0, "S": 2.0},
   "helmholtz": "(phi**2 - 1)**2 / 4",
-  "gradient_coeff": {"phi": "kappa"},
+  "gradientCoeff": {"phi": "kappa"},
   "mobility": {"phi": "M"},
   "stabilization": {"phi": "S"},
   "grid": {"Nx": 4, "Ny": 8, "Lx": 6.283185307179586,
@@ -68,9 +68,9 @@ cat > fg_4x8.json <<'EOF'
 {
   "grid": {"Nx": 4, "Ny": 8, "Nz": 1, "Lx": 8, "Ly": 8, "Lz": 1},
   "params": {
-    "grains": 2, "barrier_coeff": 1.0, "kappa": 1.0,
+    "grains": 2, "barrierCoeff": 1.0, "kappa": 1.0,
     "interaction_bubble": 0.922, "interaction_grain": 1.5,
-    "mobility": 1.0, "stabilization": 2.0, "atomic_volume": 1.0,
+    "mobility": 1.0, "stabilization": 2.0, "atomicVolume": 1.0,
     "gas_curvature_matrix": 1.0, "gas_curvature_bubble": 4.0,
     "gas_equilibrium_matrix": 0.0, "gas_equilibrium_bubble": 0.5,
     "vacancy_curvature_matrix": 1.0, "vacancy_curvature_bubble": 4.0,
@@ -78,7 +78,7 @@ cat > fg_4x8.json <<'EOF'
     "diffusivity_gas": 0.0, "diffusivity_vacancy": 0.0,
     "production_gas": 0.0, "production_vacancy": 0.0
   },
-  "initial_condition": {"kind": "bubble_gb", "radius": 1.5},
+  "initialCondition": {"kind": "bubble_gb", "radius": 1.5},
   "output": {"label": "fft_disc"}
 }
 EOF
@@ -126,7 +126,7 @@ echo "ok    both front ends refuse --fft bogus"
 # --- 3. the backend discriminator at np=4 ----------------------------------
 # Explicit r2c must hit the r2c ceiling.
 STATUS=0
-run_mpi4 "$CLI" "${PF_ARGS[@]}" --fft r2c --out out_pf_np4_r2c \
+runMpi4 "$CLI" "${PF_ARGS[@]}" --fft r2c --out out_pf_np4_r2c \
     > pf_np4_r2c.log 2>&1 || STATUS=$?
 if [ "$STATUS" -eq 0 ]; then
   echo "FAIL: explicit --fft r2c accepted a 4x8 grid at np=4"
@@ -141,7 +141,7 @@ echo "ok    explicit --fft r2c is refused at np=4 (r2c ceiling = 3)"
 
 # The DEFAULT must still be r2c: same refusal with no --fft flag.
 STATUS=0
-run_mpi4 "$CLI" "${PF_ARGS[@]}" --out out_pf_np4_default \
+runMpi4 "$CLI" "${PF_ARGS[@]}" --out out_pf_np4_default \
     > pf_np4_default.log 2>&1 || STATUS=$?
 if [ "$STATUS" -eq 0 ]; then
   echo "FAIL: the default FFT accepted a 4x8 grid at np=4 (default is not r2c)"
@@ -156,7 +156,7 @@ echo "ok    the default FFT is still r2c (same refusal at np=4)"
 
 # True c2c must construct and complete: c2c's cap is min(Nx, Ny) = 4.
 STATUS=0
-run_mpi4 "$CLI" "${PF_ARGS[@]}" --fft c2c --out out_pf_np4_c2c \
+runMpi4 "$CLI" "${PF_ARGS[@]}" --fft c2c --out out_pf_np4_c2c \
     > pf_np4_c2c.log 2>&1 || STATUS=$?
 if [ "$STATUS" -ne 0 ]; then
   echo "FAIL: explicit --fft c2c was refused at np=4 (exit $STATUS);" \
@@ -175,7 +175,7 @@ echo "ok    explicit --fft c2c accepts np=4 (c2c cap = 4)"
 # --- 4. the fission_gas_run discriminator at np=4 ---------------------------
 # Explicit r2c must hit the r2c ceiling, like the phase-field leg.
 STATUS=0
-run_mpi4 "$CLI" "${FG_ARGS[@]}" --fft r2c --out out_fg_np4_r2c \
+runMpi4 "$CLI" "${FG_ARGS[@]}" --fft r2c --out out_fg_np4_r2c \
     > fg_np4_r2c.log 2>&1 || STATUS=$?
 if [ "$STATUS" -eq 0 ]; then
   echo "FAIL: fission_gas_run explicit --fft r2c accepted a 4x8 grid at np=4"
@@ -190,7 +190,7 @@ echo "ok    fission_gas_run explicit --fft r2c is refused at np=4"
 
 # The default must still be r2c.
 STATUS=0
-run_mpi4 "$CLI" "${FG_ARGS[@]}" --out out_fg_np4_default \
+runMpi4 "$CLI" "${FG_ARGS[@]}" --out out_fg_np4_default \
     > fg_np4_default.log 2>&1 || STATUS=$?
 if [ "$STATUS" -eq 0 ]; then
   echo "FAIL: fission_gas_run default FFT accepted np=4 (default is not r2c)"
@@ -206,7 +206,7 @@ echo "ok    fission_gas_run default FFT is still r2c (same refusal at np=4)"
 # True c2c must construct AND complete the np>1 report: at least one mean
 # line proves the per-field reductions no longer deadlock inside rank 0.
 STATUS=0
-run_mpi4 "$CLI" "${FG_ARGS[@]}" --fft c2c --out out_fg_np4_c2c \
+runMpi4 "$CLI" "${FG_ARGS[@]}" --fft c2c --out out_fg_np4_c2c \
     > fg_np4_c2c.log 2>&1 || STATUS=$?
 if [ "$STATUS" -ne 0 ]; then
   echo "FAIL: fission_gas_run --fft c2c was refused at np=4 (exit $STATUS)"
@@ -232,7 +232,7 @@ if [ -n "$BASELINE" ]; then
     exit 1
   fi
   STATUS=0
-  run_mpi4 "$BASELINE" "${PF_ARGS[@]}" --fft c2c \
+  runMpi4 "$BASELINE" "${PF_ARGS[@]}" --fft c2c \
       --out out_pf_np4_c2c_prefix > pf_np4_c2c_prefix.log 2>&1 || STATUS=$?
   if [ "$STATUS" -eq 0 ]; then
     echo "FAIL: the pre-fix CLI accepted --fft c2c at np=4 (defect absent?)"

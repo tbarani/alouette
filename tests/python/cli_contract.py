@@ -89,7 +89,7 @@ def main():
         specs = [generic, {
             "grid": {"Nx": 16, "Ny": 12, "Lx": 8e-7, "Ly": 6e-7},
             "params": {}, "output": {},
-            "initial_condition": {"kind": "uniform", "values": [0, 1, 0, .1, .1]}}]
+            "initialCondition": {"kind": "uniform", "values": [0, 1, 0, .1, .1]}}]
         for command, spec in zip(periodic_commands, specs):
             path = base / (command + ".json")
             path.write_text(json.dumps(spec))
@@ -98,7 +98,7 @@ def main():
             result = execute(command, flag, str(path), "--steps", "0", "--dt", "1e-3",
                              "--snapshot-every", "0", "--out", str(out))
             assert result.returncode == 0, result.stderr
-            manifest = json.loads((out / "run_manifest.json").read_text())
+            manifest = json.loads((out / "runManifest.json").read_text())
             assert manifest["integration"]["dt"] == 0.001
             assert manifest["driver"]["completed_steps"] == 0
             assert manifest["driver"]["output_format"] == "ascii"
@@ -109,7 +109,7 @@ def main():
                                  "--snapshot-every", "0", "--format", token,
                                  "--out", str(format_out))
                 assert result.returncode == 0, (command, token, result.stderr)
-                manifest = json.loads((format_out / "run_manifest.json").read_text())
+                manifest = json.loads((format_out / "runManifest.json").read_text())
                 assert manifest["driver"]["output_format"] == token
                 suffix = "xmf" if token == "hdf5" else "pvd"
                 assert (format_out / f"{label}.{suffix}").is_file(), (command, token)

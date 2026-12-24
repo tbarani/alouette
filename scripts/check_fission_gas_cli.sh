@@ -22,9 +22,9 @@ cat > cfg_2d.json <<'EOF'
 {
   "grid": {"Nx": 32, "Ny": 32, "Nz": 1, "Lx": 12, "Ly": 12, "Lz": 1},
   "params": {
-    "grains": 2, "barrier_coeff": 1.0, "kappa": 1.0,
+    "grains": 2, "barrierCoeff": 1.0, "kappa": 1.0,
     "interaction_bubble": 0.922, "interaction_grain": 1.5,
-    "mobility": 1.0, "stabilization": 2.0, "atomic_volume": 1.0,
+    "mobility": 1.0, "stabilization": 2.0, "atomicVolume": 1.0,
     "gas_curvature_matrix": 1.0, "gas_curvature_bubble": 4.0,
     "gas_equilibrium_matrix": 0.0, "gas_equilibrium_bubble": 0.5,
     "vacancy_curvature_matrix": 1.0, "vacancy_curvature_bubble": 4.0,
@@ -32,7 +32,7 @@ cat > cfg_2d.json <<'EOF'
     "diffusivity_gas": 0.0, "diffusivity_vacancy": 0.0,
     "production_gas": 0.0, "production_vacancy": 0.0
   },
-  "initial_condition": {"kind": "bubble_gb", "radius": 1.5},
+  "initialCondition": {"kind": "bubble_gb", "radius": 1.5},
   "output": {"label": "fission_gas_2d"}
 }
 EOF

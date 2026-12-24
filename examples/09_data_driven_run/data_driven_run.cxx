@@ -3,7 +3,7 @@
 /**
  * \file data_driven_run.cxx
  * \brief Example 09: run ANY declared model from its JSON via the composable
- *        API (`make_physics`, `FieldState`, `SpectralEvolutionProblem`,
+ *        API (`makePhysics`, `FieldState`, `SpectralEvolutionProblem`,
  *        `VtiPostProcessing`).
  * \author Tommaso Barani
  */
@@ -57,7 +57,7 @@ void usage() {
                "  the grid comes from the spec's \"grid\" object (default "
                "64x64, 2*pi x 2*pi)\n"
                "  the initial condition comes from the spec's "
-               "\"initial_condition\" block,\n"
+               "\"initialCondition\" block,\n"
                "  else from generic noise around 0\n");
 }
 
@@ -68,7 +68,7 @@ void usage() {
  * \return Ordered vector of field names (`nonconserved` then `conserved`).
  * \throws std::invalid_argument If the field count does not match `n_model`.
  */
-std::vector<std::string> spec_field_names(const nlohmann::json& spec,
+std::vector<std::string> specFieldNames(const nlohmann::json& spec,
                                           int n_model) {
   std::vector<std::string> names;
   for (const char* key : {"nonconserved", "conserved"}) {
@@ -80,7 +80,7 @@ std::vector<std::string> spec_field_names(const nlohmann::json& spec,
   }
   if (static_cast<int>(names.size()) != n_model) {
     throw std::invalid_argument(
-        "initial_condition: the declaration lists " +
+        "initialCondition: the declaration lists " +
         std::to_string(names.size()) + " field names but the model has " +
         std::to_string(n_model) + " fields");
   }
@@ -89,11 +89,11 @@ std::vector<std::string> spec_field_names(const nlohmann::json& spec,
 
 /**
  * \brief Register and seed fields in `state` from the spec's
- *        `initial_condition` block using composable `Coefficient` objects.
+ *        `initialCondition` block using composable `Coefficient` objects.
  *
  * Schema, per field name:
  * \verbatim
- *   "initial_condition": {
+ *   "initialCondition": {
  *     "phi": {"kind": "noise",   "mean": 0.5, "amplitude": 0.05},
  *     "c":   {"kind": "uniform", "value": 0.75}
  *   }
@@ -106,14 +106,14 @@ std::vector<std::string> spec_field_names(const nlohmann::json& spec,
  * \param seed  Deterministic hash seed for the `noise` kind.
  * \throws std::invalid_argument On an unknown initial-condition kind.
  */
-void init_from_spec(alouette::FieldState& state,
+void initFromSpec(alouette::FieldState& state,
                     const std::vector<std::string>& names,
                     const nlohmann::json& spec, unsigned seed) {
   const nlohmann::json ic =
-      spec.value("initial_condition", nlohmann::json::object());
+      spec.value("initialCondition", nlohmann::json::object());
 
   for (const std::string& fname : names) {
-    state.add_field(fname, true);
+    state.addField(fname, true);
     std::string kind = "noise";
     double mean = kDefaultMean;
     double amplitude = kDefaultAmplitude;
@@ -127,12 +127,12 @@ void init_from_spec(alouette::FieldState& state,
     }
     if (kind == "uniform") {
       const alouette::ConstantCoefficient coeff(value);
-      state.initialize_field(fname, coeff, 0.0);
+      state.initializeField(fname, coeff, 0.0);
     } else if (kind == "noise") {
       const alouette::NoiseCoefficient coeff(mean, amplitude, seed);
-      state.initialize_field(fname, coeff, 0.0);
+      state.initializeField(fname, coeff, 0.0);
     } else {
-      throw std::invalid_argument("initial_condition for '" + fname +
+      throw std::invalid_argument("initialCondition for '" + fname +
                                   "': unknown kind '" + kind +
                                   "' (expected 'noise' or 'uniform')");
     }
@@ -162,7 +162,7 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    void* comm = alouette::Runtime::mpi_comm();
+    void* comm = alouette::Runtime::mpiComm();
 
     std::ifstream in(model_json);
     if (!in) {
@@ -177,10 +177,10 @@ int main(int argc, char** argv) {
     const std::string name = spec.value("name", "");
     std::shared_ptr<alouette::Model> model;
     try {
-      model = alouette::make_physics(name);
+      model = alouette::makePhysics(name);
     } catch (const std::invalid_argument&) {
       std::fprintf(stderr, "unknown model name '%s'; available:", name.c_str());
-      for (const std::string& n : alouette::registered_physics_names()) {
+      for (const std::string& n : alouette::registeredPhysicsNames()) {
         std::fprintf(stderr, " %s", n.c_str());
       }
       std::fprintf(stderr, "\n");
@@ -208,20 +208,20 @@ int main(int argc, char** argv) {
                                           {"ly", ly}};
     const alouette::SpectralGrid2D grid(
         run_params.get<int>("nx"), run_params.get<int>("ny"),
-        run_params.get_double("lx"), run_params.get_double("ly"));
+        run_params.getDouble("lx"), run_params.getDouble("ly"));
 
     // ---- 3. FieldState matched to heFFTe's r2c pencil layout --------------
-    alouette::FieldState state = alouette_examples::make_periodic_state(
+    alouette::FieldState state = alouette_examples::makePeriodicState(
         grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
     const std::vector<std::string> field_names =
-        spec_field_names(spec, model->n_fields());
-    init_from_spec(state, field_names, spec, kDefaultSeed);
+        specFieldNames(spec, model->nFields());
+    initFromSpec(state, field_names, spec, kDefaultSeed);
 
     // ---- 4. evolution problem ---------------------------------------------
     alouette::SpectralEvolutionProblem problem(
         name, grid, alouette::ExecutionKind::Host, comm);
-    problem.set_model(model, field_names);
-    problem.set_time_integrator("StabilizedSemiImplicit",
+    problem.setModel(model, field_names);
+    problem.setTimeIntegrator("StabilizedSemiImplicit",
                                 alouette::Parameters{{"fft", "r2c"},
                                                      {"dt", dt}});
     problem.initialize(state);
@@ -231,13 +231,13 @@ int main(int argc, char** argv) {
     alouette::VtiPostProcessing vti(out_dir, name, field_names, 1, comm);
 
     // Report which derived diagnostics the model answers to.
-    const auto us = state.const_views(field_names);
-    const auto local_shape = state.local_shape();
+    const auto us = state.constViews(field_names);
+    const auto local_shape = state.localShape();
     for (const char* derived : {"mu", "c", "T", "alpha"}) {
       alouette::Field<double> probe(derived, local_shape[0], local_shape[1],
                                     local_shape[2]);
-      if (model->derived_field(derived, us, probe)) {
-        if (alouette_examples::is_rank0()) {
+      if (model->derivedField(derived, us, probe)) {
+        if (alouette_examples::isRank0()) {
           std::printf("  model provides derived field '%s'\n", derived);
         }
       }
@@ -246,7 +246,7 @@ int main(int argc, char** argv) {
     const long snap_every =
         (steps > kTargetSnapshots) ? steps / kTargetSnapshots : 1;
     const double F0 = problem.lyapunov();  // collective
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("data_driven_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
                   name.c_str(), nx, ny, dt, steps);
       std::printf("  F(0) = %.10g\n", F0);
@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
     // ---- 7. final report --------------------------------------------------
     const double F1 = problem.lyapunov();  // collective
     const std::string pvd = out_dir + "/" + name + ".pvd";
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("  F(%ld) = %.10g\n", steps, F1);
       std::printf("  wrote %ld frames + %s\n", frames, pvd.c_str());
       std::printf("  open in ParaView:  paraview %s\n", pvd.c_str());

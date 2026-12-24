@@ -17,7 +17,7 @@
 # FILE rather than one implementation's opinion of it -- the
 # scripts/verify_voxel_vtk.sh discipline (two independent readers, one file,
 # full-array agreement, and a verifier that is itself known to be able to
-# REJECT: tests/test_voxel_png.cxx runs it on corrupt_crc.png and requires the
+# REJECT: tests/test_voxel_png.cxx runs it on corruptCrc.png and requires the
 # rejection, because a verifier that cries wolf gets ignored).
 #
 # ENV-SCRUB, re-exec form. The script re-executes ITSELF under
@@ -118,7 +118,7 @@ COLOR_TYPE_NAMES = {2: "color (RGB)", 3: "palette", 4: "grayscale+alpha",
                     6: "color (RGBA)"}
 
 
-def chunks_of(blob: bytes):
+def chunksOf(blob: bytes):
     """Walk the PNG chunks with the spec's framing and CRC rules.
 
     :param blob: The whole file.
@@ -161,10 +161,10 @@ def chunks_of(blob: bytes):
     return chunks
 
 
-def check_header(chunks):
+def checkHeader(chunks):
     """The IHDR scope check: grayscale, 8/16 bits, non-interlaced, nonzero.
 
-    :param chunks: The walked chunks (see chunks_of).
+    :param chunks: The walked chunks (see chunksOf).
     :return: ``(width, height, bit_depth)``.
     :raises Refusal: On a missing/duplicate IHDR or an out-of-scope one.
     """
@@ -199,13 +199,13 @@ def check_header(chunks):
     return width, height, depth
 
 
-def inflate_idat(chunks, width, height, depth):
+def inflateIdat(chunks, width, height, depth):
     """Concatenate the IDAT chunks and inflate the RFC 1950 stream.
 
     The decoder's own contract (docs/DESIGN_VOXEL_INPUT.md section 12) is
     restated here as this verifier's structural check: the IDATs must be
     consecutive, the stream must END (a short stream is the
-    truncated_zlib.png refusal), there must be no leftover input, and the
+    truncatedZlib.png refusal), there must be no leftover input, and the
     output must be exactly ``(1 + rowbytes) * height`` bytes.
 
     :param chunks: The walked chunks.
@@ -255,9 +255,9 @@ def verify(path: str, blob: bytes) -> int:
     :return: 0 on PASS.
     :raises Refusal: On any named refusal.
     """
-    chunks = chunks_of(blob)
-    width, height, depth = check_header(chunks)
-    inflate_idat(chunks, width, height, depth)
+    chunks = chunksOf(blob)
+    width, height, depth = checkHeader(chunks)
+    inflateIdat(chunks, width, height, depth)
 
     image = Image.open(path)
     image.load()  # eager: the lazy open() only reads the header

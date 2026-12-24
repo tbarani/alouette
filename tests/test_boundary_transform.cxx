@@ -62,7 +62,7 @@ void expect(bool condition, const std::string& what) {
  * \param n   Element count.
  * \return `||a - b||_2 / max(||b||_2, tiny)`.
  */
-double relative_l2(const double* a, const double* b, std::size_t n) {
+double relativeL2(const double* a, const double* b, std::size_t n) {
   double num = 0.0;
   double den = 0.0;
   for (std::size_t c = 0; c < n; ++c) {
@@ -76,13 +76,13 @@ double relative_l2(const double* a, const double* b, std::size_t n) {
 /// The cosine basis vector `cos(pi p (i + 1/2) / n)`, in the normalization the
 /// transform's OWN coefficient convention implies (unnormalized modes: the test
 /// compares eigenvectors, and an eigenvector may be scaled freely).
-double cosine_vector(int i, int p, int n) {
+double cosineVector(int i, int p, int n) {
   return std::cos(kPi * static_cast<double>(p) * (static_cast<double>(i) + 0.5) /
                   static_cast<double>(n));
 }
 
 /// The sine basis vector `sin(pi (q + 1) (j + 1/2) / n)`.
-double sine_vector(int j, int q, int n) {
+double sineVector(int j, int q, int n) {
   return std::sin(kPi * (static_cast<double>(q) + 1.0) *
                   (static_cast<double>(j) + 0.5) / static_cast<double>(n));
 }
@@ -95,9 +95,9 @@ double sine_vector(int j, int q, int n) {
  * \param n     Cells along the axis.
  * \return The basis value.
  */
-double basis_vector(alouette::fft::RealBasis basis, int i, int mode, int n) {
-  return (basis == alouette::fft::RealBasis::CosineII) ? cosine_vector(i, mode, n)
-                                                       : sine_vector(i, mode, n);
+double basisVector(alouette::fft::RealBasis basis, int i, int mode, int n) {
+  return (basis == alouette::fft::RealBasis::CosineII) ? cosineVector(i, mode, n)
+                                                       : sineVector(i, mode, n);
 }
 
 /**
@@ -207,7 +207,7 @@ class Dense {
  * \param upper Boundary kind at the last face.
  * \return The `n x n` matrix.
  */
-Dense assemble_1d(int n, double h, double a, alouette::fft::RealBasis lower,
+Dense assemble1d(int n, double h, double a, alouette::fft::RealBasis lower,
                   alouette::fft::RealBasis upper) {
   using alouette::fft::RealBasis;
   Dense m(n, n);
@@ -247,7 +247,7 @@ Dense assemble_1d(int n, double h, double a, alouette::fft::RealBasis lower,
  * \param ny   Cells along y.
  * \return The `(nx*ny) x (nx*ny)` matrix in x-fastest order.
  */
-Dense kron_sum(const Dense& ax, const Dense& ay, int nx, int ny) {
+Dense kronSum(const Dense& ax, const Dense& ay, int nx, int ny) {
   Dense m(nx * ny, nx * ny);
   for (int q = 0; q < ny; ++q) {
     for (int p = 0; p < ny; ++p) {
@@ -285,17 +285,17 @@ Dense kron_sum(const Dense& ax, const Dense& ay, int nx, int ny) {
  * \param basis Axis basis.
  * \param label Case label.
  */
-void check_axis_eigenpairs(int n, double h, alouette::fft::RealBasis basis,
+void checkAxisEigenpairs(int n, double h, alouette::fft::RealBasis basis,
                            const std::string& label) {
-  using alouette::fft::real_eigenvalue;
-  const Dense a = assemble_1d(n, h, 1.0, basis, basis);
+  using alouette::fft::realEigenvalue;
+  const Dense a = assemble1d(n, h, 1.0, basis, basis);
   double worst = 0.0;
   for (int mode = 0; mode < n; ++mode) {
     std::vector<double> v(static_cast<std::size_t>(n));
-    for (int i = 0; i < n; ++i) v[i] = basis_vector(basis, i, mode, n);
+    for (int i = 0; i < n; ++i) v[i] = basisVector(basis, i, mode, n);
     std::vector<double> av(static_cast<std::size_t>(n), 0.0);
     a.apply(v.data(), av.data());
-    const double lambda = real_eigenvalue(basis, mode, n, h);
+    const double lambda = realEigenvalue(basis, mode, n, h);
 
     double num = 0.0;
     double den = 0.0;
@@ -328,13 +328,13 @@ void check_axis_eigenpairs(int n, double h, alouette::fft::RealBasis basis,
  * \param bx   Basis along x.
  * \param by   Basis along y.
  */
-void check_box_eigenpairs(int nx, int ny, double hx, double hy,
+void checkBoxEigenpairs(int nx, int ny, double hx, double hy,
                           alouette::fft::RealBasis bx,
                           alouette::fft::RealBasis by) {
   using alouette::fft::RealTransform;
-  const Dense ax = assemble_1d(nx, hx, 1.0, bx, bx);
-  const Dense ay = assemble_1d(ny, hy, 1.0, by, by);
-  const Dense a = kron_sum(ax, ay, nx, ny);
+  const Dense ax = assemble1d(nx, hx, 1.0, bx, bx);
+  const Dense ay = assemble1d(ny, hy, 1.0, by, by);
+  const Dense a = kronSum(ax, ay, nx, ny);
   const RealTransform t(nx, ny, hx, hy, bx, by);
 
   double worst = 0.0;
@@ -346,7 +346,7 @@ void check_box_eigenpairs(int nx, int ny, double hx, double hy,
       for (int j = 0; j < ny; ++j) {
         for (int i = 0; i < nx; ++i) {
           v[static_cast<std::size_t>(i) + static_cast<std::size_t>(nx) * j] =
-              basis_vector(bx, i, p, nx) * basis_vector(by, j, q, ny);
+              basisVector(bx, i, p, nx) * basisVector(by, j, q, ny);
         }
       }
       a.apply(v.data(), av.data());
@@ -379,12 +379,12 @@ void check_box_eigenpairs(int nx, int ny, double hx, double hy,
  * \param basis Which basis.
  * \return The coefficients, `c_m = 2 sum_i u_i v_m(i)`.
  */
-std::vector<double> direct_forward(const std::vector<double>& u, int n,
+std::vector<double> directForward(const std::vector<double>& u, int n,
                                    alouette::fft::RealBasis basis) {
   std::vector<double> c(static_cast<std::size_t>(n), 0.0);
   for (int m = 0; m < n; ++m) {
     double s = 0.0;
-    for (int i = 0; i < n; ++i) s += u[i] * basis_vector(basis, i, m, n);
+    for (int i = 0; i < n; ++i) s += u[i] * basisVector(basis, i, m, n);
     c[m] = 2.0 * s;
   }
   return c;
@@ -404,7 +404,7 @@ std::vector<double> direct_forward(const std::vector<double>& u, int n,
  * \param basis Which basis.
  * \return The samples.
  */
-std::vector<double> direct_inverse(const std::vector<double>& c, int n,
+std::vector<double> directInverse(const std::vector<double>& c, int n,
                                    alouette::fft::RealBasis basis) {
   std::vector<double> u(static_cast<std::size_t>(n), 0.0);
   const double norm = 1.0 / (2.0 * static_cast<double>(n));
@@ -414,7 +414,7 @@ std::vector<double> direct_inverse(const std::vector<double>& c, int n,
       double weight = 2.0;
       if (basis == alouette::fft::RealBasis::CosineII && m == 0) weight = 1.0;
       if (basis == alouette::fft::RealBasis::SineII && m == n - 1) weight = 1.0;
-      s += weight * c[m] * basis_vector(basis, i, m, n);
+      s += weight * c[m] * basisVector(basis, i, m, n);
     }
     u[i] = norm * s;
   }
@@ -429,7 +429,7 @@ std::vector<double> direct_inverse(const std::vector<double>& c, int n,
  * \param label Case label.
  * \param rng   Deterministic generator.
  */
-void check_line_transform(int n, alouette::fft::RealBasis basis,
+void checkLineTransform(int n, alouette::fft::RealBasis basis,
                           const std::string& label, std::mt19937_64& rng) {
   using alouette::fft::RealLineTransform;
   const int howmany = 3;
@@ -459,12 +459,12 @@ void check_line_transform(int n, alouette::fft::RealBasis basis,
     for (int i = 0; i < n; ++i) {
       u[i] = in[static_cast<std::size_t>(line * idist + i * istride)];
     }
-    const std::vector<double> want = direct_forward(u, n, basis);
+    const std::vector<double> want = directForward(u, n, basis);
     std::vector<double> got(static_cast<std::size_t>(n));
     for (int m = 0; m < n; ++m) {
       got[m] = coeff[static_cast<std::size_t>(line * idist + m * istride)];
     }
-    worst_fwd = std::max(worst_fwd, relative_l2(got.data(), want.data(), n));
+    worst_fwd = std::max(worst_fwd, relativeL2(got.data(), want.data(), n));
   }
 
   // Input bytes must survive the call (the API contract, and the measured
@@ -490,13 +490,13 @@ void check_line_transform(int n, alouette::fft::RealBasis basis,
       c[i] = coeff[static_cast<std::size_t>(line * idist + i * istride)];
       u[i] = in[static_cast<std::size_t>(line * idist + i * istride)];
     }
-    const std::vector<double> want = direct_inverse(c, n, basis);
+    const std::vector<double> want = directInverse(c, n, basis);
     std::vector<double> got(static_cast<std::size_t>(n));
     for (int i = 0; i < n; ++i) {
       got[i] = back[static_cast<std::size_t>(line * idist + i * istride)];
     }
-    worst_inv = std::max(worst_inv, relative_l2(got.data(), want.data(), n));
-    worst_rt = std::max(worst_rt, relative_l2(got.data(), u.data(), n));
+    worst_inv = std::max(worst_inv, relativeL2(got.data(), want.data(), n));
+    worst_rt = std::max(worst_rt, relativeL2(got.data(), u.data(), n));
   }
 
   std::printf("       %-16s n=%-4d fwd=%.2e inv=%.2e rt=%.2e\n", label.c_str(),
@@ -508,7 +508,7 @@ void check_line_transform(int n, alouette::fft::RealBasis basis,
 }
 
 /**
- * \brief Check `apply_inverse` against the dense solve of the same system.
+ * \brief Check `applyInverse` against the dense solve of the same system.
  *
  * \param nx   Cells along x.
  * \param ny   Cells along y.
@@ -520,14 +520,14 @@ void check_line_transform(int n, alouette::fft::RealBasis basis,
  * \param scale The operator scale.
  * \param rng  Deterministic generator.
  */
-void check_apply_inverse(int nx, int ny, double hx, double hy,
+void checkApplyInverse(int nx, int ny, double hx, double hy,
                          alouette::fft::RealBasis bx,
                          alouette::fft::RealBasis by, double mass, double scale,
                          std::mt19937_64& rng) {
   using alouette::fft::RealTransform;
-  const Dense ax = assemble_1d(nx, hx, scale, bx, bx);
-  const Dense ay = assemble_1d(ny, hy, scale, by, by);
-  Dense a = kron_sum(ax, ay, nx, ny);
+  const Dense ax = assemble1d(nx, hx, scale, bx, bx);
+  const Dense ay = assemble1d(ny, hy, scale, by, by);
+  Dense a = kronSum(ax, ay, nx, ny);
   for (int i = 0; i < a.rows(); ++i) a.at(i, i) += mass;
 
   std::uniform_real_distribution<double> dist(-1.0, 1.0);
@@ -542,7 +542,7 @@ void check_apply_inverse(int nx, int ny, double hx, double hy,
     for (int i = 0; i < nx; ++i) rhs_f.host(i, j) = rhs[static_cast<std::size_t>(i) +
                                                          static_cast<std::size_t>(nx) * j];
   }
-  t.apply_inverse(rhs_f, out_f, mass, scale);
+  t.applyInverse(rhs_f, out_f, mass, scale);
   std::vector<double> got(rhs.size(), 0.0);
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
@@ -550,8 +550,8 @@ void check_apply_inverse(int nx, int ny, double hx, double hy,
           out_f.host(i, j);
     }
   }
-  const double err = relative_l2(got.data(), want.data(), got.size());
-  const std::string label = "apply_inverse matches the dense solve nx=" +
+  const double err = relativeL2(got.data(), want.data(), got.size());
+  const std::string label = "applyInverse matches the dense solve nx=" +
                             std::to_string(nx) + " ny=" + std::to_string(ny);
   std::printf("       dense-solve relative L2 = %.3e\n", err);
   expect(err <= kRoundTripTol, label);
@@ -572,7 +572,7 @@ void check_apply_inverse(int nx, int ny, double hx, double hy,
  * \param by   Basis along y.
  * \param rng  Deterministic generator.
  */
-void check_2d_definition(int nx, int ny, double hx, double hy,
+void check2dDefinition(int nx, int ny, double hx, double hy,
                          alouette::fft::RealBasis bx,
                          alouette::fft::RealBasis by, std::mt19937_64& rng) {
   using alouette::fft::RealTransform;
@@ -583,8 +583,8 @@ void check_2d_definition(int nx, int ny, double hx, double hy,
   }
   RealTransform t(nx, ny, hx, hy, bx, by);
   alouette::Field<double> c("c", nx, ny);
-  const std::vector<double> frozen(u.host_data(),
-                                   u.host_data() + u.size());
+  const std::vector<double> frozen(u.hostData(),
+                                   u.hostData() + u.size());
   t.forward(u, c);
 
   double num = 0.0;
@@ -593,9 +593,9 @@ void check_2d_definition(int nx, int ny, double hx, double hy,
     for (int p = 0; p < nx; ++p) {
       double s = 0.0;
       for (int j = 0; j < ny; ++j) {
-        const double vy = basis_vector(by, j, q, ny);
+        const double vy = basisVector(by, j, q, ny);
         for (int i = 0; i < nx; ++i) {
-          s += u.host(i, j) * basis_vector(bx, i, p, nx) * vy;
+          s += u.host(i, j) * basisVector(bx, i, p, nx) * vy;
         }
       }
       const double want = 4.0 * s;  // the per-axis factor 2 squared
@@ -606,7 +606,7 @@ void check_2d_definition(int nx, int ny, double hx, double hy,
   }
   const double worst = std::sqrt(num) / std::max(std::sqrt(den), 1e-300);
   bool input_intact =
-      std::equal(u.host_data(), u.host_data() + u.size(), frozen.begin());
+      std::equal(u.hostData(), u.hostData() + u.size(), frozen.begin());
   std::printf("       2D forward vs the direct double sum: relative L2 %.2e\n",
               worst);
   expect(worst <= kCoefficientTol, "2D forward matches the direct double sum");
@@ -618,7 +618,7 @@ void check_2d_definition(int nx, int ny, double hx, double hy,
   alouette::Field<double> back("back", nx, ny);
   t.inverse(c, back);
   const double worst_rt =
-      relative_l2(back.host_data(), u.host_data(), u.size());
+      relativeL2(back.hostData(), u.hostData(), u.size());
   std::printf("       2D round trip: relative L2 %.2e\n", worst_rt);
   expect(worst_rt <= kRoundTripTol, "2D round trip is the identity");
 }
@@ -627,12 +627,12 @@ void check_2d_definition(int nx, int ny, double hx, double hy,
  * \brief The refusal surface.
  * \return void
  */
-void check_refusals() {
+void checkRefusals() {
   using alouette::core::BoundaryGrid;
   using alouette::fft::RealBasis;
   using alouette::fft::RealLineTransform;
   using alouette::fft::RealTransform;
-  using alouette::fft::real_eigenvalue;
+  using alouette::fft::realEigenvalue;
 
   auto refuses = [](const char* what, const std::function<void()>& body) {
     bool threw = false;
@@ -649,7 +649,7 @@ void check_refusals() {
     expect(threw, std::string(what));
   };
 
-  void* comm = alouette::Runtime::mpi_comm();
+  void* comm = alouette::Runtime::mpiComm();
   refuses("BoundaryGrid nx = 0",
           [&] { BoundaryGrid g(0, 8, 1.0, 1.0, comm); (void)g; });
   refuses("BoundaryGrid ny = 0",
@@ -664,18 +664,18 @@ void check_refusals() {
     BoundaryGrid g(8, 8, 1.0, 1.0, nullptr);
     (void)g;
   });
-  refuses("BoundaryGrid x_center out of range", [&] {
+  refuses("BoundaryGrid xCenter out of range", [&] {
     BoundaryGrid g(8, 8, 1.0, 1.0, comm);
-    (void)g.x_center(8);
+    (void)g.xCenter(8);
   });
-  refuses("real_eigenvalue n = 0",
-          [&] { (void)real_eigenvalue(RealBasis::CosineII, 0, 0, 1.0); });
-  refuses("real_eigenvalue h = 0",
-          [&] { (void)real_eigenvalue(RealBasis::CosineII, 0, 4, 0.0); });
-  refuses("real_eigenvalue mode == n",
-          [&] { (void)real_eigenvalue(RealBasis::CosineII, 4, 4, 1.0); });
-  refuses("real_eigenvalue mode < 0",
-          [&] { (void)real_eigenvalue(RealBasis::SineII, -1, 4, 1.0); });
+  refuses("realEigenvalue n = 0",
+          [&] { (void)realEigenvalue(RealBasis::CosineII, 0, 0, 1.0); });
+  refuses("realEigenvalue h = 0",
+          [&] { (void)realEigenvalue(RealBasis::CosineII, 0, 4, 0.0); });
+  refuses("realEigenvalue mode == n",
+          [&] { (void)realEigenvalue(RealBasis::CosineII, 4, 4, 1.0); });
+  refuses("realEigenvalue mode < 0",
+          [&] { (void)realEigenvalue(RealBasis::SineII, -1, 4, 1.0); });
   refuses("RealLineTransform n = 0",
           [&] { RealLineTransform t(0, RealBasis::CosineII, 1, 1, 1); });
   refuses("RealLineTransform istride = 0",
@@ -688,18 +688,18 @@ void check_refusals() {
   for (int j = 0; j < 4; ++j) {
     for (int i = 0; i < 4; ++i) rhs.host(i, j) = 1.0;
   }
-  refuses("apply_inverse on a singular all-insulated box", [&] {
-    nn.apply_inverse(rhs, out, 0.0, 1.0);
+  refuses("applyInverse on a singular all-insulated box", [&] {
+    nn.applyInverse(rhs, out, 0.0, 1.0);
   });
   // ... and the same box with any mass at all is fine (the refusal is the
   // singularity, not the basis).
-  nn.apply_inverse(rhs, out, 1e-6, 1.0);
+  nn.applyInverse(rhs, out, 1e-6, 1.0);
 
   RealTransform t(4, 4, 0.25, 0.25, RealBasis::CosineII, RealBasis::SineII);
-  refuses("apply_inverse negative mass",
-          [&] { t.apply_inverse(rhs, out, -1.0, 1.0); });
-  refuses("apply_inverse negative scale",
-          [&] { t.apply_inverse(rhs, out, 1.0, -1.0); });
+  refuses("applyInverse negative mass",
+          [&] { t.applyInverse(rhs, out, -1.0, 1.0); });
+  refuses("applyInverse negative scale",
+          [&] { t.applyInverse(rhs, out, 1.0, -1.0); });
 
   alouette::Field<double> wrong("wrong", 5, 4);
   refuses("forward on an extent-mismatched field", [&] { t.forward(wrong, out); });
@@ -719,25 +719,25 @@ void check_refusals() {
  * \brief BoundaryGrid geometry and partition checks (serial: one rank here).
  * \return void
  */
-void check_grid() {
+void checkGrid() {
   using alouette::core::BoundaryGrid;
-  void* comm = alouette::Runtime::mpi_comm();
+  void* comm = alouette::Runtime::mpiComm();
   // The reference geometry: 8 x 16 cells on 25 um x 150 um (SI-ish, but the
   // check is scale-free).
   BoundaryGrid g(8, 16, 25e-6, 150e-6, comm, -1e-6, 3e-6);
   expect(g.hx() == 25e-6 / 8.0, "hx = Lx/Nx");
   expect(g.hy() == 150e-6 / 16.0, "hy = Ly/Ny");
-  expect(g.cell_measure() == g.hx() * g.hy(), "cell measure = hx hy");
-  expect(g.x_center(0) == -1e-6 + 0.5 * g.hx(), "x_center(0) is the first CENTRE");
-  expect(g.y_center(15) == 3e-6 + 15.5 * g.hy(), "y_center(Ny-1) is half a cell in");
+  expect(g.cellMeasure() == g.hx() * g.hy(), "cell measure = hx hy");
+  expect(g.xCenter(0) == -1e-6 + 0.5 * g.hx(), "xCenter(0) is the first CENTRE");
+  expect(g.yCenter(15) == 3e-6 + 15.5 * g.hy(), "yCenter(Ny-1) is half a cell in");
   // Consecutive centres differ by hx to roundoff, not bit-exactly: the sum is
   // `x0 + (i+1/2)hx - (x0 + (i-1+1/2)hx)`, and with a non-zero origin each term
   // carries a rounding of its own before the (exact) subtraction. The bound is
   // therefore a few ulps of the COORDINATES, not of hx.
   const double center_err =
-      std::abs((g.x_center(4) - g.x_center(3)) - g.hx());
+      std::abs((g.xCenter(4) - g.xCenter(3)) - g.hx());
   const double center_scale =
-      std::abs(g.x_center(4)) + std::abs(g.x_center(3)) + g.hx();
+      std::abs(g.xCenter(4)) + std::abs(g.xCenter(3)) + g.hx();
   expect(center_err <= 8.0 * std::numeric_limits<double>::epsilon() * center_scale,
          "centres are spaced by hx");
 
@@ -750,8 +750,8 @@ void check_grid() {
       int cursor = 0;
       bool ok = true;
       for (int r = 0; r < s; ++r) {
-        ok = ok && (BoundaryGrid::block_start(n, s, r) == cursor);
-        cursor += BoundaryGrid::block_count(n, s, r);
+        ok = ok && (BoundaryGrid::blockStart(n, s, r) == cursor);
+        cursor += BoundaryGrid::blockCount(n, s, r);
       }
       expect(ok && cursor == n,
              "block partition tiles n=" + std::to_string(n) + " over " +
@@ -759,20 +759,20 @@ void check_grid() {
     }
   }
   // An uneven split really is uneven, and the extra cells are at the FRONT.
-  expect(BoundaryGrid::block_count(7, 3, 0) == 3 &&
-             BoundaryGrid::block_count(7, 3, 2) == 2,
+  expect(BoundaryGrid::blockCount(7, 3, 0) == 3 &&
+             BoundaryGrid::blockCount(7, 3, 2) == 2,
          "n=7 over 3 ranks is 3/2/2");
-  expect(BoundaryGrid::block_start(7, 3, 1) == 3 &&
-             BoundaryGrid::block_start(7, 3, 2) == 5,
+  expect(BoundaryGrid::blockStart(7, 3, 1) == 3 &&
+             BoundaryGrid::blockStart(7, 3, 2) == 5,
          "n=7 over 3 ranks starts at 0/3/5");
 
   bool threw = false;
   try {
-    (void)BoundaryGrid::block_count(7, 3, 3);
+    (void)BoundaryGrid::blockCount(7, 3, 3);
   } catch (const std::exception&) {
     threw = true;
   }
-  expect(threw, "block_count refuses rank == size");
+  expect(threw, "blockCount refuses rank == size");
 }
 
 }  // namespace
@@ -788,49 +788,49 @@ static int run() {
   const RealBasis sin = RealBasis::SineII;
 
   std::printf("-- BoundaryGrid geometry and rank partition\n");
-  check_grid();
+  checkGrid();
 
   // The handoff's small-case battery: n = 1 (the degenerate single-cell
   // boundary row), odd and even, square and anisotropic, all four basis pairs.
   std::printf("-- 1D eigenpairs against the independently assembled FV matrix\n");
   for (const int n : {1, 2, 3, 4, 5, 8, 9, 16}) {
-    check_axis_eigenpairs(n, 1.0 / static_cast<double>(n), cos, "CosineII");
-    check_axis_eigenpairs(n, 1.0 / static_cast<double>(n), sin, "SineII");
+    checkAxisEigenpairs(n, 1.0 / static_cast<double>(n), cos, "CosineII");
+    checkAxisEigenpairs(n, 1.0 / static_cast<double>(n), sin, "SineII");
   }
   // Anisotropic spacing: an eigenvalue that forgot one of the two h's, or used
   // the wrong axis's n, cannot survive this.
-  check_axis_eigenpairs(7, 0.3, cos, "CosineII hx=0.3");
-  check_axis_eigenpairs(7, 0.013, sin, "SineII hy=13e-3");
+  checkAxisEigenpairs(7, 0.3, cos, "CosineII hx=0.3");
+  checkAxisEigenpairs(7, 0.013, sin, "SineII hy=13e-3");
 
   std::printf("-- 2D eigenpairs (Kronecker structure + basis pairing)\n");
-  check_box_eigenpairs(4, 4, 0.25, 0.25, cos, sin);
-  check_box_eigenpairs(3, 7, 1.0 / 3.0, 1.0 / 7.0, cos, sin);
-  check_box_eigenpairs(5, 5, 0.3, 0.11, sin, sin);
-  check_box_eigenpairs(2, 6, 0.5, 0.25, cos, cos);
-  check_box_eigenpairs(1, 4, 1.0, 0.25, cos, sin);  // Nx == 1: x is the constant
+  checkBoxEigenpairs(4, 4, 0.25, 0.25, cos, sin);
+  checkBoxEigenpairs(3, 7, 1.0 / 3.0, 1.0 / 7.0, cos, sin);
+  checkBoxEigenpairs(5, 5, 0.3, 0.11, sin, sin);
+  checkBoxEigenpairs(2, 6, 0.5, 0.25, cos, cos);
+  checkBoxEigenpairs(1, 4, 1.0, 0.25, cos, sin);  // Nx == 1: x is the constant
 
   std::printf("-- FFTW line transforms vs the definitions\n");
   for (const int n : {1, 2, 3, 4, 5, 8, 9, 16, 33}) {
-    check_line_transform(n, cos, "CosineII", rng);
-    check_line_transform(n, sin, "SineII", rng);
+    checkLineTransform(n, cos, "CosineII", rng);
+    checkLineTransform(n, sin, "SineII", rng);
   }
 
   std::printf("-- 2D transform vs the direct double sum (rectangular: fixes the "
               "axis pairing)\n");
-  check_2d_definition(5, 3, 0.2, 0.4, cos, sin, rng);
-  check_2d_definition(3, 5, 0.4, 0.2, sin, cos, rng);
-  check_2d_definition(8, 8, 0.125, 0.125, cos, sin, rng);
-  check_2d_definition(1, 6, 1.0, 0.17, cos, sin, rng);
+  check2dDefinition(5, 3, 0.2, 0.4, cos, sin, rng);
+  check2dDefinition(3, 5, 0.4, 0.2, sin, cos, rng);
+  check2dDefinition(8, 8, 0.125, 0.125, cos, sin, rng);
+  check2dDefinition(1, 6, 1.0, 0.17, cos, sin, rng);
 
-  std::printf("-- apply_inverse vs a dense solve\n");
-  check_apply_inverse(4, 4, 0.25, 0.25, cos, sin, 0.0, 1.0, rng);
-  check_apply_inverse(3, 5, 1.0 / 3.0, 1.0 / 5.0, cos, sin, 2.0, 3.0, rng);
-  check_apply_inverse(5, 3, 0.2, 0.5, sin, sin, 0.0, 2.5, rng);
-  check_apply_inverse(4, 4, 0.25, 0.25, cos, cos, 1.5, 1.0, rng);
-  check_apply_inverse(1, 4, 1.0, 0.25, cos, sin, 0.5, 1.0, rng);
+  std::printf("-- applyInverse vs a dense solve\n");
+  checkApplyInverse(4, 4, 0.25, 0.25, cos, sin, 0.0, 1.0, rng);
+  checkApplyInverse(3, 5, 1.0 / 3.0, 1.0 / 5.0, cos, sin, 2.0, 3.0, rng);
+  checkApplyInverse(5, 3, 0.2, 0.5, sin, sin, 0.0, 2.5, rng);
+  checkApplyInverse(4, 4, 0.25, 0.25, cos, cos, 1.5, 1.0, rng);
+  checkApplyInverse(1, 4, 1.0, 0.25, cos, sin, 0.5, 1.0, rng);
 
   std::printf("-- refusals\n");
-  check_refusals();
+  checkRefusals();
 
   return failures == 0 ? 0 : 1;
 }

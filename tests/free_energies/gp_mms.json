@@ -7,11 +7,11 @@
     "c"
   ],
   "parameters": {
-    "ca_eq": 0.7,
-    "cb_eq": 0.2,
-    "chi_a": 0.8,
-    "chi_b": 1.2,
-    "mu_eq": 0.1,
+    "caEq": 0.7,
+    "cbEq": 0.2,
+    "chiA": 0.8,
+    "chiB": 1.2,
+    "muEq": 0.1,
     "W": 1.0,
     "kappa": 0.02,
     "L": 1.0,
@@ -19,7 +19,7 @@
     "S": 0.0
   },
   "helmholtz": "W * phi**2 * (1 - phi)**2",
-  "gradient_coeff": {
+  "gradientCoeff": {
     "phi": "kappa",
     "c": 0.0
   },
@@ -31,14 +31,14 @@
     "phi": "S",
     "c": "S"
   },
-  "grand_potential": {
-    "composition_field": "c",
+  "grandPotential": {
+    "compositionField": "c",
     "phases": {
       "alpha": {
-        "f": "(c - ca_eq)**2 / (2*chi_a) + mu_eq*c"
+        "f": "(c - caEq)**2 / (2*chiA) + muEq*c"
       },
       "beta": {
-        "f": "(c - cb_eq)**2 / (2*chi_b) + mu_eq*c"
+        "f": "(c - cbEq)**2 / (2*chiB) + muEq*c"
       }
     },
     "interpolation": {
@@ -51,8 +51,8 @@
     "Spec TI-02: the fully coupled manufactured solution.",
     "",
     "  phi_* = 0.5 + a sin(x) cos(nu t)      (k = 1 <=> L = 2 pi)",
-    "  mu_*  = mu_eq + b cos(x) sin(nu t)",
-    "  c_*   = c(phi_*, mu_*) = c_eq(phi_*) + chi(phi_*)(mu_* - mu_eq)",
+    "  mu_*  = muEq + b cos(x) sin(nu t)",
+    "  c_*   = c(phi_*, mu_*) = c_eq(phi_*) + chi(phi_*)(mu_* - muEq)",
     "",
     "The source is DERIVED ANALYTICALLY, in sympy, from the specification's own",
     "fixture -- NOT by calling the production RHS under test, which is what the",

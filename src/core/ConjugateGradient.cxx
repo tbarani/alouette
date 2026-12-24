@@ -19,7 +19,7 @@
 namespace alouette::core {
 namespace {
 
-double weighted_dot(std::span<const double> a, std::span<const double> b,
+double weightedDot(std::span<const double> a, std::span<const double> b,
                     double weight, MPI_Comm comm) {
   double local = 0.0;
   const std::size_t n = a.size();
@@ -32,7 +32,7 @@ double weighted_dot(std::span<const double> a, std::span<const double> b,
   return global;
 }
 
-std::pair<double, double> weighted_dot2(std::span<const double> a,
+std::pair<double, double> weightedDot2(std::span<const double> a,
                                         std::span<const double> b,
                                         std::span<const double> c,
                                         std::span<const double> d,
@@ -59,7 +59,7 @@ void PcgWorkspace::resize(std::size_t n) {
   ap.resize(n);
 }
 
-PcgStats preconditioned_cg(const PcgAction& apply,
+PcgStats preconditionedCg(const PcgAction& apply,
                            const PcgAction& precondition,
                            std::span<const double> rhs,
                            std::span<double> x,
@@ -84,7 +84,7 @@ PcgStats preconditioned_cg(const PcgAction& apply,
   PcgWorkspace& ws = workspace != nullptr ? *workspace : local_ws;
   ws.resize(n);
 
-  MPI_Comm comm = to_mpi_comm(mpi_comm);
+  MPI_Comm comm = toMpiComm(mpi_comm);
   if (params.zero_initial_guess) {
     std::fill(x.begin(), x.end(), 0.0);
     std::copy(rhs.begin(), rhs.end(), ws.r.begin());
@@ -102,11 +102,11 @@ PcgStats preconditioned_cg(const PcgAction& apply,
 
   if (params.check_initial_residual) {
     if (params.zero_initial_guess) {
-      const double bb = weighted_dot(rhs, rhs, params.weight, comm);
+      const double bb = weightedDot(rhs, rhs, params.weight, comm);
       rhs_norm = std::sqrt(std::max(bb, 0.0));
       r_norm = rhs_norm;
     } else {
-      const auto [bb, rr] = weighted_dot2(rhs, rhs, ws.r, ws.r, params.weight, comm);
+      const auto [bb, rr] = weightedDot2(rhs, rhs, ws.r, ws.r, params.weight, comm);
       rhs_norm = std::sqrt(std::max(bb, 0.0));
       r_norm = std::sqrt(std::max(rr, 0.0));
     }
@@ -119,7 +119,7 @@ PcgStats preconditioned_cg(const PcgAction& apply,
     }
     precondition(ws.r, ws.z);
     std::copy(ws.z.begin(), ws.z.end(), ws.p.begin());
-    rz = weighted_dot(ws.r, ws.z, params.weight, comm);
+    rz = weightedDot(ws.r, ws.z, params.weight, comm);
     if (!std::isfinite(rz) || rz <= 0.0) {
       if (params.throw_on_breakdown) {
         throw std::runtime_error(std::string(label) + ": non-positive/non-finite r.P^-1.r");
@@ -129,11 +129,11 @@ PcgStats preconditioned_cg(const PcgAction& apply,
   } else {
     precondition(ws.r, ws.z);
     std::copy(ws.z.begin(), ws.z.end(), ws.p.begin());
-    const auto [bb, rz0] = weighted_dot2(rhs, rhs, ws.r, ws.z, params.weight, comm);
+    const auto [bb, rz0] = weightedDot2(rhs, rhs, ws.r, ws.z, params.weight, comm);
     rhs_norm = std::sqrt(std::max(bb, 0.0));
     r_norm = params.zero_initial_guess
                  ? rhs_norm
-                 : std::sqrt(std::max(weighted_dot(ws.r, ws.r, params.weight, comm), 0.0));
+                 : std::sqrt(std::max(weightedDot(ws.r, ws.r, params.weight, comm), 0.0));
     stop = params.atol + params.rtol * rhs_norm;
     if (!std::isfinite(rhs_norm) || !std::isfinite(r_norm) || !std::isfinite(rz0) ||
         !std::isfinite(stop)) {
@@ -153,7 +153,7 @@ PcgStats preconditioned_cg(const PcgAction& apply,
 
   for (int it = 1; it <= params.max_iter; ++it) {
     apply(ws.p, ws.ap);
-    const double pap = weighted_dot(ws.p, ws.ap, params.weight, comm);
+    const double pap = weightedDot(ws.p, ws.ap, params.weight, comm);
     if (!std::isfinite(pap) || pap <= 0.0) {
       if (params.throw_on_breakdown) {
         throw std::runtime_error(std::string(label) + ": PCG breakdown, p.Ap = " +
@@ -169,7 +169,7 @@ PcgStats preconditioned_cg(const PcgAction& apply,
     }
 
     precondition(ws.r, ws.z);
-    const auto [rr, rz_new] = weighted_dot2(ws.r, ws.r, ws.r, ws.z, params.weight, comm);
+    const auto [rr, rz_new] = weightedDot2(ws.r, ws.r, ws.r, ws.z, params.weight, comm);
     r_norm = std::sqrt(std::max(rr, 0.0));
     if (!std::isfinite(r_norm) || !std::isfinite(rz_new)) {
       if (params.throw_on_breakdown) {
@@ -187,7 +187,7 @@ PcgStats preconditioned_cg(const PcgAction& apply,
       for (std::size_t i = 0; i < n; ++i) {
         ws.r[i] = rhs[i] - ws.ap[i];
       }
-      const double true_res = std::sqrt(std::max(weighted_dot(ws.r, ws.r, params.weight, comm), 0.0));
+      const double true_res = std::sqrt(std::max(weightedDot(ws.r, ws.r, params.weight, comm), 0.0));
       if (!std::isfinite(true_res)) {
         throw std::runtime_error(std::string(label) + ": non-finite true residual");
       }
@@ -197,7 +197,7 @@ PcgStats preconditioned_cg(const PcgAction& apply,
       }
       precondition(ws.r, ws.z);
       std::copy(ws.z.begin(), ws.z.end(), ws.p.begin());
-      rz = weighted_dot(ws.r, ws.z, params.weight, comm);
+      rz = weightedDot(ws.r, ws.z, params.weight, comm);
       if (!std::isfinite(rz) || rz <= 0.0) {
         if (params.throw_on_breakdown) {
           throw std::runtime_error(std::string(label) + ": non-positive r.P^-1.r after restart");

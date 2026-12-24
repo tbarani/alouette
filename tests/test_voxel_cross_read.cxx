@@ -5,7 +5,7 @@
  * \brief voxel.vtk_cross_read: one hand-authored Merope-format BINARY .vtk
  *        fixture, read by TWO independent readers -- the real VTK legacy
  *        reader (`vtkStructuredPointsReader`, through
- *        scripts/verify_voxel_vtk.sh) and alouette::voxel::read_structure --
+ *        scripts/verify_voxel_vtk.sh) and alouette::voxel::readStructure --
  *        with the FULL id array, the dims and the scalar name compared.
  * \author Tommaso Barani
  */
@@ -94,7 +94,7 @@ void check(bool ok, const std::string& what) {
  * \param k Index along z (the slow axis).
  * \return The phase id at (i, j, k), in [1, 11].
  */
-std::uint16_t id_at(int i, int j, int k) {
+std::uint16_t idAt(int i, int j, int k) {
   return static_cast<std::uint16_t>(1 + ((i + 3 * j + 9 * k) % 11));
 }
 
@@ -123,7 +123,7 @@ std::uint16_t id_at(int i, int j, int k) {
  *        authors the mis-authored little-endian control of design note D6.
  * \return The complete file bytes.
  */
-std::string make_fixture(bool little_endian) {
+std::string makeFixture(bool little_endian) {
   std::ostringstream header;
   header << "# vtk DataFile Version 4.0\n"
          << "hand-authored Merope-format fixture (DESIGN_VOXEL_INPUT.md s2)\n"
@@ -140,7 +140,7 @@ std::string make_fixture(bool little_endian) {
   for (int k = 0; k < kNz; ++k) {
     for (int j = 0; j < kNy; ++j) {
       for (int i = 0; i < kNx; ++i) {
-        const std::uint16_t v = id_at(i, j, k);
+        const std::uint16_t v = idAt(i, j, k);
         // The two bytes in file order: most significant first for the
         // format's big-endian payload, reversed for the negative control.
         const char hi = static_cast<char>((v >> 8) & 0xFFu);
@@ -159,7 +159,7 @@ std::string make_fixture(bool little_endian) {
  * \param bytes The bytes to write.
  * \return true on success.
  */
-bool write_file(const std::string& path, const std::string& bytes) {
+bool writeFile(const std::string& path, const std::string& bytes) {
   std::ofstream out(path, std::ios::binary);
   if (!out) {
     return false;
@@ -174,7 +174,7 @@ bool write_file(const std::string& path, const std::string& bytes) {
  * \param path The file to read.
  * \return The file contents, or an empty string.
  */
-std::string read_text(const std::string& path) {
+std::string readText(const std::string& path) {
   std::ifstream in(path, std::ios::binary);
   if (!in) {
     return std::string();
@@ -199,7 +199,7 @@ std::string read_text(const std::string& path) {
  * \param stderr_path File capturing VTK's diagnostics.
  * \return The wait status (0 == the script printed PASS and exited 0).
  */
-int run_script(const std::string& script, const std::string& fixture,
+int runScript(const std::string& script, const std::string& fixture,
                const std::string& stdout_path, const std::string& stderr_path) {
   const std::string cmd = "\"" + script + "\" \"" + fixture + "\" > \"" +
                           stdout_path + "\" 2> \"" + stderr_path + "\"";
@@ -229,7 +229,7 @@ struct VtkDump {
  * \param text The stdout of scripts/verify_voxel_vtk.sh.
  * \return The parsed dump; `parsed == false` when the text does not match.
  */
-VtkDump parse_dump(const std::string& text) {
+VtkDump parseDump(const std::string& text) {
   VtkDump dump;
   std::istringstream in(text);
   std::string line;
@@ -308,8 +308,8 @@ int run(const std::string& script) {
               kNx, kNy, kNz, kDx, kDy, kDz, kScalarName);
 
   // ---- (a) author the fixture in-test --------------------------------------
-  const bool wrote_be = write_file(kFixtureBe, make_fixture(false));
-  const bool wrote_le = write_file(kFixtureLe, make_fixture(true));
+  const bool wrote_be = writeFile(kFixtureBe, makeFixture(false));
+  const bool wrote_le = writeFile(kFixtureLe, makeFixture(true));
   check(wrote_be && wrote_le, "authored the fixture and its mis-authored "
                               "control in the test cwd");
 
@@ -320,17 +320,17 @@ int run(const std::string& script) {
   for (int k = 0; k < kNz; ++k) {
     for (int j = 0; j < kNy; ++j) {
       for (int i = 0; i < kNx; ++i) {
-        const std::uint16_t v = id_at(i, j, k);
+        const std::uint16_t v = idAt(i, j, k);
         if (v == 1 || v == 2) {
           has_1_2 = true;
         }
-        if (i + 1 < kNx && id_at(i + 1, j, k) == v) {
+        if (i + 1 < kNx && idAt(i + 1, j, k) == v) {
           varies = false;
         }
-        if (j + 1 < kNy && id_at(i, j + 1, k) == v) {
+        if (j + 1 < kNy && idAt(i, j + 1, k) == v) {
           varies = false;
         }
-        if (k + 1 < kNz && id_at(i, j, k + 1) == v) {
+        if (k + 1 < kNz && idAt(i, j, k + 1) == v) {
           varies = false;
         }
       }
@@ -344,20 +344,20 @@ int run(const std::string& script) {
   bool read_ok = true;
   std::string read_error;
   try {
-    s = alouette::voxel::read_structure(kFixtureBe);
+    s = alouette::voxel::readStructure(kFixtureBe);
   } catch (const std::exception& e) {
     read_ok = false;
     read_error = e.what();
   }
-  check(read_ok, "alouette::voxel::read_structure accepts the fixture");
+  check(read_ok, "alouette::voxel::readStructure accepts the fixture");
   if (!read_ok) {
-    std::fprintf(stderr, "  read_structure threw: %s\n", read_error.c_str());
+    std::fprintf(stderr, "  readStructure threw: %s\n", read_error.c_str());
     return 1;
   }
   std::printf("  alouette: nx=%d ny=%d nz=%d dx=%.17g dy=%.17g dz=%.17g "
               "scalar_name=\"%s\" integral=%s n=%zu\n",
               s.nx, s.ny, s.nz, s.dx, s.dy, s.dz, s.scalar_name.c_str(),
-              s.integral ? "yes" : "no", s.voxel_count());
+              s.integral ? "yes" : "no", s.voxelCount());
 
   check(s.nx == kNx && s.ny == kNy && s.nz == kNz, "alouette dims == 4x3x2");
   check(s.dx == kDx && s.dy == kDy && s.dz == kDz,
@@ -367,14 +367,14 @@ int run(const std::string& script) {
         "alouette payload: uint16 ids, full length, no real values");
 
   // ---- (b) the independent reader, out of process ---------------------------
-  const int status_be = run_script(script, kFixtureBe, dump_be, err_be);
-  const std::string text_be = read_text(dump_be);
-  const VtkDump dump = parse_dump(text_be);
+  const int status_be = runScript(script, kFixtureBe, dump_be, err_be);
+  const std::string text_be = readText(dump_be);
+  const VtkDump dump = parseDump(text_be);
   check(status_be == 0, "verify_voxel_vtk.sh exits 0 on the fixture");
   check(dump.parsed, "the dump matches the script's canonical grammar");
   if (!dump.parsed) {
     std::fprintf(stderr, "  script stdout:\n%s\n  script stderr:\n%s\n",
-                 text_be.c_str(), read_text(err_be).c_str());
+                 text_be.c_str(), readText(err_be).c_str());
     return 1;
   }
   std::printf("  vtk:      dims %d %d %d, scalars %s, %zu voxel lines, "
@@ -400,7 +400,7 @@ int run(const std::string& script) {
     int j = 0;
     int k = 0;
     decode(p, i, j, k);
-    const long long authored = id_at(i, j, k);
+    const long long authored = idAt(i, j, k);
     const bool coords_ok =
         dump.ijk[3 * p] == i && dump.ijk[3 * p + 1] == j &&
         dump.ijk[3 * p + 2] == k;
@@ -436,15 +436,15 @@ int run(const std::string& script) {
     std::printf("  probe p=%-3zu (%d,%d,%d): vtk=%-6lld alouette=%-6d "
                 "authored=%lld  %s\n",
                 p, i, j, k, dump.values[p], static_cast<int>(s.ids[p]),
-                static_cast<long long>(id_at(i, j, k)),
-                (dump.values[p] == id_at(i, j, k) &&
-                 static_cast<long long>(s.ids[p]) == id_at(i, j, k))
+                static_cast<long long>(idAt(i, j, k)),
+                (dump.values[p] == idAt(i, j, k) &&
+                 static_cast<long long>(s.ids[p]) == idAt(i, j, k))
                     ? "ok"
                     : "FAIL");
   }
 
   std::printf("  full array: %zu/%zu voxels agree "
-              "(VTK dump == alouette::voxel::read_structure == authored "
+              "(VTK dump == alouette::voxel::readStructure == authored "
               "intent)\n",
               agree, kVoxels);
   if (mismatches != 0) {
@@ -461,8 +461,8 @@ int run(const std::string& script) {
   // BINARY is big-endian, so the measured outcome is a byte-swapped dump
   // (id -> 256*id); a script that agreed here would mean neither reader has
   // an endianness contract at all.
-  const int status_le = run_script(script, kFixtureLe, dump_le, err_le);
-  const VtkDump dump_le_parsed = parse_dump(read_text(dump_le));
+  const int status_le = runScript(script, kFixtureLe, dump_le, err_le);
+  const VtkDump dump_le_parsed = parseDump(readText(dump_le));
   bool neg_ok = false;
   std::size_t neg_bad = 0;
   long long neg_first_vtk = 0;
@@ -480,26 +480,26 @@ int run(const std::string& script) {
       int j = 0;
       int k = 0;
       decode(p, i, j, k);
-      if (dump_le_parsed.values[p] != id_at(i, j, k)) {
+      if (dump_le_parsed.values[p] != idAt(i, j, k)) {
         ++neg_bad;
       }
     }
     neg_first_vtk = dump_le_parsed.values.empty() ? 0 : dump_le_parsed.values[0];
-    neg_first_authored = static_cast<long long>(id_at(0, 0, 0));
+    neg_first_authored = static_cast<long long>(idAt(0, 0, 0));
     neg_ok = neg_bad != 0;
     std::printf("  negative control: little-endian payload read back as "
                 "%zu/%zu byte-swapped values (first: %lld vs intent %lld)\n",
                 neg_bad, kVoxels, neg_first_vtk, neg_first_authored);
   } else {
     std::fprintf(stderr, "  the negative control dump did not parse:\n%s\n",
-                 read_text(dump_le).c_str());
+                 readText(dump_le).c_str());
   }
   check(neg_ok, "mis-authored little-endian fixture DISAGREES (or fails) -- "
                 "the real reader is a valid endianness oracle");
 
   if (failures == 0) {
     std::printf("PASS: voxel.vtk_cross_read -- the REAL VTK legacy reader and "
-                "alouette::voxel::read_structure agree on every voxel of the "
+                "alouette::voxel::readStructure agree on every voxel of the "
                 "hand-authored fixture\n");
   } else {
     std::fprintf(stderr, "FAIL: voxel.vtk_cross_read -- %d check(s) failed\n",
@@ -517,7 +517,7 @@ int run(const std::string& script) {
  * The hand-authored fixture above proves the reader against the SPEC; this
  * case proves it against the WRITER. Three independent parties must agree:
  * Merope wrote the file (recorded in the fixture's README), the real VTK
- * legacy reader reads it (the script), and alouette::voxel::read_structure
+ * legacy reader reads it (the script), and alouette::voxel::readStructure
  * reads it -- the FULL array, not samples. The endianness and the +1
  * node-count trap are both exercised for real here: a mis-scaled or
  * mis-decoded payload cannot agree on 262144 voxels.
@@ -529,7 +529,7 @@ int run(const std::string& script) {
  * \param real_path Path to the checked-in Zone.vtk.
  * \return 0 when every check passed, 1 otherwise.
  */
-int run_real(const std::string& script, const std::string& real_path) {
+int runReal(const std::string& script, const std::string& real_path) {
   int failures = 0;
   const auto check_real = [&failures](bool ok, const std::string& what) {
     if (!ok) {
@@ -547,25 +547,25 @@ int run_real(const std::string& script, const std::string& real_path) {
   bool read_ok = true;
   std::string read_error;
   try {
-    s = alouette::voxel::read_structure(real_path);
+    s = alouette::voxel::readStructure(real_path);
   } catch (const std::exception& e) {
     read_ok = false;
     read_error = e.what();
   }
-  check_real(read_ok, "read_structure accepts the REAL Merope file");
+  check_real(read_ok, "readStructure accepts the REAL Merope file");
   if (!read_ok) {
-    std::fprintf(stderr, "  read_structure threw: %s\n", read_error.c_str());
+    std::fprintf(stderr, "  readStructure threw: %s\n", read_error.c_str());
     return 1;
   }
   std::printf("  alouette: nx=%d ny=%d nz=%d dx=%g dy=%g dz=%g scalar=\"%s\" "
               "integral=%s n=%zu\n",
               s.nx, s.ny, s.nz, s.dx, s.dy, s.dz, s.scalar_name.c_str(),
-              s.integral ? "yes" : "no", s.voxel_count());
+              s.integral ? "yes" : "no", s.voxelCount());
   check_real(s.nx == kRealNx && s.ny == kRealNy && s.nz == kRealNz,
              "dims are 64x64x64 (the real file's DIMENSIONS are 65 65 65: "
              "the +1 node-count trap, exercised by the real writer)");
   check_real(s.scalar_name == "MaterialId", "scalar name is MaterialId");
-  check_real(s.integral && s.voxel_count() ==
+  check_real(s.integral && s.voxelCount() ==
                                 static_cast<std::size_t>(kRealNx) * kRealNy *
                                     kRealNz,
              "integral payload of full length");
@@ -577,21 +577,21 @@ int run_real(const std::string& script, const std::string& real_path) {
     }
   }
   std::printf("  phase histogram: %zu matrix, %lld spheres\n",
-              s.voxel_count() - static_cast<std::size_t>(n_phase1), n_phase1);
+              s.voxelCount() - static_cast<std::size_t>(n_phase1), n_phase1);
   check_real(n_phase1 == kRealPhase1Count,
              "the sphere voxel count is the recorded 18121 (the file's "
              "identity; a different count is a different fixture)");
 
   // ---- the independent reader, out of process -------------------------------
-  const int status = run_script(script, real_path, "voxel_cross_read_real.dump.txt",
+  const int status = runScript(script, real_path, "voxel_cross_read_real.dump.txt",
                                 "voxel_cross_read_real.err.txt");
-  const VtkDump dump = parse_dump(read_text("voxel_cross_read_real.dump.txt"));
+  const VtkDump dump = parseDump(readText("voxel_cross_read_real.dump.txt"));
   check_real(status == 0, "verify_voxel_vtk.sh exits 0 on the REAL file");
   check_real(dump.parsed, "the dump matches the script's canonical grammar");
   if (!dump.parsed) {
     std::fprintf(stderr, "  script stdout:\n%s\n  script stderr:\n%s\n",
-                 read_text("voxel_cross_read_real.dump.txt").c_str(),
-                 read_text("voxel_cross_read_real.err.txt").c_str());
+                 readText("voxel_cross_read_real.dump.txt").c_str(),
+                 readText("voxel_cross_read_real.err.txt").c_str());
     return 1;
   }
   std::printf("  vtk:      dims %d %d %d, scalars %s, %zu voxel lines, "
@@ -604,13 +604,13 @@ int run_real(const std::string& script, const std::string& real_path) {
              "VTK scalar name == alouette's");
   check_real(dump.verdict.rfind("PASS", 0) == 0,
              "the script's internal consistency check passed");
-  check_real(dump.values.size() == s.voxel_count(),
+  check_real(dump.values.size() == s.voxelCount(),
              "the dump carries one line per voxel (the FULL array)");
 
   // ---- the full-array comparison: the two readers against each other ---------
   std::size_t agree = 0;
   std::size_t mismatches = 0;
-  const std::size_t n = std::min(dump.values.size(), s.voxel_count());
+  const std::size_t n = std::min(dump.values.size(), s.voxelCount());
   for (std::size_t p = 0; p < n; ++p) {
     if (dump.values[p] == static_cast<long long>(s.ids[p])) {
       ++agree;
@@ -624,10 +624,10 @@ int run_real(const std::string& script, const std::string& real_path) {
     }
   }
   std::printf("  full array: %zu/%zu voxels agree (the REAL VTK legacy reader "
-              "== alouette::voxel::read_structure, on the file the REAL "
+              "== alouette::voxel::readStructure, on the file the REAL "
               "Merope wrote)\n",
-              agree, s.voxel_count());
-  check_real(mismatches == 0 && agree == s.voxel_count(),
+              agree, s.voxelCount());
+  check_real(mismatches == 0 && agree == s.voxelCount(),
              "FULL id array agreement on the REAL Merope file");
 
   if (failures == 0) {
@@ -653,7 +653,7 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const std::string script = (argc > 1) ? argv[1] : kDefaultScript;
   const std::string real_fixture = (argc > 2) ? argv[2] : kDefaultRealFixture;
-  const int rc = run(script) + run_real(script, real_fixture);
+  const int rc = run(script) + runReal(script, real_fixture);
   alouette::Runtime::finalize();
   return rc == 0 ? 0 : 1;
 }

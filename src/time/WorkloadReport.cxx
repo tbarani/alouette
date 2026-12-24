@@ -22,24 +22,24 @@ double mib(std::size_t bytes) {
 
 }  // namespace
 
-std::size_t SolverWorkload::total_bytes() const {
+std::size_t SolverWorkload::totalBytes() const {
   return state_real_bytes + state_spectral_bytes + shared_spectral_bytes +
          derivative_bytes + flux_bytes + scheme_history_bytes;
 }
 
-std::size_t SolverWorkload::transforms_per_advance() const {
+std::size_t SolverWorkload::transformsPerAdvance() const {
   return state_forward + band_limit_inverse + nonlinear_forward +
          state_inverse + derivative_inverse + flux_forward + source_forward;
 }
 
-std::size_t SolverWorkload::transforms_per_step() const {
+std::size_t SolverWorkload::transformsPerStep() const {
   const std::size_t inner = static_cast<std::size_t>(substeps > 0 ? substeps : 1);
   const std::size_t correctors =
       static_cast<std::size_t>(corrector_steps > 0 ? corrector_steps : 0) + 1;
-  return inner * correctors * transforms_per_advance();
+  return inner * correctors * transformsPerAdvance();
 }
 
-std::string format_workload_report(const SolverWorkload& report) {
+std::string formatWorkloadReport(const SolverWorkload& report) {
   std::ostringstream out;
   out.imbue(std::locale::classic());
   out << std::fixed << std::setprecision(3);
@@ -54,17 +54,17 @@ std::string format_workload_report(const SolverWorkload& report) {
   out << "  this rank           = " << report.local_real_cells
       << " real cells, " << report.local_spectral_modes
       << " stored spectral modes\n";
-  out << "  transforms/advance  = " << report.transforms_per_advance()
+  out << "  transforms/advance  = " << report.transformsPerAdvance()
       << " (state fwd " << report.state_forward << ", band inv "
       << report.band_limit_inverse << ", nonlinear fwd "
       << report.nonlinear_forward << ", state inv " << report.state_inverse
       << ", derivative inv " << report.derivative_inverse << ", flux fwd "
       << report.flux_forward << ", source fwd " << report.source_forward << ")\n";
-  out << "  transforms/step     = " << report.transforms_per_step()
+  out << "  transforms/step     = " << report.transformsPerStep()
       << " (substeps " << report.substeps << ", corrector iterations "
       << report.corrector_steps << ")\n";
-  out << "  solver buffers      = " << report.total_bytes() << " bytes ("
-      << mib(report.total_bytes()) << " MiB)\n";
+  out << "  solver buffers      = " << report.totalBytes() << " bytes ("
+      << mib(report.totalBytes()) << " MiB)\n";
   out << "    state real        = " << report.state_real_bytes << " bytes ("
       << mib(report.state_real_bytes) << " MiB)\n";
   out << "    state spectral    = " << report.state_spectral_bytes << " bytes ("
@@ -90,18 +90,18 @@ std::string format_workload_report(const SolverWorkload& report) {
   return out.str();
 }
 
-std::string workload_report_json(const SolverWorkload& report) {
+std::string workloadReportJson(const SolverWorkload& report) {
   nlohmann::json json;
   json["schema"] = "alouette-solver-workload";
-  json["schema_version"] = 1;
+  json["schemaVersion"] = 1;
   json["scheme"] = report.scheme;
   json["execution"] = report.execution;
   json["fields"] = report.n_fields;
   json["derivative_dim"] = report.derivative_dim;
-  json["needs_gradients"] = report.needs_gradients;
+  json["needsGradients"] = report.needs_gradients;
   json["flux_fields"] = report.flux_fields;
   json["substeps"] = report.substeps;
-  json["corrector_steps"] = report.corrector_steps;
+  json["correctorSteps"] = report.corrector_steps;
   json["global_cells"] = report.global_cells;
   json["local_real_cells"] = report.local_real_cells;
   json["local_spectral_modes"] = report.local_spectral_modes;
@@ -111,13 +111,13 @@ std::string workload_report_json(const SolverWorkload& report) {
                    {"derivatives", report.derivative_bytes},
                    {"flux", report.flux_bytes},
                    {"scheme_history", report.scheme_history_bytes},
-                   {"total", report.total_bytes()}};
+                   {"total", report.totalBytes()}};
   json["separate_payload_bytes"] = {
       {"state", report.state_payload_bytes},
       {"cuda_fft_workspace", report.cuda_fft_workspace_bytes},
       {"cuda_restart_host_staging", report.cuda_restart_host_staging_bytes},
       {"cuda_restart_candidate", report.cuda_restart_candidate_bytes}};
-  json["transforms_per_advance"] = {
+  json["transformsPerAdvance"] = {
       {"state_forward", report.state_forward},
       {"band_limit_inverse", report.band_limit_inverse},
       {"nonlinear_forward", report.nonlinear_forward},
@@ -125,8 +125,8 @@ std::string workload_report_json(const SolverWorkload& report) {
       {"derivative_inverse", report.derivative_inverse},
       {"flux_forward", report.flux_forward},
       {"source_forward", report.source_forward},
-      {"total", report.transforms_per_advance()}};
-  json["transforms_per_step"] = report.transforms_per_step();
+      {"total", report.transformsPerAdvance()}};
+  json["transformsPerStep"] = report.transformsPerStep();
   json["excluded"] = {"heffte_plan_and_workspace", "mpi_buffers",
                       "allocator_overhead", "output_and_checkpoint_staging",
                       "model_owned_storage"};

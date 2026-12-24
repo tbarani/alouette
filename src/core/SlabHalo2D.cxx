@@ -18,7 +18,7 @@ namespace alouette::core {
 
 SlabHaloExchanger2D::SlabHaloExchanger2D(const BoundaryGrid& grid)
     : nx_(grid.nx()),
-      local_ny_(grid.local_ny()),
+      local_ny_(grid.localNy()),
       rank_(grid.rank()),
       size_(grid.size()),
       mpi_comm_(grid.communicator()) {}
@@ -27,7 +27,7 @@ SlabHaloView SlabHaloExchanger2D::exchange(const double* interior) const {
   if (buffers_.empty()) {
     buffers_.resize(1);
   }
-  exchange_into(interior, buffers_[0]);
+  exchangeInto(interior, buffers_[0]);
   return buffers_[0].view();
 }
 
@@ -41,20 +41,20 @@ void SlabHaloExchanger2D::exchange(std::span<const double* const> interiors,
   for (std::size_t k = 0; k < count; ++k) {
     ptrs[k] = &buffers_[k];
   }
-  exchange_into(interiors, ptrs);
+  exchangeInto(interiors, ptrs);
   views.resize(count);
   for (std::size_t k = 0; k < count; ++k) {
     views[k] = buffers_[k].view();
   }
 }
 
-void SlabHaloExchanger2D::exchange_into(const double* interior, SlabHaloBuffer& out) const {
+void SlabHaloExchanger2D::exchangeInto(const double* interior, SlabHaloBuffer& out) const {
   const double* interiors[1] = {interior};
   SlabHaloBuffer* outputs[1] = {&out};
-  exchange_into(interiors, outputs);
+  exchangeInto(interiors, outputs);
 }
 
-void SlabHaloExchanger2D::exchange_into(std::span<const double* const> interiors,
+void SlabHaloExchanger2D::exchangeInto(std::span<const double* const> interiors,
                                         std::span<SlabHaloBuffer* const> outputs) const {
   if (interiors.size() != outputs.size()) {
     throw std::invalid_argument("SlabHaloExchanger2D: interior and output count mismatch");
@@ -89,7 +89,7 @@ void SlabHaloExchanger2D::exchange_into(std::span<const double* const> interiors
   if (below_rank == MPI_PROC_NULL && above_rank == MPI_PROC_NULL) {
     return;
   }
-  MPI_Comm comm = to_mpi_comm(mpi_comm_);
+  MPI_Comm comm = toMpiComm(mpi_comm_);
   const std::size_t last_offset = row * static_cast<std::size_t>(local_ny_ - 1);
 
   if (k_count == 1) {

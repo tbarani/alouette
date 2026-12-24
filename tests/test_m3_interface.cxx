@@ -38,15 +38,15 @@ constexpr double kChi = 0.5;
 constexpr double kCa = 0.2;
 constexpr double kCb = 0.8;
 
-/// The interpolation h_alpha(phi), which the JSON declares.
-double h_alpha(double phi) {
+/// The interpolation hAlpha(phi), which the JSON declares.
+double hAlpha(double phi) {
   return phi * phi * phi * (10.0 - 15.0 * phi + 6.0 * phi * phi);
 }
 
 /// c_eq(phi) = h_a ca + h_b cb -- the composition at mu = 0. Since phi and c are
 /// the FIELDS and mu is recovered as (c - c_eq)/chi, seeding a uniform mu means
 /// seeding c = c_eq(phi) + chi*mu.
-double c_of(double phi, double mu) { return h_alpha(phi) * kCa + (1.0 - h_alpha(phi)) * kCb + kChi * mu; }
+double cOf(double phi, double mu) { return hAlpha(phi) * kCa + (1.0 - hAlpha(phi)) * kCb + kChi * mu; }
 constexpr double kW_eq = 1.0;     // sqrt(kappa / 2W)
 constexpr double kSigma = 1.0 / 3.0;  // sqrt(2 kappa W) / 6
 
@@ -70,7 +70,7 @@ void check(const char* what, double got, double want, double tol) {
   }
 }
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   std::printf("  %-64s %s\n", what, ok ? "ok" : "FAIL");
   if (!ok) {
     ++failures;
@@ -94,12 +94,12 @@ struct Report {
 /// \param steps Number of steps.
 /// \param dt Timestep.
 /// \return Uniformity deviation, measured sigma, and phi at the first interface.
-Report run_case(double w0, int steps, double dt) {
+Report runCase(double w0, int steps, double dt) {
   alouette::generated::FreeEnergy_kks_two_phase model;
   alouette::SpectralGrid grid(kN, kN, kL, kL);
   alouette::StabilizedSemiImplicit solver(grid, model, dt);
 
-  const int x0 = solver.local_x0();
+  const int x0 = solver.localX0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
   for (int j = 0; j < ny; ++j) {
@@ -107,7 +107,7 @@ Report run_case(double w0, int steps, double dt) {
       const double x = (static_cast<double>(x0 + i) + 0.5) * (kL / kN);
       const double phi = kink(x, w0);
       solver.field(0).host(i, j) = phi;
-      solver.field(1).host(i, j) = c_of(phi, kMuStar);
+      solver.field(1).host(i, j) = cOf(phi, kMuStar);
     }
   }
 
@@ -115,11 +115,11 @@ Report run_case(double w0, int steps, double dt) {
     solver.step();
   }
 
-  // mu is not a field any more: evaluate it through derived_field.
+  // mu is not a field any more: evaluate it through derivedField.
   alouette::Field<double> mu_f("mu", nx, ny, 1);
   alouette::ConstFields us{std::cref(solver.field(0)), std::cref(solver.field(1))};
-  if (!model.derived_field("mu", us, mu_f)) {
-    throw std::runtime_error("the model does not provide derived_field(\"mu\")");
+  if (!model.derivedField("mu", us, mu_f)) {
+    throw std::runtime_error("the model does not provide derivedField(\"mu\")");
   }
 
   // Measure. Everything is a global reduction (AGENTS.md rule 8).
@@ -197,8 +197,8 @@ int run() {
   if (rank == 0) {
     std::printf("\nA  exact equilibrium profile (must be preserved)\n");
   }
-  const Report a0 = run_case(kW_eq, 0, 0.05);
-  Report a = run_case(kW_eq, 200, 0.05);
+  const Report a0 = runCase(kW_eq, 0, 0.05);
+  Report a = runCase(kW_eq, 200, 0.05);
   a.c_mean0 = a0.c_mean;
   if (rank == 0) {
     std::printf("  max |mu - mu*| = %.6e   phi(x1) = %.12g\n", a.mu_dev,
@@ -209,7 +209,7 @@ int run() {
         kSigma, 1e-4);
   check("sigma stays within a loose band of sqrt(2 kappa W)/6", a.sigma, kSigma,
         3e-2);
-  check_true("mass (c) conserved to machine precision while it evolves",
+  checkTrue("mass (c) conserved to machine precision while it evolves",
              std::abs(a.c_mean - a.c_mean0) < 1e-12);
 
   // The local-equilibrium property, now CHECKED. It used to fail badly -- mu
@@ -230,15 +230,15 @@ int run() {
   if (rank == 0) {
     std::printf("\nB  wrong initial width w0 = 0.7 (must relax)\n");
   }
-  const Report b0 = run_case(0.7, 0, 0.05);
-  const Report b1 = run_case(0.7, 200, 0.05);
+  const Report b0 = runCase(0.7, 0, 0.05);
+  const Report b1 = runCase(0.7, 200, 0.05);
   if (rank == 0) {
     std::printf("  sigma: %.12g -> %.12g  (target %.12g)\n", b0.sigma, b1.sigma,
                 kSigma);
   }
-  check_true("a wrong-width interface relaxes TOWARDS the analytic energy",
+  checkTrue("a wrong-width interface relaxes TOWARDS the analytic energy",
              std::abs(b1.sigma - kSigma) < std::abs(b0.sigma - kSigma));
-  check_true("and gets close to it", std::abs(b1.sigma - kSigma) < 3e-2);
+  checkTrue("and gets close to it", std::abs(b1.sigma - kSigma) < 3e-2);
   // While a wrong-width profile RELAXES the system is not at equilibrium, so mu
   // is not required to be uniform -- it must merely stay bounded. The check is
   // therefore on the order of the perturbation, not on machine precision. (The
@@ -246,7 +246,7 @@ int run() {
   if (rank == 0) {
     std::printf("  max |mu - mu*| during relaxation = %.6e\n", b1.mu_dev);
   }
-  check_true("mu stays BOUNDED while a wrong-width profile relaxes",
+  checkTrue("mu stays BOUNDED while a wrong-width profile relaxes",
              b1.mu_dev < 1e-2);
 
   if (rank == 0 && failures == 0) {

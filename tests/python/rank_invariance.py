@@ -10,7 +10,7 @@ r"""
 
 Two modes, one problem. `--anchor` is the np=1 entry (ctest FIXTURES_SETUP
 `m8_np1_anchor`): it evolves 100 steps of spinodal_ch on a 64x64 grid
-(L = 2*pi, dt = 0.05), verifies its own set_field -> gather identity BEFORE
+(L = 2*pi, dt = 0.05), verifies its own setField -> gather identity BEFORE
 stepping, and writes the anchor artifacts under CWD/m8_np1/ (ctest runs the
 Python entries with CWD = build/tests):
 
@@ -20,14 +20,14 @@ Python entries with CWD = build/tests):
 
 The default mode is the np=2 / np=4 entry (ctest FIXTURES_REQUIRED
 `m8_np1_anchor`; launched through `mpirun -x OMP_NUM_THREADS=1`): every rank
-loads the SAME anchor files -- the replicated-global convention set_field
+loads the SAME anchor files -- the replicated-global convention setField
 rides on -- evolves the identical problem, and compares.
 
 Why the comparison is the check (docs/DESIGN_M8_PYTHON.md sec 4.3, Fact 3).
-The binding adds no arithmetic: set_field is a memcpy of each rank's own box
+The binding adds no arithmetic: setField is a memcpy of each rank's own box
 out of the replicated global array, gather is a point-to-point box assembly
 on rank 0. Therefore the np>1 global field must reproduce the np=1 anchor
-BIT-FOR-BIT, and the np=1 set_field -> gather identity must hold at every np.
+BIT-FOR-BIT, and the np=1 setField -> gather identity must hold at every np.
 A tolerance here would hide exactly the bug this check exists to catch, the
 `oy0` class: a gather that ignores slab origins cannot reproduce the np=1
 global field, so the comparison is its own negative control -- no
@@ -42,7 +42,7 @@ and lyapunov() are COLLECTIVE and are called unconditionally on ALL ranks
 here; rank branching happens ONLY around printing, file writes and
 comparisons, never around a call. A collective called on a subset of ranks
 deadlocks and no binding can detect it: copy this file's structure, not an
-`if rank == 0:` around step(). set_field() is not collective (the data is
+`if rank == 0:` around step(). setField() is not collective (the data is
 replicated) but is called on every rank anyway, because every rank copies
 its own box out of the same global array. gather() is called on every rank
 and its return value is USED only on rank 0 (None elsewhere).
@@ -89,7 +89,7 @@ SCALARS_FILE = ANCHOR_DIR / "scalars.txt"
 F_REL_TOL = 1e-12
 
 
-def initial_condition():
+def initialCondition():
     """Build the deterministic analytic spinodal IC, shaped (NZ, NY, NX).
 
     Computed from integer indices only -- no RNG, no rank-dependent input --
@@ -106,7 +106,7 @@ def initial_condition():
     return u.reshape(NZ, NY, NX)
 
 
-def build_solver():
+def buildSolver():
     """Construct the pinned model/grid/solver triple.
 
     The solver (pybind11 keep_alive) holds the model alive; returning all
@@ -122,7 +122,7 @@ def build_solver():
     return model, grid, solver
 
 
-def field_mismatch_message(computed, expected, what):
+def fieldMismatchMessage(computed, expected, what):
     """Describe the first difference of two (NZ, NY, NX) float64 arrays.
 
     The comparison is byte-for-byte: a uint64 view of the C-contiguous
@@ -132,7 +132,7 @@ def field_mismatch_message(computed, expected, what):
 
     :param computed: The array produced by this process.
     :param expected: The reference array (the analytic IC, or the anchor).
-    :param what: Context for the message, e.g. "set_field -> gather at np=4".
+    :param what: Context for the message, e.g. "setField -> gather at np=4".
     :return: None when bit-identical, else a message naming the first
              differing element and both hex values.
     """
@@ -159,7 +159,7 @@ def field_mismatch_message(computed, expected, what):
             float(rf[idx]), float(rf[idx]).hex()))
 
 
-def identity_failure(computed, expected, what):
+def identityFailure(computed, expected, what):
     """np.array_equal AND byte equality of two fields; message or None.
 
     The check's identity checks are stated as "np.array_equal and byte
@@ -172,7 +172,7 @@ def identity_failure(computed, expected, what):
     :param what: Context for the message.
     :return: None when identical, else a failure message.
     """
-    message = field_mismatch_message(computed, expected, what)
+    message = fieldMismatchMessage(computed, expected, what)
     if message is None:
         if np.array_equal(computed, expected):
             return None
@@ -181,7 +181,7 @@ def identity_failure(computed, expected, what):
     return message
 
 
-def lyapunov_relative_error(computed, reference):
+def lyapunovRelativeError(computed, reference):
     """Relative difference of two Lyapunov values, safe at reference 0.
 
     :param computed: The np>1 value from solver.lyapunov().
@@ -191,7 +191,7 @@ def lyapunov_relative_error(computed, reference):
     return abs(computed - reference) / max(abs(reference), sys.float_info.min)
 
 
-def parse_scalars(path):
+def parseScalars(path):
     """Parse the anchor's `name <hexfloat>` lines into a dict.
 
     Hexfloat (float.hex() / float.fromhex()) crosses the process boundary
@@ -213,7 +213,7 @@ def parse_scalars(path):
     return values
 
 
-def run_anchor():
+def runAnchor():
     """np=1 side: evolve, verify the identity, write the m8_np1/ artifacts.
 
     :return: 0 on success, 1 on a mismatch or a misuse of the mode.
@@ -228,9 +228,9 @@ def run_anchor():
                   "np=1. Run it without mpirun.", file=sys.stderr)
         return 1
 
-    u0 = initial_condition()
-    model, grid, solver = build_solver()
-    solver.set_field(0, u0)
+    u0 = initialCondition()
+    model, grid, solver = buildSolver()
+    solver.setField(0, u0)
 
     # Identity BEFORE stepping: self-contained at any np, and it must hold at
     # np=1 by construction, so a failure here is a transfer bug and nothing
@@ -238,8 +238,8 @@ def run_anchor():
     # non-None return to compare.
     g0 = solver.gather(0)
     if rank == 0:
-        msg = identity_failure(
-            g0, u0, "set_field(0, u0) -> gather(0) before stepping (np=1)")
+        msg = identityFailure(
+            g0, u0, "setField(0, u0) -> gather(0) before stepping (np=1)")
         if msg is not None:
             print("m8.rank_invariance: " + msg, file=sys.stderr)
             return 1
@@ -262,14 +262,14 @@ def run_anchor():
     del g0, g1, solver, model, grid
     alouette.finalize()
     if rank == 0:
-        print("PASS m8.rank_invariance (--anchor, np=1): set_field -> "
+        print("PASS m8.rank_invariance (--anchor, np=1): setField -> "
               "gather(0) identity bit-exact; {0} steps of {1}; F={2!r}; "
               "wrote {3}/ (u0.npy, final.npy, scalars.txt)".format(
                   STEPS, MODEL_NAME, F, ANCHOR_DIR))
     return 0
 
 
-def run_check():
+def runCheck():
     """np>1 side: reload the anchor, evolve identically, compare.
 
     :return: 0 on success (rank 0 prints PASS), 1 on any mismatch.
@@ -278,7 +278,7 @@ def run_check():
     rank = alouette.rank()
     np_size = alouette.size()
 
-    # Every rank loads the anchor. set_field's replicated-global convention
+    # Every rank loads the anchor. setField's replicated-global convention
     # needs the same global array in every process, and the F comparison
     # needs the anchor scalar on every rank (so ANY rank can exit 1 below).
     missing = [str(p) for p in (U0_FILE, FINAL_FILE, SCALARS_FILE)
@@ -292,15 +292,15 @@ def run_check():
                   file=sys.stderr)
         return 1
     u0 = np.load(U0_FILE)
-    anchor = parse_scalars(SCALARS_FILE)
+    anchor = parseScalars(SCALARS_FILE)
 
-    model, grid, solver = build_solver()
-    solver.set_field(0, u0)
+    model, grid, solver = buildSolver()
+    solver.setField(0, u0)
 
     g0 = solver.gather(0)      # COLLECTIVE: every rank.
     if rank == 0:
-        msg = identity_failure(
-            g0, u0, "set_field(0, u0) -> gather(0) at np={0} before "
+        msg = identityFailure(
+            g0, u0, "setField(0, u0) -> gather(0) at np={0} before "
             "stepping".format(np_size))
         if msg is not None:
             print("m8.rank_invariance: " + msg, file=sys.stderr)
@@ -322,7 +322,7 @@ def run_check():
     # unaffected by this: the per-slab step arithmetic is identical and the
     # fields below are compared byte-for-byte. rel <= 1e-12 is the bound
     # fixed in the design; nothing here loosens the field comparisons.
-    rel = lyapunov_relative_error(F, anchor["F"])
+    rel = lyapunovRelativeError(F, anchor["F"])
     if rank == 0:
         print("  F invariance: np={0} computed={1!r} reference={2!r} "
               "rel={3:.3e} {4}".format(
@@ -339,7 +339,7 @@ def run_check():
     g1 = solver.gather(0)      # COLLECTIVE: every rank.
     if rank == 0:
         reference = np.load(FINAL_FILE)
-        msg = field_mismatch_message(
+        msg = fieldMismatchMessage(
             g1, reference,
             "gather(0) after {0} steps vs the np=1 anchor at np={1}".format(
                 STEPS, np_size))
@@ -353,7 +353,7 @@ def run_check():
     del g0, g1, solver, model, grid
     alouette.finalize()
     if rank == 0:
-        print("PASS m8.rank_invariance (np={0}): set_field -> gather(0) "
+        print("PASS m8.rank_invariance (np={0}): setField -> gather(0) "
               "identity bit-exact; {1} steps of {2}; F rel={3:.3e} <= {4:g}; "
               "final field bit-identical to the np=1 anchor".format(
                   np_size, STEPS, MODEL_NAME, rel, F_REL_TOL))
@@ -371,13 +371,13 @@ def main(argv):
                     "transfer layer and collectives.")
     parser.add_argument(
         "--anchor", action="store_true",
-        help="run the np=1 anchor side: evolve, verify the set_field -> "
+        help="run the np=1 anchor side: evolve, verify the setField -> "
              "gather identity, write m8_np1/ (ctest FIXTURES_SETUP "
              "m8_np1_anchor).")
     args = parser.parse_args(argv)
     if args.anchor:
-        return run_anchor()
-    return run_check()
+        return runAnchor()
+    return runCheck()
 
 
 if __name__ == "__main__":

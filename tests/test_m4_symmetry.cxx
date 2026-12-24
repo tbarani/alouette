@@ -96,7 +96,7 @@ static int check(bool ok, const char* what) {
  * \param f The voxel conductivity field (2D, kNx x kNy).
  * \return The number of voxels marked as the inclusion (fixture evidence).
  */
-static int fill_disk(alouette::Field<double>& f) {
+static int fillDisk(alouette::Field<double>& f) {
   const double radius = kLx * std::sqrt(kDiskAreaFraction / kPi);
   const double r2 = radius * radius;
   int included = 0;
@@ -121,12 +121,12 @@ static int fill_disk(alouette::Field<double>& f) {
  * `gradient(a).host(i,j) += A sin(2 pi i / Nx) cos(2 pi j / Ny)` with
  * A = kNoiseAmplitude. Zero mean and periodic, so it moves the iterate OFF
  * the equilibrium without confounding the k = 0 bookkeeping measured
- * elsewhere. Call AFTER set_applied_gradient, which resets the iterate to
+ * elsewhere. Call AFTER setAppliedGradient, which resets the iterate to
  * eps = E.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+static void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -143,7 +143,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
 /**
  * \brief Apply a unit load, perturb the iterate, and solve to tolerance.
  *
- * Order matters: set_applied_gradient resets eps to E and clears the
+ * Order matters: setAppliedGradient resets eps to E and clears the
  * Anderson history, so the noise must follow it. The noisy start is what
  * forces the iteration to FIND the solution rather than start on it (design
  * note section 6's rule for every M4 check).
@@ -154,10 +154,10 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * \param label Case label for the printed line and failure messages.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
+static int loadSolveNoisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E, const char* label) {
-  cell.set_applied_gradient(E);
-  perturb_iterate(cell);
+  cell.setAppliedGradient(E);
+  perturbIterate(cell);
   const bool converged = cell.solve(kMaxIter, kEtaTol);
   std::printf("   %-22s iterations=%-5d eta=%.3e converged=%s\n", label,
               cell.iterations(), cell.residual(), converged ? "yes" : "no");
@@ -182,7 +182,7 @@ static int run() {
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
 
   alouette::Field<double> lambda("lambda_disk", kNx, kNy);
-  const int n_included = fill_disk(lambda);
+  const int n_included = fillDisk(lambda);
   const double disk_radius = kLx * std::sqrt(kDiskAreaFraction / kPi);
   const double area_fraction =
       static_cast<double>(n_included) /
@@ -196,16 +196,16 @@ static int run() {
   std::printf("   rasterised: %d/%d voxels inside = %.17g area fraction\n",
               n_included, kNx * kNy, area_fraction);
 
-  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                       lambda);
 
   // ---- load 1: E = e_x; solve() writes column 0 of the lambda* matrix ----
-  failures += load_solve_noisy(cell, {1.0, 0.0, 0.0}, "disk E=e_x");
+  failures += loadSolveNoisy(cell, {1.0, 0.0, 0.0}, "disk E=e_x");
   const double lam_xx = cell.effective(0, 0);
   const double lam_yx = cell.effective(1, 0);
 
   // ---- load 2: E = e_y; solve() writes column 1 --------------------------
-  failures += load_solve_noisy(cell, {0.0, 1.0, 0.0}, "disk E=e_y");
+  failures += loadSolveNoisy(cell, {0.0, 1.0, 0.0}, "disk E=e_y");
   const double lam_xy = cell.effective(0, 1);
   const double lam_yy = cell.effective(1, 1);
   const double eta_final = cell.residual();  // the LAST solve's monitor
@@ -235,10 +235,10 @@ static int run() {
 
   // THE CHECK. Self-adjointness leaves the asymmetry residual-bounded
   // (design note section 3(d)), so the bound is C * eta_final * lambda2;
-  // check_le is the property shape (computed <= limit, one-sided). The other
+  // checkLe is the property shape (computed <= limit, one-sided). The other
   // reported quantities are gold::record lines -- visible, not checked.
   failures +=
-      gold::check_le("m4.symmetry.asym_le_C_eta_lam2", asymmetry, gate_limit);
+      gold::checkLe("m4.symmetry.asym_le_C_eta_lam2", asymmetry, gate_limit);
 
   gold::record("m4.symmetry.lam_xx", lam_xx);
   gold::record("m4.symmetry.lam_yx", lam_yx);

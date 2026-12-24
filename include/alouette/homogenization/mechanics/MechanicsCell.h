@@ -89,7 +89,7 @@ struct MacroLoad {
 
 /**
  * \brief Controls for the matrix-free Newton-Krylov solver in
- *        `MechanicsCell::solve_newton`.
+ *        `MechanicsCell::solveNewton`.
  */
 struct NewtonOptions {
   double krylov_rtol = 1e-4;   ///< Relative FGMRES tolerance per Newton step.
@@ -104,9 +104,9 @@ struct NewtonOptions {
  * \brief The M5 solver: the steady tensor cell problem.
  *
  * One solve() writes ONE column of the effective stiffness: for the
- * applied unit strain load along component (kl), mean_stress(ij) holds
+ * applied unit strain load along component (kl), meanStress(ij) holds
  * `C*_{ij,kl} = <sigma_ij>`. The caller fills the full matrix by sweeping
- * the loads (set_applied_strain, solve, read) -- the m4 effective(i, j)
+ * the loads (setAppliedStrain, solve, read) -- the m4 effective(i, j)
  * semantics, tensorised.
  */
 class MechanicsCell {
@@ -140,7 +140,7 @@ class MechanicsCell {
    * \throws std::runtime_error On a voxel-field slab mismatch, a reference
    *         that is not positive and finite, or a non-physical Lamé value:
    *         these read THIS rank's voxel data, so the refusal is coordinated
-   *         through core::collective_failure before the next collective
+   *         through core::collectiveFailure before the next collective
    *         (house rule 9, the 2026-11-09 audit A03) and every rank throws
    *         the first failing rank's message.
    */
@@ -213,7 +213,7 @@ class MechanicsCell {
    * \brief Set an arbitrary finite macroscopic strain E.
    *
    * In a 2D run (`d() == 2`), `E[2]` must be zero (`eps_zz == 0` is the
-   * generalized plane-strain constraint; use `set_macro_load()` with
+   * generalized plane-strain constraint; use `setMacroLoad()` with
    * `ComponentBC::Stress` and `target[2] == 0.0` for plane stress).
    * Resets the iterate to `eps = E` and clears the Anderson history.
    *
@@ -221,7 +221,7 @@ class MechanicsCell {
    * \throws std::invalid_argument If any component is non-finite, or if
    *         `E[2] != 0.0` in a 2D run.
    */
-  void set_applied_strain(const std::array<double, kSymComponents>& E);
+  void setAppliedStrain(const std::array<double, kSymComponents>& E);
 
   /**
    * \brief Set an arbitrary finite macroscopic stress Sigma.
@@ -234,7 +234,7 @@ class MechanicsCell {
    * \throws std::invalid_argument If any component is non-finite, or if
    *         `Sigma[2] != 0.0` in a 2D run.
    */
-  void set_applied_stress(const std::array<double, kSymComponents>& Sigma);
+  void setAppliedStress(const std::array<double, kSymComponents>& Sigma);
 
   /**
    * \brief Set an arbitrary finite mixed strain/stress macroscopic load.
@@ -250,7 +250,7 @@ class MechanicsCell {
    * \throws std::invalid_argument If any target component is non-finite, or
    *         if `target[2] != 0.0` in a 2D run.
    */
-  void set_macro_load(const MacroLoad& load);
+  void setMacroLoad(const MacroLoad& load);
 
   /**
    * \brief Run the fixed-point iteration to tolerance.
@@ -264,8 +264,8 @@ class MechanicsCell {
    * unchanged (the 2026-11-09 audit, A01).
    *
    * On the budget-exhausted return the law is re-evaluated on the returned
-   * strain before the means are formed, so `mean_stress()` and
-   * `mean_strain()` always describe ONE state (the 2026-11-09 audit, A02).
+   * strain before the means are formed, so `meanStress()` and
+   * `meanStrain()` always describe ONE state (the 2026-11-09 audit, A02).
    *
    * \param max_iter Maximum outer iterations.
    * \param eta_tol  Convergence tolerance on the monitor eta
@@ -274,7 +274,7 @@ class MechanicsCell {
    *         projected iterate.
    * \throws std::runtime_error If the constitutive law refuses THIS rank's
    *         strain data; the refusal is coordinated through
-   *         core::collective_failure before the next collective, so every
+   *         core::collectiveFailure before the next collective, so every
    *         rank throws the first failing rank's message (house rule 9, the
    *         2026-11-09 audit A03).
    */
@@ -289,7 +289,7 @@ class MechanicsCell {
    * CUDA execution, or stress/mixed boundary conditions), runs matrix-free
    * Newton-Krylov (FGMRES) with Armijo backtracking line search.
    *
-   * Requires `law.supports_tangent()`; preserves A01 (projected exit only)
+   * Requires `law.supportsTangent()`; preserves A01 (projected exit only)
    * and A02 (re-evaluates stress and means on budget exhaustion).
    *
    * \param max_iter Maximum Newton steps.
@@ -299,7 +299,7 @@ class MechanicsCell {
    * \throws std::runtime_error If no load was set, the law supports no
    *         tangent, or a constitutive/Krylov/line-search step fails.
    */
-  bool solve_newton(int max_iter, double eta_tol);
+  bool solveNewton(int max_iter, double eta_tol);
 
   /**
    * \brief Run the NEWTON iteration with explicit Krylov / line-search
@@ -313,7 +313,7 @@ class MechanicsCell {
    * \throws std::runtime_error If no load was set, the law supports no
    *         tangent, or a constitutive/Krylov/line-search step fails.
    */
-  bool solve_newton(int max_iter, double eta_tol, const NewtonOptions& opts);
+  bool solveNewton(int max_iter, double eta_tol, const NewtonOptions& opts);
 
   /**
    * \brief Number of outer iterations actually run (after the last
@@ -326,7 +326,7 @@ class MechanicsCell {
    * \brief Last monitored eta (after the last solve()).
    *
    * The monitor is the spectral stress divergence (the discrete
-   * equilibrium — GreenOperator::residual_norm2_local, ALWAYS with the
+   * equilibrium — GreenOperator::residualNorm2Local, ALWAYS with the
    * HEX1 backward physical symbols, kind-independent), normalised by the
    * 6-component L2 norm of the mean stress `<sigma>` — all six stored
    * components, `sigma_zz` included (a reaction, not a zero, in a 2D run)
@@ -345,21 +345,21 @@ class MechanicsCell {
 
   /**
    * \brief The effective-stiffness column of the last solve:
-   *        `mean_stress(ij) = <sigma_ij> = C*_{ij,(kl)}` for the applied
+   *        `meanStress(ij) = <sigma_ij> = C*_{ij,(kl)}` for the applied
    *        unit load (kl).
    *
    * One solve() writes ONE column; sweep the loads to fill the matrix.
    * Entries of other columns hold whatever an earlier solve left there --
    * stale by design; the sweep overwrites each column. Meaningful after any
    * solve, converged or not: the non-converged return re-evaluates the law
-   * on the returned strain, so this mean and mean_strain() always describe
+   * on the returned strain, so this mean and meanStrain() always describe
    * the same state (A02 of the 2026-11-09 audit). Globally reduced (house
    * rule 8).
    *
    * \param component The stress component (TFEL order, 0..5).
    * \return The stored mean stress.
    */
-  double mean_stress(int component) const { return mean_stress_[component]; }
+  double meanStress(int component) const { return mean_stress_[component]; }
 
   /**
    * \brief The mean strain `<eps_component>` of the last solve (the k = 0
@@ -369,7 +369,7 @@ class MechanicsCell {
    * \param component The strain component (TFEL order, 0..5).
    * \return The globally-reduced mean.
    */
-  double mean_strain(int component) const { return mean_strain_[component]; }
+  double meanStrain(int component) const { return mean_strain_[component]; }
 
   /**
    * \brief Read-only access to the iterate (one strain component).
@@ -454,10 +454,10 @@ class MechanicsCell {
   std::array<double, kSymComponents> mean_strain_ = {0};
 
   // Helpers (the M4 ThermalCell structure).
-  void assemble_polarisation();               // per-iteration, pointwise
-  void apply_operator_with_E_mode();          // per-iteration, spectral
-  void run_fft_pair();                        // per-iteration
-  void compute_means();                       // post-solve (Allreduces)
+  void assemblePolarisation();               // per-iteration, pointwise
+  void applyOperatorWithEMode();          // per-iteration, spectral
+  void runFftPair();                        // per-iteration
+  void computeMeans();                       // post-solve (Allreduces)
 
   /**
    * \brief Assemble the elastic polarization field on Host or CUDA.
@@ -471,7 +471,7 @@ class MechanicsCell {
    * \param sigma     Stress component fields (six TFEL components).
    * \param tau       Output polarization component fields (six components).
    */
-  static void assemble_tau_dispatch(int nx, int ny, int nz, double lambda0,
+  static void assembleTauDispatch(int nx, int ny, int nz, double lambda0,
                                     double mu0, FieldResidency residency,
                                     const std::vector<Field<double>>& eps,
                                     const std::vector<Field<double>>& sigma,
@@ -483,7 +483,7 @@ class MechanicsCell {
    * \param residency Memory residency of the fields (`Host` or `Cuda`).
    * \param out       Output array of six local sums.
    */
-  static void sum_six_fields(const std::vector<Field<double>>& fields,
+  static void sumSixFields(const std::vector<Field<double>>& fields,
                              FieldResidency residency,
                              double out[kSymComponents]);
 };

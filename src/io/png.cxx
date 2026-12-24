@@ -3,7 +3,7 @@
 /**
  * \file png.cxx
  * \brief libpng-backed grayscale (1/2/4/8/16-bit) and indexed-palette PNG
- *        reader behind read_png_gray.
+ *        reader behind readPngGray.
  * \author Tommaso Barani
  */
 #include "alouette/io/png.h"
@@ -42,11 +42,11 @@ constexpr png_alloc_size_t kMaxPngChunkMalloc = 8ULL * 1024 * 1024;
 constexpr png_uint_32 kMaxIntExtent =
     static_cast<png_uint_32>(std::numeric_limits<int>::max());
 
-std::string file_context(const std::string& path) {
-  return "read_png_gray: " + path;
+std::string fileContext(const std::string& path) {
+  return "readPngGray: " + path;
 }
 
-bool checked_mul_no_throw(std::size_t a, std::size_t b, std::size_t& out) {
+bool checkedMulNoThrow(std::size_t a, std::size_t b, std::size_t& out) {
   if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b) {
     return false;
   }
@@ -74,11 +74,11 @@ struct PngDecodeState {
   std::vector<png_bytep>* row_ptrs{nullptr};
 };
 
-void set_error(PngDecodeState* state, const char* msg) {
+void setError(PngDecodeState* state, const char* msg) {
   std::snprintf(state->error_msg, sizeof(state->error_msg), "%s", msg);
 }
 
-void libpng_read_cb(png_structp png_ptr, png_bytep out, png_size_t length) {
+void libpngReadCb(png_structp png_ptr, png_bytep out, png_size_t length) {
   auto* state = static_cast<PngDecodeState*>(png_get_io_ptr(png_ptr));
   if (state == nullptr || length > state->size - state->offset) {
     if (state != nullptr) {
@@ -90,15 +90,15 @@ void libpng_read_cb(png_structp png_ptr, png_bytep out, png_size_t length) {
   state->offset += length;
 }
 
-void libpng_error_cb(png_structp png_ptr, png_const_charp msg) {
+void libpngErrorCb(png_structp png_ptr, png_const_charp msg) {
   auto* state = static_cast<PngDecodeState*>(png_get_error_ptr(png_ptr));
   if (state != nullptr && msg != nullptr) {
-    set_error(state, msg);
+    setError(state, msg);
   }
   png_longjmp(png_ptr, 1);
 }
 
-void libpng_warning_cb(png_structp /*png_ptr*/, png_const_charp /*msg*/) {}
+void libpngWarningCb(png_structp /*png_ptr*/, png_const_charp /*msg*/) {}
 
 class PngReadGuard {
  public:
@@ -119,12 +119,12 @@ class PngReadGuard {
 
 // Isolated C-style helper holding setjmp() with NO non-trivial C++ locals so
 // libpng's longjmp cannot bypass C++ destructors.
-bool libpng_decode(PngDecodeState* s) {
+bool libpngDecode(PngDecodeState* s) {
   if (setjmp(png_jmpbuf(s->png_ptr)) != 0) {
     return false;
   }
 
-  png_set_read_fn(s->png_ptr, s, libpng_read_cb);
+  png_set_read_fn(s->png_ptr, s, libpngReadCb);
   png_set_user_limits(s->png_ptr, kMaxIntExtent, kMaxIntExtent);
   png_set_chunk_malloc_max(s->png_ptr, kMaxPngChunkMalloc);
 
@@ -141,38 +141,38 @@ bool libpng_decode(PngDecodeState* s) {
                &compression, &filter_method);
 
   if (w == 0 || h == 0) {
-    set_error(s, "zero extents are refused");
+    setError(s, "zero extents are refused");
     return false;
   }
   if (w > kMaxIntExtent || h > kMaxIntExtent) {
-    set_error(s, "image extents exceed supported int range");
+    setError(s, "image extents exceed supported int range");
     return false;
   }
 
   if (ct != PNG_COLOR_TYPE_GRAY && ct != PNG_COLOR_TYPE_PALETTE) {
     if (ct == PNG_COLOR_TYPE_RGB) {
-      set_error(s, "an RGB color image is refused (color type 2); only "
+      setError(s, "an RGB color image is refused (color type 2); only "
                    "grayscale or indexed-palette images are supported");
     } else if (ct == PNG_COLOR_TYPE_GRAY_ALPHA) {
-      set_error(s, "a grayscale+alpha color image is refused (color type 4); "
+      setError(s, "a grayscale+alpha color image is refused (color type 4); "
                    "only grayscale or indexed-palette images are supported");
     } else if (ct == PNG_COLOR_TYPE_RGB_ALPHA) {
-      set_error(s, "an RGBA color image is refused (color type 6); only "
+      setError(s, "an RGBA color image is refused (color type 6); only "
                    "grayscale or indexed-palette images are supported");
     } else {
-      set_error(s, "unsupported PNG color type");
+      setError(s, "unsupported PNG color type");
     }
     return false;
   }
 
   if (ct == PNG_COLOR_TYPE_GRAY) {
     if (bd != 1 && bd != 2 && bd != 4 && bd != 8 && bd != 16) {
-      set_error(s, "unsupported grayscale bit depth");
+      setError(s, "unsupported grayscale bit depth");
       return false;
     }
   } else {
     if (bd != 1 && bd != 2 && bd != 4 && bd != 8) {
-      set_error(s, "unsupported palette bit depth");
+      setError(s, "unsupported palette bit depth");
       return false;
     }
   }
@@ -180,22 +180,22 @@ bool libpng_decode(PngDecodeState* s) {
   // OOM-bomb protection BEFORE unpacking or allocating row buffers.
   const std::size_t packed_rowbytes = png_get_rowbytes(s->png_ptr, s->info_ptr);
   std::size_t inflated_size = 0;
-  if (!checked_mul_no_throw(packed_rowbytes + 1, static_cast<std::size_t>(h),
+  if (!checkedMulNoThrow(packed_rowbytes + 1, static_cast<std::size_t>(h),
                             inflated_size) ||
       inflated_size > kMaxPngInflatedBytes) {
-    set_error(s, "inflated image size exceeds maximum allowed");
+    setError(s, "inflated image size exceeds maximum allowed");
     return false;
   }
 
   const std::size_t sample_bytes = (bd == 16) ? std::size_t{2} : std::size_t{1};
   std::size_t unpacked_rowbytes = 0;
   std::size_t unpacked_bytes = 0;
-  if (!checked_mul_no_throw(static_cast<std::size_t>(w), sample_bytes,
+  if (!checkedMulNoThrow(static_cast<std::size_t>(w), sample_bytes,
                             unpacked_rowbytes) ||
-      !checked_mul_no_throw(unpacked_rowbytes, static_cast<std::size_t>(h),
+      !checkedMulNoThrow(unpacked_rowbytes, static_cast<std::size_t>(h),
                             unpacked_bytes) ||
       unpacked_bytes > kMaxPngInflatedBytes) {
-    set_error(s, "inflated unpacked image size exceeds maximum allowed");
+    setError(s, "inflated unpacked image size exceeds maximum allowed");
     return false;
   }
 
@@ -211,7 +211,7 @@ bool libpng_decode(PngDecodeState* s) {
   png_read_update_info(s->png_ptr, s->info_ptr);
   if (png_get_channels(s->png_ptr, s->info_ptr) != 1 ||
       png_get_rowbytes(s->png_ptr, s->info_ptr) != unpacked_rowbytes) {
-    set_error(s, "unexpected channel count or rowbytes after PNG transforms");
+    setError(s, "unexpected channel count or rowbytes after PNG transforms");
     return false;
   }
 
@@ -237,13 +237,13 @@ bool libpng_decode(PngDecodeState* s) {
 
 }  // namespace
 
-VoxelStructure read_png_gray(const std::string& path) {
+VoxelStructure readPngGray(const std::string& path) {
   std::ifstream in(path, std::ios::binary | std::ios::ate);
   if (!in) {
-    throw std::runtime_error("read_png_gray: cannot open " + path +
+    throw std::runtime_error("readPngGray: cannot open " + path +
                              " for reading");
   }
-  const std::string context = file_context(path);
+  const std::string context = fileContext(path);
 
   const std::ifstream::pos_type end_pos = in.tellg();
   if (end_pos < 0) {
@@ -292,7 +292,7 @@ VoxelStructure read_png_gray(const std::string& path) {
   state.row_ptrs = &row_ptrs;
 
   guard.png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, &state,
-                                         libpng_error_cb, libpng_warning_cb);
+                                         libpngErrorCb, libpngWarningCb);
   if (guard.png_ptr == nullptr) {
     throw std::runtime_error(context + ": libpng failed to allocate read struct");
   }
@@ -305,7 +305,7 @@ VoxelStructure read_png_gray(const std::string& path) {
   state.info_ptr = guard.info_ptr;
   state.end_info = guard.end_info;
 
-  if (!libpng_decode(&state)) {
+  if (!libpngDecode(&state)) {
     std::string detail = state.error_msg[0] != '\0'
                              ? std::string(state.error_msg)
                              : std::string("unknown libpng decode error");

@@ -30,7 +30,7 @@ double poisson(double x) {
   return (1.0 - kR * kR) / (1.0 - 2.0 * kR * std::cos(x) + kR * kR);
 }
 
-double grad_energy(int N) {
+double gradEnergy(int N) {
   alouette::SpectralGrid2D grid(N, N, kL, kL);
   alouette::Field<double> u("u", N, N);
   for (int j = 0; j < N; ++j) {
@@ -39,8 +39,8 @@ double grad_energy(int N) {
     }
   }
 
-  auto fft = alouette::make_heffte_backend_2d_c2c(N, N,
-                                                  alouette::Runtime::mpi_comm());
+  auto fft = alouette::makeHeffteBackend2dC2c(N, N,
+                                                  alouette::Runtime::mpiComm());
   alouette::Field<std::complex<double>> hat("hat", N, N);
   fft->forward(u.data(), hat.data());
 
@@ -52,8 +52,8 @@ double grad_energy(int N) {
       gy_hat.host(i, j) = hat.host(i, j);
     }
   }
-  grid.apply_dx(gx_hat);
-  grid.apply_dy(gy_hat);
+  grid.applyDx(gx_hat);
+  grid.applyDy(gy_hat);
 
   alouette::Field<double> gx("gx", N, N);
   alouette::Field<double> gy("gy", N, N);
@@ -80,9 +80,9 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;
 
-  const double e_ref = grad_energy(kRefN);
-  const double e_32 = grad_energy(32);
-  const double e_64 = grad_energy(64);
+  const double e_ref = gradEnergy(kRefN);
+  const double e_32 = gradEnergy(32);
+  const double e_64 = gradEnergy(64);
   const double err_32 = std::abs(e_32 - e_ref);
   const double err_64 = std::abs(e_64 - e_ref);
   const double ratio = (err_64 > 0.0) ? err_32 / err_64 : 1e300;

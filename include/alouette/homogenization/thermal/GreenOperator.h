@@ -58,7 +58,7 @@ class GreenOperator {
    * \param kind      Which operator to assemble.
    * \param lambda0   The reference conductivity.
    * \param half_axis Which axis carries the Hermitian half spectrum
-   *                  (`FftBackend::half_axis()`: -1 for the full c2c
+   *                  (`FftBackend::halfAxis()`: -1 for the full c2c
    *                  spectrum, 0 for the r2c half along x). It selects the
    *                  weights of the residual-monitor L2 sum only; the
    *                  operator symbols are the same either way.
@@ -115,7 +115,7 @@ class GreenOperator {
    * \param P_hat         The d polarisation spectral fields (unchanged).
    * \param eps_corr_hat  OUT: the d correction spectral fields (overwritten).
    */
-  void apply_operator(const std::vector<Field<std::complex<double>>>& P_hat,
+  void applyOperator(const std::vector<Field<std::complex<double>>>& P_hat,
                       std::vector<Field<std::complex<double>>>& eps_corr_hat) const;
 
   /**
@@ -134,7 +134,7 @@ class GreenOperator {
    * transform: Sum_x |r|^2 = (1/N) Sum_q |r_hat|^2). The caller does the
    * Allreduce over the local sum and the normalisation.
    *
-   * HERMITIAN WEIGHTS (docs/DESIGN_R2C.md A4): when `half_axis()` is 0 the
+   * HERMITIAN WEIGHTS (docs/DESIGN_R2C.md A4): when `halfAxis()` is 0 the
    * spectrum is the Hermitian half along x, so a full-spectrum sum is the
    * stored sum with weight 1 on the self-conjugate modes (`gx = 0`, and
    * `gx = Nx/2` for even `Nx`) and weight 2 on every other STORED mode --
@@ -146,7 +146,7 @@ class GreenOperator {
    * \param P_hat    The d polarisation spectral fields.
    * \return The local sum of |r_hat|^2 (double; needs MPI_Allreduce).
    */
-  double residual_norm2_local(
+  double residualNorm2Local(
       const std::vector<Field<std::complex<double>>>& eps_hat,
       const std::vector<Field<std::complex<double>>>& P_hat) const;
 
@@ -154,7 +154,7 @@ class GreenOperator {
   GreenOperatorKind kind_;
   double lambda0_;
   int d_;
-  /// The Hermitian half-spectrum axis from `FftBackend::half_axis()`
+  /// The Hermitian half-spectrum axis from `FftBackend::halfAxis()`
   /// (-1 c2c, 0 r2c along x); selects the residual sum's mode weights.
   int half_axis_;
   /// The GLOBAL x index of the local spectral mode i = 0 (the outbox low

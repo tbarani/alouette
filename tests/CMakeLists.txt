@@ -40,7 +40,7 @@ if(NOT ALOUETTE_TEST_FREE_ENERGIES)
 endif()
 add_library(alouette_test_free_energies OBJECT)
 foreach(fe_json IN LISTS ALOUETTE_TEST_FREE_ENERGIES)
-  alouette_codegen_free_energy(alouette_test_free_energies "${fe_json}")
+  alouetteCodegenFreeEnergy(alouette_test_free_energies "${fe_json}")
 endforeach()
 set(ALOUETTE_TEST_REGISTRY_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(ALOUETTE_TEST_REGISTRY_H "${ALOUETTE_TEST_REGISTRY_DIR}/test_free_energy_registry.h")
@@ -184,7 +184,7 @@ if(ALOUETTE_WITH_GPU)
   target_link_libraries(test_cuda_thermodynamics PRIVATE alouette_test_free_energies alouette_core)
   target_include_directories(test_cuda_thermodynamics PRIVATE
     "${PROJECT_SOURCE_DIR}/src/models" "${CMAKE_CURRENT_BINARY_DIR}/generated")
-  alouette_codegen_free_energy(test_cuda_thermodynamics reference/m7_unequal.json)
+  alouetteCodegenFreeEnergy(test_cuda_thermodynamics reference/m7_unequal.json)
   foreach(dim 2 3)
     add_test(NAME gpu.thermodynamics_${dim}d COMMAND test_cuda_thermodynamics ${dim})
     set_tests_properties(gpu.thermodynamics_${dim}d PROPERTIES
@@ -400,7 +400,7 @@ endif()
 
 # --- M1 phase-field gates ---------------------------------------------------
 
-function(alouette_add_pf_target tname)
+function(alouetteAddPfTarget tname)
   add_executable(${tname} ${tname}.cxx)
   target_link_libraries(${tname} PRIVATE alouette_test_free_energies alouette_core)
   add_dependencies(${tname} alouette_core)
@@ -410,48 +410,48 @@ function(alouette_add_pf_target tname)
     ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 endfunction()
 
-function(alouette_add_pf_test tname)
-  alouette_add_pf_target(${tname})
+function(alouetteAddPfTest tname)
+  alouetteAddPfTarget(${tname})
   add_test(NAME ${tname} COMMAND ${tname})
 endfunction()
 
-alouette_add_pf_test(test_ch_mass_conservation)
+alouetteAddPfTest(test_ch_mass_conservation)
 set_tests_properties(test_ch_mass_conservation PROPERTIES TIMEOUT 300)
 
-alouette_add_pf_test(test_pf_lyapunov)
+alouetteAddPfTest(test_pf_lyapunov)
 set_tests_properties(test_pf_lyapunov PROPERTIES TIMEOUT 300)
 
-alouette_add_pf_test(test_ch_spinodal_decomposition)
+alouetteAddPfTest(test_ch_spinodal_decomposition)
 set_tests_properties(test_ch_spinodal_decomposition PROPERTIES TIMEOUT 300)
 
-alouette_add_pf_test(test_ac_grain_shrinkage)
+alouetteAddPfTest(test_ac_grain_shrinkage)
 set_tests_properties(test_ac_grain_shrinkage PROPERTIES TIMEOUT 300)
 
-alouette_add_pf_test(test_pf_dt_halving)
+alouetteAddPfTest(test_pf_dt_halving)
 set_tests_properties(test_pf_dt_halving PROPERTIES TIMEOUT 300)
 
-alouette_add_pf_test(test_ch_linear_mode)
+alouetteAddPfTest(test_ch_linear_mode)
 set_tests_properties(test_ch_linear_mode PROPERTIES TIMEOUT 300)
 
-alouette_add_pf_test(test_pfhub_bm1a)
+alouetteAddPfTest(test_pfhub_bm1a)
 set_tests_properties(test_pfhub_bm1a PROPERTIES TIMEOUT 300)
 
-alouette_add_pf_test(test_regression_mms_ac)
+alouetteAddPfTest(test_regression_mms_ac)
 set_tests_properties(test_regression_mms_ac PROPERTIES TIMEOUT 300)
 
 # --- M1 verification-suite deepening ---------------------------------------
 
 # Cross-checks every generated free-energy Model against a checked-in,
 # independently sympy-computed reference table (tests/reference/).
-alouette_add_pf_test(test_codegen_sympy_crosscheck)
+alouetteAddPfTest(test_codegen_sympy_crosscheck)
 target_include_directories(test_codegen_sympy_crosscheck PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 set_tests_properties(test_codegen_sympy_crosscheck PROPERTIES TIMEOUT 60)
 
-alouette_add_pf_test(test_lyapunov_negative_control)
+alouetteAddPfTest(test_lyapunov_negative_control)
 set_tests_properties(test_lyapunov_negative_control PROPERTIES TIMEOUT 300)
 
-alouette_add_pf_test(test_dealiasing_ablation)
+alouetteAddPfTest(test_dealiasing_ablation)
 set_tests_properties(test_dealiasing_ablation PROPERTIES TIMEOUT 300)
 
 # A08 (the 2026-11-09 audit): the 2/3 filter's ACTUAL scope on a cubic
@@ -461,13 +461,13 @@ set_tests_properties(test_dealiasing_ablation PROPERTIES TIMEOUT 300)
 # recorded on every run, so a filter change is a visible event. The filter
 # itself is NOT moved: ALOUETTE-MONO-1 and the PFHub gold samples are pinned
 # at the current cut.
-alouette_add_pf_test(test_dealiasing_alias_pin)
+alouetteAddPfTest(test_dealiasing_alias_pin)
 set_tests_properties(test_dealiasing_alias_pin PROPERTIES TIMEOUT 300)
 
-alouette_add_pf_test(test_spectral_grid_convergence)
+alouetteAddPfTest(test_spectral_grid_convergence)
 set_tests_properties(test_spectral_grid_convergence PROPERTIES TIMEOUT 120)
 
-alouette_add_pf_test(test_ch_dt_convergence)
+alouetteAddPfTest(test_ch_dt_convergence)
 set_tests_properties(test_ch_dt_convergence PROPERTIES TIMEOUT 300)
 
 # --- M2 gates: MPI pencils -----------------------------------------------
@@ -730,12 +730,12 @@ if(ALOUETTE_MPIRUN)
 endif()
 
 # --- Adams-Bashforth-Moulton scheme ------------------------------------------
-alouette_add_pf_test(test_abm)
+alouetteAddPfTest(test_abm)
 set_tests_properties(test_abm PROPERTIES TIMEOUT 300)
 
 # Which scheme should be the default: both must keep the declared Lyapunov
 # monotone, and the large-dt accuracy of each is measured.
-alouette_add_pf_test(test_abm_lyapunov)
+alouetteAddPfTest(test_abm_lyapunov)
 set_tests_properties(test_abm_lyapunov PROPERTIES TIMEOUT 900)
 
 # A06 (the 2026-11-09 audit): the public stage primitive advance(h, t)
@@ -752,7 +752,7 @@ set_tests_properties(advance.contract PROPERTIES TIMEOUT 60)
 # The test is its own driver: it shells out to mpirun at np=1 and np=4, because
 # a cross-rank-count restart cannot be checked inside one MPI job (an np=4 job
 # has no np=1 solver to compare against). ctest must NOT wrap it in mpirun.
-alouette_add_pf_test(test_checkpoint)
+alouetteAddPfTest(test_checkpoint)
 # The malformed-file cases craft corrupted checkpoints with the HDF5 C API.
 target_link_libraries(test_checkpoint PRIVATE HDF5::HDF5)
 set_tests_properties(test_checkpoint PROPERTIES TIMEOUT 600 LABELS mpi)
@@ -981,7 +981,7 @@ set_tests_properties(m3.reference_split PROPERTIES
 # Homogeneous transformation against an independent RK4 scalar ODE, zero
 # mobility, and a frozen order parameter. Plus the regression for the
 # unequal-chi constitutive defect these exposed.
-alouette_add_pf_target(test_m3_coupling)
+alouetteAddPfTarget(test_m3_coupling)
 add_test(NAME m3.coupling COMMAND test_m3_coupling)
 set_tests_properties(m3.coupling PROPERTIES TIMEOUT 300)
 
@@ -989,14 +989,14 @@ set_tests_properties(m3.coupling PROPERTIES TIMEOUT 300)
 # phi and c driven together against a known answer, with the forcing derived
 # twice (sympy in the declaration, closed form in the test) so a derivation or
 # emitter error cannot hide.
-alouette_add_pf_target(test_m3_mms)
+alouetteAddPfTarget(test_m3_mms)
 add_test(NAME m3.mms COMMAND test_m3_mms)
 set_tests_properties(m3.mms PROPERTIES TIMEOUT 600)
 
 # --- spec §10 CO-02: free-energy directional derivatives ---------------------
 # F is the DECLARED Lyapunov (omega + mu c = sum h_p f_p(c_p) identically), so
 # this checks the solver's own energy against its own derivatives.
-alouette_add_pf_target(test_m3_energy)
+alouetteAddPfTarget(test_m3_energy)
 add_test(NAME m3.energy_derivatives COMMAND test_m3_energy)
 set_tests_properties(m3.energy_derivatives PROPERTIES TIMEOUT 300)
 
@@ -1018,7 +1018,7 @@ set_tests_properties(m3.report PROPERTIES
 # `mu` is not a solver field, so add() cannot take it. Checks that it is in the
 # file, that its VALUES match an independent constitutive inversion, and that it
 # is REFRESHED per frame -- a stale buffer is indistinguishable from physics.
-alouette_add_pf_target(test_io_derived_field)
+alouetteAddPfTarget(test_io_derived_field)
 add_test(NAME io.derived_field COMMAND test_io_derived_field)
 set_tests_properties(io.derived_field PROPERTIES TIMEOUT 300)
 
@@ -1028,7 +1028,7 @@ set_tests_properties(io.derived_field PROPERTIES TIMEOUT 300)
 # derivatives and the operator becomes pointwise. Gated against an independently
 # transcribed closed form, with the manufactured fields chosen so the 2/3-rule
 # dealiasing is a no-op and the comparison is exact to roundoff.
-alouette_add_pf_target(test_m3_varcoeff)
+alouetteAddPfTarget(test_m3_varcoeff)
 add_test(NAME m3.varcoeff COMMAND test_m3_varcoeff)
 set_tests_properties(m3.varcoeff PROPERTIES TIMEOUT 300)
 
@@ -1042,7 +1042,7 @@ set_tests_properties(m3.varcoeff PROPERTIES TIMEOUT 300)
 # fixture and the non-uniform state. The kernel is compared against an
 # independently transcribed closed form, to roundoff, and the one-step k = 0
 # identity pins the conservation structure of both paths.
-alouette_add_pf_target(test_m3_varmob)
+alouetteAddPfTarget(test_m3_varmob)
 add_test(NAME m3.varmob COMMAND test_m3_varmob)
 set_tests_properties(m3.varmob PROPERTIES TIMEOUT 300)
 
@@ -1050,7 +1050,7 @@ set_tests_properties(m3.varmob PROPERTIES TIMEOUT 300)
 # The model this whole extension exists for: enthalpy form (so the latent heat is
 # expressible at all), Moelans interpolation for alpha(phi), and the derivatives
 # supplied by the framework to make div(alpha grad T) pointwise.
-alouette_add_pf_target(test_thermal_phase_field)
+alouetteAddPfTarget(test_thermal_phase_field)
 add_test(NAME thermal.phase_field COMMAND test_thermal_phase_field)
 set_tests_properties(thermal.phase_field PROPERTIES TIMEOUT 300)
 
@@ -1272,7 +1272,7 @@ endif()
 # problem against the similarity solution, with the five diagnostics and the
 # failure partition pre-registered in tests/test_stefan.cxx.
 # Serial on purpose: the grid is Ny = 1, so the 2D rank ceiling is 1.
-alouette_add_pf_target(test_stefan)
+alouetteAddPfTarget(test_stefan)
 add_test(NAME stefan.validation COMMAND test_stefan)
 set_tests_properties(stefan.validation PROPERTIES TIMEOUT 1200)
 
@@ -1285,7 +1285,7 @@ target_link_libraries(test_stefan_probe PRIVATE alouette_core)
 # E2 of docs/DESIGN_MOBILITY_CEILING.md: the coupled model is linearly unstable
 # above a critical mobility, and the unstable eigenvalue belongs to the
 # SEMI-DISCRETE OPERATOR, so no time scheme can remove it.
-alouette_add_pf_target(test_latent_stability)
+alouetteAddPfTarget(test_latent_stability)
 add_test(NAME latent_stability COMMAND test_latent_stability)
 
 # --- M8.0: environment + build wiring probe ---------------------------------
@@ -1704,7 +1704,7 @@ endif()
 # gold-sample include path, and a timeout generous enough for a contrast-1e4
 # plain-scheme budget run (the negative control walks up to 3x the FD count
 # at ~1 ms per iteration).
-function(alouette_add_m4_gate target)
+function(alouetteAddM4Gate target)
   add_executable(${target} ${target}.cxx)
   target_link_libraries(${target} PRIVATE alouette_core)
   add_dependencies(${target} alouette_core)
@@ -1715,15 +1715,15 @@ function(alouette_add_m4_gate target)
   set_tests_properties(m4.${gate} PROPERTIES TIMEOUT 900)
 endfunction()
 
-alouette_add_m4_gate(test_m4_laminate_2d)
-alouette_add_m4_gate(test_m4_anderson)
-alouette_add_m4_gate(test_m4_classical_negative_control)
-alouette_add_m4_gate(test_m4_contrast_1e4)
-alouette_add_m4_gate(test_m4_hs_bounds_2d)
-alouette_add_m4_gate(test_m4_laminate_teeth)
-alouette_add_m4_gate(test_m4_mean_gradient)
-alouette_add_m4_gate(test_m4_symmetry)
-alouette_add_m4_gate(test_m4_three_d)
+alouetteAddM4Gate(test_m4_laminate_2d)
+alouetteAddM4Gate(test_m4_anderson)
+alouetteAddM4Gate(test_m4_classical_negative_control)
+alouetteAddM4Gate(test_m4_contrast_1e4)
+alouetteAddM4Gate(test_m4_hs_bounds_2d)
+alouetteAddM4Gate(test_m4_laminate_teeth)
+alouetteAddM4Gate(test_m4_mean_gradient)
+alouetteAddM4Gate(test_m4_symmetry)
+alouetteAddM4Gate(test_m4_three_d)
 # The np = 2 entry for the 3D gate: the z-aligned laminate puts the interface
 # ON the slab boundary, so the run genuinely exercises the construction-time
 # D9 halo exchange -- the reason the fixture is z-aligned in the first place
@@ -1770,7 +1770,7 @@ endif()
 # which is exactly why this cover was missing. The 2000-iteration budget is
 # deliberately tight: the old h-scaled form burned 20000 and still reported
 # converged=no, so it FAILS this gate, not merely its tolerance.
-alouette_add_m4_gate(test_m4_anisotropic_monitor)
+alouetteAddM4Gate(test_m4_anisotropic_monitor)
 
 # A01 (the 2026-11-09 audit): the pre-projection monitor may not declare
 # convergence. Both seeds are DIVERGENCE-FREE (eta == 0 at it = 0) yet wrong:
@@ -2580,16 +2580,16 @@ include(AlouetteCodegen)
 add_executable(test_codegen_physics_v2 test_codegen_physics_v2.cxx)
 target_include_directories(test_codegen_physics_v2 PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(test_codegen_physics_v2 PRIVATE alouette_core)
-alouette_codegen_physics(test_codegen_physics_v2 "${PROJECT_SOURCE_DIR}/physics/thermal_phase_field.json")
-alouette_codegen_physics(test_codegen_physics_v2 "${PROJECT_SOURCE_DIR}/physics/fission_gas.json")
-alouette_codegen_physics(test_codegen_physics_v2 "${PROJECT_SOURCE_DIR}/physics/generic_jacobian.json" HEADER_ONLY)
+alouetteCodegenPhysics(test_codegen_physics_v2 "${PROJECT_SOURCE_DIR}/physics/thermal_phase_field.json")
+alouetteCodegenPhysics(test_codegen_physics_v2 "${PROJECT_SOURCE_DIR}/physics/fission_gas.json")
+alouetteCodegenPhysics(test_codegen_physics_v2 "${PROJECT_SOURCE_DIR}/physics/generic_jacobian.json" HEADER_ONLY)
 add_test(NAME wave1.codegen_physics_v2 COMMAND test_codegen_physics_v2)
 set_tests_properties(wave1.codegen_physics_v2 PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 
 add_library(test_plugin_tpf SHARED)
 target_link_libraries(test_plugin_tpf PRIVATE alouette_core)
-alouette_codegen_physics(test_plugin_tpf "${PROJECT_SOURCE_DIR}/physics/thermal_phase_field.json" PLUGIN)
+alouetteCodegenPhysics(test_plugin_tpf "${PROJECT_SOURCE_DIR}/physics/thermal_phase_field.json" PLUGIN)
 
 add_executable(test_physics_plugin test_physics_plugin.cxx)
 target_link_libraries(test_physics_plugin PRIVATE alouette_core)

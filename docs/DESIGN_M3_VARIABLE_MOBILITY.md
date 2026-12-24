@@ -39,7 +39,7 @@ div(M grad mu) = M lap mu + grad M . grad mu
 
 and the second term is a product of two gradients, the same structural limit the
 variable-coefficient extension already solved for `ThermalPhaseField`
-(`needs_gradients()`, the 3-arg `explicit_rhs`, pointwise density with `P = 1`).
+(`needsGradients()`, the 3-arg `explicit_rhs`, pointwise density with `P = 1`).
 
 ## 2. The structural fact that forces a choice
 
@@ -64,8 +64,8 @@ n_c = M(phi) lap mu + grad M . grad mu - D_ref lap c
 ```
 
 with `grad M = M'(phi) grad phi` and `mu`'s derivatives by the chain rule, both
-first and second order (the `lap mu` assembly needs `mu_c lap c + mu_phi lap phi +
-mu_cc |grad c|^2 + 2 mu_cphi grad c . grad phi + mu_phiphi |grad phi|^2`, the
+first and second order (the `lap mu` assembly needs `muC lap c + muPhi lap phi +
+mu_cc |grad c|^2 + 2 muCphi grad c . grad phi + muPhiphi |grad phi|^2`, the
 same chain-rule shape as the thermal model's `lap T`, and every partial is
 sympy-generatable from the `mu(phi, c)` the emitter already builds).
 
@@ -92,7 +92,7 @@ DISCRETISATION level, not to roundoff, the same status as "a fixed effective dt
 and a substepped schedule agree to the discretisation level".
 
 **Consequence: Option 2 would move every pinned M3 gold number**:
-`m3.reference_split`, `m3.grand_potential`, the MMS cases, by amounts at the
+`m3.reference_split`, `m3.grandPotential`, the MMS cases, by amounts at the
 truncation level, and each pin would have to be re-derived and re-justified. That
 reopens CLOSED results for elegance, which is exactly what the pre-registration
 discipline exists to prevent.
@@ -108,7 +108,7 @@ alternative.
 ## 5. The declaration
 
 ```json
-"grand_potential": {
+"grandPotential": {
   "mobility": "M0 * (1 - 0.5 * (phi*phi*(3 - 2*phi)))"
 }
 ```
@@ -131,7 +131,7 @@ coupling mistakes. So, in the same commit as the codegen change:
    INDEPENDENTLY TRANSCRIBED closed form of
    `div(M(phi) grad mu) - D_ref lap c`, to roundoff. The closed form is written
    by hand from the equations in this note, not generated.
-2. `needs_gradients()` is true on the variable path and the 2-arg `explicit_rhs`
+2. `needsGradients()` is true on the variable path and the 2-arg `explicit_rhs`
    THROWS there (the `ThermalPhaseField` precedent); a test pins that the
    constant path still answers the 2-arg form.
 3. The chi-partials in the chain rule are the exact shape of bug 2 (the constant-chi
@@ -161,7 +161,7 @@ with a c ramp) with the fixture's UNEQUAL chi:
 
 - the density, `n_c == -Dref lap c`: EXACT (both sides multiply the same
   transcribed Laplacian by the same constant), on a density scale of 2.4e-1;
-- the flux per component, `J_{c,axis} == M(phi) (mu_c d_c + mu_phi d_phi)`: 2.1e-17
+- the flux per component, `J_{c,axis} == M(phi) (muC d_c + muPhi d_phi)`: 2.1e-17
   and 4.3e-18 against components of scale 3.0e-2 and 8.6e-3, roundoff, as the
   pointwise assembly demands;
 - the non-vacuity measures: the chi-coupling content of the flux (what a
@@ -180,7 +180,7 @@ conversion below supersedes the pre-conversion item 4 of the check specification
 above.
 
 The F02 conversion moved the transport off the density and onto the flux hook
-(`has_flux(1)`, `J_c = M(phi) grad mu`; the density is only `-Dref lap c`), so the
+(`hasFlux(1)`, `J_c = M(phi) grad mu`; the density is only `-Dref lap c`), so the
 assembled divergence `sum_c i k_c FT(J_c)` has an EXACTLY zero k = 0 symbol on any
 grid, whatever the aliasing: conservation is now BY CONSTRUCTION. `m3.varmob`
 CASE 4 prints the identity as the 0 = 0 demonstration and checks the structural
@@ -196,10 +196,10 @@ oldest lesson in a new place. A comparison is only as good as the independence
 of its two sides. Under the flux form the mean is linear in `lap c`, so a
 zero-mean transcription error no longer shifts it (the framework's own derivative
 production remains checked by `m3.varcoeff`); the restructured test says so at the
-site (`AnalyticDerivs`, `lapc_of`) rather than dropping the protection silently,
+site (`AnalyticDerivs`, `lapcOf`) rather than dropping the protection silently,
 and the F02 stage-2 report records it as an open observation.
 
-**One latent bug fixed on the way.** The declared `grand_potential.mobility` was
+**One latent bug fixed on the way.** The declared `grandPotential.mobility` was
 DECORATIVE: `main()` read it from the DERIVED dict, which does not carry the key,
 so every declaration silently fell through to `params["M"]`. It happened to
 resolve to the same number in the old fixtures. The variable path reads the

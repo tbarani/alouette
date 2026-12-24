@@ -59,7 +59,7 @@ struct SpectralGrid {
    * \brief True when this grid is a 2D problem (a single plane).
    * \return `Nz == 1`.
    */
-  bool is_2d() const { return Nz == 1; }
+  bool is2d() const { return Nz == 1; }
 
   /**
    * \brief Build a 2D grid (Nz = 1, Lz = 1).
@@ -77,7 +77,7 @@ struct SpectralGrid {
    *         length is not positive and finite -- without the check, a
    *         non-positive extent yields an empty wavenumber table and the
    *         failure surfaces much later as an out-of-range index in
-   *         `ksq()`/`apply_dx()` (see SpectralGrid.cxx).
+   *         `ksq()`/`applyDx()` (see SpectralGrid.cxx).
    */
   SpectralGrid(int Nx_, int Ny_, double Lx_, double Ly_, int origin_x = 0,
                int origin_y = 0);
@@ -127,53 +127,53 @@ struct SpectralGrid {
    * \param i Local index along axis 0.
    * \return The wavenumber at the GLOBAL index `ox0 + i`.
    */
-  double kx_at(int i) const { return kx[static_cast<std::size_t>(i + ox0)]; }
+  double kxAt(int i) const { return kx[static_cast<std::size_t>(i + ox0)]; }
   /**
    * \brief Wavenumber along an axis at the local index, same rule as ksq.
    * \param j Local index along axis 1.
    * \return The wavenumber at the GLOBAL index `oy0 + j`.
    */
-  double ky_at(int j) const { return ky[static_cast<std::size_t>(j + oy0)]; }
+  double kyAt(int j) const { return ky[static_cast<std::size_t>(j + oy0)]; }
   /**
    * \brief Wavenumber along an axis at the local index, same rule as ksq.
    * \param k Local index along axis 2.
    * \return The wavenumber at the GLOBAL index `oz0 + k`.
    */
-  double kz_at(int k) const { return kz[static_cast<std::size_t>(k + oz0)]; }
+  double kzAt(int k) const { return kz[static_cast<std::size_t>(k + oz0)]; }
 
   /**
    * \brief Global axis index of a local index.
    * \param i Local index along axis 0.
    * \return `i + ox0`.
    */
-  int global_i(int i) const { return i + ox0; }
+  int globalI(int i) const { return i + ox0; }
   /**
    * \brief Global axis index of a local index.
    * \param j Local index along axis 1.
    * \return `j + oy0`.
    */
-  int global_j(int j) const { return j + oy0; }
+  int globalJ(int j) const { return j + oy0; }
   /**
    * \brief Global axis index of a local index.
    * \param k Local index along axis 2.
    * \return `k + oz0`.
    */
-  int global_k(int k) const { return k + oz0; }
+  int globalK(int k) const { return k + oz0; }
 
   /**
    * \brief Multiply the spectral field by i*k_along_axis (pointwise), in place.
    *
-   * `axis` is 0 (∂x) for `apply_dx`, 1 (∂y) for `apply_dy` and 2 (∂z) for
-   * `apply_dz`. The derivative is evaluated in the spectral domain, so it is
+   * `axis` is 0 (∂x) for `applyDx`, 1 (∂y) for `applyDy` and 2 (∂z) for
+   * `applyDz`. The derivative is evaluated in the spectral domain, so it is
    * exact for a periodic band-limited field (pinned by
-   * fft.spectral_derivative).
+   * fft.spectralDerivative).
    *
    * `buf` is the LOCAL spectral buffer: it carries its own extents, so we
    * iterate over those rather than over the global extents.
    *
    * \param buf The local spectral buffer, multiplied in place.
    */
-  void apply_dx(Field<std::complex<double>>& buf) const;
+  void applyDx(Field<std::complex<double>>& buf) const;
   /**
    * \brief Multiply the spectral field by i*k_along_axis (pointwise), in place.
    *
@@ -184,7 +184,7 @@ struct SpectralGrid {
    *
    * \param buf The local spectral buffer, multiplied in place.
    */
-  void apply_dy(Field<std::complex<double>>& buf) const;
+  void applyDy(Field<std::complex<double>>& buf) const;
   /**
    * \brief Multiply the spectral field by i*k_along_axis (pointwise), in place.
    *
@@ -196,7 +196,7 @@ struct SpectralGrid {
    *
    * \param buf The local spectral buffer, multiplied in place.
    */
-  void apply_dz(Field<std::complex<double>>& buf) const;
+  void applyDz(Field<std::complex<double>>& buf) const;
 };
 
 /**

@@ -17,7 +17,7 @@
 namespace alouette::core {
 
 /**
- * \brief Stopping and damping controls for `newton_krylov_solve`.
+ * \brief Stopping and damping controls for `newtonKrylovSolve`.
  */
 struct NewtonKrylovParams {
   /// Maximum Newton iterations (>= 1).
@@ -35,7 +35,7 @@ struct NewtonKrylovParams {
 };
 
 /**
- * \brief Local timing and iteration diagnostics returned by `newton_krylov_solve`.
+ * \brief Local timing and iteration diagnostics returned by `newtonKrylovSolve`.
  */
 struct NewtonKrylovStats {
   /// Accepted Newton iterations.
@@ -57,7 +57,7 @@ struct NewtonKrylovStats {
 };
 
 /**
- * \brief Caller-owned persistent vectors used during `newton_krylov_solve`.
+ * \brief Caller-owned persistent vectors used during `newtonKrylovSolve`.
  * \tparam Vector Vector or Field type representing the local state.
  */
 template <class Vector>
@@ -70,7 +70,7 @@ struct NewtonKrylovWorkspace {
 };
 
 /**
- * \brief Callback bundle parameterizing `newton_krylov_solve` over Host or CUDA backends.
+ * \brief Callback bundle parameterizing `newtonKrylovSolve` over Host or CUDA backends.
  * \tparam ResidualFn     Callable `(const Vector&, Vector&)`.
  * \tparam LinearizeFn    Callable `(const Vector&)`.
  * \tparam JacobianFn     Callable `(const Vector&, Vector&)`.
@@ -106,7 +106,7 @@ struct NewtonKrylovCallbacks {
  * \return Iteration counts, line-search evaluation counts, wall times, and final norms.
  */
 template <class Vector, class Callbacks>
-NewtonKrylovStats newton_krylov_solve(const NewtonKrylovParams& params,
+NewtonKrylovStats newtonKrylovSolve(const NewtonKrylovParams& params,
                                       Vector& increment,
                                       NewtonKrylovWorkspace<Vector>& ws,
                                       const Callbacks& cb) {

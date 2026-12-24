@@ -30,7 +30,7 @@ constexpr double kT = 0.3;
 constexpr double kTol = 0.02;  // 2%
 
 // Project a y-uniform field onto cos(k x) with k = mode * 2*pi/L.
-double mode_amplitude(const alouette::Field<double>& f, int N, int mode,
+double modeAmplitude(const alouette::Field<double>& f, int N, int mode,
                       double L) {
   double s = 0.0;
   for (int j = 0; j < N; ++j) {
@@ -51,7 +51,7 @@ double mode_amplitude(const alouette::Field<double>& f, int N, int mode,
  * \param sigma_analytic Output: the analytic growth rate for that mode.
  * \return The measured growth rate.
  */
-static double measure_rate(int mode, const alouette::Model& model, double kappa,
+static double measureRate(int mode, const alouette::Model& model, double kappa,
                            double& sigma_analytic) {
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
@@ -66,7 +66,7 @@ static double measure_rate(int mode, const alouette::Model& model, double kappa,
   for (int n = 0; n < steps; ++n) {
     solver.step();
   }
-  const double A = mode_amplitude(solver.field(0), kN, mode, kTwoPi);
+  const double A = modeAmplitude(solver.field(0), kN, mode, kTwoPi);
   const double sigma_num = std::log(A / kEps) / kT;
   // phi0 = 0 -> f'' = -1 ; sigma = -k^2 (f'' + kappa k^2).
   const double k2 = static_cast<double>(mode) * static_cast<double>(mode);
@@ -88,7 +88,7 @@ static int run() {
   double worst_rel = 0.0;
   for (int mode = 1; mode <= kMaxMode; ++mode) {
     double ana = 0.0;
-    const double num = measure_rate(mode, model, kappa, ana);
+    const double num = measureRate(mode, model, kappa, ana);
     rates[mode] = num;
     if (num > peak_rate) {
       peak_rate = num;
@@ -123,7 +123,7 @@ static int run() {
                            sigma_peak_analytic, kTol);
   gold_fail |= gold::check("spinodal.peak_wavenumber_k", peak_mode,
                            k_peak_analytic, kTol);
-  gold_fail |= gold::check_abs("spinodal.worst_rate_err", worst_rel, 0.0, kTol);
+  gold_fail |= gold::checkAbs("spinodal.worst_rate_err", worst_rel, 0.0, kTol);
 
   if (peak_k_err > kTol) {
     std::fprintf(stderr, "FAIL: peak wavenumber error %.3e > %.3f\n",

@@ -67,12 +67,12 @@ paraview out_ch/spinodal_ch.pvd
 ```
 
 The model file identifies a **compiled** free-energy law and can include
-run inputs such as `grid` and `initial_condition`. For 3D, use `Nz` and `Lz`
+run inputs such as `grid` and `initialCondition`. For 3D, use `Nz` and `Lz`
 in the grid declaration. Changing a compiled physical parameter, field list
 or energy formula requires a rebuild; it is not a run-time override. To add
 one, follow [Example 10](../examples/10_new_free_energy/README.md), validate
 the declaration with `python tools/codegen_free_energy.py path.json --check`,
-put it in `free_energies/`, and rebuild. `alouette.model_names()` lists
+put it in `free_energies/`, and rebuild. `alouette.modelNames()` lists
 compiled names from Python. The handwritten coupled models are not selected
 by adding a free-energy JSON.
 
@@ -96,7 +96,7 @@ Both periodic CLI drivers also accept `--format ascii|binary|hdf5` (default
 `ascii`). `ascii` and `binary` write `.vti` frames (`.pvti` pieces under MPI)
 indexed by `.pvd`; `binary` uses inline base64 with UInt64 length headers.
 `hdf5` writes collective `.h5` frames indexed by `.xmf` (XDMF 3.0). The selected
-token is added as `driver.output_format` in `run_manifest.json`; the manifest
+token is added as `driver.output_format` in `runManifest.json`; the manifest
 schema/version and existing keys are unchanged. Invalid or missing values exit
 2 before output directories are created. The fission-gas JSON `output` block is
 unchanged.
@@ -143,7 +143,7 @@ def run():
     axis = np.arange(64) * (2*np.pi / 64)
     # First index below is y, last index is x.
     c = 0.25 + 0.02 * np.cos(axis[:, None]) * np.cos(2*axis[None, :])
-    solver.set_field(0, c[None, :, :])
+    solver.setField(0, c[None, :, :])
     out = alouette.OutputSeries("out_py_ch", "spinodal", solver)
     out.add("phi", 0)
     out.write(solver.time())
@@ -161,8 +161,8 @@ alouette.finalize()
 
 | API | Data contract |
 |---|---|
-| Periodic `set_field(a, array)` | Same global `(Nz, Ny, Nx)` array on every rank; `Nz=1` in 2D |
-| Periodic `set_field_local(a, array)` | Local `(lnz, lny, lnx)` only; calculate coordinates using `local_x0()`, `local_y0()`, `local_z0()` |
+| Periodic `setField(a, array)` | Same global `(Nz, Ny, Nx)` array on every rank; `Nz=1` in 2D |
+| Periodic `setFieldLocal(a, array)` | Local `(lnz, lny, lnx)` only; calculate coordinates using `localX0()`, `localY0()`, `localZ0()` |
 | Periodic `field(a)` / `snapshot(a)` | `field` is a live local **Host** view and refuses CUDA; `snapshot` is an owned local copy |
 | Mixed-boundary `set_initial_state_local(phi,T,psi)` | Local `(1, local_ny, nx)` arrays, evaluated at cell centres with `grid.local_y0` |
 | Mixed-boundary `field(name)` / `snapshot_local()` | Owned copies on both backends. The latter includes histories and time. Restore reconstructs concentration. |
@@ -183,7 +183,7 @@ ignores `restart_time`. With `append=True`, a missing collector starts a new
 series and a structurally valid empty collector resumes at frame zero; a
 finite `restart_time` drops prior entries with `time >= restart_time`, while
 non-finite values (NaN, inf) impose no cutoff. The resumed frame index is
-broadcast to every rank, and `frame_count()` is the next frame index. An
+broadcast to every rank, and `frameCount()` is the next frame index. An
 arbitrary or truncated existing collector is refused **before** any
 truncation: the file bytes remain unchanged and the failure is coordinated
 across all MPI ranks (no hang, no partial rewrite). Default construction and
@@ -192,7 +192,7 @@ collector bytes, and identical decoded binary/HDF5 values and collector
 entries; raw `.h5` container bytes are timing-dependent (HDF5 object track
 times), so raw `.h5` byte stability is not claimed.
 
-Use `OutputSeries.add_derived("mu", model)` when the **model supplies**
+Use `OutputSeries.addDerived("mu", model)` when the **model supplies**
 that derived field (for instance `gp_fixture`). Derived arrays are recomputed
 when the frame is written; a caller-owned buffer updated on a different
 schedule can silently show stale values.
@@ -205,15 +205,15 @@ cannot be followed by another initialization in the same process. See
 
 The periodic `Solver` defaults to `scheme="stabilized"` and `device="host"`;
 `scheme="abm"` opts into ABM. The six ABM controls are
-`set_predictor_order(order)` / `predictor_order()`,
-`set_corrector_order(order)` / `corrector_order()`, and
-`set_corrector_steps(steps)` / `corrector_steps()`. Defaults are predictor
+`setPredictorOrder(order)` / `predictorOrder()`,
+`setCorrectorOrder(order)` / `correctorOrder()`, and
+`setCorrectorSteps(steps)` / `correctorSteps()`. Defaults are predictor
 order 2, corrector order 2, and 0 corrector steps; orders must be in `1..5`
 and steps `>= 0`. Invalid values raise `ValueError` without changing the
 current values, and every control on a non-ABM scheme raises `RuntimeError`
 containing `scheme="abm"`. Validation, history, and checkpoint policy remain
 in C++. A checkpoint records scheme and filter. Python
-`load_checkpoint` returns stored integration settings and flags for any
+`loadCheckpoint` returns stored integration settings and flags for any
 permitted change. `allow_timestep_change`, `allow_history_reset`, and
 `allow_unverified_integration` are separate permissions; none bypasses
 physics, scheme, or filter verification. ABM restart resets omitted history,
@@ -237,7 +237,7 @@ C1 changes neither the GIL policy (the GIL remains held through `step()`,
    grayscale PNG inputs carry **phase IDs**, not conductivities. Map each ID
    with `PhaseMap` to its conductivity; check dimensions, spacing and phase
    fractions before solving. The Python thermal binding exposes
-   `read_structure`, `read_png_gray`, and `ThermalCell`; the cell accepts
+   `readStructure`, `readPngGray`, and `ThermalCell`; the cell accepts
    `device="cuda"` in a GPU build (see below).
 2. Sweep unit loads and record one effective-tensor **column per load**. Report
    the residual and iteration count for each column. Compare an aligned
@@ -269,11 +269,11 @@ constructing `ThermalCell`, `MechanicsCell` or `PhaseFieldMap`. For a CUDA
 map, pass a CUDA phase field and use the returned CUDA property field
 directly in the cell. `LaminateLaw` follows the geometry's residency;
 it must match the mechanics cell. `gradient()` and `strain()` return
-CUDA fields with explicit `Field::read_host()`/`copy_from()` access, not
+CUDA fields with explicit `Field::readHost()`/`copyFrom()` access, not
 Host pointers. In Python, `ThermalCell(..., device="cuda")` uploads the
-replicated global lambda once per rank; use `gradient_snapshot(axis)` and
-`set_gradient(axis, values)` instead of a live view on CUDA. MGIS laws and
-`solve_newton()` remain Host-only. The thermal face precompute still
+replicated global lambda once per rank; use `gradientSnapshot(axis)` and
+`setGradient(axis, values)` instead of a live view on CUDA. MGIS laws and
+`solveNewton()` remain Host-only. The thermal face precompute still
 requires one split axis at most; the G11 test scope is summarized in [the GPU design](DESIGN_M7_GPU.md).
 
 ## 7. MPI, CUDA and output conventions
@@ -288,10 +288,10 @@ requires one split axis at most; the G11 test scope is summarized in [the GPU de
 - **Periodic GPU execution:** Use `Solver(..., device="device")`
   (or `"cuda"`) for qualified periodic models, or `--execution device` (alias
   `--execution cuda`) on `phase_field_run` and `fission_gas_run`.
-  `device_capabilities()` (alias `cuda_capabilities()`) queries availability
+  `deviceCapabilities()` (alias `cuda_capabilities()`) queries availability
   without selecting a GPU. For explicit distributed Python placement, bring
-  up MPI (e.g. through mpi4py), call `configure_device(...)` (alias
-  `configure_cuda(...)`) collectively, then call `alouette.init()`.
+  up MPI (e.g. through mpi4py), call `configureDevice(...)` (alias
+  `configureCuda(...)`) collectively, then call `alouette.init()`.
 - **Distributed GPU:** Shared-device multi-rank runs are correctness checks.
   For periodic heFFTe transposes and mixed-boundary GPU transposes/physical face
   exchanges, the default MPI policy stages through Host (`staged`);
@@ -303,7 +303,7 @@ requires one split axis at most; the G11 test scope is summarized in [the GPU de
   frames. Supported one- and two-axis pieces overlap on boundary layers; use
   the VTK reader instead of concatenating arrays and double-counting cells.
   HDF5 checkpoints are for restart; HDF5/XDMF snapshot series are for analysis.
-- **Provenance:** `run_manifest.json`, where emitted, records resolved
+- **Provenance:** `runManifest.json`, where emitted, records resolved
   inputs, including the CLI-selected `driver.output_format`, not a
   reproducible-build certificate.
 
@@ -364,7 +364,7 @@ OMP_NUM_THREADS=1 ./build/src/alouette run \
   Device), `Coefficient` (`ConstantCoefficient`, `ExprCoefficient`,
   `TanhCircleCoefficient`, `NoiseCoefficient`, combinators, `VoxelCoefficient`),
   and `FieldState` (named two-state `current`/`previous` storage with
-  `update()`, `revert()`, and collective `check_finite()`).
+  `update()`, `revert()`, and collective `checkFinite()`).
 - **Problems & coupling (`include/alouette/problems/`):** `Problem` defines
   `reads()`, `writes()`, `initialize()`, `solve()`, `update()`, and `revert()`.
   Concrete problems are `SpectralEvolutionProblem`, `BoundaryEvolutionProblem`,
@@ -372,31 +372,31 @@ OMP_NUM_THREADS=1 ./build/src/alouette run \
   `StaggeredCoupling` and `PicardCoupling` execute problems transactionally
   with collective failure rollback.
 - **Post-processing & persistence:** `VtiPostProcessing`,
-  `CheckpointPostProcessing` (backed by `save_field_state_h5` /
-  `load_field_state_h5`), `CsvDiagnosticsPostProcessing`, and
+  `CheckpointPostProcessing` (backed by `saveFieldStateH5` /
+  `loadFieldStateH5`), `CsvDiagnosticsPostProcessing`, and
   `FunctionPostProcessing`.
 - **Assembly (`include/alouette/physics/`):** `MaterialLaw` and
   `ComposedModel` combine explicit multiphysics terms on top of `Model`.
 
 ### 9.3 Schema v2 codegen, JIT plugins, and out-of-tree consumers
 
-Schema v2 specifications (`"schema_version": 2`, e.g.,
+Schema v2 specifications (`"schemaVersion": 2`, e.g.,
 `physics/thermal_phase_field.json`) are processed by
 `tools/codegen_physics.py` and generate portable Kokkos C++ models with
 runtime-overridable `Params`.
 
-- **Opt-in JIT cache:** `compile_physics(json_spec, overrides, mpi_comm, opts)`
+- **Opt-in JIT cache:** `compilePhysics(json_spec, overrides, mpi_comm, opts)`
   compiles on rank 0 only, caches the `.so` keyed by the canonical AST
   (excluding numeric values under `"parameters"` so parameter sweeps hit the
-  cache) and ABI stamp, and loads collectively with `load_physics()`.
+  cache) and ABI stamp, and loads collectively with `loadPhysics()`.
 - **Out-of-tree CMake integration:** Install Alouette, then consume it via
-  `find_package(Alouette REQUIRED)` and `alouette_codegen_physics()`:
+  `find_package(Alouette REQUIRED)` and `alouetteCodegenPhysics()`:
 
 ```cmake
 find_package(Alouette REQUIRED)
 add_library(custom_ch_plugin SHARED)
 target_link_libraries(custom_ch_plugin PRIVATE alouette::core)
-alouette_codegen_physics(custom_ch_plugin physics/custom_ch.json PLUGIN)
+alouetteCodegenPhysics(custom_ch_plugin physics/custom_ch.json PLUGIN)
 ```
 
 ### 9.4 Python `session()`, `problems`, and `mechanics`

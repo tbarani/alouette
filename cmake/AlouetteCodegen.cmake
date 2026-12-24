@@ -9,7 +9,7 @@
 # CSE, and emits C++ that implements a `Model` subclass.
 #
 # Each JSON is wired into the build by
-#   alouette_codegen_free_energy(<target> <path-to-json>)
+#   alouetteCodegenFreeEnergy(<target> <path-to-json>)
 # which must be called from the same directory scope that defines the
 # target so the generated .cxx can be
 # attached to it. The generated files land in
@@ -77,7 +77,7 @@ if(_alouette_in_tree_codegen)
   _alouette_require_codegen_sympy()
 endif()
 
-function(alouette_codegen_free_energy target json_path)
+function(alouetteCodegenFreeEnergy target json_path)
   _alouette_require_codegen_sympy()
   if(NOT IS_ABSOLUTE "${json_path}")
     set(json_path "${CMAKE_CURRENT_SOURCE_DIR}/${json_path}")
@@ -101,11 +101,11 @@ function(alouette_codegen_free_energy target json_path)
   target_sources(${target} PRIVATE ${outputs})
 endfunction()
 
-function(alouette_codegen_physics target json_path)
+function(alouetteCodegenPhysics target json_path)
   cmake_parse_arguments(ARG "PLUGIN;HEADER_ONLY" "NAME" "" ${ARGN})
   if(ARG_UNPARSED_ARGUMENTS)
     message(FATAL_ERROR
-      "alouette_codegen_physics: unexpected arguments: ${ARG_UNPARSED_ARGUMENTS}")
+      "alouetteCodegenPhysics: unexpected arguments: ${ARG_UNPARSED_ARGUMENTS}")
   endif()
   _alouette_require_codegen_sympy()
   if(NOT ALOUETTE_CODEGEN_PHYSICS_SCRIPT OR

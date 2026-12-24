@@ -25,16 +25,16 @@ void check(bool ok, const char* what) {
 }
 
 /**
- * \brief Whether `Runtime::mpi_comm()` still names a usable communicator.
+ * \brief Whether `Runtime::mpiComm()` still names a usable communicator.
  *
  * The probe goes through a `MPI_Comm_dup`, so it neither depends on nor
  * perturbs MPI_COMM_WORLD's own state.
  *
  * \return true if the communicator can be duplicated, queried and freed.
  */
-bool comm_usable() {
+bool commUsable() {
   MPI_Comm comm = MPI_COMM_NULL;
-  int rc = MPI_Comm_dup(reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()),
+  int rc = MPI_Comm_dup(reinterpret_cast<MPI_Comm>(alouette::Runtime::mpiComm()),
                         &comm);
   int rank = -1;
   if (rc == MPI_SUCCESS) {
@@ -60,7 +60,7 @@ bool comm_usable() {
  * \param argv The child's argument vector, forwarded likewise.
  * \return 0 if every check passed, non-zero otherwise.
  */
-int noarg_scenario(int argc, char** argv) {
+int noargScenario(int argc, char** argv) {
   std::printf("no-arg Runtime::init() contract (clean child process)\n");
 
   int mpi_up = 0;
@@ -69,7 +69,7 @@ int noarg_scenario(int argc, char** argv) {
 
   // The no-arg overload must bring MPI up on its own here.
   alouette::Runtime::init();
-  check(comm_usable(),
+  check(commUsable(),
         "no-arg Runtime::init() brings MPI up on a clean process");
 
   // A repeat must be a no-op. OpenMPI aborts the process on a genuine second
@@ -88,7 +88,7 @@ int noarg_scenario(int argc, char** argv) {
   // call survived it -- the two forms share one state.
   alouette::Runtime::init(argc, argv);
   MPI_Finalized(&mpi_done);
-  check(mpi_done == 0 && comm_usable(),
+  check(mpi_done == 0 && commUsable(),
         "no-arg and argc/argv forms are interchangeable");
 
   // This process brought MPI up, so finalize must take it down.
@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
   // with the `noarg` argument -- the tests/test_checkpoint.cxx worker/driver
   // pattern -- and aggregate the child's exit status.
   if (argc > 1 && std::strcmp(argv[1], "noarg") == 0) {
-    return noarg_scenario(argc, argv);
+    return noargScenario(argc, argv);
   }
   const std::string self = argv[0];
   const std::string child_cmd = "\"" + self + "\" noarg";
@@ -142,12 +142,12 @@ int main(int argc, char** argv) {
     alouette::Runtime::init();
     int mpi_done = 0;
     MPI_Finalized(&mpi_done);
-    check(mpi_done == 0 && comm_usable(),
+    check(mpi_done == 0 && commUsable(),
           "no-arg Runtime::init() after the argc/argv form is a no-op");
   }
 
   // The communicator must still be usable after the repeated init.
-  void* comm = alouette::Runtime::mpi_comm();
+  void* comm = alouette::Runtime::mpiComm();
   int rank = -1;
   const int rc = MPI_Comm_rank(reinterpret_cast<MPI_Comm>(comm), &rank);
   check(rc == MPI_SUCCESS && rank >= 0,

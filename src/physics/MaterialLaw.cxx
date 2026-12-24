@@ -20,28 +20,28 @@ namespace alouette {
 /// \cond ALOUETTE_INTERNAL
 namespace material_detail {
 
-void require_finite(double value, const char* name) {
+void requireFinite(double value, const char* name) {
   if (!std::isfinite(value)) {
     throw std::invalid_argument(std::string("MaterialLaw: '") + name +
                                 "' must be finite");
   }
 }
 
-void require_positive(double value, const char* name) {
+void requirePositive(double value, const char* name) {
   if (!std::isfinite(value) || value <= 0.0) {
     throw std::invalid_argument(std::string("MaterialLaw: '") + name +
                                 "' must be finite and strictly positive");
   }
 }
 
-void require_non_negative(double value, const char* name) {
+void requireNonNegative(double value, const char* name) {
   if (!std::isfinite(value) || value < 0.0) {
     throw std::invalid_argument(std::string("MaterialLaw: '") + name +
                                 "' must be finite and non-negative");
   }
 }
 
-ExecutionKind execution_of(FieldResidency residency) {
+ExecutionKind executionOf(FieldResidency residency) {
   switch (residency) {
     case FieldResidency::Host:
       return ExecutionKind::Host;
@@ -84,7 +84,7 @@ struct InterpDerivOp {
 };
 
 template <class Functor>
-void launch_unary_field(const char* label, const Field<double>& phi,
+void launchUnaryField(const char* label, const Field<double>& phi,
                         Field<double>& out, const Functor& fn) {
   if (phi.shape3() != out.shape3()) {
     throw std::invalid_argument(std::string(label) +
@@ -95,8 +95,8 @@ void launch_unary_field(const char* label, const Field<double>& phi,
                                 ": input and output residencies must match");
   }
 
-  const ExecutionKind exec = execution_of(phi.residency());
-  detail::dispatch_exec(exec, [&](auto tag) {
+  const ExecutionKind exec = executionOf(phi.residency());
+  detail::dispatchExec(exec, [&](auto tag) {
     using Exec = typename decltype(tag)::type;
     detail::FieldAccess::check<Exec>(phi);
     detail::FieldAccess::check<Exec>(out);
@@ -108,11 +108,11 @@ void launch_unary_field(const char* label, const Field<double>& phi,
       Kokkos::parallel_for(label, detail::RangePolicy<Exec>(0, n), kernel);
       Exec().fence();
     }
-    detail::FieldAccess::mark_written<Exec>(out);
+    detail::FieldAccess::markWritten<Exec>(out);
   });
 }
 
-void validate_compiled_expr(const CompiledExpr& prog) {
+void validateCompiledExpr(const CompiledExpr& prog) {
   if (prog.n_ops <= 0 || prog.n_ops > CompiledExpr::kMaxOps) {
     throw std::invalid_argument(
         "ExprProperty: compiled program has invalid instruction count");
@@ -139,15 +139,15 @@ MultiPhaseSwitch::MultiPhaseSwitch(double epsilon) : eps(epsilon) {
 }
 
 void MultiPhaseSwitch::validate() const {
-  material_detail::require_non_negative(eps, "eps");
+  material_detail::requireNonNegative(eps, "eps");
 }
 
-MultiPhaseSwitch MultiPhaseSwitch::from_parameters(const Parameters& params) {
-  const double epsilon = params.get_double_or("eps", kDefaultEps);
+MultiPhaseSwitch MultiPhaseSwitch::fromParameters(const Parameters& params) {
+  const double epsilon = params.getDoubleOr("eps", kDefaultEps);
   return MultiPhaseSwitch(epsilon);
 }
 
-InterpolationKind parse_interpolation_kind(const std::string& name) {
+InterpolationKind parseInterpolationKind(const std::string& name) {
   if (name == "moelans_cubic" || name == "cubic") {
     return InterpolationKind::MoelansCubic;
   }
@@ -162,7 +162,7 @@ InterpolationKind parse_interpolation_kind(const std::string& name) {
       "' (expected 'moelans_cubic', 'moelans_quintic', or 'linear')");
 }
 
-std::string to_string(InterpolationKind kind) {
+std::string toString(InterpolationKind kind) {
   switch (kind) {
     case InterpolationKind::MoelansCubic:
       return "moelans_cubic";
@@ -175,15 +175,15 @@ std::string to_string(InterpolationKind kind) {
 }
 
 void InterpolationSpec::validate() const {
-  (void)to_string(kind);
+  (void)toString(kind);
 }
 
-InterpolationSpec InterpolationSpec::from_parameters(const Parameters& params) {
+InterpolationSpec InterpolationSpec::fromParameters(const Parameters& params) {
   InterpolationSpec spec{};
   if (params.contains("kind")) {
-    spec.kind = parse_interpolation_kind(params.get<std::string>("kind"));
+    spec.kind = parseInterpolationKind(params.get<std::string>("kind"));
   }
-  spec.clamp_input = params.get_or<bool>("clamp_input", false);
+  spec.clamp_input = params.getOr<bool>("clamp_input", false);
   spec.validate();
   return spec;
 }
@@ -197,17 +197,17 @@ DoubleWell::DoubleWell(double barrier_height) : W(barrier_height) {
 }
 
 void DoubleWell::validate() const {
-  material_detail::require_non_negative(W, "W");
+  material_detail::requireNonNegative(W, "W");
 }
 
-DoubleWell DoubleWell::from_parameters(const Parameters& params) {
-  return DoubleWell(params.get_double("W"));
+DoubleWell DoubleWell::fromParameters(const Parameters& params) {
+  return DoubleWell(params.getDouble("W"));
 }
 
 MultiPhaseBarrier::MultiPhaseBarrier(double m_scale, int num_phases,
                                      double uniform_gamma)
     : m(m_scale), n_phases(num_phases) {
-  material_detail::require_finite(uniform_gamma, "gamma");
+  material_detail::requireFinite(uniform_gamma, "gamma");
   for (int i = 0; i < kMaxPhases; ++i) {
     for (int j = 0; j < kMaxPhases; ++j) {
       gamma[i][j] = (i != j && i < n_phases && j < n_phases) ? uniform_gamma
@@ -217,22 +217,22 @@ MultiPhaseBarrier::MultiPhaseBarrier(double m_scale, int num_phases,
   validate();
 }
 
-void MultiPhaseBarrier::set_gamma(int i, int j, double value) {
+void MultiPhaseBarrier::setGamma(int i, int j, double value) {
   if (i < 0 || i >= n_phases || j < 0 || j >= n_phases) {
     throw std::invalid_argument(
-        "MultiPhaseBarrier::set_gamma: phase index out of range");
+        "MultiPhaseBarrier::setGamma: phase index out of range");
   }
   if (i == j) {
     throw std::invalid_argument(
-        "MultiPhaseBarrier::set_gamma: diagonal entries must be zero");
+        "MultiPhaseBarrier::setGamma: diagonal entries must be zero");
   }
-  material_detail::require_finite(value, "gamma");
+  material_detail::requireFinite(value, "gamma");
   gamma[i][j] = value;
   gamma[j][i] = value;
 }
 
 void MultiPhaseBarrier::validate() const {
-  material_detail::require_non_negative(m, "m");
+  material_detail::requireNonNegative(m, "m");
   if (n_phases < 1 || n_phases > kMaxPhases) {
     throw std::invalid_argument(
         "MultiPhaseBarrier: 'n_phases' must be in [1, " +
@@ -240,14 +240,14 @@ void MultiPhaseBarrier::validate() const {
   }
   constexpr double kSymTol = 1e-12;
   for (int i = 0; i < n_phases; ++i) {
-    material_detail::require_finite(gamma[i][i], "gamma[i][i]");
+    material_detail::requireFinite(gamma[i][i], "gamma[i][i]");
     if (std::fabs(gamma[i][i]) > kSymTol) {
       throw std::invalid_argument(
           "MultiPhaseBarrier: diagonal entries of 'gamma' must be zero");
     }
     for (int j = i + 1; j < n_phases; ++j) {
-      material_detail::require_finite(gamma[i][j], "gamma[i][j]");
-      material_detail::require_finite(gamma[j][i], "gamma[j][i]");
+      material_detail::requireFinite(gamma[i][j], "gamma[i][j]");
+      material_detail::requireFinite(gamma[j][i], "gamma[j][i]");
       if (std::fabs(gamma[i][j] - gamma[j][i]) > kSymTol) {
         throw std::invalid_argument(
             "MultiPhaseBarrier: 'gamma' matrix must be symmetric");
@@ -256,21 +256,21 @@ void MultiPhaseBarrier::validate() const {
   }
 }
 
-MultiPhaseBarrier MultiPhaseBarrier::from_parameters(const Parameters& params) {
-  const double m_scale = params.get_double("m");
+MultiPhaseBarrier MultiPhaseBarrier::fromParameters(const Parameters& params) {
+  const double m_scale = params.getDouble("m");
   if (params.contains("gamma") &&
       params.entries().at("gamma").is<MatrixParam>()) {
-    params.require_symmetric_zero_diag("gamma");
+    params.requireSymmetricZeroDiag("gamma");
     const MatrixParam& mat = params.get<MatrixParam>("gamma");
     if (mat.rows < 1 || mat.rows > kMaxPhases) {
       throw std::invalid_argument(
           "MultiPhaseBarrier: matrix 'gamma' size must be in [1, " +
           std::to_string(kMaxPhases) + "]");
     }
-    if (params.contains("n_phases") &&
-        params.get<int>("n_phases") != mat.rows) {
+    if (params.contains("nPhases") &&
+        params.get<int>("nPhases") != mat.rows) {
       throw std::invalid_argument(
-          "MultiPhaseBarrier: 'n_phases' does not match 'gamma' dimensions");
+          "MultiPhaseBarrier: 'nPhases' does not match 'gamma' dimensions");
     }
     MultiPhaseBarrier barrier(m_scale, mat.rows, 0.0);
     for (int i = 0; i < mat.rows; ++i) {
@@ -283,8 +283,8 @@ MultiPhaseBarrier MultiPhaseBarrier::from_parameters(const Parameters& params) {
     return barrier;
   }
 
-  const int num_phases = params.get<int>("n_phases");
-  const double uniform_gamma = params.get_double_or("gamma", 1.5);
+  const int num_phases = params.get<int>("nPhases");
+  const double uniform_gamma = params.getDoubleOr("gamma", 1.5);
   return MultiPhaseBarrier(m_scale, num_phases, uniform_gamma);
 }
 
@@ -296,21 +296,21 @@ RegularSolution::RegularSolution(double interaction, double gas_constant,
 
 void RegularSolution::validate() const {
   constexpr double kHalf = 0.5;
-  material_detail::require_finite(a, "a");
-  material_detail::require_positive(R, "R");
-  material_detail::require_positive(T, "T");
-  material_detail::require_positive(eps, "eps");
+  material_detail::requireFinite(a, "a");
+  material_detail::requirePositive(R, "R");
+  material_detail::requirePositive(T, "T");
+  material_detail::requirePositive(eps, "eps");
   if (eps >= kHalf) {
     throw std::invalid_argument(
         "RegularSolution: 'eps' must be strictly less than 0.5");
   }
 }
 
-RegularSolution RegularSolution::from_parameters(const Parameters& params) {
-  const double interaction = params.get_double_or("a", 0.0);
-  const double gas_constant = params.get_double_or("R", kGasConstant);
-  const double temperature = params.get_double("T");
-  const double clamp_eps = params.get_double_or("eps", kDefaultEps);
+RegularSolution RegularSolution::fromParameters(const Parameters& params) {
+  const double interaction = params.getDoubleOr("a", 0.0);
+  const double gas_constant = params.getDoubleOr("R", kGasConstant);
+  const double temperature = params.getDouble("T");
+  const double clamp_eps = params.getDoubleOr("eps", kDefaultEps);
   return RegularSolution(interaction, gas_constant, temperature, clamp_eps);
 }
 
@@ -321,15 +321,15 @@ ParabolicPhase::ParabolicPhase(double equilibrium_c, double susceptibility,
 }
 
 void ParabolicPhase::validate() const {
-  material_detail::require_finite(c_eq, "c_eq");
-  material_detail::require_positive(chi, "chi");
-  material_detail::require_finite(K, "K");
+  material_detail::requireFinite(c_eq, "c_eq");
+  material_detail::requirePositive(chi, "chi");
+  material_detail::requireFinite(K, "K");
 }
 
-ParabolicPhase ParabolicPhase::from_parameters(const Parameters& params) {
-  const double equilibrium_c = params.get_double("c_eq");
-  const double susceptibility = params.get_double("chi");
-  const double offset = params.get_double_or("K", 0.0);
+ParabolicPhase ParabolicPhase::fromParameters(const Parameters& params) {
+  const double equilibrium_c = params.getDouble("c_eq");
+  const double susceptibility = params.getDouble("chi");
+  const double offset = params.getDoubleOr("K", 0.0);
   return ParabolicPhase(equilibrium_c, susceptibility, offset);
 }
 
@@ -344,25 +344,25 @@ ClausiusClapeyron::ClausiusClapeyron(double latent_scale, double melting_temp,
 }
 
 void ClausiusClapeyron::validate() const {
-  material_detail::require_finite(S_L, "S_L");
-  material_detail::require_positive(T_m, "T_m");
-  material_detail::require_positive(cp, "cp");
+  material_detail::requireFinite(S_L, "S_L");
+  material_detail::requirePositive(T_m, "T_m");
+  material_detail::requirePositive(cp, "cp");
   interp.validate();
 }
 
-ClausiusClapeyron ClausiusClapeyron::from_parameters(const Parameters& params) {
-  const double latent_scale = params.get_double("S_L");
-  const double melting_temp = params.get_double("T_m");
-  const double heat_capacity = params.get_double("cp");
+ClausiusClapeyron ClausiusClapeyron::fromParameters(const Parameters& params) {
+  const double latent_scale = params.getDouble("S_L");
+  const double melting_temp = params.getDouble("T_m");
+  const double heat_capacity = params.getDouble("cp");
   InterpolationSpec spec{};
   if (params.contains("interp")) {
-    spec = InterpolationSpec::from_parameters(params.sub("interp"));
+    spec = InterpolationSpec::fromParameters(params.sub("interp"));
   } else {
-    if (params.contains("interp_kind")) {
+    if (params.contains("interpKind")) {
       spec.kind =
-          parse_interpolation_kind(params.get<std::string>("interp_kind"));
+          parseInterpolationKind(params.get<std::string>("interpKind"));
     }
-    spec.clamp_input = params.get_or<bool>("clamp_input", false);
+    spec.clamp_input = params.getOr<bool>("clamp_input", false);
   }
   return ClausiusClapeyron(latent_scale, melting_temp, heat_capacity, spec);
 }
@@ -377,14 +377,14 @@ ConstantProperty::ConstantProperty(double constant_value)
 }
 
 void ConstantProperty::validate() const {
-  material_detail::require_finite(value, "value");
+  material_detail::requireFinite(value, "value");
 }
 
-ConstantProperty ConstantProperty::from_parameters(const Parameters& params) {
-  return ConstantProperty(params.get_double("value"));
+ConstantProperty ConstantProperty::fromParameters(const Parameters& params) {
+  return ConstantProperty(params.getDouble("value"));
 }
 
-MixtureRule parse_mixture_rule(const std::string& name) {
+MixtureRule parseMixtureRule(const std::string& name) {
   if (name == "voigt") {
     return MixtureRule::Voigt;
   }
@@ -406,7 +406,7 @@ MixtureRule parse_mixture_rule(const std::string& name) {
       "'threshold')");
 }
 
-std::string to_string(MixtureRule rule) {
+std::string toString(MixtureRule rule) {
   switch (rule) {
     case MixtureRule::Voigt:
       return "voigt";
@@ -433,26 +433,26 @@ InterpolatedProperty::InterpolatedProperty(MixtureRule mix_rule, double a,
 }
 
 void InterpolatedProperty::validate() const {
-  (void)to_string(rule);
-  material_detail::require_finite(val_a, "val_a");
-  material_detail::require_finite(val_b, "val_b");
-  material_detail::require_finite(threshold, "threshold");
+  (void)toString(rule);
+  material_detail::requireFinite(val_a, "val_a");
+  material_detail::requireFinite(val_b, "val_b");
+  material_detail::requireFinite(threshold, "threshold");
   if (rule == MixtureRule::Reuss) {
-    material_detail::require_positive(val_a, "val_a");
-    material_detail::require_positive(val_b, "val_b");
+    material_detail::requirePositive(val_a, "val_a");
+    material_detail::requirePositive(val_b, "val_b");
   }
 }
 
-InterpolatedProperty InterpolatedProperty::from_parameters(
+InterpolatedProperty InterpolatedProperty::fromParameters(
     const Parameters& params) {
   MixtureRule mix_rule = MixtureRule::MoelansCubic;
   if (params.contains("rule")) {
-    mix_rule = parse_mixture_rule(params.get<std::string>("rule"));
+    mix_rule = parseMixtureRule(params.get<std::string>("rule"));
   }
-  const double a = params.get_double("val_a");
-  const double b = params.get_double("val_b");
-  const double thresh = params.get_double_or("threshold", 0.5);
-  const bool clamp = params.get_or<bool>("clamp_input", true);
+  const double a = params.getDouble("val_a");
+  const double b = params.getDouble("val_b");
+  const double thresh = params.getDoubleOr("threshold", 0.5);
+  const bool clamp = params.getOr<bool>("clamp_input", true);
   return InterpolatedProperty(mix_rule, a, b, thresh, clamp);
 }
 
@@ -471,13 +471,13 @@ ExprProperty ExprProperty::compile(const std::string& formula,
 }
 
 void ExprProperty::validate() const {
-  material_detail::validate_compiled_expr(program);
+  material_detail::validateCompiledExpr(program);
 }
 
-ExprProperty ExprProperty::from_parameters(const Parameters& params) {
+ExprProperty ExprProperty::fromParameters(const Parameters& params) {
   const std::string formula = params.get<std::string>("formula");
   const std::vector<std::string> var_names =
-      params.get_or<std::vector<std::string>>("variables", {"phi"});
+      params.getOr<std::vector<std::string>>("variables", {"phi"});
   return ExprProperty::compile(formula, var_names);
 }
 
@@ -496,16 +496,16 @@ void PropertyLaw::validate() const {
   throw std::invalid_argument("PropertyLaw: invalid PropertyKind value");
 }
 
-PropertyLaw PropertyLaw::from_parameters(const Parameters& params) {
+PropertyLaw PropertyLaw::fromParameters(const Parameters& params) {
   const std::string kind_name = params.get<std::string>("kind");
   if (kind_name == "constant") {
-    return PropertyLaw(ConstantProperty::from_parameters(params));
+    return PropertyLaw(ConstantProperty::fromParameters(params));
   }
   if (kind_name == "interpolated") {
-    return PropertyLaw(InterpolatedProperty::from_parameters(params));
+    return PropertyLaw(InterpolatedProperty::fromParameters(params));
   }
   if (kind_name == "expr") {
-    return PropertyLaw(ExprProperty::from_parameters(params));
+    return PropertyLaw(ExprProperty::fromParameters(params));
   }
   throw std::invalid_argument(
       "PropertyLaw: unknown kind '" + kind_name +
@@ -516,32 +516,32 @@ PropertyLaw PropertyLaw::from_parameters(const Parameters& params) {
 // 4. Host+Device Batch Evaluation Helpers
 // =============================================================================
 
-void evaluate_property(const PropertyLaw& law, const Field<double>& phi,
+void evaluateProperty(const PropertyLaw& law, const Field<double>& phi,
                        Field<double>& out) {
   law.validate();
   if (law.kind == PropertyKind::Expr && law.expr.program.n_vars > 1) {
     throw std::invalid_argument(
-        "evaluate_property: ExprProperty accepts at most 1 variable");
+        "evaluateProperty: ExprProperty accepts at most 1 variable");
   }
-  material_detail::launch_unary_field(
-      "alouette::evaluate_property", phi, out,
+  material_detail::launchUnaryField(
+      "alouette::evaluateProperty", phi, out,
       material_detail::PropertyEvalOp{law});
 }
 
-void evaluate_interpolation(const InterpolationSpec& interp,
+void evaluateInterpolation(const InterpolationSpec& interp,
                             const Field<double>& phi, Field<double>& out) {
   interp.validate();
-  material_detail::launch_unary_field(
-      "alouette::evaluate_interpolation", phi, out,
+  material_detail::launchUnaryField(
+      "alouette::evaluateInterpolation", phi, out,
       material_detail::InterpEvalOp{interp});
 }
 
-void evaluate_interpolation_deriv(const InterpolationSpec& interp,
+void evaluateInterpolationDeriv(const InterpolationSpec& interp,
                                   const Field<double>& phi,
                                   Field<double>& out) {
   interp.validate();
-  material_detail::launch_unary_field(
-      "alouette::evaluate_interpolation_deriv", phi, out,
+  material_detail::launchUnaryField(
+      "alouette::evaluateInterpolationDeriv", phi, out,
       material_detail::InterpDerivOp{interp});
 }
 

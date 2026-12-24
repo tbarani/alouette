@@ -48,7 +48,7 @@ void require(bool ok, const char* msg) {
 }
 
 template <typename Fn>
-void require_throws(Fn&& fn, const char* msg) {
+void requireThrows(Fn&& fn, const char* msg) {
   bool threw = false;
   try {
     fn();
@@ -96,9 +96,9 @@ class HeteroNonlinearLaw final : public LocalLaw {
     }
   }
 
-  bool supports_tangent() const override { return true; }
+  bool supportsTangent() const override { return true; }
 
-  void stress_and_tangent(const std::vector<Field<double>>& strain,
+  void stressAndTangent(const std::vector<Field<double>>& strain,
                           std::vector<Field<double>>& sigma,
                           std::vector<Field<double>>& tangent) override {
     stress(strain, sigma);
@@ -143,11 +143,11 @@ class HeteroNonlinearLaw final : public LocalLaw {
   double gamma_;
 };
 
-void build_laminate_fields(const SpectralGrid& grid, void* comm, FftKind fft,
+void buildLaminateFields(const SpectralGrid& grid, void* comm, FftKind fft,
                            Field<double>& lam, Field<double>& mu) {
-  auto backend = alouette::make_heffte_backend(fft, grid.Nx, grid.Ny, grid.Nz, comm);
-  const auto lo = backend->inbox_low();
-  const auto hi = backend->inbox_high();
+  auto backend = alouette::makeHeffteBackend(fft, grid.Nx, grid.Ny, grid.Nz, comm);
+  const auto lo = backend->inboxLow();
+  const auto hi = backend->inboxHigh();
   const int nx = hi[0] - lo[0] + 1;
   const int ny = hi[1] - lo[1] + 1;
   const int nz = hi[2] - lo[2] + 1;
@@ -165,29 +165,29 @@ void build_laminate_fields(const SpectralGrid& grid, void* comm, FftKind fft,
   }
 }
 
-void test_arbitrary_strain_and_getters(void* comm) {
+void testArbitraryStrainAndGetters(void* comm) {
   const SpectralGrid grid(8, 8, 1, 8.0, 8.0, 1.0);
   Field<double> lam("lam", 1, 1, 1);
   Field<double> mu("mu", 1, 1, 1);
-  build_laminate_fields(grid, comm, FftKind::R2C, lam, mu);
+  buildLaminateFields(grid, comm, FftKind::R2C, lam, mu);
 
   MechanicsCell cell(grid, comm, lam, mu, GreenOperatorKind::WillotHEX1,
                      kAutoMidpoint, kAutoMidpoint, true);
 
   // Bounds checking on getters.
-  require_throws([&] { (void)static_cast<const MechanicsCell&>(cell).strain(-1); },
+  requireThrows([&] { (void)static_cast<const MechanicsCell&>(cell).strain(-1); },
                  "const strain(-1) did not throw");
-  require_throws([&] { (void)static_cast<const MechanicsCell&>(cell).strain(6); },
+  requireThrows([&] { (void)static_cast<const MechanicsCell&>(cell).strain(6); },
                  "const strain(6) did not throw");
-  require_throws([&] { (void)cell.stress(-1); }, "stress(-1) did not throw");
-  require_throws([&] { (void)cell.stress(6); }, "stress(6) did not throw");
+  requireThrows([&] { (void)cell.stress(-1); }, "stress(-1) did not throw");
+  requireThrows([&] { (void)cell.stress(6); }, "stress(6) did not throw");
 
   // 2D E[2] != 0 refusal and non-finite refusal.
-  require_throws([&] { cell.set_applied_strain({0.0, 0.0, 0.1, 0.0, 0.0, 0.0}); },
+  requireThrows([&] { cell.setAppliedStrain({0.0, 0.0, 0.1, 0.0, 0.0, 0.0}); },
                  "2D E[2] != 0 did not throw");
-  require_throws(
+  requireThrows(
       [&] {
-        cell.set_applied_strain(
+        cell.setAppliedStrain(
             {std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0, 0.0, 0.0, 0.0});
       },
       "NaN strain did not throw");
@@ -197,21 +197,21 @@ void test_arbitrary_strain_and_getters(void* comm) {
   for (int col : {0, 1, 3, 4, 5}) {
     std::array<double, kSymComponents> e{};
     e[static_cast<std::size_t>(col)] = 1.0;
-    cell.set_applied_strain(e);
+    cell.setAppliedStrain(e);
     require(cell.solve(500, 1e-12), "unit load solve failed");
     for (int row = 0; row < kSymComponents; ++row) {
       cstar[static_cast<std::size_t>(row)][static_cast<std::size_t>(col)] =
-          cell.mean_stress(row);
+          cell.meanStress(row);
     }
   }
 
   // Arbitrary non-unit strain load.
   const std::array<double, kSymComponents> E_arb = {
       0.015, -0.004, 0.0, 0.008, 0.002, -0.003};
-  cell.set_applied_strain(E_arb);
+  cell.setAppliedStrain(E_arb);
   require(cell.solve(500, 1e-12), "arbitrary strain solve failed");
   for (int row = 0; row < kSymComponents; ++row) {
-    require(std::abs(cell.mean_strain(row) - E_arb[static_cast<std::size_t>(row)]) < 1e-12,
+    require(std::abs(cell.meanStrain(row) - E_arb[static_cast<std::size_t>(row)]) < 1e-12,
             "arbitrary strain mean mismatch");
     double expected_sig = 0.0;
     for (int col = 0; col < kSymComponents; ++col) {
@@ -219,7 +219,7 @@ void test_arbitrary_strain_and_getters(void* comm) {
                            [static_cast<std::size_t>(col)] *
                       E_arb[static_cast<std::size_t>(col)];
     }
-    require(std::abs(cell.mean_stress(row) - expected_sig) < 1e-11,
+    require(std::abs(cell.meanStress(row) - expected_sig) < 1e-11,
             "arbitrary strain superposition mismatch");
   }
 
@@ -239,15 +239,15 @@ void test_arbitrary_strain_and_getters(void* comm) {
   double global_sig0 = 0.0;
   MPI_Allreduce(&local_sig0, &global_sig0, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
   global_sig0 /= static_cast<double>(grid.Nx * grid.Ny * grid.Nz);
-  require(std::abs(global_sig0 - cell.mean_stress(0)) < 1e-12,
-          "stress(0) field average does not match mean_stress(0)");
+  require(std::abs(global_sig0 - cell.meanStress(0)) < 1e-12,
+          "stress(0) field average does not match meanStress(0)");
 }
 
-void test_stress_and_mixed_bcs(void* comm, bool three_d) {
+void testStressAndMixedBcs(void* comm, bool three_d) {
   const SpectralGrid grid(8, 8, three_d ? 4 : 1, 8.0, 8.0, three_d ? 4.0 : 1.0);
   Field<double> lam("lam", 1, 1, 1);
   Field<double> mu("mu", 1, 1, 1);
-  build_laminate_fields(grid, comm, FftKind::R2C, lam, mu);
+  buildLaminateFields(grid, comm, FftKind::R2C, lam, mu);
 
   MechanicsCell fp(grid, comm, lam, mu, GreenOperatorKind::WillotHEX1,
                    kAutoMidpoint, kAutoMidpoint, true);
@@ -255,30 +255,30 @@ void test_stress_and_mixed_bcs(void* comm, bool three_d) {
                    kAutoMidpoint, kAutoMidpoint, false);
 
   if (!three_d) {
-    require_throws([&] { fp.set_applied_stress({1.0, 0.0, 0.5, 0.0, 0.0, 0.0}); },
+    requireThrows([&] { fp.setAppliedStress({1.0, 0.0, 0.5, 0.0, 0.0, 0.0}); },
                    "2D stress zz != 0 did not throw");
   }
 
   // 1. Pure Stress BC (plane stress Sigma_zz = 0 in 2D; full 3D stress in 3D).
   const std::array<double, kSymComponents> Sigma = {
       8.0, 2.5, three_d ? -1.5 : 0.0, 1.2, -0.4, 0.7};
-  fp.set_applied_stress(Sigma);
-  nk.set_applied_stress(Sigma);
+  fp.setAppliedStress(Sigma);
+  nk.setAppliedStress(Sigma);
   require(fp.solve(800, 1e-11), "fixed-point pure stress BC did not converge");
-  require(nk.solve_newton(20, 1e-11), "Newton-Krylov pure stress BC did not converge");
+  require(nk.solveNewton(20, 1e-11), "Newton-Krylov pure stress BC did not converge");
 
   for (int a = 0; a < kSymComponents; ++a) {
-    require(std::abs(fp.mean_stress(a) - Sigma[static_cast<std::size_t>(a)]) < 1e-10,
+    require(std::abs(fp.meanStress(a) - Sigma[static_cast<std::size_t>(a)]) < 1e-10,
             "fixed-point stress BC target mismatch");
-    require(std::abs(nk.mean_stress(a) - Sigma[static_cast<std::size_t>(a)]) < 1e-10,
+    require(std::abs(nk.meanStress(a) - Sigma[static_cast<std::size_t>(a)]) < 1e-10,
             "Newton-Krylov stress BC target mismatch");
-    require(std::abs(fp.mean_strain(a) - nk.mean_strain(a)) < 1e-9,
+    require(std::abs(fp.meanStrain(a) - nk.meanStrain(a)) < 1e-9,
             "fixed-point vs NK mean strain mismatch under stress BC");
   }
   if (!three_d) {
     // Under 2D plane stress with tensile Sigma_xx, Sigma_yy and Sigma_zz = 0,
     // Poisson contraction makes <eps_zz> strictly negative.
-    require(nk.mean_strain(2) < -0.1,
+    require(nk.meanStrain(2) < -0.1,
             "2D plane-stress eps_zz contraction missing");
   }
 
@@ -287,26 +287,26 @@ void test_stress_and_mixed_bcs(void* comm, bool three_d) {
       {ComponentBC::Strain, ComponentBC::Stress, ComponentBC::Stress,
        ComponentBC::Stress, ComponentBC::Stress, ComponentBC::Stress},
       {0.02, 0.0, 0.0, 0.0, 0.0, 0.0});
-  fp.set_macro_load(mixed);
-  nk.set_macro_load(mixed);
+  fp.setMacroLoad(mixed);
+  nk.setMacroLoad(mixed);
   require(fp.solve(800, 1e-11), "fixed-point mixed BC did not converge");
-  require(nk.solve_newton(20, 1e-11), "Newton-Krylov mixed BC did not converge");
+  require(nk.solveNewton(20, 1e-11), "Newton-Krylov mixed BC did not converge");
 
-  require(std::abs(fp.mean_strain(0) - 0.02) < 1e-12, "fp mixed eps_xx mismatch");
-  require(std::abs(nk.mean_strain(0) - 0.02) < 1e-12, "nk mixed eps_xx mismatch");
+  require(std::abs(fp.meanStrain(0) - 0.02) < 1e-12, "fp mixed eps_xx mismatch");
+  require(std::abs(nk.meanStrain(0) - 0.02) < 1e-12, "nk mixed eps_xx mismatch");
   for (int a = 1; a < kSymComponents; ++a) {
-    require(std::abs(fp.mean_stress(a)) < 1e-10, "fp mixed zero-stress mismatch");
-    require(std::abs(nk.mean_stress(a)) < 1e-10, "nk mixed zero-stress mismatch");
-    require(std::abs(fp.mean_strain(a) - nk.mean_strain(a)) < 1e-9,
+    require(std::abs(fp.meanStress(a)) < 1e-10, "fp mixed zero-stress mismatch");
+    require(std::abs(nk.meanStress(a)) < 1e-10, "nk mixed zero-stress mismatch");
+    require(std::abs(fp.meanStrain(a) - nk.meanStrain(a)) < 1e-9,
             "fp vs nk lateral strain mismatch under mixed BC");
   }
 }
 
-void test_heterogeneous_nonlinear_newton(void* comm, bool three_d) {
+void testHeterogeneousNonlinearNewton(void* comm, bool three_d) {
   const SpectralGrid grid(8, 8, three_d ? 4 : 1, 8.0, 8.0, three_d ? 4.0 : 1.0);
   Field<double> lam("lam", 1, 1, 1);
   Field<double> mu("mu", 1, 1, 1);
-  build_laminate_fields(grid, comm, FftKind::R2C, lam, mu);
+  buildLaminateFields(grid, comm, FftKind::R2C, lam, mu);
 
   HeteroNonlinearLaw law(lam, mu, 0.5);
   MechanicsCell fp(grid, comm, law, GreenOperatorKind::WillotHEX1, 3.0, 2.5, true);
@@ -314,8 +314,8 @@ void test_heterogeneous_nonlinear_newton(void* comm, bool three_d) {
 
   const std::array<double, kSymComponents> E = {
       0.03, -0.01, three_d ? 0.005 : 0.0, 0.01, 0.0, 0.0};
-  fp.set_applied_strain(E);
-  nk.set_applied_strain(E);
+  fp.setAppliedStrain(E);
+  nk.setAppliedStrain(E);
 
   NewtonOptions opts;
   opts.krylov_rtol = 1e-5;
@@ -326,20 +326,20 @@ void test_heterogeneous_nonlinear_newton(void* comm, bool three_d) {
   opts.max_backtracks = 8;
 
   require(fp.solve(500, 1e-11), "nonlinear hetero fixed-point did not converge");
-  require(nk.solve_newton(20, 1e-11, opts),
+  require(nk.solveNewton(20, 1e-11, opts),
           "nonlinear hetero Newton-Krylov did not converge");
   for (int a = 0; a < kSymComponents; ++a) {
-    require(std::abs(fp.mean_stress(a) - nk.mean_stress(a)) < 1e-9,
+    require(std::abs(fp.meanStress(a) - nk.meanStress(a)) < 1e-9,
             "nonlinear hetero FP vs NK mean stress mismatch");
   }
 }
 
 #ifdef ALOUETTE_HAVE_GPU
-void test_cuda_phase3_mechanics(void* comm, bool three_d) {
+void testCudaPhase3Mechanics(void* comm, bool three_d) {
   const SpectralGrid grid(8, 8, three_d ? 4 : 1, 8.0, 8.0, three_d ? 4.0 : 1.0);
   Field<double> lam("lam", 1, 1, 1);
   Field<double> mu("mu", 1, 1, 1);
-  build_laminate_fields(grid, comm, FftKind::R2C, lam, mu);
+  buildLaminateFields(grid, comm, FftKind::R2C, lam, mu);
   const int nx = lam.extent(0);
   const int ny = lam.extent(1);
   const int nz = lam.extent(2);
@@ -347,7 +347,7 @@ void test_cuda_phase3_mechanics(void* comm, bool three_d) {
   // 1. IsotropicLaw CUDA tangent validation & comparison against Host.
   IsotropicLaw host_law(lam, mu, ExecutionKind::Host);
   IsotropicLaw cuda_law(lam, mu, ExecutionKind::Cuda);
-  require(cuda_law.supports_tangent(), "IsotropicLaw CUDA supports_tangent() must be true");
+  require(cuda_law.supportsTangent(), "IsotropicLaw CUDA supportsTangent() must be true");
 
   std::vector<Field<double>> e_host, s_host, k_host;
   std::vector<Field<double>> e_cuda, s_cuda, k_cuda;
@@ -363,20 +363,20 @@ void test_cuda_phase3_mechanics(void* comm, bool three_d) {
         }
       }
     }
-    e_cuda.back().copy_from(e_host.back());
+    e_cuda.back().copyFrom(e_host.back());
   }
   // Bad shape check before CUDA kernel launch.
   std::vector<Field<double>> bad_tangent;
   for (int c = 0; c < 36; ++c) {
     bad_tangent.emplace_back("bad", nx + 1, ny, nz, FieldResidency::Cuda);
   }
-  require_throws([&] { cuda_law.stress_and_tangent(e_cuda, s_cuda, bad_tangent); },
-                 "CUDA stress_and_tangent did not refuse bad tangent shape");
+  requireThrows([&] { cuda_law.stressAndTangent(e_cuda, s_cuda, bad_tangent); },
+                 "CUDA stressAndTangent did not refuse bad tangent shape");
 
-  host_law.stress_and_tangent(e_host, s_host, k_host);
-  cuda_law.stress_and_tangent(e_cuda, s_cuda, k_cuda);
+  host_law.stressAndTangent(e_host, s_host, k_host);
+  cuda_law.stressAndTangent(e_cuda, s_cuda, k_cuda);
   for (int c = 0; c < 36; ++c) {
-    auto kc = k_cuda[static_cast<std::size_t>(c)].read_host();
+    auto kc = k_cuda[static_cast<std::size_t>(c)].readHost();
     int p = 0;
     for (int k = 0; k < nz; ++k) {
       for (int j = 0; j < ny; ++j) {
@@ -404,25 +404,25 @@ void test_cuda_phase3_mechanics(void* comm, bool three_d) {
       {ComponentBC::Strain, ComponentBC::Stress, ComponentBC::Stress,
        ComponentBC::Stress, ComponentBC::Stress, ComponentBC::Stress},
       {0.02, 0.0, 0.0, 0.0, 0.0, 0.0});
-  gpu_fp.set_macro_load(mixed);
-  gpu_nk.set_macro_load(mixed);
-  cpu_nk.set_macro_load(mixed);
+  gpu_fp.setMacroLoad(mixed);
+  gpu_nk.setMacroLoad(mixed);
+  cpu_nk.setMacroLoad(mixed);
 
-  const auto b1 = alouette::field_transfers();
+  const auto b1 = alouette::fieldTransfers();
   require(gpu_fp.solve(800, 1e-10), "CUDA mixed BC fixed-point failed");
-  require(gpu_nk.solve_newton(20, 1e-10), "CUDA mixed BC Newton-Krylov failed");
-  const auto a1 = alouette::field_transfers();
+  require(gpu_nk.solveNewton(20, 1e-10), "CUDA mixed BC Newton-Krylov failed");
+  const auto a1 = alouette::fieldTransfers();
   require(b1.host_to_device_calls == a1.host_to_device_calls &&
           b1.device_to_host_calls == a1.device_to_host_calls,
           "CUDA mixed BC solve staged a Field");
 
-  require(cpu_nk.solve_newton(20, 1e-10), "Host mixed BC Newton-Krylov failed");
+  require(cpu_nk.solveNewton(20, 1e-10), "Host mixed BC Newton-Krylov failed");
   for (int a = 0; a < kSymComponents; ++a) {
-    require(std::abs(gpu_fp.mean_strain(a) - cpu_nk.mean_strain(a)) < 1e-9,
+    require(std::abs(gpu_fp.meanStrain(a) - cpu_nk.meanStrain(a)) < 1e-9,
             "CUDA FP vs Host NK mean strain mismatch");
-    require(std::abs(gpu_nk.mean_strain(a) - cpu_nk.mean_strain(a)) < 1e-9,
+    require(std::abs(gpu_nk.meanStrain(a) - cpu_nk.meanStrain(a)) < 1e-9,
             "CUDA NK vs Host NK mean strain mismatch");
-    require(std::abs(gpu_nk.mean_stress(a) - cpu_nk.mean_stress(a)) < 1e-9,
+    require(std::abs(gpu_nk.meanStress(a) - cpu_nk.meanStress(a)) < 1e-9,
             "CUDA NK vs Host NK mean stress mismatch");
   }
 }
@@ -443,17 +443,17 @@ int main(int argc, char** argv) {
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   try {
 #ifdef ALOUETTE_HAVE_GPU
-    Runtime::configure_cuda(Runtime::mpi_comm(), true);
+    Runtime::configureCuda(Runtime::mpiComm(), true);
 #endif
     Runtime::init(argc, argv);
-    void* comm = Runtime::mpi_comm();
+    void* comm = Runtime::mpiComm();
     if (!three_d) {
-      test_arbitrary_strain_and_getters(comm);
+      testArbitraryStrainAndGetters(comm);
     }
-    test_stress_and_mixed_bcs(comm, three_d);
-    test_heterogeneous_nonlinear_newton(comm, three_d);
+    testStressAndMixedBcs(comm, three_d);
+    testHeterogeneousNonlinearNewton(comm, three_d);
 #ifdef ALOUETTE_HAVE_GPU
-    test_cuda_phase3_mechanics(comm, three_d);
+    testCudaPhase3Mechanics(comm, three_d);
 #endif
     Runtime::finalize();
     if (rank == 0) {

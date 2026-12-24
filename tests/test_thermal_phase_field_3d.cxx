@@ -33,7 +33,7 @@ constexpr double kTwoPi = 6.283185307179586;
 constexpr double kDt = 5e-3;
 constexpr int kSteps = 40;
 
-// Physical parameters, reused verbatim from test_thermal_phase_field.cxx
+// Physical parameters, reused verbatim from testThermalPhaseField.cxx
 // (its CASE 3): a 3x conductivity contrast with non-zero latent heat, so the
 // z-terms of grad(alpha).grad(T) are genuinely non-trivial.
 constexpr double kAlphaA = 3.0;
@@ -42,7 +42,7 @@ constexpr double kLatent = 0.4;
 constexpr double kMelting = 1.0;
 constexpr double kCp = 1.0;
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   std::printf("  %-66s %s\n", what, ok ? "ok" : "FAIL");
   if (!ok) {
     ++failures;
@@ -64,7 +64,7 @@ void check_true(const char* what, bool ok) {
 // IC terms `0.10 * W_phi` / `0.12 * W_H` overlap it to O(0.01), so the moment
 // has teeth. W uses the same physical phase as the weight:
 // 2*pi*g/N == x for this grid (dx = L/N on every axis).
-double moment_weight(double gx, double gy, double gz) {
+double momentWeight(double gx, double gy, double gz) {
   return std::cos(kTwoPi * gx / kNx + 0.4) * std::cos(kTwoPi * gy / kNy - 0.3) *
          std::cos(kTwoPi * gz / kNz + 0.7);
 }
@@ -74,12 +74,12 @@ double moment_weight(double gx, double gy, double gz) {
 constexpr double kMomentAmpPhi = 0.10;
 constexpr double kMomentAmpH = 0.12;
 
-double phi_of(double x, double y, double z) {
+double phiOf(double x, double y, double z) {
   return 0.5 + 0.15 * std::cos(x) + 0.1 * std::cos(z) +
          kMomentAmpPhi * std::cos(x + 0.4) * std::cos(y - 0.3) *
              std::cos(z + 0.7);
 }
-double enthalpy_of(double x, double y, double z) {
+double enthalpyOf(double x, double y, double z) {
   return 0.4 + 0.05 * std::cos(z + 0.3) +
          kMomentAmpH * std::cos(x + 0.4) * std::cos(y - 0.3) *
              std::cos(z + 0.7);
@@ -105,9 +105,9 @@ Stats measure(const alouette::StabilizedSemiImplicit& solver, int field) {
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   const int nz = f.extent(2);
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
-  const int z0 = solver.local_z0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
+  const int z0 = solver.localZ0();
 
   double sum = 0.0;
   double sq = 0.0;
@@ -125,7 +125,7 @@ Stats measure(const alouette::StabilizedSemiImplicit& solver, int field) {
         const double gx = static_cast<double>(x0 + i);
         const double gy = static_cast<double>(y0 + j);
         const double gz = static_cast<double>(z0 + k);
-        mom += v * moment_weight(gx, gy, gz);
+        mom += v * momentWeight(gx, gy, gz);
       }
     }
   }
@@ -169,9 +169,9 @@ static int run() {
   const alouette::SpectralGrid grid(kNx, kNy, kNz, kTwoPi, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
 
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
-  const int z0 = solver.local_z0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
+  const int z0 = solver.localZ0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
   const int nz = solver.field(0).extent(2);
@@ -183,7 +183,7 @@ static int run() {
   // the local slab 3D here, this test would stop covering F01 -- so it is
   // asserted rather than assumed.
   if (np > 1) {
-    check_true("one z-plane per rank (the F01 configuration)",
+    checkTrue("one z-plane per rank (the F01 configuration)",
                nz == 1 && grid.Nz == kNz);
   }
 
@@ -193,8 +193,8 @@ static int run() {
         const double x = static_cast<double>(x0 + i) * grid.dx;
         const double y = static_cast<double>(y0 + j) * grid.dy;
         const double z = static_cast<double>(z0 + k) * grid.dz;
-        solver.field(0).host(i, j, k) = phi_of(x, y, z);
-        solver.field(1).host(i, j, k) = enthalpy_of(x, y, z);
+        solver.field(0).host(i, j, k) = phiOf(x, y, z);
+        solver.field(1).host(i, j, k) = enthalpyOf(x, y, z);
       }
     }
   }
@@ -274,7 +274,7 @@ static int run() {
   const double h_drift = std::abs(H.mean - H0.mean) / std::abs(H0.mean);
   std::printf("  mean H drift over %d steps: %.3e (relative)\n", kSteps,
               h_drift);
-  failures += gold::check_le("thermal3d.h_mean_drift", h_drift, 1e-12);
+  failures += gold::checkLe("thermal3d.h_mean_drift", h_drift, 1e-12);
 
   if (failures != 0) {
     std::fprintf(stderr, "FAIL: %d check(s) failed\n", failures);

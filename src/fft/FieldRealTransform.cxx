@@ -32,7 +32,7 @@ namespace {
 
 using fft::RealBasis;
 
-bool has_gpu_aware_mpi() {
+bool hasGpuAwareMpi() {
 #if defined(ALOUETTE_GPU_BACKEND_CUDA)
 #if defined(MPIX_CUDA_AWARE_SUPPORT) && MPIX_CUDA_AWARE_SUPPORT
   return MPIX_Query_cuda_support() != 0;
@@ -160,21 +160,21 @@ class LineBatch {
 };
 
 template <class Exec>
-void pack_columns(const Exec& exec, const ConstRealView<Exec>& row, const RealView<Exec>& packed,
+void packColumns(const Exec& exec, const ConstRealView<Exec>& row, const RealView<Exec>& packed,
                   const Kokkos::View<const int*, typename Exec::memory_space>& map) {
   Kokkos::parallel_for("boundary pack columns", RangePolicy<Exec>(exec, 0, packed.extent(0)),
                        KOKKOS_LAMBDA(std::size_t c) { packed(c) = row(map(c)); });
 }
 
 template <class Exec>
-void unpack_rows(const Exec& exec, const ConstRealView<Exec>& packed, const RealView<Exec>& row,
+void unpackRows(const Exec& exec, const ConstRealView<Exec>& packed, const RealView<Exec>& row,
                  const Kokkos::View<const int*, typename Exec::memory_space>& map) {
   Kokkos::parallel_for("boundary unpack rows", RangePolicy<Exec>(exec, 0, packed.extent(0)),
                        KOKKOS_LAMBDA(std::size_t c) { row(map(c)) = packed(c); });
 }
 
 template <class Exec>
-void divide_modes(const Exec& exec, const RealView<Exec>& modes,
+void divideModes(const Exec& exec, const RealView<Exec>& modes,
                   const ConstRealView<Exec>& eigenvalues, double mass, double scale) {
   Kokkos::parallel_for("boundary inverse eigenvalues", RangePolicy<Exec>(exec, 0, modes.extent(0)),
                        KOKKOS_LAMBDA(std::size_t c) {
@@ -189,9 +189,9 @@ struct FieldRealTransform::ImplBase {
   virtual ~ImplBase() = default;
   virtual void forward(const Field<double>& rows, Field<double>& columns) = 0;
   virtual void inverse(const Field<double>& columns, Field<double>& rows) = 0;
-  virtual void apply_inverse(const Field<double>& rhs, Field<double>& out,
+  virtual void applyInverse(const Field<double>& rhs, Field<double>& out,
                              double mass, double scale) = 0;
-  virtual void apply_inverse_unchecked(const Field<double>& rhs, Field<double>& out,
+  virtual void applyInverseUnchecked(const Field<double>& rhs, Field<double>& out,
                                        double mass, double scale) = 0;
 };
 /// \endcond
@@ -207,29 +207,29 @@ struct FieldRealTransformImpl final : FieldRealTransform::ImplBase {
 
   FieldRealTransformImpl(const core::BoundaryGrid& g, RealBasis bx, RealBasis by,
                          DeviceTransport transport)
-      : grid(g), comm(core::to_mpi_comm(g.communicator())), basis_x(bx), basis_y(by),
+      : grid(g), comm(core::toMpiComm(g.communicator())), basis_x(bx), basis_y(by),
         use_aware(is_device_exec_v<Exec> && transport == DeviceTransport::Aware) {
     if (g.size() > 1 && use_aware) {
-      const bool aware = has_gpu_aware_mpi();
-      const auto failure = core::collective_failure(
+      const bool aware = hasGpuAwareMpi();
+      const auto failure = core::collectiveFailure(
           aware, "GPU-aware MPI unavailable for real transposes; select staged transport",
           g.communicator());
       if (!failure.empty()) throw std::invalid_argument(failure);
     }
-    core::collective_guard(g.communicator(), "FieldRealTransform planning", [&] {
+    core::collectiveGuard(g.communicator(), "FieldRealTransform planning", [&] {
       if (static_cast<long long>(g.nx()) * g.ny() > std::numeric_limits<int>::max() / 2)
         throw std::invalid_argument("extended transform must fit plan dimensions");
-      x = std::make_unique<LineBatch<Exec>>(exec, g.nx(), g.local_ny(), 1, g.nx(), bx);
-      y = std::make_unique<LineBatch<Exec>>(exec, g.ny(), g.local_nx(), g.local_nx(), 1, by);
-      const int nr = g.nx() * g.local_ny(), nc = g.local_nx() * g.ny();
+      x = std::make_unique<LineBatch<Exec>>(exec, g.nx(), g.localNy(), 1, g.nx(), bx);
+      y = std::make_unique<LineBatch<Exec>>(exec, g.ny(), g.localNx(), g.localNx(), 1, by);
+      const int nr = g.nx() * g.localNy(), nc = g.localNx() * g.ny();
       row = View("boundary transform rows", nr);
       col = View("boundary transform columns", nc);
       modes = View("boundary transform modes", nc);
       lambda = View("boundary transform eigenvalues", nc);
       auto h_lambda = Kokkos::create_mirror_view(lambda);
       for (int j = 0; j < g.ny(); ++j)
-        for (int i = 0; i < g.local_nx(); ++i)
-          h_lambda(i + g.local_nx() * j) = eigenvalue(g.local_x0() + i, j);
+        for (int i = 0; i < g.localNx(); ++i)
+          h_lambda(i + g.localNx() * j) = eigenvalue(g.localX0() + i, j);
       Kokkos::deep_copy(lambda, h_lambda);
       if (g.size() == 1) return;
       packed = View("boundary transpose buffer", nr);
@@ -242,15 +242,15 @@ struct FieldRealTransformImpl final : FieldRealTransform::ImplBase {
       map = Indices("boundary transpose map", nr);
       auto h_map = Kokkos::create_mirror_view(map);
       for (int r = 0; r < g.size(); ++r) {
-        const int width = core::BoundaryGrid::block_count(g.nx(), g.size(), r);
-        const int x0 = core::BoundaryGrid::block_start(g.nx(), g.size(), r);
-        const int h = core::BoundaryGrid::block_count(g.ny(), g.size(), r);
-        const int y0 = core::BoundaryGrid::block_start(g.ny(), g.size(), r);
-        row_count.push_back(width * g.local_ny());
-        row_offset.push_back(x0 * g.local_ny());
-        col_count.push_back(h * g.local_nx());
-        col_offset.push_back(y0 * g.local_nx());
-        for (int j = 0; j < g.local_ny(); ++j)
+        const int width = core::BoundaryGrid::blockCount(g.nx(), g.size(), r);
+        const int x0 = core::BoundaryGrid::blockStart(g.nx(), g.size(), r);
+        const int h = core::BoundaryGrid::blockCount(g.ny(), g.size(), r);
+        const int y0 = core::BoundaryGrid::blockStart(g.ny(), g.size(), r);
+        row_count.push_back(width * g.localNy());
+        row_offset.push_back(x0 * g.localNy());
+        col_count.push_back(h * g.localNx());
+        col_offset.push_back(y0 * g.localNx());
+        for (int j = 0; j < g.localNy(); ++j)
           for (int i = 0; i < width; ++i)
             h_map(row_offset.back() + j * width + i) = j * g.nx() + x0 + i;
       }
@@ -265,12 +265,12 @@ struct FieldRealTransformImpl final : FieldRealTransform::ImplBase {
   }
 
   double eigenvalue(int i, int j) const {
-    return fft::real_eigenvalue(basis_x, i, grid.nx(), grid.hx()) +
-           fft::real_eigenvalue(basis_y, j, grid.ny(), grid.hy());
+    return fft::realEigenvalue(basis_x, i, grid.nx(), grid.hx()) +
+           fft::realEigenvalue(basis_y, j, grid.ny(), grid.hy());
   }
 
   void transpose(bool reverse) const {
-    if (!reverse) pack_columns(exec, row, packed, map);
+    if (!reverse) packColumns(exec, row, packed, map);
     if constexpr (is_device_exec_v<Exec>) {
       if (use_aware) {
         exec.fence();
@@ -310,16 +310,16 @@ struct FieldRealTransformImpl final : FieldRealTransform::ImplBase {
                           col.data(), col_count.data(), col_offset.data(), MPI_DOUBLE, comm);
       if (rc != MPI_SUCCESS) throw std::runtime_error("FieldRealTransform: MPI_Alltoallv failed");
     }
-    if (reverse) unpack_rows(exec, packed, row, map);
+    if (reverse) unpackRows(exec, packed, row, map);
   }
 
-  void run_forward(const ConstView& in, const View& out) const {
+  void runForward(const ConstView& in, const View& out) const {
     x->forward(exec, in, row);
     if (grid.size() > 1) transpose(false);
     y->forward(exec, grid.size() == 1 ? row : col, out);
   }
 
-  void run_inverse(const ConstView& in, const View& out) const {
+  void runInverse(const ConstView& in, const View& out) const {
     if (grid.size() == 1) {
       y->inverse(exec, in, row);
     } else {
@@ -329,45 +329,45 @@ struct FieldRealTransformImpl final : FieldRealTransform::ImplBase {
     x->inverse(exec, row, out);
   }
 
-  void run_reference_inverse(const ConstView& in, const View& out,
+  void runReferenceInverse(const ConstView& in, const View& out,
                              double mass, double scale) const {
-    run_forward(in, modes);
-    divide_modes(exec, modes, lambda, mass, scale);
-    run_inverse(modes, out);
+    runForward(in, modes);
+    divideModes(exec, modes, lambda, mass, scale);
+    runInverse(modes, out);
   }
 
   void forward(const Field<double>& rows, Field<double>& columns) override {
-    core::collective_guard(grid.communicator(), "FieldRealTransform forward", [&] {
+    core::collectiveGuard(grid.communicator(), "FieldRealTransform forward", [&] {
       FieldAccess::check<Exec>(rows);
       FieldAccess::check<Exec>(columns);
-      if (&rows == &columns || rows.shape3() != std::array{grid.nx(), grid.local_ny(), 1} ||
-          columns.shape3() != std::array{grid.local_nx(), grid.ny(), 1})
+      if (&rows == &columns || rows.shape3() != std::array{grid.nx(), grid.localNy(), 1} ||
+          columns.shape3() != std::array{grid.localNx(), grid.ny(), 1})
         throw std::invalid_argument("expected distinct row and column slabs");
     });
-    run_forward(FieldAccess::view<Exec>(rows, true), FieldAccess::view<Exec>(columns, false));
+    runForward(FieldAccess::view<Exec>(rows, true), FieldAccess::view<Exec>(columns, false));
     exec.fence();
-    FieldAccess::mark_written<Exec>(columns);
+    FieldAccess::markWritten<Exec>(columns);
   }
 
   void inverse(const Field<double>& columns, Field<double>& rows) override {
-    core::collective_guard(grid.communicator(), "FieldRealTransform inverse", [&] {
+    core::collectiveGuard(grid.communicator(), "FieldRealTransform inverse", [&] {
       FieldAccess::check<Exec>(rows);
       FieldAccess::check<Exec>(columns);
-      if (&rows == &columns || rows.shape3() != std::array{grid.nx(), grid.local_ny(), 1} ||
-          columns.shape3() != std::array{grid.local_nx(), grid.ny(), 1})
+      if (&rows == &columns || rows.shape3() != std::array{grid.nx(), grid.localNy(), 1} ||
+          columns.shape3() != std::array{grid.localNx(), grid.ny(), 1})
         throw std::invalid_argument("expected distinct column and row slabs");
     });
-    run_inverse(FieldAccess::view<Exec>(columns, true), FieldAccess::view<Exec>(rows, false));
+    runInverse(FieldAccess::view<Exec>(columns, true), FieldAccess::view<Exec>(rows, false));
     exec.fence();
-    FieldAccess::mark_written<Exec>(rows);
+    FieldAccess::markWritten<Exec>(rows);
   }
 
-  void apply_inverse(const Field<double>& rhs, Field<double>& out,
+  void applyInverse(const Field<double>& rhs, Field<double>& out,
                      double mass, double scale) override {
-    core::collective_guard(grid.communicator(), "FieldRealTransform reference inverse", [&] {
+    core::collectiveGuard(grid.communicator(), "FieldRealTransform reference inverse", [&] {
       FieldAccess::check<Exec>(rhs);
       FieldAccess::check<Exec>(out);
-      if (rhs.shape3() != std::array{grid.nx(), grid.local_ny(), 1} ||
+      if (rhs.shape3() != std::array{grid.nx(), grid.localNy(), 1} ||
           out.shape3() != rhs.shape3())
         throw std::invalid_argument("expected compatible row slabs");
       if (!std::isfinite(mass) || !std::isfinite(scale) || mass < 0.0 || scale < 0.0 ||
@@ -381,23 +381,23 @@ struct FieldRealTransformImpl final : FieldRealTransform::ImplBase {
       MPI_Allreduce(params.data(), reduced.data(), 4, MPI_DOUBLE, MPI_MIN, comm);
       if (reduced[0] != -reduced[2] || reduced[1] != -reduced[3]) {
         throw std::invalid_argument(
-            "FieldRealTransform::apply_inverse: mass or scale differs across ranks");
+            "FieldRealTransform::applyInverse: mass or scale differs across ranks");
       }
     }
-    run_reference_inverse(FieldAccess::view<Exec>(rhs, true), FieldAccess::view<Exec>(out, false),
+    runReferenceInverse(FieldAccess::view<Exec>(rhs, true), FieldAccess::view<Exec>(out, false),
                           mass, scale);
     exec.fence();
-    FieldAccess::mark_written<Exec>(out);
+    FieldAccess::markWritten<Exec>(out);
   }
 
-  void apply_inverse_unchecked(const Field<double>& rhs, Field<double>& out,
+  void applyInverseUnchecked(const Field<double>& rhs, Field<double>& out,
                                double mass, double scale) override {
     FieldAccess::check<Exec>(rhs);
     FieldAccess::check<Exec>(out);
-    run_reference_inverse(FieldAccess::view<Exec>(rhs, true), FieldAccess::view<Exec>(out, false),
+    runReferenceInverse(FieldAccess::view<Exec>(rhs, true), FieldAccess::view<Exec>(out, false),
                           mass, scale);
     if constexpr (!is_device_exec_v<Exec>) exec.fence();
-    FieldAccess::mark_written<Exec>(out);
+    FieldAccess::markWritten<Exec>(out);
   }
 
   core::BoundaryGrid grid;
@@ -420,7 +420,7 @@ FieldRealTransform::FieldRealTransform(const core::BoundaryGrid& grid, fft::Real
   {
     const bool transport_ok =
         !(execution == ExecutionKind::Host && transport != DeviceTransport::Staged);
-    const std::string failure = core::collective_failure(
+    const std::string failure = core::collectiveFailure(
         transport_ok, "FieldRealTransform: device transport requires Device execution",
         grid.communicator());
     if (!failure.empty()) {
@@ -433,11 +433,11 @@ FieldRealTransform::FieldRealTransform(const core::BoundaryGrid& grid, fft::Real
         static_cast<int>(execution), static_cast<int>(transport)};
     auto root_params = local_params;
     const int rc = MPI_Bcast(root_params.data(), static_cast<int>(root_params.size()),
-                             MPI_INT, 0, core::to_mpi_comm(grid.communicator()));
+                             MPI_INT, 0, core::toMpiComm(grid.communicator()));
     if (rc != MPI_SUCCESS) {
       throw std::runtime_error("FieldRealTransform: MPI_Bcast failed");
     }
-    const std::string failure = core::collective_failure(
+    const std::string failure = core::collectiveFailure(
         local_params == root_params,
         "FieldRealTransform: ranks disagree on grid, basis, execution or transport",
         grid.communicator());
@@ -445,7 +445,7 @@ FieldRealTransform::FieldRealTransform(const core::BoundaryGrid& grid, fft::Real
       throw std::invalid_argument(failure);
     }
   }
-  impl_ = dispatch_exec(execution, [&](auto tag) -> std::unique_ptr<ImplBase> {
+  impl_ = dispatchExec(execution, [&](auto tag) -> std::unique_ptr<ImplBase> {
     using Exec = typename decltype(tag)::type;
     return std::make_unique<FieldRealTransformImpl<Exec>>(grid, bx, by, transport);
   });
@@ -461,14 +461,14 @@ void FieldRealTransform::inverse(const Field<double>& columns, Field<double>& ro
   impl_->inverse(columns, rows);
 }
 
-void FieldRealTransform::apply_inverse(const Field<double>& rhs, Field<double>& out,
+void FieldRealTransform::applyInverse(const Field<double>& rhs, Field<double>& out,
                                        double mass, double scale) {
-  impl_->apply_inverse(rhs, out, mass, scale);
+  impl_->applyInverse(rhs, out, mass, scale);
 }
 
-void FieldRealTransform::apply_inverse_unchecked(const Field<double>& rhs, Field<double>& out,
+void FieldRealTransform::applyInverseUnchecked(const Field<double>& rhs, Field<double>& out,
                                                  double mass, double scale) {
-  impl_->apply_inverse_unchecked(rhs, out, mass, scale);
+  impl_->applyInverseUnchecked(rhs, out, mass, scale);
 }
 
 }  // namespace alouette::detail

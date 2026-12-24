@@ -15,14 +15,14 @@ import alouette
 
 def main():
     model = alouette.Model("spinodal_ch")
-    spec = json.loads(model.physics_definition())
-    fingerprint = model.physics_fingerprint()
+    spec = json.loads(model.physicsDefinition())
+    fingerprint = model.physicsFingerprint()
     assert fingerprint.startswith("alouette-physics-v1:fnv1a64:")
     spec["grid"] = {"Nx": 16, "Ny": 12, "Lx": 8.0, "Ly": 6.0}
-    spec["initial_condition"] = {"mean": 0.2}
+    spec["initialCondition"] = {"mean": 0.2}
     spec["notes"] = "annotations are not physics"
-    assert alouette.Model("spinodal_ch", declaration=spec).physics_fingerprint() == fingerprint
-    assert alouette.Model("spinodal_ch", declaration=json.dumps(spec)).physics_fingerprint() == fingerprint
+    assert alouette.Model("spinodal_ch", declaration=spec).physicsFingerprint() == fingerprint
+    assert alouette.Model("spinodal_ch", declaration=json.dumps(spec)).physicsFingerprint() == fingerprint
     path = Path("identity_cli.json")
     path.write_text(json.dumps(spec))
     command = [sys.argv[1], "phase_field_run", "--model", str(path),

@@ -45,7 +45,7 @@ fails for `{1,4,1}`, `{4,1,1}` and `{2,2,1}`.
 
 For 3D the old guard was the no-empty-box condition for the z-only split, not
 the real bound, and the gap is large: a `64 × 64 × 4` grid went from 4 ranks to
-256. `choose_proc_grid()` in `src/fft/HeffteBackend.cxx` exploits this. It keeps
+256. `chooseProcGrid()` in `src/fft/HeffteBackend.cxx` exploits this. It keeps
 the historical single-axis z-split whenever `np <= Nz`, so every M2 measurement
 keeps its exact layout, and falls back to splitting y *and* z via heFFTe's own
 `make_procgrid2d()` otherwise.
@@ -61,7 +61,7 @@ np <= min( Ny·Nz , (Nx/2+1)·Nz , (Nx/2+1)·Ny )
 which for 2D collapses to `min(Ny, Nx/2+1)`, tighter than c2c's `min(Nx, Ny)`
 whenever `Nx/2+1 < Ny`. The backend enforces it (with that formula in the
 refusal message) on BOTH the real and the spectral box lists, refuses
-`pgrid[0] != 1` (x is never split under r2c, so `outbox_low == inbox_low` and
+`pgrid[0] != 1` (x is never split under r2c, so `outboxLow == inboxLow` and
 the spectral origins stay valid), and refuses empty pencils on either list.
 Measured and pinned by `fft.r2c_ceiling_2d_np4` / `fft.r2c_ceiling_2d_np40`
 (`tests/test_heffte_rank_ceiling.cxx`): a `64×64` 2D grid accepts np=40 under
@@ -70,7 +70,7 @@ c2c (ceiling 64) and refuses it under r2c (ceiling 33).
 ## 2. What the two-axis split does NOT change
 
 The offsets. `StabilizedSemiImplicit` reads `grid_.ox0/oy0/oz0` straight from
-`fft_->inbox_low()`, so `ksq`, the 2/3-rule dealiasing, the source terms, the
+`fft_->inboxLow()`, so `ksq`, the 2/3-rule dealiasing, the source terms, the
 writers and the HDF5 hyperslabs were already layout-agnostic. Nothing outside the
 backend and the `.pvti` halo needed changing.
 
@@ -139,7 +139,7 @@ layout.
 ## 6. Residual gaps
 
 1. ~~**`.pvti` output refuses a two-axis decomposition.**~~ **Resolved
-   (2026-11-16).** `write_pvti_mosaic` now does two sequential face exchanges:
+   (2026-11-16).** `writePvtiMosaic` now does two sequential face exchanges:
    z first, then y, with the y exchange carrying the z halo so the corner
    element arrives with the second. Neighbours come from the gathered box list,
    not `rank ± 1`; a non-Cartesian box list is refused rather than written with

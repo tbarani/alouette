@@ -31,17 +31,17 @@ struct Subcommand {
  * \param argv Argument vector.
  * \return Process exit code (0 success, 2 usage/config error, 1 runtime error).
  */
-int fission_gas_run_main(int argc, char** argv);
+int fissionGasRunMain(int argc, char** argv);
 
 /** \brief Print `fission_gas_run` usage text to stdout. */
-void fission_gas_run_help();
+void fissionGasRunHelp();
 
 /** \brief Look up a subcommand descriptor by name.
  * \param commands Subcommand descriptor table.
  * \param name Candidate command name.
  * \return Pointer to matching descriptor, or nullptr if not found.
  */
-const Subcommand* find_subcommand(std::span<const Subcommand> commands,
+const Subcommand* findSubcommand(std::span<const Subcommand> commands,
                                   std::string_view name) noexcept;
 
 /** \brief Check whether `--help` or `-h` appears in `argv[start_index..argc-1]`.
@@ -50,19 +50,19 @@ const Subcommand* find_subcommand(std::span<const Subcommand> commands,
  * \param start_index First index to inspect.
  * \return True if `--help` or `-h` is present.
  */
-bool has_help_flag(int argc, char** argv, int start_index = 1) noexcept;
+bool hasHelpFlag(int argc, char** argv, int start_index = 1) noexcept;
 
 /** \brief Return the active MPI rank (0 if MPI is uninitialized or finalized).
- * \return Rank in `Runtime::mpi_comm()` when `Runtime::usable()`, else `MPI_COMM_WORLD`.
+ * \return Rank in `Runtime::mpiComm()` when `Runtime::usable()`, else `MPI_COMM_WORLD`.
  */
-int cli_mpi_rank() noexcept;
+int cliMpiRank() noexcept;
 
 /** \brief Print a CLI error diagnostic to stderr on MPI rank 0 only.
  * \param cmd_name Subcommand name prefix (empty or null for top-level `alouette`).
  * \param message Diagnostic message.
  * \param usage_fn Optional usage printer invoked on rank 0 after the error line.
  */
-void report_cli_error(const char* cmd_name, const char* message,
+void reportCliError(const char* cmd_name, const char* message,
                       void (*usage_fn)()) noexcept;
 
 /** \brief Execute a CLI subcommand body with RAII runtime and rank-0 error handling.
@@ -73,7 +73,7 @@ void report_cli_error(const char* cmd_name, const char* message,
  * \return 0 (or `body_fn` return value) on success, 2 on usage/JSON error, 1 on runtime error.
  */
 template <class Fn>
-int run_cli_driver(const char* cmd_name, void (*usage_fn)(), Fn&& body_fn) {
+int runCliDriver(const char* cmd_name, void (*usage_fn)(), Fn&& body_fn) {
   CliRuntime runtime(cmd_name != nullptr ? cmd_name : "");
   try {
     if constexpr (std::is_invocable_v<Fn, CliRuntime&>) {
@@ -92,13 +92,13 @@ int run_cli_driver(const char* cmd_name, void (*usage_fn)(), Fn&& body_fn) {
       }
     }
   } catch (const std::invalid_argument& e) {
-    report_cli_error(cmd_name, e.what(), usage_fn);
+    reportCliError(cmd_name, e.what(), usage_fn);
     return 2;
   } catch (const nlohmann::json::exception& e) {
-    report_cli_error(cmd_name, e.what(), usage_fn);
+    reportCliError(cmd_name, e.what(), usage_fn);
     return 2;
   } catch (const std::exception& e) {
-    report_cli_error(cmd_name, e.what(), nullptr);
+    reportCliError(cmd_name, e.what(), nullptr);
     return 1;
   }
 }

@@ -7,11 +7,11 @@
     "c"
   ],
   "parameters": {
-    "ca_eq": 0.7,
-    "cb_eq": 0.2,
-    "chi_a": 0.8,
-    "chi_b": 1.2,
-    "mu_eq": 0.1,
+    "caEq": 0.7,
+    "cbEq": 0.2,
+    "chiA": 0.8,
+    "chiB": 1.2,
+    "muEq": 0.1,
     "W": 1.0,
     "kappa": 0.02,
     "L": 0.0,
@@ -19,7 +19,7 @@
     "S": 0.0
   },
   "helmholtz": "W * phi**2 * (1 - phi)**2",
-  "gradient_coeff": {
+  "gradientCoeff": {
     "phi": "kappa",
     "c": 0.0
   },
@@ -31,14 +31,14 @@
     "phi": "S",
     "c": "S"
   },
-  "grand_potential": {
-    "composition_field": "c",
+  "grandPotential": {
+    "compositionField": "c",
     "phases": {
       "alpha": {
-        "f": "(c - ca_eq)**2 / (2*chi_a) + mu_eq*c"
+        "f": "(c - caEq)**2 / (2*chiA) + muEq*c"
       },
       "beta": {
-        "f": "(c - cb_eq)**2 / (2*chi_b) + mu_eq*c"
+        "f": "(c - cbEq)**2 / (2*chiB) + muEq*c"
       }
     },
     "interpolation": {

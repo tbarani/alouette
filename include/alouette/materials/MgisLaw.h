@@ -64,7 +64,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \param time_step    The pseudo-time step dt handed to integrate()
    *                     (rate-independent behaviours ignore it; the creep
    *                     checks scale with it). Change it between pseudo-steps
-   *                     through set_time_step().
+   *                     through setTimeStep().
    * \param material_properties  Per-voxel material properties by their
    *                             MGIS names (e.g. "YoungModulus"), the
    *                             LOCAL-slab fields. An empty map serves a
@@ -89,7 +89,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \param dt The time step (positive, finite).
    * \throws std::invalid_argument On a non-physical value.
    */
-  void set_time_step(double dt);
+  void setTimeStep(double dt);
 
   /**
    * \brief Promote the state: s0 <- s1 (the verified update() direction).
@@ -107,7 +107,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument If `temperature` is non-finite.
    * \throws std::runtime_error If the behaviour declares no Temperature ESV.
    */
-  void set_temperature(double temperature, bool update_s0 = false);
+  void setTemperature(double temperature, bool update_s0 = false);
 
   /**
    * \brief Set a per-voxel temperature field on the Temperature external state variable.
@@ -117,7 +117,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument On shape mismatch, non-Host residency, or non-finite values.
    * \throws std::runtime_error If the behaviour declares no Temperature ESV.
    */
-  void set_temperature(const Field<double>& temperature, bool update_s0 = false);
+  void setTemperature(const Field<double>& temperature, bool update_s0 = false);
 
   /**
    * \brief Set a uniform scalar value on an arbitrary external state variable.
@@ -128,7 +128,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument If `value` is non-finite or the ESV is not scalar.
    * \throws std::runtime_error If `name` is not declared in `behaviour_->esvs`.
    */
-  void set_external_state_variable(const std::string& name, double value,
+  void setExternalStateVariable(const std::string& name, double value,
                                    bool update_s0 = false);
 
   /**
@@ -140,7 +140,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument On shape mismatch, non-Host residency, non-finite values, or non-scalar ESV.
    * \throws std::runtime_error If `name` is not declared in `behaviour_->esvs`.
    */
-  void set_external_state_variable(const std::string& name,
+  void setExternalStateVariable(const std::string& name,
                                    const Field<double>& field,
                                    bool update_s0 = false);
 
@@ -148,7 +148,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \brief List all declared internal state variable names in declaration order.
    * \return Vector of ISV names.
    */
-  std::vector<std::string> internal_state_variable_names() const;
+  std::vector<std::string> internalStateVariableNames() const;
 
   /**
    * \brief Query the number of scalar components of an internal state variable.
@@ -157,7 +157,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \return Component count under the active modelling hypothesis.
    * \throws std::invalid_argument If `name` is not declared in `behaviour_->isvs`.
    */
-  int internal_state_variable_components(const std::string& name) const;
+  int internalStateVariableComponents(const std::string& name) const;
 
   /**
    * \brief Extract one component of an internal state variable as a Host Field.
@@ -169,7 +169,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument If `name` is not declared.
    * \throws std::out_of_range If `component` is out of bounds.
    */
-  Field<double> internal_state_variable(const std::string& name,
+  Field<double> internalStateVariable(const std::string& name,
                                         int component = 0,
                                         bool committed = false) const;
 
@@ -183,7 +183,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument On unknown ISV, shape mismatch, non-Host residency, or non-finite values.
    * \throws std::out_of_range If `component` is out of bounds.
    */
-  void set_internal_state_variable(const std::string& name,
+  void setInternalStateVariable(const std::string& name,
                                    const Field<double>& field,
                                    int component = 0,
                                    bool also_commit_s0 = true);
@@ -193,7 +193,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    *
    * Saves s0 internal state variables, s0 gradients, s0 thermodynamic forces,
    * time step `dt_`, behaviour name, and hypothesis in `(nz, ny, nx)` C-order.
-   * Uses atomic `.tmp` + rename coordinated via `core::collective_failure`.
+   * Uses atomic `.tmp` + rename coordinated via `core::collectiveFailure`.
    *
    * \param path     Destination HDF5 file path.
    * \param grid     Spectral grid carrying global extents and this rank's slab origin.
@@ -201,7 +201,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument On invalid grid/slab geometry.
    * \throws std::runtime_error If HDF5 I/O or atomic rename fails on any rank.
    */
-  void save_state(const std::string& path, const SpectralGrid& grid,
+  void saveState(const std::string& path, const SpectralGrid& grid,
                   void* mpi_comm) const;
 
   /**
@@ -215,7 +215,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \param mpi_comm Opaque MPI communicator (`nullptr` maps to `MPI_COMM_WORLD`).
    * \throws std::runtime_error On file open/read error, metadata mismatch, or corrupt data.
    */
-  void load_state(const std::string& path, const SpectralGrid& grid,
+  void loadState(const std::string& path, const SpectralGrid& grid,
                   void* mpi_comm);
 
   /**
@@ -231,7 +231,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument If entries are non-finite, non-orthogonal, `det(R) <= 0`,
    *         or incompatible with `PlaneStrain`.
    */
-  void set_rotation(const std::array<double, 9>& r_row_major);
+  void setRotation(const std::array<double, 9>& r_row_major);
 
   /**
    * \brief Set a per-voxel crystal rotation matrix field mapping global to material frame.
@@ -241,7 +241,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument On wrong field count, shape mismatch, non-orthogonal or improper rotation,
    *         or incompatible out-of-plane rotation under `PlaneStrain`.
    */
-  void set_rotation_field(const std::vector<Field<double>>& r9_fields);
+  void setRotationField(const std::vector<Field<double>>& r9_fields);
 
   /**
    * \brief Convert per-voxel Bunge ZXZ Euler angles (radians) into 9 row-major rotation fields.
@@ -267,7 +267,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \return Nine Host-resident Fields `(R00..R22)` in row-major order.
    * \throws std::invalid_argument On shape mismatch, non-Host residency, or non-finite angles.
    */
-  static std::vector<Field<double>> euler_bunge_to_rotation(
+  static std::vector<Field<double>> eulerBungeToRotation(
       const Field<double>& phi1, const Field<double>& Phi,
       const Field<double>& phi2);
 
@@ -275,7 +275,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \brief Whether the loaded behaviour is a finite-strain behaviour.
    * \return True if `behaviour_->btype == STANDARDFINITESTRAINBEHAVIOUR`.
    */
-  bool is_finite_strain() const noexcept;
+  bool isFiniteStrain() const noexcept;
 
   /**
    * \brief Configure the finite-strain stress measure and consistent tangent operator.
@@ -287,13 +287,13 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \param stress_measure Target finite-strain stress measure.
    * \throws std::logic_error If the behaviour is not a finite-strain behaviour.
    */
-  void set_finite_strain_options(MgisFiniteStrainStress stress_measure);
+  void setFiniteStrainOptions(MgisFiniteStrainStress stress_measure);
 
   /**
-   * \brief Active finite-strain stress measure (only meaningful when `is_finite_strain()`).
+   * \brief Active finite-strain stress measure (only meaningful when `isFiniteStrain()`).
    * \return Active `MgisFiniteStrainStress`.
    */
-  MgisFiniteStrainStress finite_strain_stress() const noexcept {
+  MgisFiniteStrainStress finiteStrainStress() const noexcept {
     return finite_strain_stress_;
   }
 
@@ -334,7 +334,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \return Always true: the MGIS consistent-tangent integration backs
    *         this law.
    */
-  bool supports_tangent() const override { return true; }
+  bool supportsTangent() const override { return true; }
 
   /**
    * \brief The tangent path (INTEGRATION_CONSISTENT_TANGENT_OPERATOR):
@@ -352,7 +352,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::logic_error If finite-strain mode is `PK1` or `PK2`.
    * \throws std::runtime_error On a failed integration or a non-finite input.
    */
-  void stress_and_tangent(const std::vector<Field<double>>& strain,
+  void stressAndTangent(const std::vector<Field<double>>& strain,
                           std::vector<Field<double>>& sigma,
                           std::vector<Field<double>>& tangent) override;
 
@@ -368,7 +368,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument On component count or slab shape mismatch.
    * \throws std::runtime_error On non-finite input/output, PlaneStrain out-of-plane components, or failed integration.
    */
-  void stress_finite_strain(const std::vector<Field<double>>& F9,
+  void stressFiniteStrain(const std::vector<Field<double>>& F9,
                             std::vector<Field<double>>& stress9);
 
   /**
@@ -381,25 +381,25 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \throws std::invalid_argument On component count or slab shape mismatch.
    * \throws std::runtime_error On non-finite input/output, PlaneStrain out-of-plane components, or failed integration.
    */
-  void stress_and_tangent_finite_strain(const std::vector<Field<double>>& F9,
+  void stressAndTangentFiniteStrain(const std::vector<Field<double>>& F9,
                                         std::vector<Field<double>>& stress9,
                                         std::vector<Field<double>>& tangent81);
 
  private:
-  void pack_gradients(const std::vector<Field<double>>& strain) const;
-  void unpack_forces(std::vector<Field<double>>& sigma) const;
-  void unpack_forces_and_tangent(std::vector<Field<double>>& sigma,
+  void packGradients(const std::vector<Field<double>>& strain) const;
+  void unpackForces(std::vector<Field<double>>& sigma) const;
+  void unpackForcesAndTangent(std::vector<Field<double>>& sigma,
                                  std::vector<Field<double>>& tangent) const;
 
-  void pack_finite_gradients(const std::vector<Field<double>>& F9) const;
-  void unpack_finite_forces(std::vector<Field<double>>& stress9) const;
-  void unpack_finite_forces_and_tangent(const std::vector<Field<double>>& F9,
+  void packFiniteGradients(const std::vector<Field<double>>& F9) const;
+  void unpackFiniteForces(std::vector<Field<double>>& stress9) const;
+  void unpackFiniteForcesAndTangent(const std::vector<Field<double>>& F9,
                                         std::vector<Field<double>>& stress9,
                                         std::vector<Field<double>>& tangent81) const;
 
-  void pack_sym_as_finite_gradients(const std::vector<Field<double>>& strain) const;
-  void unpack_finite_cauchy_as_sym(std::vector<Field<double>>& sigma) const;
-  void unpack_finite_cauchy_tangent_as_sym(std::vector<Field<double>>& sigma,
+  void packSymAsFiniteGradients(const std::vector<Field<double>>& strain) const;
+  void unpackFiniteCauchyAsSym(std::vector<Field<double>>& sigma) const;
+  void unpackFiniteCauchyTangentAsSym(std::vector<Field<double>>& sigma,
                                            std::vector<Field<double>>& tangent) const;
 
   int nx_, ny_, nz_;

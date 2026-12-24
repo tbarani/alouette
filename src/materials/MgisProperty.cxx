@@ -53,7 +53,7 @@ constexpr int kSuccessStatus = 0;
  * \throws std::runtime_error If MGIS refuses the load, or the loaded
  *         description carries no evaluation function.
  */
-mgis::material_property::MaterialProperty load_property_or_throw(
+mgis::material_property::MaterialProperty loadPropertyOrThrow(
     const std::string& library_path, const std::string& property_name) {
   mgis::material_property::MaterialProperty property;
   try {
@@ -77,7 +77,7 @@ mgis::material_property::MaterialProperty load_property_or_throw(
  * \param inputs The declared inputs (declaration order).
  * \return The names in declaration order, or "(none)" for an empty list.
  */
-std::string declared_input_names(const std::vector<std::string>& inputs) {
+std::string declaredInputNames(const std::vector<std::string>& inputs) {
   std::string names;
   for (const auto& input : inputs) {
     if (!names.empty()) {
@@ -94,7 +94,7 @@ std::string declared_input_names(const std::vector<std::string>& inputs) {
  * \param shape The (nx, ny, nz) extents.
  * \return The extents as "(nx, ny, nz)".
  */
-std::string shape_text(const std::array<int, 3>& shape) {
+std::string shapeText(const std::array<int, 3>& shape) {
   return "(" + std::to_string(shape[0]) + ", " + std::to_string(shape[1]) +
          ", " + std::to_string(shape[2]) + ")";
 }
@@ -107,7 +107,7 @@ std::string shape_text(const std::array<int, 3>& shape) {
  * \param k The slow-axis index.
  * \return The position as "(i=..., j=..., k=...)".
  */
-std::string voxel_text(int i, int j, int k) {
+std::string voxelText(int i, int j, int k) {
   return "(i=" + std::to_string(i) + ", j=" + std::to_string(j) +
          ", k=" + std::to_string(k) + ")";
 }
@@ -124,7 +124,7 @@ std::string voxel_text(int i, int j, int k) {
  * \param values The argument values of the failing call.
  * \return The values as "Name = value, ...", or "(none)".
  */
-std::string argument_values_text(const std::vector<std::string>& names,
+std::string argumentValuesText(const std::vector<std::string>& names,
                                  const std::vector<mgis::real>& values) {
   std::string text;
   for (std::size_t c = 0; c != names.size(); ++c) {
@@ -155,7 +155,7 @@ std::string argument_values_text(const std::vector<std::string>& names,
  * \throws std::runtime_error On an undeclared key, a missing declared
  *         input, or disagreeing extents.
  */
-std::array<int, 3> validate_argument_fields(
+std::array<int, 3> validateArgumentFields(
     const mgis::material_property::MaterialProperty& property,
     const std::map<std::string, Field<double>>& args_per_voxel) {
   const std::string& property_full_name = property.material_property;
@@ -165,7 +165,7 @@ std::array<int, 3> validate_argument_fields(
       throw std::runtime_error(
           "MgisProperty: material property '" + property_full_name +
           "' declares no input named '" + entry.first + "'; declared inputs: " +
-          declared_input_names(property.inputs));
+          declaredInputNames(property.inputs));
     }
   }
   for (const auto& input : property.inputs) {
@@ -174,7 +174,7 @@ std::array<int, 3> validate_argument_fields(
           "MgisProperty: material property '" + property_full_name +
           "' declares the input '" + input +
           "' but no argument field was given for it; declared inputs: " +
-          declared_input_names(property.inputs));
+          declaredInputNames(property.inputs));
     }
   }
   const auto reference = args_per_voxel.begin()->second.shape3();
@@ -183,8 +183,8 @@ std::array<int, 3> validate_argument_fields(
     if (shape != reference) {
       throw std::runtime_error(
           "MgisProperty: argument fields '" + args_per_voxel.begin()->first +
-          "' " + shape_text(reference) + " and '" + entry.first + "' " +
-          shape_text(shape) +
+          "' " + shapeText(reference) + " and '" + entry.first + "' " +
+          shapeText(shape) +
           " have different extents; all argument fields of material property '" +
           property_full_name + "' must share one extent (it fixes the output)");
     }
@@ -203,13 +203,13 @@ std::array<int, 3> validate_argument_fields(
  *         status (with the flagged argument's rank when reported), the
  *         property's own message, the voxel and the argument values.
  */
-std::string evaluation_failure_text(
+std::string evaluationFailureText(
     const mgis::material_property::MaterialProperty& property,
     const mgis::material_property::OutputStatus& status, int i, int j, int k,
     const std::vector<mgis::real>& arguments) {
   std::string message =
       "MgisProperty: material property '" + property.material_property +
-      "' from '" + property.library + "' failed at " + voxel_text(i, j, k) +
+      "' from '" + property.library + "' failed at " + voxelText(i, j, k) +
       " with status " + std::to_string(status.status);
   if (status.bounds_status != 0) {
     // |bounds_status| is the rank (1-based) of the offending argument
@@ -228,7 +228,7 @@ std::string evaluation_failure_text(
     message.append(status.msg,
                    static_cast<std::size_t>(terminator - status.msg));
   }
-  message += "; arguments: " + argument_values_text(property.inputs, arguments);
+  message += "; arguments: " + argumentValuesText(property.inputs, arguments);
   return message;
 }
 
@@ -238,7 +238,7 @@ std::string evaluation_failure_text(
 // implementation: refuse an empty map (nothing would fix the output's
 // extent), load, validate the argument map against the declared inputs,
 // then one `fct` call per voxel in the x-fastest (k, j, i) order.
-Field<double> evaluate_property(
+Field<double> evaluateProperty(
     const std::string& library_path, const std::string& property_name,
     const std::map<std::string, Field<double>>& args_per_voxel) {
   if (args_per_voxel.empty()) {
@@ -247,8 +247,8 @@ Field<double> evaluate_property(
         property_name +
         "'; at least one is needed to fix the output's extent");
   }
-  const auto property = load_property_or_throw(library_path, property_name);
-  const auto shape = validate_argument_fields(property, args_per_voxel);
+  const auto property = loadPropertyOrThrow(library_path, property_name);
+  const auto shape = validateArgumentFields(property, args_per_voxel);
   // Resolve each declared input's field ONCE, outside the voxel loop: the
   // arguments vector below is then filled positionally in the property's
   // own declaration order, which is the only order the C entry point
@@ -274,16 +274,16 @@ Field<double> evaluate_property(
         const auto value =
             property.fct(&status, arguments.data(), nargs, kStrictPolicy);
         if (status.status != kSuccessStatus) {
-          throw std::runtime_error(evaluation_failure_text(
+          throw std::runtime_error(evaluationFailureText(
               property, status, i, j, k, arguments));
         }
         if (!std::isfinite(static_cast<double>(value))) {
           throw std::runtime_error(
               "MgisProperty: material property '" + property.material_property +
               "' from '" + property.library +
-              "' produced a non-finite value at " + voxel_text(i, j, k) +
+              "' produced a non-finite value at " + voxelText(i, j, k) +
               "; arguments: " +
-              argument_values_text(property.inputs, arguments));
+              argumentValuesText(property.inputs, arguments));
         }
         result.host(i, j, k) = static_cast<double>(value);
       }

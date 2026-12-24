@@ -32,7 +32,7 @@ constexpr double kDt = 0.02;
 constexpr int kSteps = 200;
 
 // Deterministic, decomposition-independent IC.
-double noise_at(int i, int j, int k) {
+double noiseAt(int i, int j, int k) {
   std::uint32_t h = 0x9E3779B9u;
   h ^= static_cast<std::uint32_t>(i) * 0x85EBCA6Bu;
   h ^= static_cast<std::uint32_t>(j) * 0xC2B2AE35u;
@@ -54,9 +54,9 @@ State measure(const alouette::StabilizedSemiImplicit& s) {
   const int nx = phi.extent(0);
   const int ny = phi.extent(1);
   const int nz = phi.extent(2);
-  const int x0 = s.local_x0();
-  const int y0 = s.local_y0();
-  const int z0 = s.local_z0();
+  const int x0 = s.localX0();
+  const int y0 = s.localY0();
+  const int z0 = s.localZ0();
 
   double l_sum = 0.0;
   double l_l2 = 0.0;
@@ -91,16 +91,16 @@ State measure(const alouette::StabilizedSemiImplicit& s) {
 }
 
 // 3D c2c round-trip and Parseval, straight through the backend.
-int check_fft(int rank) {
+int checkFft(int rank) {
   const int nx = kN, ny = kN, nz = kN;
-  auto fft = alouette::make_heffte_backend_c2c(nx, ny, nz,
-                                               alouette::Runtime::mpi_comm());
-  const int lx = fft->inbox_high()[0] - fft->inbox_low()[0] + 1;
-  const int ly = fft->inbox_high()[1] - fft->inbox_low()[1] + 1;
-  const int lz = fft->inbox_high()[2] - fft->inbox_low()[2] + 1;
-  const int x0 = fft->inbox_low()[0];
-  const int y0 = fft->inbox_low()[1];
-  const int z0 = fft->inbox_low()[2];
+  auto fft = alouette::makeHeffteBackendC2c(nx, ny, nz,
+                                               alouette::Runtime::mpiComm());
+  const int lx = fft->inboxHigh()[0] - fft->inboxLow()[0] + 1;
+  const int ly = fft->inboxHigh()[1] - fft->inboxLow()[1] + 1;
+  const int lz = fft->inboxHigh()[2] - fft->inboxLow()[2] + 1;
+  const int x0 = fft->inboxLow()[0];
+  const int y0 = fft->inboxLow()[1];
+  const int z0 = fft->inboxLow()[2];
 
   alouette::Field<double> in("in", lx, ly, lz);
   alouette::Field<std::complex<double>> spec("spec", lx, ly, lz);
@@ -161,22 +161,22 @@ static int run() {
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
-  int failures = check_fft(rank);
+  int failures = checkFft(rank);
 
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid grid(kN, kN, kN, kL, kL, kL);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
 
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
-  const int z0 = solver.local_z0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
+  const int z0 = solver.localZ0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
   const int nz = solver.field(0).extent(2);
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        solver.field(0).host(i, j, k) = noise_at(x0 + i, y0 + j, z0 + k);
+        solver.field(0).host(i, j, k) = noiseAt(x0 + i, y0 + j, z0 + k);
       }
     }
   }

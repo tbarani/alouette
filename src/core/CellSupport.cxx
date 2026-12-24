@@ -32,7 +32,7 @@ namespace cell {
  * already applied the Green operator, whose k = 0 symbols are zero; this
  * ordering is what makes `<eps> = E` exact (the `m4.mean_gradient` check).
  */
-void inject_mean_mode(const std::array<int, 3>& low,
+void injectMeanMode(const std::array<int, 3>& low,
                       std::vector<Field<std::complex<double>>>& hat,
                       const double* means, int n, double ntot) {
   if (low[0] == 0 && low[1] == 0 && low[2] == 0) {
@@ -47,8 +47,8 @@ void inject_mean_mode(const std::array<int, 3>& low,
  * \brief The global mean of a real slab field: one serial local sum, one
  *        `MPI_Allreduce`.
  */
-double global_mean(const Field<double>& f, void* mpi_comm, double ntot) {
-  MPI_Comm comm = to_mpi_comm(mpi_comm);
+double globalMean(const Field<double>& f, void* mpi_comm, double ntot) {
+  MPI_Comm comm = toMpiComm(mpi_comm);
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   const int nz = f.extent(2);
@@ -73,15 +73,15 @@ double global_mean(const Field<double>& f, void* mpi_comm, double ntot) {
  * floating-point sum must come out to the same last bit, so this loop is
  * not to be restructured.
  */
-double global_mean_product(const Field<double>& a, const Field<double>& b,
+double globalMeanProduct(const Field<double>& a, const Field<double>& b,
                            void* mpi_comm, double ntot) {
   if (a.extent(0) != b.extent(0) || a.extent(1) != b.extent(1) ||
       a.extent(2) != b.extent(2)) {
     throw std::invalid_argument(
-        "cell::global_mean_product: the two fields must have the same "
+        "cell::globalMeanProduct: the two fields must have the same "
         "extents");
   }
-  MPI_Comm comm = to_mpi_comm(mpi_comm);
+  MPI_Comm comm = toMpiComm(mpi_comm);
   const int nx = a.extent(0);
   const int ny = a.extent(1);
   const int nz = a.extent(2);
@@ -106,8 +106,8 @@ double global_mean_product(const Field<double>& a, const Field<double>& b,
  * must be the same number on every rank, or the "one operator" the fixed
  * point is defined by stops being one operator.
  */
-std::array<double, 2> global_minmax(const Field<double>& f, void* mpi_comm) {
-  MPI_Comm comm = to_mpi_comm(mpi_comm);
+std::array<double, 2> globalMinmax(const Field<double>& f, void* mpi_comm) {
+  MPI_Comm comm = toMpiComm(mpi_comm);
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   const int nz = f.extent(2);
@@ -141,7 +141,7 @@ std::array<double, 2> global_minmax(const Field<double>& f, void* mpi_comm) {
  * near-1 component silently normalized here would hide the caller's
  * mistake. Both drivers are v1 unit-load only (CellSupport.h).
  */
-int unit_load_index(const double* E, int n, const std::string& what) {
+int unitLoadIndex(const double* E, int n, const std::string& what) {
   int loaded = -1;
   int n_ones = 0;
   for (int a = 0; a < n; ++a) {

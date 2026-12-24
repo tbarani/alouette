@@ -91,22 +91,22 @@ Two phases, isothermal, one composition, parabolic free energies:
 
 ```
 f_alpha(c) = (c - ca)^2 / (2 chi_alpha)          (per phase, a function of c alone)
-Omega      = int [ W g(phi) + (kappa/2)|grad phi|^2 + sum_alpha h_alpha(phi) omega_alpha(mu) ]
+Omega      = int [ W g(phi) + (kappa/2)|grad phi|^2 + sum_alpha hAlpha(phi) omega_alpha(mu) ]
 omega_alpha(mu) = f_alpha(c_alpha(mu)) - mu c_alpha(mu) ,   f_alpha'(c_alpha(mu)) = mu
 ```
 
 The evolution equations are the Allen–Cahn equation for φ and mass conservation for c:
 
 ```
-dphi/dt = -L_phi [ W g'(phi) - kappa lap phi + sum_alpha h_alpha'(phi) omega_alpha(mu) ]
-dc/dt   = div( M grad mu ) ,        c = sum_alpha h_alpha(phi) c_alpha(mu)
+dphi/dt = -L_phi [ W g'(phi) - kappa lap phi + sum_alpha hAlpha'(phi) omega_alpha(mu) ]
+dc/dt   = div( M grad mu ) ,        c = sum_alpha hAlpha(phi) c_alpha(mu)
 ```
 
 which, expanded in μ, is
 
 ```
-chi_bar dmu/dt = div( M grad mu ) - sum_alpha c_alpha h_alpha'(phi) dphi/dt ,
-chi_bar = sum_alpha h_alpha chi_alpha ,     chi_alpha = dc_alpha/dmu = 1 / f_alpha''(c_alpha)
+chi_bar dmu/dt = div( M grad mu ) - sum_alpha c_alpha hAlpha'(phi) dphi/dt ,
+chi_bar = sum_alpha hAlpha chi_alpha ,     chi_alpha = dc_alpha/dmu = 1 / f_alpha''(c_alpha)
 ```
 
 ## 3. The decisive numerical fact
@@ -120,7 +120,7 @@ That is not a detail, it is the design. Two regimes:
 |---|---|---|
 | `chi_bar` | constant | varies across the interface only |
 | μ operator | `-(M/chi) k^2`, **exactly diagonal in Fourier space** | `(1/chi_bar) div(M grad mu)`, variable-coefficient |
-| Fits the existing `linear_symbol` split? | **yes, exactly** | no, needs a lagged coefficient or an operator split |
+| Fits the existing `linearSymbol` split? | **yes, exactly** | no, needs a lagged coefficient or an operator split |
 | Inversion `c_alpha(mu)` | analytic (below) | analytic (below) |
 
 For parabolic `f_alpha`, the inversion is closed-form and the transform is trivial:
@@ -155,7 +155,7 @@ would never exercise the offset handling at all.
 The Allen–Cahn driving force is then
 
 ```
-sum_alpha h_alpha'(phi) omega_alpha(mu) = h_alpha'(phi) [ (K_alpha - K_beta) + (cb - ca) mu ]
+sum_alpha hAlpha'(phi) omega_alpha(mu) = hAlpha'(phi) [ (K_alpha - K_beta) + (cb - ca) mu ]
 ```
 
 which **vanishes exactly at `mu*`** and is linear in `mu - mu*`. That is the correct physics:
@@ -173,22 +173,22 @@ operator constant-coefficient. It should integrate *more* cleanly than CH, not l
 ### 4.1 The `Model` interface (`include/alouette/models/Model.h`)
 
 The integrator composes `du_a/dt = L_a u_a + P_a[FT(n_a(u))]` and the model supplies
-`linear_symbol`, `explicit_rhs`, `nonlinear_symbol`, `stabilization`, `bulk_density`,
-`gradient_coeff`, `conserves_mass`.
+`linearSymbol`, `explicit_rhs`, `nonlinearSymbol`, `stabilization`, `bulkDensity`,
+`gradient_coeff`, `conservesMass`.
 
 **Good news: the μ equation needs no interface change.** Every piece maps onto an existing
 virtual, and the model is free to write *any* symbol into `L`:
 
 | grand-potential term | existing hook |
 |---|---|
-| `L_mu = -(M/chi) k^2` | `linear_symbol`; the model writes it directly |
-| `P_mu = 1` | `nonlinear_symbol` |
-| `n_mu = (1/chi_bar) [ -sum_alpha c_alpha h_alpha'(phi) dphi/dt ]` | `explicit_rhs` |
-| `L_phi = -L_phi kappa k^2`, `P_phi = 1`, `n_phi = -L_phi [ W g' + sum h_alpha' omega_alpha ]` | as for grain-growth AC today |
-| `F = int [ W g(phi) + (kappa/2)|grad phi|^2 ]` | `bulk_density` + `gradient_coeff` |
+| `L_mu = -(M/chi) k^2` | `linearSymbol`; the model writes it directly |
+| `P_mu = 1` | `nonlinearSymbol` |
+| `n_mu = (1/chi_bar) [ -sum_alpha c_alpha hAlpha'(phi) dphi/dt ]` | `explicitRhs` |
+| `L_phi = -L_phi kappa k^2`, `P_phi = 1`, `n_phi = -L_phi [ W g' + sum hAlpha' omega_alpha ]` | as for grain-growth AC today |
+| `F = int [ W g(phi) + (kappa/2)|grad phi|^2 ]` | `bulkDensity` + `gradient_coeff` |
 
 **One real gap: there is no way to ask the model for a *derived* physical field.** Every
-validation layer in §6 needs `c = sum_alpha h_alpha(phi) c_alpha(mu)`, which is neither an
+validation layer in §6 needs `c = sum_alpha hAlpha(phi) c_alpha(mu)`, which is neither an
 order parameter nor the bulk density. Mass conservation, the partition coefficient `k`, and
 the common-tangent check are all expressed in `c`. Without it the model cannot be validated
 at all.
@@ -203,13 +203,13 @@ Current top-level keys, unioned over all declarations:
 1. **per-phase free energies** `f_alpha(c)`, each a function of the composition alone. The
    Legendre transform is per phase and cannot be taken of a lumped `helmholtz`;
 2. **a composition variable** and its conjugate μ, neither of which exists in the schema;
-3. **interpolation functions** `h_alpha(phi)` declared explicitly, because `h_alpha'` appears
+3. **interpolation functions** `hAlpha(phi)` declared explicitly, because `hAlpha'` appears
    in *both* evolution equations. Today the interpolation is buried inside the `helmholtz`
    expression, where it cannot be differentiated or reused.
 
 ### 4.3 Codegen (`tools/codegen_free_energy.py`)
 
-The generator resolves declared symbols, rejects unknown ones, and emits `bulk_density` /
+The generator resolves declared symbols, rejects unknown ones, and emits `bulkDensity` /
 `gradient_coeff` / the symbols. It has no notion of phases, of a conjugate pair, or of an
 inverse. It already refuses unknown symbols loudly, which is the right precedent for §5.2.
 
@@ -218,7 +218,7 @@ inverse. It already refuses unknown symbols loudly, which is the right precedent
 ### 5.1 Schema v2: additive, not a rewrite
 
 Keep every existing key working unchanged (all nine current declarations must keep
-generating identical code, and that is a check). Add a `grand_potential` block:
+generating identical code, and that is a check). Add a `grandPotential` block:
 
 ```json
 {
@@ -231,8 +231,8 @@ generating identical code, and that is a check). Add a `grand_potential` block:
   "mobility": { "phi": "L" },
   "stabilization": { "phi": "S" },
 
-  "grand_potential": {
-    "composition_field": "mu",
+  "grandPotential": {
+    "compositionField": "mu",
     "phases": {
       "alpha": { "f": "(c - ca)**2 / (2*chi)" },
       "beta":  { "f": "(c - cb)**2 / (2*chi)" }
@@ -248,7 +248,7 @@ Notes on the shape:
 
 - `phases` is a map, not a list, so a third phase is additive (Aagesen 2018) and the
   generated code can name them.
-- `interpolation` is declared, not inferred, so `h_alpha'` is a generated symbol.
+- `interpolation` is declared, not inferred, so `hAlpha'` is a generated symbol.
 - The composition variable is a **dummy** in the phase expressions: `f` is a function of `c`
   only, and the codegen substitutes. That keeps the expressions readable and makes the
   Legendre transform unambiguous.
@@ -264,7 +264,7 @@ Notes on the shape:
    saying the inversion has no closed form. (A parabolic `f` inverts trivially; a quartic
    generally does not, and silently falling back to a runtime root find would hide a
    performance cliff inside a hot loop.)
-3. Emit `h_alpha'` from the declared interpolation.
+3. Emit `hAlpha'` from the declared interpolation.
 4. Emit the pointwise helpers as private members of the generated subclass, so the
    local-equilibrium evaluation stays *inside* the model and the public interface does not
    grow a "solve" verb.
@@ -276,7 +276,7 @@ Add a single narrow virtual to `Model`:
 ```cpp
 /// A named physical field derived from the order parameters, for validation and I/O.
 /// Returns false if `name` is not one this model provides.
-virtual bool derived_field(const std::string& name, const ConstFields& u,
+virtual bool derivedField(const std::string& name, const ConstFields& u,
                            Field<double>& out) const { return false; }
 ```
 
@@ -291,9 +291,9 @@ growing a virtual per diagnostic. It is also the natural place for the checkpoin
 
 `phi` is non-conserved (AC). `mu` is declared **non-conserved** as well: the integrator's
 classification only selects the `L`/`P` *shape*, and the model writes both symbols
-explicitly, so the classification is bookkeeping. `conserves_mass(mu) = false` is correct: μ
+explicitly, so the classification is bookkeeping. `conservesMass(mu) = false` is correct: μ
 is not conserved; `c` is, and `c` is not a field. The mass-conservation check therefore runs
-on `derived_field("c")`, which is precisely why §5.3 is required.
+on `derivedField("c")`, which is precisely why §5.3 is required.
 
 ### 5.5 Deliberate non-goals
 
@@ -336,7 +336,7 @@ benchmark, or an independently recomputed number.
 | B | **δ-independence of `k`** | `k` must be δ-independent and equal the common-tangent value | **The entire point of KKS** |
 | C | Equilibrium interface, 1D | Analytic `sigma = sqrt(2 kappa W) int_0^1 sqrt(g) dphi`. For the standard `g = phi^2 (1-phi)^2` this is **`sqrt(2 kappa W) / 6`** exactly (sympy-verified), a single number to check on. Plus the analytic profile and **μ uniform** | Wrong κ/W calibration; a non-uniform μ breaks local equilibrium |
 | D | Steady-state growth, 1D | The classical sharp-interface 1D solution, what KKS themselves validate against | Wrong mobility/kinetics; residual trapping |
-| E | Conservation and the right functional | Mass on `derived_field("c")` to machine precision; **Helmholtz `F` non-increasing** | Gating on Ω, see below |
+| E | Conservation and the right functional | Mass on `derivedField("c")` to machine precision; **Helmholtz `F` non-increasing** | Gating on Ω, see below |
 | F | Convergence | Spectral in space; first order in dt | Reuses `spectral_grid_convergence` / `pf_dt_halving` |
 | G | 3D reproduces 2D statistics | The contract's check 4 | Reuses the np-invariance machinery |
 | H | Application anchor | GB bubble dihedral angle: `gamma_GB = 2 gamma_s cos(theta)`, a classic analytic result | Wrong GB/bubble energetics; spurious third phase |
@@ -369,8 +369,8 @@ the private pre-split archive.
 | # | Decision | Consequence |
 |---|---|---|
 | 1 | **Matched susceptibilities for M3**; the unmatched case becomes the named milestone **M3b** | M3's μ operator is exactly diagonal and needs no root find. M3b is written into the contract with its own check, so M3 cannot close green while the variable-coefficient operator has never been exercised |
-| 2 | **`derived_field` approved** as the single interface addition | String-keyed, defaulted to `false`, so no existing model changes. Every validation layer gets `c`; so do the checkpoint and the writers |
-| 3 | **The `grand_potential` schema block approved** as proposed | Additive. **Check: all nine existing declarations must keep generating byte-identical code** |
+| 2 | **`derivedField` approved** as the single interface addition | String-keyed, defaulted to `false`, so no existing model changes. Every validation layer gets `c`; so do the checkpoint and the writers |
+| 3 | **The `grandPotential` schema block approved** as proposed | Additive. **Check: all nine existing declarations must keep generating byte-identical code** |
 | 4 | **Option B for the negative control**. Implement the KKS Newton route as a second method | More work than a deliberately-wrong variant, but it is the two-method cross-check the NIST guide recommends, it gives layer B something that can genuinely fail, and it quantifies what grand-potential buys in accuracy and cost |
 | 5 | **`f` and `kappa` are non-dimensional by convention**; units are a prerequisite for the application layer | Keeps M3 simple. Real units (J/m², m²/s) are a schema-wide change and must be planned as one. Recorded as a prerequisite, since the application layer is not currently a milestone |
 

@@ -91,7 +91,7 @@ that do not apply are marked and explained in the file header:
 3. **solver**: `ThermalCell(grid, comm, lambda)`: `WillotFD` operator,
    harmonic faces, midpoint reference, Anderson on. It owns its own FFT
    backend (as the integrator does) and does not touch `time/`.
-4. **initial state**: `set_applied_gradient(E)` resets the iterate to
+4. **initial state**: `setAppliedGradient(E)` resets the iterate to
    $\varepsilon = E$; a deterministic zero-mean perturbation then moves it
    **off** the answer. That is not decoration: the parallel laminate's exact
    solution *is* $\varepsilon = E$, so a clean start would pass vacuously
@@ -181,7 +181,7 @@ $\min(N_x, N_y) = 64$ (it was run at np = 1, 2 and 4 while this README was
 written). The cell builds its own FFT backend internally, so the
 caller cannot ask it where this rank's slab is before constructing it; the
 example therefore builds a **probe** with the same factory the cell uses
-(`make_heffte_backend` with the cell's own transform kind, `FftKind::C2C`)
+(`makeHeffteBackend` with the cell's own transform kind, `FftKind::C2C`)
 and reads its inbox. That is a *checked*
 convention, not an assumed one: the constructor compares the $\lambda$ field's
 local extents with its own backend's box and throws a descriptive error on a
@@ -209,7 +209,7 @@ the *fields* and $\lambda^\*$, not the counts.
 ## The output frame (only when you pass a directory)
 
 `thermal_cell.cxx` queries its slab geometry via
-`alouette_examples::make_periodic_state(...)` and writes frames lazily through
+`alouette_examples::makePeriodicState(...)` and writes frames lazily through
 `FieldState` + `VtiPostProcessing` (which wraps `OutputSeries`). One frame
 carries three arrays:
 
@@ -349,7 +349,7 @@ and the `LocalLaw` seam, is example 13's `--mgis`.
 
 ## Reading a Mérope voxelization (`--structure`)
 
-The two fixtures above are built by `fill_two_layer` / `fill_disk`. The optional
+The two fixtures above are built by `fillTwoLayer` / `fillDisk`. The optional
 flags read a **Mérope** voxelization instead, the AMITEX workflow, `Zone.vtk` +
 `Coeffs.txt`, and solve a **d-load sweep** (2 or 3, from the file's own shape)
 on the loaded field:
@@ -375,7 +375,7 @@ per axis, because `SPACING` is the file's authority (design note §3), the
 example prints the derivation. The path is **parallel and 2D/3D**: a probe
 backend tells each rank its own slab (the backend's inbox is the only authority
 on the decomposition), each rank fills its own box through
-`voxel::fill_local`, and `np` that does not divide the split extent (y for a 2D
+`voxel::fillLocal`, and `np` that does not divide the split extent (y for a 2D
 file, z for a 3D one) is refused loudly on every rank. With an output directory
 the structure path writes **one frame per load** (the microstructure + that
 solve's gradient fields), so ParaView can flip through the responses; at
@@ -415,10 +415,10 @@ What the three map flags mean, and the one caveat that matters:
 
 * `--coeffs Coeffs.txt` is the Mérope/AMITEX convention: **line `i` (0-based)
   is the coefficient of phase `i`** (design note §2.6, `printCoeffs`), read by
-  `PhaseMap::from_coeffs`.
+  `PhaseMap::fromCoeffs`.
 * `--phase-map map.json` takes explicit pairs:
   `{"phases": [{"id": 0, "lambda": 1.5}, ...]}`, read by
-  `PhaseMap::from_json`.
+  `PhaseMap::fromJson`.
 * `--lambdas "0=1.0,1=50.0"` defines the same table inline
   (`PhaseMap::define` per pair), the no-file form; malformed pairs and
   non-physical values are refused at the cause.
@@ -472,7 +472,7 @@ image yields ids 0…255, a 16-bit one 0…65535 (the `uint16` id space exactly)
 so a black/white segmentation is the two phases `{0, 255}` and the map assigns
 the physics. This is a **label image, not an intensity image**: a 256-gray
 photo is not "smoothed" into phases; every gray the map does not cover
-refuses **loudly** through the ordinary D2 path (`fill_local` names the id),
+refuses **loudly** through the ordinary D2 path (`fillLocal` names the id),
 instead of being silently renumbered. That refusal *is* the proof that nothing
 was renumbered: a renumbering decoder would map the photo onto 256 fresh ids
 and fill it happily; here the first unmapped gray stops the run with its value
@@ -488,7 +488,7 @@ every refusal). The geometry is `(nx, ny, 1)` voxels with spacing
 deliberately not inferred, so the physics is the caller's rescale through
 `L = n·dx`, the same derivation as for a Mérope file. PNG **row 0 is grid
 `j = 0`** (no flip; ParaView draws y upward, so the image may appear
-vertically mirrored there; `pattern_16bit.png` is the fixture with y-flip
+vertically mirrored there; `pattern16bit.png` is the fixture with y-flip
 teeth). The reader is dispatched by extension, case-insensitively; anything
 that is neither `.vtk` nor `.png` is refused up front, naming **both** readers
 and their formats, and the two readers produce the same `VoxelStructure`, so
@@ -505,7 +505,7 @@ all of them.
 
 ### The fixture walkthrough
 
-`tests/reference/png/lam2d_8bit.png` is 64×64, gray 0 for `x < 32` else 255,
+`tests/reference/png/lam2d8bit.png` is 64×64, gray 0 for `x < 32` else 255,
 the `m4.laminate_2d` two-layer geometry rendered in gray levels. Mapped at the
 m4 contrast (`0 → 1`, `255 → 10`) its discrete anchors are the `m4`
 laminate's own: **series `20/11 = 1.8181818181818181`** (the load normal to
@@ -514,18 +514,18 @@ the layers, `lambda*_xx`) and **parallel `5.5`** (the load tangent,
 structure path's `eta_tol = 1e-8`.
 
 ```bash
-./build/examples/thermal_cell --structure tests/reference/png/lam2d_8bit.png --lambdas 0=1.0,255=10.0
+./build/examples/thermal_cell --structure tests/reference/png/lam2d8bit.png --lambdas 0=1.0,255=10.0
    # series 1.8181818181818181 / parallel 5.5 (the m4 laminate anchors)
 
 # the Python mirror, same flags:
 PYTHONPATH=$PWD/build/python python examples/12_thermal_cell/thermal_cell.py \
-    --structure tests/reference/png/lam2d_8bit.png --lambdas 0=1.0,255=10.0
+    --structure tests/reference/png/lam2d8bit.png --lambdas 0=1.0,255=10.0
 ```
 
 The characteristics lines are these (both frontends print them identically):
 
 ```
-   read tests/reference/png/lam2d_8bit.png: 64x64 pixels, Gray8, 2 phases in use
+   read tests/reference/png/lam2d8bit.png: 64x64 pixels, Gray8, 2 phases in use
    phase summary (decreasing surface fraction):
         phase 0:      2048 voxels   50.000000%   lambda = 1
         phase 255:    2048 voxels   50.000000%   lambda = 10
@@ -542,17 +542,17 @@ expected arrays) and the generator `tests/reference/png/generate.py`; PIL
 writes the real-encoder fixtures, and the hand-authored ones plant all five
 PNG filters and the multi-IDAT split. The decoder is cross-read against the
 real PIL reader, out of process, by `scripts/verify_png_gray.py` (itself
-self-tested: it must accept the valid fixtures and reject `corrupt_crc.png`),
+self-tested: it must accept the valid fixtures and reject `corruptCrc.png`),
 and the check `voxel.png_read` pins the whole `VoxelStructure` (dims,
 `nz = 1`, spacing `(1,1,1)`, `integral`, `scalar_name = Gray8/Gray16`) plus
 the **gray=id negative control**: a map covering only `{0, 1}` on this 0/255
 fixture refuses, naming 255. The pipeline check `voxel.png_thermal_cell` runs
-the fixture through `read_png_gray → PhaseMap → fill_local → ThermalCell` and
+the fixture through `readPngGray → PhaseMap → fillLocal → ThermalCell` and
 pins the two anchors above.
 
 ## Adapt it
 
-* **A different microstructure**: replace `fill_disk` / `fill_two_layer` with
+* **A different microstructure**: replace `fillDisk` / `fillTwoLayer` with
   any rule for the voxel field `lambda(x)`. It is **data**, not a declaration:
   no JSON, no codegen. (Building $\lambda(\phi)$ from a phase field is M6's
   bridge, deliberately out of scope here.) To load the field from a Mérope

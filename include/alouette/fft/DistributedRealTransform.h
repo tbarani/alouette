@@ -74,7 +74,7 @@ class DistributedRealTransform {
    *
    * Collective: local plan/allocation failures are coordinated before use.
    * Grid geometry and bases must agree across ranks. All execution methods
-   * except `eigenvalue` and `divide_diagonal` are collective as well.
+   * except `eigenvalue` and `divideDiagonal` are collective as well.
    *
    * \param grid The rectangle, its communicator and both rank layouts. The
    *             grid's `np <= min(nx, ny)` refusal is this class's refusal too:
@@ -97,34 +97,34 @@ class DistributedRealTransform {
   /// \return `grid().ny()`.
   int ny() const { return grid_.ny(); }
   /// Rows of this rank's physical slab.
-  /// \return `grid().local_ny()`.
-  int local_ny() const { return grid_.local_ny(); }
+  /// \return `grid().localNy()`.
+  int localNy() const { return grid_.localNy(); }
   /// Columns of this rank's coefficient block.
-  /// \return `grid().local_nx()`.
-  int local_nx() const { return grid_.local_nx(); }
+  /// \return `grid().localNx()`.
+  int localNx() const { return grid_.localNx(); }
   /// First GLOBAL row of this rank's physical slab.
-  /// \return `grid().local_y0()`.
-  int local_y0() const { return grid_.local_y0(); }
+  /// \return `grid().localY0()`.
+  int localY0() const { return grid_.localY0(); }
   /// First GLOBAL column of this rank's coefficient block, the mode offset the
   /// diagonal must use.
-  /// \return `grid().local_x0()`.
-  int local_x0() const { return grid_.local_x0(); }
+  /// \return `grid().localX0()`.
+  int localX0() const { return grid_.localX0(); }
   /// The rectangle and communicator this transform is bound to.
   /// \return The grid passed to the constructor.
   const core::BoundaryGrid& grid() const { return grid_; }
   /// Basis along the fast axis.
   /// \return `bx`.
-  RealBasis basis_x() const { return bx_; }
+  RealBasis basisX() const { return bx_; }
   /// Basis along the slow axis.
   /// \return `by`.
-  RealBasis basis_y() const { return by_; }
+  RealBasis basisY() const { return by_; }
 
   /// Elements of one rank's ROW (physical) slab.
   /// \return `nx * local_ny`.
-  std::size_t row_layout_size() const { return row_size_; }
+  std::size_t rowLayoutSize() const { return row_size_; }
   /// Elements of one rank's COLUMN (coefficient) block.
   /// \return `local_nx * ny`.
-  std::size_t column_layout_size() const { return column_size_; }
+  std::size_t columnLayoutSize() const { return column_size_; }
 
   /**
    * \brief The 2D eigenvalue of `A_unit` at GLOBAL mode indices.
@@ -133,15 +133,15 @@ class DistributedRealTransform {
    * column block `[x0_r, x0_r + nx_r)` that indexes its modes `0 .. nx_r - 1`
    * collapses every one of its modes toward `p = 0`, which is a smooth,
    * plausible, wrong preconditioner (the M2 lesson, in a new costume). So the
-   * only entry point takes global indices, and the block's own `local_x0()` is
-   * added by the caller of THIS function inside `divide_diagonal`.
+   * only entry point takes global indices, and the block's own `localX0()` is
+   * added by the caller of THIS function inside `divideDiagonal`.
    *
    * \param p Global fast-axis mode index, `0 <= p < nx()`.
    * \param q Global slow-axis mode index, `0 <= q < ny()`.
    * \return `lambda_x(p) + lambda_y(q)`, in the physical units the cell sizes
    *         `grid().hx()` / `grid().hy()` give.
    * \throws std::invalid_argument On an out-of-range mode or a non-positive
-   *         extent (through `real_eigenvalue`).
+   *         extent (through `realEigenvalue`).
    */
   double eigenvalue(int p, int q) const;
 
@@ -151,32 +151,32 @@ class DistributedRealTransform {
 
   /**
    * \brief Forward along the fast axis, in the ROW layout.
-   * \param in  Physical slab, `row_layout_size()` elements, read-only.
+   * \param in  Physical slab, `rowLayoutSize()` elements, read-only.
    * \param out Coefficient slab in the ROW layout. Must not alias `in`.
    * \throws std::invalid_argument If `in` and `out` alias.
    */
-  void transform_rows(const double* in, double* out) const;
+  void transformRows(const double* in, double* out) const;
   /**
    * \brief Inverse along the fast axis, in the ROW layout.
    * \param in  Coefficient slab in the ROW layout, read-only.
    * \param out Physical slab. Must not alias `in`.
    * \throws std::invalid_argument If `in` and `out` alias.
    */
-  void inverse_rows(const double* in, double* out) const;
+  void inverseRows(const double* in, double* out) const;
   /**
    * \brief Forward along the slow axis, in the COLUMN layout.
    * \param in  Coefficient slab in the COLUMN layout, read-only.
    * \param out Output in the COLUMN layout. Must not alias `in`.
    * \throws std::invalid_argument If `in` and `out` alias.
    */
-  void transform_columns(const double* in, double* out) const;
+  void transformColumns(const double* in, double* out) const;
   /**
    * \brief Inverse along the slow axis, in the COLUMN layout.
    * \param in  Slab in the COLUMN layout, read-only.
    * \param out Output in the COLUMN layout. Must not alias `in`.
    * \throws std::invalid_argument If `in` and `out` alias.
    */
-  void inverse_columns(const double* in, double* out) const;
+  void inverseColumns(const double* in, double* out) const;
 
   /**
    * \brief ROW layout -> COLUMN layout: one `MPI_Alltoallv`.
@@ -187,13 +187,13 @@ class DistributedRealTransform {
    * `y0_s * nx_r`, which is exactly where that block lives in the column
    * layout, so the receive goes straight into the caller's buffer.
    *
-   * \param rows    Physical slab, `row_layout_size()` elements, read-only.
-   * \param columns Coefficient block, `column_layout_size()` elements, written
+   * \param rows    Physical slab, `rowLayoutSize()` elements, read-only.
+   * \param columns Coefficient block, `columnLayoutSize()` elements, written
    *                in full by the exchange. Must not alias `rows`.
    * \throws std::invalid_argument On aliasing.
    * \throws std::runtime_error If MPI reports a failure.
    */
-  void to_columns(const double* rows, double* columns) const;
+  void toColumns(const double* rows, double* columns) const;
 
   /**
    * \brief COLUMN layout -> ROW layout: one `MPI_Alltoallv` plus a scatter.
@@ -206,20 +206,20 @@ class DistributedRealTransform {
    * row layout's leading dimension is the global `nx` — which is why this
    * direction cannot write into the caller's buffer directly.
    *
-   * \param columns Coefficient block, `column_layout_size()` elements,
+   * \param columns Coefficient block, `columnLayoutSize()` elements,
    *                read-only.
-   * \param rows    Physical slab, `row_layout_size()` elements. Must not alias
+   * \param rows    Physical slab, `rowLayoutSize()` elements. Must not alias
    *                `columns`.
    * \throws std::invalid_argument On aliasing.
    * \throws std::runtime_error If MPI reports a failure.
    */
-  void to_rows(const double* columns, double* rows) const;
+  void toRows(const double* columns, double* rows) const;
 
   /**
    * \brief Divide a coefficient block in place by `mass + scale * lambda(p,q)`.
    *
    * \param columns Coefficient block in the COLUMN layout, exactly
-   *                `column_layout_size()` elements (overwritten). The size is a
+   *                `columnLayoutSize()` elements (overwritten). The size is a
    *                precondition: a raw pointer cannot be checked, and the two
    *                layouts have different extents on every rank but one.
    * \param mass    Constant diagonal part, >= 0 and finite; identical on all ranks.
@@ -230,24 +230,24 @@ class DistributedRealTransform {
    *         compatibility condition and a gauge. Both refusals are functions of
    *         the CONFIGURATION alone, so every rank makes them identically and
    *         the preconditioner's hot path carries no collective — the class of
-   *         failure that would need `core::collective_failure` (house rule 9)
+   *         failure that would need `core::collectiveFailure` (house rule 9)
    *         cannot occur here, and `bc.distributed_transform` checks that the
    *         singular refusal really is what it claims to be.
    */
-  void divide_diagonal(double* columns, double mass, double scale) const;
+  void divideDiagonal(double* columns, double mass, double scale) const;
 
   /**
    * \brief Full forward: physical ROW slab -> coefficient COLUMN block.
-   * \param rows  Physical slab, `row_layout_size()` elements, read-only.
-   * \param coeff Coefficient block, `column_layout_size()` elements.
+   * \param rows  Physical slab, `rowLayoutSize()` elements, read-only.
+   * \param coeff Coefficient block, `columnLayoutSize()` elements.
    * \throws std::invalid_argument On aliasing (through the stages).
    */
   void forward(const double* rows, double* coeff) const;
 
   /**
    * \brief Full inverse: coefficient COLUMN block -> physical ROW slab.
-   * \param coeff Coefficient block, `column_layout_size()` elements, read-only.
-   * \param rows  Physical slab, `row_layout_size()` elements.
+   * \param coeff Coefficient block, `columnLayoutSize()` elements, read-only.
+   * \param rows  Physical slab, `rowLayoutSize()` elements.
    * \throws std::invalid_argument On aliasing (through the stages).
    */
   void inverse(const double* coeff, double* rows) const;
@@ -265,9 +265,9 @@ class DistributedRealTransform {
    * \param mass Constant diagonal part, >= 0 and finite.
    * \param scale Coefficient of `A_unit`, >= 0 and finite.
    * \throws std::invalid_argument On a bad `mass`/`scale` or a vanishing
-   *         diagonal (coordinated, as in `divide_diagonal`).
+   *         diagonal (coordinated, as in `divideDiagonal`).
    */
-  void apply_inverse(const double* rhs, double* out, double mass,
+  void applyInverse(const double* rhs, double* out, double mass,
                      double scale) const;
 
  private:
@@ -280,7 +280,7 @@ class DistributedRealTransform {
   /// \param n_out Elements written to `out`.
   /// \param who   Calling method's name, for the message.
   /// \throws std::invalid_argument If the two ranges overlap.
-  void check_alias(const double* in, std::size_t n_in, double* out,
+  void checkAlias(const double* in, std::size_t n_in, double* out,
                    std::size_t n_out, const char* who) const;
 
   core::BoundaryGrid grid_;
@@ -299,7 +299,7 @@ class DistributedRealTransform {
 
   /// Fast-axis eigenvalues for THIS rank's global column block, precomputed
   /// once in the constructor. `lambda_x_[i]` is the eigenvalue at global mode
-  /// `local_x0() + i`; the global offset is therefore still applied, just once.
+  /// `localX0() + i`; the global offset is therefore still applied, just once.
   std::vector<double> lambda_x_;
   /// Slow-axis eigenvalues for every global row, precomputed once.
   std::vector<double> lambda_y_;
@@ -315,7 +315,7 @@ class DistributedRealTransform {
   mutable std::vector<double> stage_columns_a_;
   /// Scratch: the COLUMN-layout buffer after the diagonal (inverse pass).
   mutable std::vector<double> stage_columns_b_;
-  /// Scratch: the contiguous receive region of `to_rows`, which cannot receive
+  /// Scratch: the contiguous receive region of `toRows`, which cannot receive
   /// into its destination because a block is a sub-range of each row.
   mutable std::vector<double> transpose_stage_;
 };

@@ -102,7 +102,7 @@ struct ComposedContext {
    * \return Canonical field index in `[0, fields.size())`.
    * \throws std::invalid_argument If `field_name` is not registered.
    */
-  int require_field(const std::string& field_name) const;
+  int requireField(const std::string& field_name) const;
 };
 
 /**
@@ -122,7 +122,7 @@ class EquationTerm {
    * \brief Short identifier string for this term kind.
    * \return Term kind label (e.g. `"allen_cahn"`, `"flux_transport"`).
    */
-  virtual std::string term_kind() const = 0;
+  virtual std::string termKind() const = 0;
 
   /**
    * \brief Resolve and validate field indices and parameters against `ctx`.
@@ -137,7 +137,7 @@ class EquationTerm {
    * \param field Canonical field index.
    * \return Required gradient, Laplacian, and flux flags for `field`.
    */
-  virtual FieldCapabilities field_capabilities_contrib(int field) const {
+  virtual FieldCapabilities fieldCapabilitiesContrib(int field) const {
     (void)field;
     return {};
   }
@@ -147,7 +147,7 @@ class EquationTerm {
    * \param field Canonical field index.
    * \return Additive \verbatim k^2 \endverbatim symbol coefficient.
    */
-  virtual double linear_coeff_k2(int field) const {
+  virtual double linearCoeffK2(int field) const {
     (void)field;
     return 0.0;
   }
@@ -157,7 +157,7 @@ class EquationTerm {
    * \param field Canonical field index.
    * \return Additive \verbatim k^4 \endverbatim symbol coefficient.
    */
-  virtual double linear_coeff_k4(int field) const {
+  virtual double linearCoeffK4(int field) const {
     (void)field;
     return 0.0;
   }
@@ -168,7 +168,7 @@ class EquationTerm {
    * \param mobility_out Output mobility when returning `NegMK2`.
    * \return Required symbol kind (`Any` when unconstrained).
    */
-  virtual NonlinearSymbolKind nonlinear_symbol_kind(int field,
+  virtual NonlinearSymbolKind nonlinearSymbolKind(int field,
                                                     double& mobility_out) const {
     (void)field;
     mobility_out = 0.0;
@@ -180,7 +180,7 @@ class EquationTerm {
    * \param field Canonical field index.
    * \return Suggested gradient coefficient, or `0.0` if none.
    */
-  virtual double gradient_coeff_hint(int field) const {
+  virtual double gradientCoeffHint(int field) const {
     (void)field;
     return 0.0;
   }
@@ -189,7 +189,7 @@ class EquationTerm {
    * \brief Serialize this term's canonical configuration to JSON text.
    * \return Compact JSON object string describing the term and its parameters.
    */
-  virtual std::string to_json() const = 0;
+  virtual std::string toJson() const = 0;
 
   /**
    * \brief Host fallback hook adding explicit density contributions to `N`.
@@ -201,7 +201,7 @@ class EquationTerm {
    * \param d Field derivatives (may be empty if gradients are not needed).
    * \param N Output real-space densities to accumulate into.
    */
-  virtual void add_explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
+  virtual void addExplicitRhs(const ConstFields& u, const FieldDerivatives& d,
                                 const Fields& N) const {
     (void)u;
     (void)d;
@@ -214,7 +214,7 @@ class EquationTerm {
    * \param d Field derivatives.
    * \param J Output flux buffers indexed `field * dim + axis`.
    */
-  virtual void add_flux_density(const ConstFields& u, const FieldDerivatives& d,
+  virtual void addFluxDensity(const ConstFields& u, const FieldDerivatives& d,
                                 Fields& J) const {
     (void)u;
     (void)d;
@@ -226,7 +226,7 @@ class EquationTerm {
    * \param u Current real fields in canonical order.
    * \param out Output bulk energy density buffer to accumulate into.
    */
-  virtual void add_bulk_density(const ConstFields& u, Field<double>& out) const {
+  virtual void addBulkDensity(const ConstFields& u, Field<double>& out) const {
     (void)u;
     (void)out;
   }
@@ -235,7 +235,7 @@ class EquationTerm {
    * \brief Whether this term is implemented as a built-in portable Kokkos term.
    * \return True for built-in subclasses, false for custom external subclasses.
    */
-  virtual bool is_builtin_portable() const noexcept { return false; }
+  virtual bool isBuiltinPortable() const noexcept { return false; }
 };
 
 /**
@@ -266,35 +266,35 @@ class AllenCahnTerm final : public EquationTerm {
                 DoubleWellKind variant = DoubleWellKind::ZeroOne);
 
   /// \return `"allen_cahn"`.
-  std::string term_kind() const override;
+  std::string termKind() const override;
   /// \param ctx Finalized context.
   void resolve(const ComposedContext& ctx) override;
   /// \param field Canonical field index.
   /// \return Linear \verbatim k^2 \endverbatim coefficient.
-  double linear_coeff_k2(int field) const override;
+  double linearCoeffK2(int field) const override;
   /// \param field Canonical field index.
   /// \param mobility_out Unused mobility output.
   /// \return `One` for the target field, `Any` otherwise.
-  NonlinearSymbolKind nonlinear_symbol_kind(int field,
+  NonlinearSymbolKind nonlinearSymbolKind(int field,
                                             double& mobility_out) const override;
   /// \param field Canonical field index.
   /// \return `kappa` for the target field, `0.0` otherwise.
-  double gradient_coeff_hint(int field) const override;
+  double gradientCoeffHint(int field) const override;
   /// \return Canonical JSON object string.
-  std::string to_json() const override;
+  std::string toJson() const override;
   /// \return True (runs via portable Kokkos kernel).
-  bool is_builtin_portable() const noexcept override { return true; }
+  bool isBuiltinPortable() const noexcept override { return true; }
 
   /// \return Target field name.
   const std::string& field() const noexcept { return field_; }
   /// \return Resolved canonical field index.
-  int field_index() const noexcept { return field_idx_; }
+  int fieldIndex() const noexcept { return field_idx_; }
   /// \return Mobility coefficient.
   double mobility() const noexcept { return mobility_; }
   /// \return Gradient coefficient.
   double kappa() const noexcept { return kappa_; }
   /// \return Double-well barrier height.
-  double barrier_W() const noexcept { return barrier_W_; }
+  double barrierW() const noexcept { return barrier_W_; }
   /// \return Double-well polynomial variant.
   DoubleWellKind variant() const noexcept { return variant_; }
 
@@ -335,35 +335,35 @@ class CahnHilliardTerm final : public EquationTerm {
                    DoubleWellKind variant = DoubleWellKind::ZeroOne);
 
   /// \return `"cahn_hilliard"`.
-  std::string term_kind() const override;
+  std::string termKind() const override;
   /// \param ctx Finalized context.
   void resolve(const ComposedContext& ctx) override;
   /// \param field Canonical field index.
   /// \return Linear \verbatim k^4 \endverbatim coefficient.
-  double linear_coeff_k4(int field) const override;
+  double linearCoeffK4(int field) const override;
   /// \param field Canonical field index.
   /// \param mobility_out Set to `mobility` when matching the target field.
   /// \return `NegMK2` for the target field, `Any` otherwise.
-  NonlinearSymbolKind nonlinear_symbol_kind(int field,
+  NonlinearSymbolKind nonlinearSymbolKind(int field,
                                             double& mobility_out) const override;
   /// \param field Canonical field index.
   /// \return `kappa` for the target field, `0.0` otherwise.
-  double gradient_coeff_hint(int field) const override;
+  double gradientCoeffHint(int field) const override;
   /// \return Canonical JSON object string.
-  std::string to_json() const override;
+  std::string toJson() const override;
   /// \return True (runs via portable Kokkos kernel).
-  bool is_builtin_portable() const noexcept override { return true; }
+  bool isBuiltinPortable() const noexcept override { return true; }
 
   /// \return Target field name.
   const std::string& field() const noexcept { return field_; }
   /// \return Resolved canonical field index.
-  int field_index() const noexcept { return field_idx_; }
+  int fieldIndex() const noexcept { return field_idx_; }
   /// \return Mobility coefficient.
   double mobility() const noexcept { return mobility_; }
   /// \return Gradient coefficient.
   double kappa() const noexcept { return kappa_; }
   /// \return Double-well barrier height.
-  double barrier_W() const noexcept { return barrier_W_; }
+  double barrierW() const noexcept { return barrier_W_; }
   /// \return Double-well polynomial variant.
   DoubleWellKind variant() const noexcept { return variant_; }
 
@@ -436,53 +436,53 @@ class GrandPotentialTerm final : public EquationTerm {
                      InterpKind interp_kind, double barrier_W, double kappa,
                      double D_ref_override = -1.0, double phi_mobility = 1.0);
 
-  /// \return `"grand_potential"`.
-  std::string term_kind() const override;
+  /// \return `"grandPotential"`.
+  std::string termKind() const override;
   /// \param ctx Finalized context.
   void resolve(const ComposedContext& ctx) override;
   /// \param field Canonical field index.
   /// \return Linear \verbatim k^2 \endverbatim coefficient.
-  double linear_coeff_k2(int field) const override;
+  double linearCoeffK2(int field) const override;
   /// \param field Canonical field index.
   /// \param mobility_out Unused mobility output.
   /// \return `One` on order parameters, `NegK2` on composition, `Any` otherwise.
-  NonlinearSymbolKind nonlinear_symbol_kind(int field,
+  NonlinearSymbolKind nonlinearSymbolKind(int field,
                                             double& mobility_out) const override;
   /// \param field Canonical field index.
   /// \return `kappa` on order parameters, `0.0` otherwise.
-  double gradient_coeff_hint(int field) const override;
+  double gradientCoeffHint(int field) const override;
   /// \return Canonical JSON object string.
-  std::string to_json() const override;
+  std::string toJson() const override;
   /// \return True (runs via portable Kokkos kernel).
-  bool is_builtin_portable() const noexcept override { return true; }
+  bool isBuiltinPortable() const noexcept override { return true; }
 
   /// \return Order-parameter field names.
-  const std::vector<std::string>& phi_fields() const noexcept { return phi_fields_; }
+  const std::vector<std::string>& phiFields() const noexcept { return phi_fields_; }
   /// \return Composition field name.
-  const std::string& comp_field() const noexcept { return comp_field_; }
+  const std::string& compField() const noexcept { return comp_field_; }
   /// \return Resolved canonical order-parameter indices.
-  const std::vector<int>& phi_indices() const noexcept { return phi_indices_; }
+  const std::vector<int>& phiIndices() const noexcept { return phi_indices_; }
   /// \return Resolved canonical composition index.
-  int comp_index() const noexcept { return comp_idx_; }
+  int compIndex() const noexcept { return comp_idx_; }
   /// \return Parabolic phase specifications.
   const std::vector<ParabolicPhaseSpec>& phases() const noexcept { return phases_; }
   /// \return Chemical mobility `M`.
   double mobility() const noexcept { return mobility_; }
   /// \return Allen-Cahn mobility `L_phi`.
-  double phi_mobility() const noexcept { return phi_mobility_; }
+  double phiMobility() const noexcept { return phi_mobility_; }
   /// \return Interpolation kind.
-  InterpKind interp_kind() const noexcept { return interp_kind_; }
+  InterpKind interpKind() const noexcept { return interp_kind_; }
   /// \return Double-well barrier height `W`.
-  double barrier_W() const noexcept { return barrier_W_; }
+  double barrierW() const noexcept { return barrier_W_; }
   /// \return Gradient coefficient `kappa`.
   double kappa() const noexcept { return kappa_; }
   /// \return Resolved reference diffusivity `D_ref`.
-  double reference_diffusivity() const noexcept { return D_ref_; }
+  double referenceDiffusivity() const noexcept { return D_ref_; }
   /// \return Configured `D_ref_override` (`-1.0` for automatic).
   double D_ref_override() const noexcept { return D_ref_override_; }
 
  private:
-  void validate_construction();
+  void validateConstruction();
 
   std::vector<std::string> phi_fields_;
   std::string comp_field_;
@@ -501,7 +501,7 @@ class GrandPotentialTerm final : public EquationTerm {
 /**
  * \brief Flux-divergence thermal transport term matching ThermalPhaseField.
  *
- * Declares `has_flux(field) = true`, `needs_gradient = true`, and
+ * Declares `hasFlux(field) = true`, `needs_gradient = true`, and
  * `needs_laplacian = true` ONLY on the participating fields (`field` and the
  * phase field controlling conductivity/latent heat).
  *
@@ -536,47 +536,47 @@ class FluxTransportTerm final : public EquationTerm {
                     double ref_diffusivity = -1.0);
 
   /// \return `"flux_transport"`.
-  std::string term_kind() const override;
+  std::string termKind() const override;
   /// \param ctx Finalized context.
   void resolve(const ComposedContext& ctx) override;
   /// \param field Canonical field index.
   /// \return Capabilities requested on participating fields only.
-  FieldCapabilities field_capabilities_contrib(int field) const override;
+  FieldCapabilities fieldCapabilitiesContrib(int field) const override;
   /// \param field Canonical field index.
   /// \return Linear \verbatim k^2 \endverbatim coefficient.
-  double linear_coeff_k2(int field) const override;
+  double linearCoeffK2(int field) const override;
   /// \param field Canonical field index.
   /// \param mobility_out Unused mobility output.
   /// \return `One` on the transported field, `Any` otherwise.
-  NonlinearSymbolKind nonlinear_symbol_kind(int field,
+  NonlinearSymbolKind nonlinearSymbolKind(int field,
                                             double& mobility_out) const override;
   /// \return Canonical JSON object string.
-  std::string to_json() const override;
+  std::string toJson() const override;
   /// \return True (runs via portable Kokkos kernel).
-  bool is_builtin_portable() const noexcept override { return true; }
+  bool isBuiltinPortable() const noexcept override { return true; }
 
   /// \return Transported field name.
   const std::string& field() const noexcept { return field_; }
   /// \return Phase field or derived temperature name passed at construction.
-  const std::string& temp_field_or_derived() const noexcept {
+  const std::string& tempFieldOrDerived() const noexcept {
     return temp_field_or_derived_;
   }
   /// \return Resolved canonical transported field index.
-  int field_index() const noexcept { return field_idx_; }
+  int fieldIndex() const noexcept { return field_idx_; }
   /// \return Resolved canonical phase field index.
-  int phi_index() const noexcept { return phi_idx_; }
+  int phiIndex() const noexcept { return phi_idx_; }
   /// \return Phase alpha diffusivity.
-  double alpha_a() const noexcept { return alpha_a_; }
+  double alphaA() const noexcept { return alpha_a_; }
   /// \return Phase beta diffusivity.
-  double alpha_b() const noexcept { return alpha_b_; }
+  double alphaB() const noexcept { return alpha_b_; }
   /// \return Interpolation kind.
-  InterpKind interp_kind() const noexcept { return interp_kind_; }
+  InterpKind interpKind() const noexcept { return interp_kind_; }
   /// \return Specific heat `cp`.
   double cp() const noexcept { return cp_; }
   /// \return Latent heat `S_L`.
   double latent() const noexcept { return latent_; }
   /// \return Resolved reference diffusivity `A`.
-  double reference_diffusivity() const noexcept { return A_; }
+  double referenceDiffusivity() const noexcept { return A_; }
 
  private:
   std::string field_;
@@ -620,22 +620,22 @@ class LatentHeatSourceTerm final : public EquationTerm {
                        InterpKind interp_kind = InterpKind::Cubic);
 
   /// \return `"latent_heat_source"`.
-  std::string term_kind() const override;
+  std::string termKind() const override;
   /// \param ctx Finalized context.
   void resolve(const ComposedContext& ctx) override;
   /// \return Canonical JSON object string.
-  std::string to_json() const override;
+  std::string toJson() const override;
   /// \return True (runs via portable Kokkos kernel).
-  bool is_builtin_portable() const noexcept override { return true; }
+  bool isBuiltinPortable() const noexcept override { return true; }
 
   /// \return Order-parameter field name.
-  const std::string& phi_field() const noexcept { return phi_field_; }
+  const std::string& phiField() const noexcept { return phi_field_; }
   /// \return Enthalpy field name.
-  const std::string& enthalpy_field() const noexcept { return enthalpy_field_; }
+  const std::string& enthalpyField() const noexcept { return enthalpy_field_; }
   /// \return Resolved canonical order-parameter index.
-  int phi_index() const noexcept { return phi_idx_; }
+  int phiIndex() const noexcept { return phi_idx_; }
   /// \return Resolved canonical enthalpy index.
-  int enthalpy_index() const noexcept { return enthalpy_idx_; }
+  int enthalpyIndex() const noexcept { return enthalpy_idx_; }
   /// \return Specific heat `cp`.
   double cp() const noexcept { return cp_; }
   /// \return Latent heat `S_L`.
@@ -645,7 +645,7 @@ class LatentHeatSourceTerm final : public EquationTerm {
   /// \return Order-parameter mobility `L_phi`.
   double mobility() const noexcept { return mobility_; }
   /// \return Interpolation kind.
-  InterpKind interp_kind() const noexcept { return interp_kind_; }
+  InterpKind interpKind() const noexcept { return interp_kind_; }
 
  private:
   std::string phi_field_;
@@ -679,18 +679,18 @@ class ReactionSourceTerm final : public EquationTerm {
                      std::vector<std::string> deps = {});
 
   /// \return `"reaction_source"`.
-  std::string term_kind() const override;
+  std::string termKind() const override;
   /// \param ctx Finalized context.
   void resolve(const ComposedContext& ctx) override;
   /// \return Canonical JSON object string.
-  std::string to_json() const override;
+  std::string toJson() const override;
   /// \return True (runs via portable Kokkos kernel).
-  bool is_builtin_portable() const noexcept override { return true; }
+  bool isBuiltinPortable() const noexcept override { return true; }
 
   /// \return Target field name.
   const std::string& field() const noexcept { return field_; }
   /// \return Resolved canonical field index.
-  int field_index() const noexcept { return field_idx_; }
+  int fieldIndex() const noexcept { return field_idx_; }
   /// \return Formula text.
   const std::string& expr() const noexcept { return expr_; }
   /// \return Explicit dependency list (may be empty).
@@ -719,7 +719,7 @@ class ComposedModel final : public Model {
 
   /**
    * \brief Construct an empty composed model.
-   * \param name Model name reported by `name()` and `physics_definition()`.
+   * \param name Model name reported by `name()` and `physicsDefinition()`.
    * \param params Initial typed parameter container.
    * \param execution Preferred execution backend (`Host` or `Cuda`/`Device`).
    * \throws std::invalid_argument If `name` is empty or CUDA is requested
@@ -754,7 +754,7 @@ class ComposedModel final : public Model {
    * \throws std::invalid_argument On empty/duplicate name, field limit exceeded,
    *         non-finite parameters, or negative `gradient_coeff`.
    */
-  void add_field(const std::string& name, bool conserved,
+  void addField(const std::string& name, bool conserved,
                  double stabilization = 0.0, double gradient_coeff = 0.0,
                  bool frozen = false);
 
@@ -767,7 +767,7 @@ class ComposedModel final : public Model {
    * \throws std::logic_error If called after `finalize()`.
    * \throws std::invalid_argument On empty/duplicate name or empty expression.
    */
-  void add_derived(const std::string& name, const std::string& expr,
+  void addDerived(const std::string& name, const std::string& expr,
                    const std::vector<std::string>& deps = {});
 
   /**
@@ -777,7 +777,7 @@ class ComposedModel final : public Model {
    * \throws std::logic_error If called after `finalize()`.
    * \throws std::invalid_argument On empty name or non-finite value.
    */
-  void set_parameter(const std::string& name, double value);
+  void setParameter(const std::string& name, double value);
 
   /**
    * \brief Append an equation term to the model assembly prior to `finalize()`.
@@ -785,12 +785,12 @@ class ComposedModel final : public Model {
    * \throws std::logic_error If called after `finalize()`.
    * \throws std::invalid_argument If `term` is null.
    */
-  void add_term(std::unique_ptr<EquationTerm> term);
+  void addTerm(std::unique_ptr<EquationTerm> term);
 
   /**
    * \brief Lock canonical field layout, validate terms, and compile kernels.
    *
-   * Must be called before querying `Model` methods or `field_index()`.
+   * Must be called before querying `Model` methods or `fieldIndex()`.
    *
    * \throws std::logic_error If already finalized or no fields were registered.
    * \throws std::invalid_argument If any term, derived expression, or symbol
@@ -802,7 +802,7 @@ class ComposedModel final : public Model {
    * \brief Query whether `finalize()` has completed.
    * \return True once finalized.
    */
-  bool is_finalized() const noexcept { return finalized_; }
+  bool isFinalized() const noexcept { return finalized_; }
 
   /**
    * \brief Return the preferred execution backend.
@@ -819,80 +819,80 @@ class ComposedModel final : public Model {
   /**
    * \brief Look up a field's canonical index (non-conserved first, conserved second).
    * \param name Registered field name.
-   * \return Canonical field index in `[0, n_fields())`.
+   * \return Canonical field index in `[0, nFields())`.
    * \throws std::logic_error If called before `finalize()`.
    * \throws std::invalid_argument If `name` is unknown.
    */
-  int field_index(const std::string& name) const;
+  int fieldIndex(const std::string& name) const;
 
   // ---- Model interface -----------------------------------------------------
 
   /// \return Number of non-conserved fields.
-  int n_nonconserved() const override;
+  int nNonconserved() const override;
   /// \return Number of conserved fields.
-  int n_conserved() const override;
+  int nConserved() const override;
   /// \return True if any field requires gradients, Laplacians, or flux transport.
-  bool needs_gradients() const override;
+  bool needsGradients() const override;
   /// \param field Canonical field index.
   /// \return Registered field name.
-  std::string field_name(int field) const override;
+  std::string fieldName(int field) const override;
   /// \param field Canonical field index.
   /// \return Per-field derivative, flux, and freezing capabilities.
-  FieldCapabilities field_capabilities(int field) const override;
+  FieldCapabilities fieldCapabilities(int field) const override;
 
   /// \param field Canonical field index.
   /// \param grid Spectral grid providing global wavenumbers.
   /// \param L Output linear symbol field.
-  void linear_symbol(int field, const SpectralGrid2D& grid,
+  void linearSymbol(int field, const SpectralGrid2D& grid,
                      Field<std::complex<double>>& L) const override;
   /// \param field Canonical field index.
   /// \param grid Spectral grid providing global wavenumbers.
   /// \param P Output nonlinear symbol field.
-  void nonlinear_symbol(int field, const SpectralGrid2D& grid,
+  void nonlinearSymbol(int field, const SpectralGrid2D& grid,
                         Field<std::complex<double>>& P) const override;
   /// \param field Canonical field index.
   /// \return Stabilization constant (0 for frozen fields).
   double stabilization(int field) const override;
   /// \param u Current real fields in canonical order.
   /// \param out Output bulk free-energy density field.
-  void bulk_density(const ConstFields& u, Field<double>& out) const override;
+  void bulkDensity(const ConstFields& u, Field<double>& out) const override;
   /// \param field Canonical field index.
   /// \return Gradient coefficient \verbatim kappa_a \endverbatim.
-  double gradient_coeff(int field) const override;
+  double gradientCoeff(int field) const override;
   /// \param field Canonical field index.
   /// \return True if the field is conserved.
-  bool conserves_mass(int field) const override;
+  bool conservesMass(int field) const override;
   /// \param field Canonical field index.
   /// \return True if a non-frozen flux term acts on `field`.
-  bool has_flux(int field) const override;
+  bool hasFlux(int field) const override;
   /// \param u Current real fields in canonical order.
   /// \param N Output real-space densities.
-  void explicit_rhs(const ConstFields& u, const Fields& N) const override;
+  void explicitRhs(const ConstFields& u, const Fields& N) const override;
   /// \param u Current real fields in canonical order.
   /// \param d Field gradients and Laplacians.
   /// \param N Output real-space densities.
-  void explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
+  void explicitRhs(const ConstFields& u, const FieldDerivatives& d,
                     const Fields& N) const override;
   /// \param u Current real fields in canonical order.
   /// \param d Field gradients and Laplacians.
   /// \param J Output flux buffers indexed `field * dim + axis`.
-  void flux_density(const ConstFields& u, const FieldDerivatives& d,
+  void fluxDensity(const ConstFields& u, const FieldDerivatives& d,
                     Fields& J) const override;
   /// \param name Derived field key.
   /// \param u Current real fields in canonical order.
   /// \param out Output derived field buffer.
   /// \return True if `name` is provided by this model.
-  bool derived_field(const std::string& name, const ConstFields& u,
+  bool derivedField(const std::string& name, const ConstFields& u,
                      Field<double>& out) const override;
   /// \return Model name.
   std::string name() const override;
   /// \return Canonical sorted physics definition JSON string.
-  std::string physics_definition() const override;
+  std::string physicsDefinition() const override;
 
  private:
-  void require_mutable(const char* caller) const;
-  void require_finalized(const char* caller) const;
-  void require_field_range(int field, const char* caller) const;
+  void requireMutable(const char* caller) const;
+  void requireFinalized(const char* caller) const;
+  void requireFieldRange(int field, const char* caller) const;
 
   struct Impl;
 

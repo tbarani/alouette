@@ -25,7 +25,7 @@ KOKKOS_INLINE_FUNCTION double harmonic(double a, double b) {
 }
 
 template <class Exec>
-bool positive_conductivity(const ConstRealView<Exec>& k) {
+bool positiveConductivity(const ConstRealView<Exec>& k) {
   if (k.extent(0) == 0) return true;
   std::size_t bad = 0;
   const Exec exec;
@@ -68,7 +68,7 @@ struct StencilAction {
 };
 
 template <class Exec>
-void rhs_impl(const Exec& exec, ConstRealView<Exec> s, ConstRealView<Exec> k,
+void rhsImpl(const Exec& exec, ConstRealView<Exec> s, ConstRealView<Exec> k,
               RealView<Exec> out, thermal::BoundaryData faces,
               int nx, int gy0, int gy, double ax, double ay, std::size_t n) {
   if (n == 0 || nx == 0) return;
@@ -87,7 +87,7 @@ void rhs_impl(const Exec& exec, ConstRealView<Exec> s, ConstRealView<Exec> k,
 }
 
 template <class Exec>
-void lift_impl(const Exec& exec, RealView<Exec> dst,
+void liftImpl(const Exec& exec, RealView<Exec> dst,
                int nx, int ny, int y0, bool xd,
                double low, double high, std::size_t n) {
   if (n == 0 || nx == 0 || ny == 0) return;
@@ -106,12 +106,12 @@ BoundaryStencil<Exec>::BoundaryStencil(const core::BoundaryGrid& grid,
                                        const Field<double>& conductivity,
                                        DeviceTransport transport)
     : grid_(grid), faces_(faces),
-      conductivity_("boundary conductivity", grid.nx(), grid.local_ny(), 1,
+      conductivity_("boundary conductivity", grid.nx(), grid.localNy(), 1,
                     is_device_exec_v<Exec> ? FieldResidency::Device : FieldResidency::Host),
       k_halos_("boundary coefficient halos", 2 * std::size_t(grid.nx())),
       u_halos_("boundary iterate halos", 2 * std::size_t(grid.nx())),
       rows_(grid, 1, transport) {
-  core::collective_guard(grid_.communicator(), "boundary faces", [&] {
+  core::collectiveGuard(grid_.communicator(), "boundary faces", [&] {
     const auto supported = [](thermal::FaceKind kind) {
       return kind == thermal::FaceKind::Dirichlet || kind == thermal::FaceKind::Insulated;
     };
@@ -131,24 +131,24 @@ BoundaryStencil<Exec>::BoundaryStencil(const core::BoundaryGrid& grid,
         -static_cast<double>(faces_.x_faces), -static_cast<double>(faces_.y_faces),
         -faces_.left, -faces_.right, -faces_.bottom, -faces_.top};
     double reduced[12]{};
-    const auto comm = core::to_mpi_comm(grid_.communicator());
+    const auto comm = core::toMpiComm(grid_.communicator());
     MPI_Allreduce(packed, reduced, 12, MPI_DOUBLE, MPI_MIN, comm);
     for (int k = 0; k < 6; ++k) {
       if (reduced[k] != -reduced[k + 6])
         throw std::invalid_argument("BoundaryStencil: boundary faces differ across ranks");
     }
   }
-  set_conductivity(conductivity);
+  setConductivity(conductivity);
 }
 
 template <class Exec>
-void BoundaryStencil<Exec>::set_conductivity(const Field<double>& conductivity) {
-  core::collective_guard(grid_.communicator(), "boundary conductivity", [&] {
+void BoundaryStencil<Exec>::setConductivity(const Field<double>& conductivity) {
+  core::collectiveGuard(grid_.communicator(), "boundary conductivity", [&] {
     check(conductivity);
-    if (!positive_conductivity<Exec>(FieldAccess::view<Exec>(conductivity, true)))
+    if (!positiveConductivity<Exec>(FieldAccess::view<Exec>(conductivity, true)))
       throw std::invalid_argument("conductivity must be finite and positive");
   });
-  conductivity_.copy_from(conductivity);
+  conductivity_.copyFrom(conductivity);
   rows_.exchange({{FieldAccess::view<Exec>(conductivity_, true), 0, k_halos_}});
 }
 
@@ -161,16 +161,16 @@ void BoundaryStencil<Exec>::check(const Field<double>& field) const {
 
 template <class Exec>
 void BoundaryStencil<Exec>::apply(const Field<double>& input, Field<double>& output) {
-  core::collective_guard(grid_.communicator(), "boundary apply", [&] {
+  core::collectiveGuard(grid_.communicator(), "boundary apply", [&] {
     check(input);
     check(output);
     if (&input == &output) throw std::invalid_argument("operator cannot apply in place");
   });
-  apply_unchecked(input, output);
+  applyUnchecked(input, output);
 }
 
 template <class Exec>
-void BoundaryStencil<Exec>::apply_unchecked(const Field<double>& input, Field<double>& output) {
+void BoundaryStencil<Exec>::applyUnchecked(const Field<double>& input, Field<double>& output) {
   rows_.exchange({{FieldAccess::view<Exec>(input, true), 0, u_halos_}});
   evaluate(&input, output);
 }
@@ -186,7 +186,7 @@ void BoundaryStencil<Exec>::evaluate(const Field<double>* input, Field<double>& 
   const std::size_t n = output.size();
   const int nx = grid_.nx();
   if (n == 0 || nx == 0) {
-    FieldAccess::mark_written<Exec>(output);
+    FieldAccess::markWritten<Exec>(output);
     return;
   }
   const bool diag = input == nullptr;
@@ -194,7 +194,7 @@ void BoundaryStencil<Exec>::evaluate(const Field<double>* input, Field<double>& 
   const ConstRealView<Exec> k = FieldAccess::view<Exec>(conductivity_, true);
   const ConstRealView<Exec> kh = k_halos_, uh = u_halos_;
   const auto out = FieldAccess::view<Exec>(output, false);
-  const int ny = grid_.local_ny(), gy0 = grid_.local_y0(), gy = grid_.ny();
+  const int ny = grid_.localNy(), gy0 = grid_.localY0(), gy = grid_.ny();
   const double ax = 1.0 / (grid_.hx() * grid_.hx());
   const double ay = 1.0 / (grid_.hy() * grid_.hy());
   const bool xd = faces_.x_faces == thermal::FaceKind::Dirichlet;
@@ -202,7 +202,7 @@ void BoundaryStencil<Exec>::evaluate(const Field<double>* input, Field<double>& 
   const Exec exec;
   Kokkos::parallel_for("boundary homogeneous stencil", RangePolicy<Exec>(exec, 0, n),
                        StencilAction<Exec>{u, k, kh, uh, out, nx, ny, gy0, gy, ax, ay, xd, yd, diag});
-  FieldAccess::mark_written<Exec>(output);
+  FieldAccess::markWritten<Exec>(output);
 }
 
 template <class Exec>
@@ -216,29 +216,29 @@ void BoundaryStencil<Exec>::rhs(const Field<double>& source, Field<double>& outp
     const ConstRealView<Exec> s = FieldAccess::view<Exec>(source, true);
     const ConstRealView<Exec> k = FieldAccess::view<Exec>(conductivity_, true);
     const auto out = FieldAccess::view<Exec>(output, false);
-    const int gy0 = grid_.local_y0(), gy = grid_.ny();
+    const int gy0 = grid_.localY0(), gy = grid_.ny();
     const double ax = 1.0 / (grid_.hx() * grid_.hx());
     const double ay = 1.0 / (grid_.hy() * grid_.hy());
     const Exec exec;
-    rhs_impl<Exec>(exec, s, k, out, faces_, nx, gy0, gy, ax, ay, n);
+    rhsImpl<Exec>(exec, s, k, out, faces_, nx, gy0, gy, ax, ay, n);
   }
-  FieldAccess::mark_written<Exec>(output);
+  FieldAccess::markWritten<Exec>(output);
 }
 
 template <class Exec>
 void BoundaryStencil<Exec>::lift(Field<double>& output) const {
   check(output);
   const std::size_t n = output.size();
-  const int nx = grid_.nx(), ny = grid_.ny(), y0 = grid_.local_y0();
+  const int nx = grid_.nx(), ny = grid_.ny(), y0 = grid_.localY0();
   if (n > 0 && nx > 0 && ny > 0) {
     const auto dst = FieldAccess::view<Exec>(output, false);
     const bool xd = faces_.x_faces == thermal::FaceKind::Dirichlet;
     const double low = xd ? faces_.left : faces_.bottom;
     const double high = xd ? faces_.right : faces_.top;
     const Exec exec;
-    lift_impl<Exec>(exec, dst, nx, ny, y0, xd, low, high, n);
+    liftImpl<Exec>(exec, dst, nx, ny, y0, xd, low, high, n);
   }
-  FieldAccess::mark_written<Exec>(output);
+  FieldAccess::markWritten<Exec>(output);
 }
 
 template class BoundaryStencil<HostExec>;

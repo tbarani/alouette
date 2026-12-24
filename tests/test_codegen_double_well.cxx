@@ -41,12 +41,12 @@ static int run() {
     std::fprintf(stderr, "FAIL: model.name() = %s\n", model.name().c_str());
     return 1;
   }
-  if (model.n_nonconserved() != 0 || model.n_conserved() != 1 ||
-      model.n_fields() != 1) {
+  if (model.nNonconserved() != 0 || model.nConserved() != 1 ||
+      model.nFields() != 1) {
     std::fprintf(stderr, "FAIL: field layout\n");
     return 1;
   }
-  if (!model.conserves_mass(0)) {
+  if (!model.conservesMass(0)) {
     std::fprintf(stderr, "FAIL: CH field must conserve mass\n");
     return 1;
   }
@@ -55,7 +55,7 @@ static int run() {
   alouette::Field<double> N("N", Nx, Ny);
   alouette::ConstFields u{std::cref(phi)};
   alouette::Fields Nv{std::ref(N)};
-  model.explicit_rhs(u, Nv);
+  model.explicitRhs(u, Nv);
 
   double max_err = 0.0;
   for (int j = 0; j < Ny; ++j) {
@@ -82,7 +82,7 @@ static int run() {
   }
   alouette::SpectralGrid2D grid(Nx, Ny, 1.0, 1.0);
   alouette::Field<double> fdens("f", Nx, Ny);
-  model.bulk_density(u, fdens);
+  model.bulkDensity(u, fdens);
   double fsum = 0.0;
   for (int j = 0; j < Ny; ++j) {
     for (int i = 0; i < Nx; ++i) {
@@ -92,17 +92,17 @@ static int run() {
   const double F = fsum * grid.dx * grid.dy;
   const double p = 0.5;
   const double expected_F = (p * p - 1.0) * (p * p - 1.0) / 4.0;  // area = 1
-  std::printf("codegen bulk_density err = %.3e\n", std::abs(F - expected_F));
+  std::printf("codegen bulkDensity err = %.3e\n", std::abs(F - expected_F));
   if (std::abs(F - expected_F) > 1e-14) {
-    std::fprintf(stderr, "FAIL: bulk_density mismatch\n");
+    std::fprintf(stderr, "FAIL: bulkDensity mismatch\n");
     return 1;
   }
 
   // Linear symbol: -k^4 ; nonlinear symbol: -k^2.
   alouette::Field<std::complex<double>> L("L", Nx, Ny);
   alouette::Field<std::complex<double>> P("P", Nx, Ny);
-  model.linear_symbol(0, grid, L);
-  model.nonlinear_symbol(0, grid, P);
+  model.linearSymbol(0, grid, L);
+  model.nonlinearSymbol(0, grid, P);
   double sym_err = 0.0;
   double sym_scale = 1.0;
   for (int j = 0; j < Ny; ++j) {

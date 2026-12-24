@@ -34,7 +34,7 @@ namespace alouette {
 
 namespace {
 
-MPI_Comm as_comm(void* comm) { return core::to_mpi_comm(comm); }
+MPI_Comm asComm(void* comm) { return core::toMpiComm(comm); }
 
 void fail(const std::string& what) {
   throw std::runtime_error("xdmf: HDF5 failed to " + what);
@@ -101,16 +101,16 @@ class H5Id {
   herr_t (*closer_)(hid_t){nullptr};
 };
 
-H5Id make_mpio_fapl(MPI_Comm comm, void* opaque_comm) {
+H5Id makeMpioFapl(MPI_Comm comm, void* opaque_comm) {
   H5Id fapl(H5Pcreate(H5P_FILE_ACCESS), H5Pclose);
-  const std::string create_failure = core::collective_failure(
+  const std::string create_failure = core::collectiveFailure(
       fapl.get() >= 0, "HDF5 failed to create file-access property list",
       opaque_comm);
   if (!create_failure.empty()) {
     throw std::runtime_error(create_failure);
   }
   const herr_t rc = H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL);
-  const std::string mpio_failure = core::collective_failure(
+  const std::string mpio_failure = core::collectiveFailure(
       rc >= 0, "HDF5 failed to enable parallel file access", opaque_comm);
   if (!mpio_failure.empty()) {
     throw std::runtime_error(mpio_failure);
@@ -118,7 +118,7 @@ H5Id make_mpio_fapl(MPI_Comm comm, void* opaque_comm) {
   return fapl;
 }
 
-H5Id slab_memory_space(int lnx, int lny, int lnz) {
+H5Id slabMemorySpace(int lnx, int lny, int lnz) {
   if (lnx <= 0 || lny <= 0 || lnz <= 0) {
     return H5Id(require(H5Screate(H5S_NULL), "create a null dataspace"),
                 H5Sclose);
@@ -131,7 +131,7 @@ H5Id slab_memory_space(int lnx, int lny, int lnz) {
               H5Sclose);
 }
 
-void select_slab(hid_t fspace, const OutputGrid& grid, int lnx, int lny,
+void selectSlab(hid_t fspace, const OutputGrid& grid, int lnx, int lny,
                  int lnz) {
   if (lnx <= 0 || lny <= 0 || lnz <= 0) {
     check(H5Sselect_none(fspace), "select nothing");
@@ -154,7 +154,7 @@ struct XdmfEntry {
   std::string grid_xml;
 };
 
-int parse_frame_suffix(const std::string& filename) {
+int parseFrameSuffix(const std::string& filename) {
   const std::string base = std::filesystem::path(filename).filename().string();
   const std::size_t dot = base.find_last_of('.');
   const std::string stem = (dot == std::string::npos) ? base : base.substr(0, dot);
@@ -177,7 +177,7 @@ int parse_frame_suffix(const std::string& filename) {
   return idx;
 }
 
-std::string extract_attr(const std::string& tag, const std::string& key) {
+std::string extractAttr(const std::string& tag, const std::string& key) {
   const std::string needle = key + "=\"";
   const std::size_t pos = tag.find(needle);
   if (pos == std::string::npos) {
@@ -191,7 +191,7 @@ std::string extract_attr(const std::string& tag, const std::string& key) {
   return tag.substr(start, end - start);
 }
 
-std::vector<XdmfEntry> parse_existing_xdmf(const std::string& path,
+std::vector<XdmfEntry> parseExistingXdmf(const std::string& path,
                                            double restart_time) {
   std::ifstream in(path, std::ios::binary);
   if (!in) {
@@ -226,8 +226,8 @@ std::vector<XdmfEntry> parse_existing_xdmf(const std::string& path,
         break;
       }
       const std::string tag = text.substr(grid, tag_end - grid + 1);
-      if (extract_attr(tag, "GridType") == "Collection" &&
-          extract_attr(tag, "CollectionType") == "Temporal") {
+      if (extractAttr(tag, "GridType") == "Collection" &&
+          extractAttr(tag, "CollectionType") == "Temporal") {
         collection_end = tag_end + 1;
         break;
       }
@@ -288,7 +288,7 @@ std::vector<XdmfEntry> parse_existing_xdmf(const std::string& path,
       throw std::runtime_error("XdmfWriter: malformed <Grid> tag in " + path);
     }
     const std::string open_tag = text.substr(grid_pos, tag_end - grid_pos + 1);
-    const std::string grid_type = extract_attr(open_tag, "GridType");
+    const std::string grid_type = extractAttr(open_tag, "GridType");
     if (grid_type == "Collection") {
       pos = tag_end + 1;
       continue;
@@ -319,7 +319,7 @@ std::vector<XdmfEntry> parse_existing_xdmf(const std::string& path,
       throw std::runtime_error("XdmfWriter: malformed <Time> tag in " + path);
     }
     const std::string time_tag = block.substr(time_pos, time_end - time_pos + 1);
-    const std::string val_str = extract_attr(time_tag, "Value");
+    const std::string val_str = extractAttr(time_tag, "Value");
     if (val_str.empty()) {
       throw std::runtime_error("XdmfWriter: <Time> missing Value in " + path);
     }
@@ -356,53 +356,53 @@ std::vector<XdmfEntry> parse_existing_xdmf(const std::string& path,
 
 }  // namespace
 
-void write_hdf5_snapshot(const std::string& path, const OutputGrid& grid,
+void writeHdf5Snapshot(const std::string& path, const OutputGrid& grid,
                          void* mpi_comm,
                          const std::vector<NamedField>& fields) {
-  MPI_Comm comm = as_comm(mpi_comm);
-  void* const opaque_comm = core::from_mpi_comm(comm);
+  MPI_Comm comm = asComm(mpi_comm);
+  void* const opaque_comm = core::fromMpiComm(comm);
 
   int lnx = 0;
   int lny = 0;
   int lnz = 0;
-  core::collective_guard(opaque_comm, "write_hdf5_snapshot preflight", [&] {
+  core::collectiveGuard(opaque_comm, "writeHdf5Snapshot preflight", [&] {
     if (path.empty()) {
-      throw std::invalid_argument("write_hdf5_snapshot: path must not be empty");
+      throw std::invalid_argument("writeHdf5Snapshot: path must not be empty");
     }
     if (fields.empty()) {
-      throw std::invalid_argument("write_hdf5_snapshot: no fields to write");
+      throw std::invalid_argument("writeHdf5Snapshot: no fields to write");
     }
     if (grid.global_nx <= 0 || grid.global_ny <= 0 || grid.global_nz <= 0) {
       throw std::invalid_argument(
-          "write_hdf5_snapshot: global extents must be > 0");
+          "writeHdf5Snapshot: global extents must be > 0");
     }
     std::unordered_set<std::string> seen_names;
     const Field<double>* first = fields.front().data;
     if (first == nullptr) {
-      throw std::invalid_argument("write_hdf5_snapshot: null field");
+      throw std::invalid_argument("writeHdf5Snapshot: null field");
     }
     for (const NamedField& f : fields) {
       if (f.name.empty()) {
         throw std::invalid_argument(
-            "write_hdf5_snapshot: field name must not be empty");
+            "writeHdf5Snapshot: field name must not be empty");
       }
       if (!seen_names.insert(f.name).second) {
         throw std::invalid_argument(
-            "write_hdf5_snapshot: duplicate field name '" + f.name + "'");
+            "writeHdf5Snapshot: duplicate field name '" + f.name + "'");
       }
       if (f.data == nullptr) {
-        throw std::invalid_argument("write_hdf5_snapshot: null field '" +
+        throw std::invalid_argument("writeHdf5Snapshot: null field '" +
                                     f.name + "'");
       }
       if (f.data->residency() != FieldResidency::Host) {
         throw std::invalid_argument(
-            "write_hdf5_snapshot: fields must be staged on Host");
+            "writeHdf5Snapshot: fields must be staged on Host");
       }
       if (f.data->extent(0) != first->extent(0) ||
           f.data->extent(1) != first->extent(1) ||
           f.data->extent(2) != first->extent(2)) {
         throw std::invalid_argument(
-            "write_hdf5_snapshot: all fields must share one slab shape");
+            "writeHdf5Snapshot: all fields must share one slab shape");
       }
     }
     lnx = first->extent(0);
@@ -413,17 +413,17 @@ void write_hdf5_snapshot(const std::string& path, const OutputGrid& grid,
         grid.local_y0 + lny > grid.global_ny ||
         grid.local_z0 + lnz > grid.global_nz) {
       throw std::invalid_argument(
-          "write_hdf5_snapshot: local slab does not fit the global grid");
+          "writeHdf5Snapshot: local slab does not fit the global grid");
     }
   });
 
-  H5Id fapl = make_mpio_fapl(comm, opaque_comm);
+  H5Id fapl = makeMpioFapl(comm, opaque_comm);
 
   const std::string tmp = path + ".tmp";
   H5Id file(H5Fcreate(tmp.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl.get()),
             H5Fclose);
-  const std::string create_failure = core::collective_failure(
-      file.get() >= 0, "write_hdf5_snapshot: HDF5 failed to create " + tmp,
+  const std::string create_failure = core::collectiveFailure(
+      file.get() >= 0, "writeHdf5Snapshot: HDF5 failed to create " + tmp,
       opaque_comm);
   if (!create_failure.empty()) {
     throw std::runtime_error(create_failure);
@@ -435,12 +435,12 @@ void write_hdf5_snapshot(const std::string& path, const OutputGrid& grid,
   H5Id fspace;
   H5Id mspace;
   H5Id dxpl;
-  core::collective_guard(opaque_comm, "write_hdf5_snapshot", [&] {
+  core::collectiveGuard(opaque_comm, "writeHdf5Snapshot", [&] {
     fspace = H5Id(
         require(H5Screate_simple(3, dims, nullptr), "create the dataspace"),
         H5Sclose);
-    mspace = slab_memory_space(lnx, lny, lnz);
-    select_slab(fspace.get(), grid, lnx, lny, lnz);
+    mspace = slabMemorySpace(lnx, lny, lnz);
+    selectSlab(fspace.get(), grid, lnx, lny, lnz);
 
     dxpl = H5Id(
         require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
@@ -456,9 +456,9 @@ void write_hdf5_snapshot(const std::string& path, const OutputGrid& grid,
     H5Id dset(H5Dcreate2(file.get(), dset_path.c_str(), H5T_NATIVE_DOUBLE,
                          fspace.get(), H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
               H5Oclose);
-    const std::string dcreate_failure = core::collective_failure(
+    const std::string dcreate_failure = core::collectiveFailure(
         dset.get() >= 0,
-        "write_hdf5_snapshot: HDF5 failed to create dataset " + dset_path,
+        "writeHdf5Snapshot: HDF5 failed to create dataset " + dset_path,
         opaque_comm);
     if (!dcreate_failure.empty()) {
       throw std::runtime_error(dcreate_failure);
@@ -469,18 +469,18 @@ void write_hdf5_snapshot(const std::string& path, const OutputGrid& grid,
         H5Dwrite(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                  dxpl.get(), buf);
     const std::string close_what = "close dataset " + dset_path;
-    core::collective_guard(opaque_comm, "write_hdf5_snapshot",
+    core::collectiveGuard(opaque_comm, "writeHdf5Snapshot",
                            [&] { dset.close(close_what.c_str()); });
-    const std::string write_failure = core::collective_failure(
+    const std::string write_failure = core::collectiveFailure(
         write_status >= 0,
-        "write_hdf5_snapshot: HDF5 failed to write dataset " + dset_path,
+        "writeHdf5Snapshot: HDF5 failed to write dataset " + dset_path,
         opaque_comm);
     if (!write_failure.empty()) {
       throw std::runtime_error(write_failure);
     }
   }
 
-  core::collective_guard(opaque_comm, "write_hdf5_snapshot",
+  core::collectiveGuard(opaque_comm, "writeHdf5Snapshot",
                          [&] { file.close("close snapshot file"); });
 
   MPI_Barrier(comm);
@@ -495,17 +495,17 @@ void write_hdf5_snapshot(const std::string& path, const OutputGrid& grid,
       std::filesystem::rename(tmp, path, ec);
       if (ec) {
         renamed = false;
-        rename_error = "write_hdf5_snapshot: cannot rename " + tmp + " to " +
+        rename_error = "writeHdf5Snapshot: cannot rename " + tmp + " to " +
                        path + ": " + ec.message();
       }
     }
   } catch (const std::exception& error) {
     renamed = false;
-    rename_error = std::string("write_hdf5_snapshot: rename failed: ") +
+    rename_error = std::string("writeHdf5Snapshot: rename failed: ") +
                    error.what();
   }
   const std::string rename_failure =
-      core::collective_failure(renamed, rename_error, opaque_comm);
+      core::collectiveFailure(renamed, rename_error, opaque_comm);
   if (!rename_failure.empty()) {
     throw std::runtime_error(rename_failure);
   }
@@ -540,7 +540,7 @@ XdmfWriter::XdmfWriter(const std::string& path, const OutputGrid& grid,
                                ec.message());
     }
     if (exists) {
-      retained = parse_existing_xdmf(path, restart_time);
+      retained = parseExistingXdmf(path, restart_time);
     }
   }
 
@@ -556,15 +556,15 @@ XdmfWriter::XdmfWriter(const std::string& path, const OutputGrid& grid,
   for (const XdmfEntry& e : retained) {
     out_ << e.grid_xml;
     ++count_;
-    const int parsed = parse_frame_suffix(e.h5_file);
+    const int parsed = parseFrameSuffix(e.h5_file);
     next_frame_ = std::max(next_frame_ + 1, parsed + 1);
   }
-  write_footer();
+  writeFooter();
 }
 
 XdmfWriter::~XdmfWriter() { close(); }
 
-void XdmfWriter::write_footer() {
+void XdmfWriter::writeFooter() {
   const std::streampos here = out_.tellp();
   out_ << "    </Grid>\n";
   out_ << "  </Domain>\n";
@@ -619,12 +619,12 @@ void XdmfWriter::append(double time, const std::string& h5_file,
   xml << "      </Grid>\n";
 
   out_ << xml.str();
-  write_footer();
+  writeFooter();
   if (!out_) {
     throw std::runtime_error("XdmfWriter::append: failed while writing XDMF");
   }
   ++count_;
-  const int parsed = parse_frame_suffix(h5_basename);
+  const int parsed = parseFrameSuffix(h5_basename);
   next_frame_ = std::max(next_frame_ + 1, parsed + 1);
 }
 

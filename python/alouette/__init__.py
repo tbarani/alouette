@@ -10,8 +10,8 @@ import gc
 import os
 import sys
 
-# Expose _alouette's libalouette_core symbols (e.g. alouette::detail::run_3d)
-# to dlopen()-loaded physics plugins from compile_physics() / load_physics(),
+# Expose _alouette's libalouette_core symbols (e.g. alouette::detail::run3d)
+# to dlopen()-loaded physics plugins from compilePhysics() / loadPhysics(),
 # then restore Python's default dlopen flags for unrelated imports.
 if hasattr(sys, "getdlopenflags") and hasattr(os, "RTLD_GLOBAL"):
     _prev_dlopen_flags = sys.getdlopenflags()
@@ -33,13 +33,13 @@ def session(allow_shared_gpu=False, device=False):
     """Manage the alouette runtime lifecycle cleanly with a `with` statement.
 
     \\param allow_shared_gpu Permit shared-GPU placement when `device=True`.
-    \\param device Call `configure_device(allow_shared=allow_shared_gpu)`
+    \\param device Call `configureDevice(allow_shared=allow_shared_gpu)`
                    before `init()`.
     \\return Context manager yielding `None` after initialization and
             running `gc.collect()` followed by `finalize()` on exit.
     """
     if device:
-        _alouette.configure_device(allow_shared=allow_shared_gpu)
+        _alouette.configureDevice(allow_shared=allow_shared_gpu)
     _alouette.init()
     completed = False
     try:

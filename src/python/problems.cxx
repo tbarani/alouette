@@ -51,7 +51,7 @@ namespace python {
 namespace {
 
 /// \cond INTERNAL
-alouette::ExecutionKind parse_problem_device(const std::string& device,
+alouette::ExecutionKind parseProblemDevice(const std::string& device,
                                              const char* caller) {
   if (device.empty() || device == "host") {
     return alouette::ExecutionKind::Host;
@@ -70,11 +70,11 @@ alouette::ExecutionKind parse_problem_device(const std::string& device,
 }
 
 template <typename T>
-std::shared_ptr<T> make_live_shared(T* raw) {
-  live_object_inc();
+std::shared_ptr<T> makeLiveShared(T* raw) {
+  liveObjectInc();
   return std::shared_ptr<T>(raw, [](T* ptr) {
     delete ptr;
-    live_object_dec();
+    liveObjectDec();
   });
 }
 
@@ -84,7 +84,7 @@ class ForwardingPostProcessing final : public alouette::PostProcessing {
       std::shared_ptr<alouette::PostProcessing> inner)
       : inner_(std::move(inner)) {
     if (!inner_) {
-      throw std::invalid_argument("add_post_processing: pp must not be null");
+      throw std::invalid_argument("addPostProcessing: pp must not be null");
     }
   }
 
@@ -104,26 +104,26 @@ class PyFieldState {
   PyFieldState(const alouette::SpectralGrid& grid, const std::string& device,
                int local_nx, int local_ny, int local_nz, int ox0, int oy0,
                int oz0)
-      : execution_(parse_problem_device(device, "FieldState")) {
+      : execution_(parseProblemDevice(device, "FieldState")) {
     if (execution_ == alouette::ExecutionKind::Device) {
-      require_init("FieldState");
+      requireInit("FieldState");
     }
     state_ = std::make_unique<alouette::FieldState>(
         grid, execution_, local_nx, local_ny, local_nz, ox0, oy0, oz0);
-    live_object_inc();
+    liveObjectInc();
   }
 
   PyFieldState(const alouette::core::BoundaryGrid& grid,
                const std::string& device)
-      : execution_(parse_problem_device(device, "FieldState")) {
+      : execution_(parseProblemDevice(device, "FieldState")) {
     if (execution_ == alouette::ExecutionKind::Device) {
-      require_init("FieldState");
+      requireInit("FieldState");
     }
     state_ = std::make_unique<alouette::FieldState>(grid, execution_);
-    live_object_inc();
+    liveObjectInc();
   }
 
-  ~PyFieldState() { live_object_dec(); }
+  ~PyFieldState() { liveObjectDec(); }
 
   PyFieldState(const PyFieldState&) = delete;
   PyFieldState& operator=(const PyFieldState&) = delete;
@@ -137,9 +137,9 @@ class PyFieldState {
     return execution_ == alouette::ExecutionKind::Device ? "cuda" : "host";
   }
 
-  std::array<int, 3> local_shape() const { return state_->local_shape(); }
+  std::array<int, 3> localShape() const { return state_->localShape(); }
 
-  std::array<int, 3> local_origin() const {
+  std::array<int, 3> localOrigin() const {
     const auto& g = state_->geometry();
     return {g.ox0, g.oy0, g.oz0};
   }
@@ -147,7 +147,7 @@ class PyFieldState {
   static std::unique_ptr<PyFieldState> periodic(
       const alouette::SpectralGrid& grid, const std::string& fft,
       const std::string& device, py::object comm) {
-    require_init("FieldState.periodic");
+    requireInit("FieldState.periodic");
     alouette::FftKind fft_kind = alouette::FftKind::R2C;
     if (fft == "r2c" || fft.empty()) {
       fft_kind = alouette::FftKind::R2C;
@@ -158,27 +158,27 @@ class PyFieldState {
           "FieldState.periodic: unknown fft '" + fft +
           "' (expected 'r2c' or 'c2c')");
     }
-    void* opaque = extract_mpi_comm(comm, "FieldState.periodic");
+    void* opaque = extractMpiComm(comm, "FieldState.periodic");
     if (opaque == nullptr) {
-      opaque = alouette::Runtime::mpi_comm();
+      opaque = alouette::Runtime::mpiComm();
     }
     const auto backend =
-        alouette::make_heffte_backend(fft_kind, grid.Nx, grid.Ny, grid.Nz,
+        alouette::makeHeffteBackend(fft_kind, grid.Nx, grid.Ny, grid.Nz,
                                       opaque);
-    const auto lo = backend->inbox_low();
-    const auto hi = backend->inbox_high();
+    const auto lo = backend->inboxLow();
+    const auto hi = backend->inboxHigh();
     return std::make_unique<PyFieldState>(
         grid, device, hi[0] - lo[0] + 1, hi[1] - lo[1] + 1,
         hi[2] - lo[2] + 1, lo[0], lo[1], lo[2]);
   }
 
-  void set_field_global(
+  void setFieldGlobal(
       const std::string& name,
       py::array_t<double, py::array::c_style | py::array::forcecast> values,
       bool previous) {
     if (values.ndim() != 3) {
       throw std::invalid_argument(
-          "FieldState.set_field_global: expected a 3-D array shaped (Nz, Ny, Nx), got " +
+          "FieldState.setFieldGlobal: expected a 3-D array shaped (Nz, Ny, Nx), got " +
           std::to_string(values.ndim()) + "-D");
     }
     const auto& g = state_->geometry();
@@ -187,7 +187,7 @@ class PyFieldState {
                                             values.shape(2)};
     if (got != want) {
       throw std::invalid_argument(
-          "FieldState.set_field_global: expected global shape (" +
+          "FieldState.setFieldGlobal: expected global shape (" +
           std::to_string(want[0]) + ", " + std::to_string(want[1]) + ", " +
           std::to_string(want[2]) + ") but got (" + std::to_string(got[0]) +
           ", " + std::to_string(got[1]) + ", " + std::to_string(got[2]) + ")");
@@ -216,35 +216,35 @@ class PyFieldState {
       }
     };
     if (f.residency() == alouette::FieldResidency::Device) {
-      auto edit = f.overwrite_host();
+      auto edit = f.overwriteHost();
       copy_slab(edit.values().data());
       edit.commit();
     } else {
-      copy_slab(f.host_data());
+      copy_slab(f.hostData());
     }
   }
 
-  void add_field(const std::string& name, bool with_history) {
-    state_->add_field(name, with_history);
+  void addField(const std::string& name, bool with_history) {
+    state_->addField(name, with_history);
   }
 
-  bool has_field(const std::string& name) const {
-    return state_->has_field(name);
+  bool hasField(const std::string& name) const {
+    return state_->hasField(name);
   }
 
-  bool has_history(const std::string& name) const {
-    return state_->has_history(name);
+  bool hasHistory(const std::string& name) const {
+    return state_->hasHistory(name);
   }
 
-  std::vector<std::string> field_names() const { return state_->field_names(); }
+  std::vector<std::string> fieldNames() const { return state_->fieldNames(); }
 
-  void set_field_local(
+  void setFieldLocal(
       const std::string& name,
       py::array_t<double, py::array::c_style | py::array::forcecast> values,
       bool previous) {
     if (values.ndim() != 3) {
       throw std::invalid_argument(
-          "FieldState.set_field_local: expected a 3-D array shaped (Nz, Ny, Nx), got " +
+          "FieldState.setFieldLocal: expected a 3-D array shaped (Nz, Ny, Nx), got " +
           std::to_string(values.ndim()) + "-D");
     }
     alouette::Field<double>& f =
@@ -255,43 +255,43 @@ class PyFieldState {
                                             values.shape(2)};
     if (got != want) {
       throw std::invalid_argument(
-          "FieldState.set_field_local: expected local shape (" +
+          "FieldState.setFieldLocal: expected local shape (" +
           std::to_string(want[0]) + ", " + std::to_string(want[1]) + ", " +
           std::to_string(want[2]) + ") but got (" + std::to_string(got[0]) +
           ", " + std::to_string(got[1]) + ", " + std::to_string(got[2]) + ")");
     }
     if (f.residency() == alouette::FieldResidency::Device) {
-      auto edit = f.overwrite_host();
+      auto edit = f.overwriteHost();
       std::memcpy(edit.values().data(), values.data(),
                   static_cast<std::size_t>(values.size()) * sizeof(double));
       edit.commit();
     } else {
-      std::memcpy(f.host_data(), values.data(),
+      std::memcpy(f.hostData(), values.data(),
                   static_cast<std::size_t>(values.size()) * sizeof(double));
     }
   }
 
-  py::array_t<double> field_snapshot(const std::string& name,
+  py::array_t<double> fieldSnapshot(const std::string& name,
                                      bool previous) const {
     const alouette::Field<double>& f =
         previous ? state_->previous(name) : state_->current(name);
     const std::array<int, 3> s = f.shape3();
     py::array_t<double> out({s[2], s[1], s[0]});
     if (f.residency() == alouette::FieldResidency::Device) {
-      auto lease = f.read_host();
+      auto lease = f.readHost();
       std::memcpy(out.mutable_data(), lease.values().data(),
                   static_cast<std::size_t>(out.size()) * sizeof(double));
     } else {
-      std::memcpy(out.mutable_data(), f.host_data(),
+      std::memcpy(out.mutable_data(), f.hostData(),
                   static_cast<std::size_t>(out.size()) * sizeof(double));
     }
     return out;
   }
 
-  void initialize_field(const std::string& name,
+  void initializeField(const std::string& name,
                         const alouette::Coefficient& coeff, double t) {
     py::gil_scoped_release release;
-    state_->initialize_field(name, coeff, t);
+    state_->initializeField(name, coeff, t);
   }
 
   void project(const std::string& name, const alouette::Coefficient& coeff,
@@ -300,11 +300,11 @@ class PyFieldState {
     state_->project(name, coeff, t);
   }
 
-  void copy_current_to_previous(const std::string& name) {
+  void copyCurrentToPrevious(const std::string& name) {
     alouette::Field<double>& prev = state_->previous(name);
     const alouette::Field<double>& curr = state_->current(name);
     py::gil_scoped_release release;
-    prev.copy_from(curr);
+    prev.copyFrom(curr);
   }
 
   void update() {
@@ -317,14 +317,14 @@ class PyFieldState {
     state_->revert();
   }
 
-  void check_finite(py::object comm) const {
-    require_init("FieldState.check_finite");
-    void* opaque = extract_mpi_comm(comm, "FieldState.check_finite");
+  void checkFinite(py::object comm) const {
+    requireInit("FieldState.checkFinite");
+    void* opaque = extractMpiComm(comm, "FieldState.checkFinite");
     if (opaque == nullptr) {
-      opaque = alouette::Runtime::mpi_comm();
+      opaque = alouette::Runtime::mpiComm();
     }
     py::gil_scoped_release release;
-    state_->check_finite(opaque);
+    state_->checkFinite(opaque);
   }
 
  private:
@@ -332,9 +332,9 @@ class PyFieldState {
   std::unique_ptr<alouette::FieldState> state_;
 };
 
-py::array_t<double> effective_tensor_numpy(
+py::array_t<double> effectiveTensorNumpy(
     const alouette::HomogenizationProblem& prob) {
-  const auto& vals = prob.last_effective_tensor();
+  const auto& vals = prob.lastEffectiveTensor();
   if (vals.empty()) {
     return py::array_t<double>(std::vector<py::ssize_t>{0});
   }
@@ -354,14 +354,14 @@ py::array_t<double> effective_tensor_numpy(
   return out;
 }
 
-py::array_t<double> derived_field_from_state(
+py::array_t<double> derivedFieldFromState(
     const alouette::Model& model, const std::string& name,
     const PyFieldState& py_state,
     std::optional<std::vector<std::string>> fields, bool previous) {
   const alouette::FieldState& fs = py_state.state();
-  const int nf = model.n_fields();
+  const int nf = model.nFields();
   if (nf <= 0) {
-    throw std::invalid_argument("Model.derived_field: model '" + model.name() +
+    throw std::invalid_argument("Model.derivedField: model '" + model.name() +
                                 "' declares no fields");
   }
 
@@ -369,7 +369,7 @@ py::array_t<double> derived_field_from_state(
   if (fields.has_value()) {
     if (static_cast<int>(fields->size()) != nf) {
       throw std::invalid_argument(
-          "Model.derived_field: model '" + model.name() + "' declares " +
+          "Model.derivedField: model '" + model.name() + "' declares " +
           std::to_string(nf) + " field(s) but fields lists " +
           std::to_string(fields->size()) + " field(s)");
     }
@@ -379,8 +379,8 @@ py::array_t<double> derived_field_from_state(
     std::vector<std::string> default_names;
     default_names.reserve(static_cast<std::size_t>(nf));
     for (int a = 0; a < nf; ++a) {
-      std::string dname = model.field_name(a);
-      if (!fs.has_field(dname)) {
+      std::string dname = model.fieldName(a);
+      if (!fs.hasField(dname)) {
         all_default_present = false;
         break;
       }
@@ -389,12 +389,12 @@ py::array_t<double> derived_field_from_state(
     if (all_default_present) {
       resolved = std::move(default_names);
     } else {
-      const std::vector<std::string> all_names = fs.field_names();
+      const std::vector<std::string> all_names = fs.fieldNames();
       if (static_cast<int>(all_names.size()) == nf) {
         resolved = all_names;
       } else {
         throw std::invalid_argument(
-            "Model.derived_field: model '" + model.name() + "' declares " +
+            "Model.derivedField: model '" + model.name() + "' declares " +
             std::to_string(nf) + " field(s) but FieldState carries " +
             std::to_string(all_names.size()) +
             " field(s) and does not match the model's default field names; "
@@ -406,12 +406,12 @@ py::array_t<double> derived_field_from_state(
   std::vector<const alouette::Field<double>*> src_fields;
   src_fields.reserve(static_cast<std::size_t>(nf));
   for (const std::string& fname : resolved) {
-    if (!fs.has_field(fname)) {
+    if (!fs.hasField(fname)) {
       throw std::invalid_argument(
-          "Model.derived_field: FieldState has no field '" + fname + "'");
+          "Model.derivedField: FieldState has no field '" + fname + "'");
     }
-    if (previous && !fs.has_history(fname)) {
-      throw std::invalid_argument("Model.derived_field: FieldState field '" +
+    if (previous && !fs.hasHistory(fname)) {
+      throw std::invalid_argument("Model.derivedField: FieldState field '" +
                                   fname + "' has no previous history");
     }
     src_fields.push_back(previous ? &fs.previous(fname) : &fs.current(fname));
@@ -431,21 +431,21 @@ py::array_t<double> derived_field_from_state(
       if (src->residency() == alouette::FieldResidency::Device) {
         staged.emplace_back("derived staging", src->extent(0), src->extent(1),
                             src->extent(2));
-        staged.back().copy_from(*src);
+        staged.back().copyFrom(*src);
         us.push_back(std::cref(staged.back()));
       } else {
         us.push_back(std::cref(*src));
       }
     }
-    ok = model.derived_field(name, us, scratch);
+    ok = model.derivedField(name, us, scratch);
   }
   if (!ok) {
-    throw std::invalid_argument("Model.derived_field: model '" + model.name() +
+    throw std::invalid_argument("Model.derivedField: model '" + model.name() +
                                 "' does not provide '" + name + "'");
   }
   const std::array<int, 3> shape3 = scratch.shape3();
   py::array_t<double> out({shape3[2], shape3[1], shape3[0]});
-  std::memcpy(out.mutable_data(), scratch.host_data(),
+  std::memcpy(out.mutable_data(), scratch.hostData(),
               static_cast<std::size_t>(out.size()) * sizeof(double));
   return out;
 }
@@ -457,73 +457,73 @@ py::array_t<double> derived_field_from_state(
  * \brief Register composable multiphysics classes and functions on the module.
  * \param m The pybind11 module to register the bindings on.
  */
-void bind_problems(py::module_& m) {
+void bindProblems(py::module_& m) {
   // ---- Parameters ---------------------------------------------------------
   py::class_<alouette::Parameters>(
       m, "Parameters",
       "Typed, deterministic key-value parameter container (sorted keys, JSON "
       "round-trippable).")
       .def(py::init<>())
-      .def("set_double",
+      .def("setDouble",
            [](alouette::Parameters& p, const std::string& key, double value) {
              p.set(key, value);
            },
            py::arg("key"), py::arg("value"))
-      .def("set_int",
+      .def("setInt",
            [](alouette::Parameters& p, const std::string& key, int value) {
              p.set(key, value);
            },
            py::arg("key"), py::arg("value"))
-      .def("set_bool",
+      .def("setBool",
            [](alouette::Parameters& p, const std::string& key, bool value) {
              p.set(key, value);
            },
            py::arg("key"), py::arg("value"))
-      .def("set_str",
+      .def("setStr",
            [](alouette::Parameters& p, const std::string& key,
               const std::string& value) { p.set(key, value); },
            py::arg("key"), py::arg("value"))
-      .def("set_vector_double",
+      .def("setVectorDouble",
            [](alouette::Parameters& p, const std::string& key,
               const std::vector<double>& value) { p.set(key, value); },
            py::arg("key"), py::arg("value"))
-      .def("set_vector_str",
+      .def("setVectorStr",
            [](alouette::Parameters& p, const std::string& key,
               const std::vector<std::string>& value) { p.set(key, value); },
            py::arg("key"), py::arg("value"))
-      .def("set_parameters",
+      .def("setParameters",
            [](alouette::Parameters& p, const std::string& key,
               const alouette::Parameters& value) { p.set(key, value); },
            py::arg("key"), py::arg("value"))
-      .def("get_double", &alouette::Parameters::get_double, py::arg("key"))
-      .def("get_double_or", &alouette::Parameters::get_double_or, py::arg("key"),
+      .def("getDouble", &alouette::Parameters::getDouble, py::arg("key"))
+      .def("getDoubleOr", &alouette::Parameters::getDoubleOr, py::arg("key"),
            py::arg("fallback"))
-      .def("get_int",
+      .def("getInt",
            [](const alouette::Parameters& p, const std::string& key) {
              return p.get<int>(key);
            },
            py::arg("key"))
-      .def("get_bool",
+      .def("getBool",
            [](const alouette::Parameters& p, const std::string& key) {
              return p.get<bool>(key);
            },
            py::arg("key"))
-      .def("get_str",
+      .def("getStr",
            [](const alouette::Parameters& p, const std::string& key) {
              return p.get<std::string>(key);
            },
            py::arg("key"))
-      .def("get_vector_double",
+      .def("getVectorDouble",
            [](const alouette::Parameters& p, const std::string& key) {
              return p.get<std::vector<double>>(key);
            },
            py::arg("key"))
-      .def("get_vector_str",
+      .def("getVectorStr",
            [](const alouette::Parameters& p, const std::string& key) {
              return p.get<std::vector<std::string>>(key);
            },
            py::arg("key"))
-      .def("get_parameters", &alouette::Parameters::sub, py::arg("key"),
+      .def("getParameters", &alouette::Parameters::sub, py::arg("key"),
            py::return_value_policy::copy)
       .def("has", &alouette::Parameters::contains, py::arg("key"))
       .def("contains", &alouette::Parameters::contains, py::arg("key"))
@@ -531,21 +531,21 @@ void bind_problems(py::module_& m) {
       .def("empty", &alouette::Parameters::empty)
       .def("size", &alouette::Parameters::size)
       .def("merge", &alouette::Parameters::merge, py::arg("overrides"))
-      .def("apply_override", &alouette::Parameters::apply_override,
+      .def("applyOverride", &alouette::Parameters::applyOverride,
            py::arg("dotted_key"), py::arg("raw_value"))
-      .def("to_json_string", &alouette::Parameters::to_json_string)
-      .def_static("from_json_string", &alouette::Parameters::from_json_string,
+      .def("toJsonString", &alouette::Parameters::toJsonString)
+      .def_static("fromJsonString", &alouette::Parameters::fromJsonString,
                   py::arg("json_text"))
-      .def("verify_rank_agreement",
+      .def("verifyRankAgreement",
            [](const alouette::Parameters& p, py::object comm) {
-             require_init("Parameters.verify_rank_agreement");
+             requireInit("Parameters.verifyRankAgreement");
              void* opaque =
-                 extract_mpi_comm(comm, "Parameters.verify_rank_agreement");
+                 extractMpiComm(comm, "Parameters.verifyRankAgreement");
              if (opaque == nullptr) {
-               opaque = alouette::Runtime::mpi_comm();
+               opaque = alouette::Runtime::mpiComm();
              }
              py::gil_scoped_release release;
-             p.verify_rank_agreement(opaque);
+             p.verifyRankAgreement(opaque);
            },
            py::arg("comm") = py::none())
       .def("__contains__", &alouette::Parameters::contains, py::arg("key"))
@@ -555,7 +555,7 @@ void bind_problems(py::module_& m) {
              return a == b;
            })
       .def("__repr__", [](const alouette::Parameters& p) {
-        return "Parameters(" + p.to_json_string() + ")";
+        return "Parameters(" + p.toJsonString() + ")";
       });
 
   // ---- ScalarExpr ---------------------------------------------------------
@@ -585,7 +585,7 @@ void bind_problems(py::module_& m) {
   py::class_<alouette::Coefficient, std::shared_ptr<alouette::Coefficient>>(
       m, "Coefficient",
       "Abstract spatial/spatio-temporal scalar coefficient.")
-      .def("eval_point", &alouette::Coefficient::eval_point, py::arg("x"),
+      .def("evalPoint", &alouette::Coefficient::evalPoint, py::arg("x"),
            py::arg("y"), py::arg("z"), py::arg("Lx") = 1.0,
            py::arg("Ly") = 1.0, py::arg("Lz") = 1.0, py::arg("t") = 0.0);
 
@@ -674,10 +674,10 @@ void bind_problems(py::module_& m) {
       "rank layouts for mixed-boundary problems.")
       .def(py::init([](int nx, int ny, double lx, double ly, py::object comm,
                        double x_origin, double y_origin) {
-             require_init("BoundaryGrid");
-             void* opaque = extract_mpi_comm(comm, "BoundaryGrid");
+             requireInit("BoundaryGrid");
+             void* opaque = extractMpiComm(comm, "BoundaryGrid");
              if (opaque == nullptr) {
-               opaque = alouette::Runtime::mpi_comm();
+               opaque = alouette::Runtime::mpiComm();
              }
              return std::make_unique<alouette::core::BoundaryGrid>(
                  nx, ny, lx, ly, opaque, x_origin, y_origin);
@@ -691,19 +691,19 @@ void bind_problems(py::module_& m) {
       .def("ly", &alouette::core::BoundaryGrid::ly)
       .def("hx", &alouette::core::BoundaryGrid::hx)
       .def("hy", &alouette::core::BoundaryGrid::hy)
-      .def("cell_measure", &alouette::core::BoundaryGrid::cell_measure)
-      .def("x_origin", &alouette::core::BoundaryGrid::x_origin)
-      .def("y_origin", &alouette::core::BoundaryGrid::y_origin)
-      .def("global_cell_count",
-           &alouette::core::BoundaryGrid::global_cell_count)
-      .def("x_center", &alouette::core::BoundaryGrid::x_center, py::arg("i"))
-      .def("y_center", &alouette::core::BoundaryGrid::y_center, py::arg("j"))
+      .def("cellMeasure", &alouette::core::BoundaryGrid::cellMeasure)
+      .def("xOrigin", &alouette::core::BoundaryGrid::xOrigin)
+      .def("yOrigin", &alouette::core::BoundaryGrid::yOrigin)
+      .def("globalCellCount",
+           &alouette::core::BoundaryGrid::globalCellCount)
+      .def("xCenter", &alouette::core::BoundaryGrid::xCenter, py::arg("i"))
+      .def("yCenter", &alouette::core::BoundaryGrid::yCenter, py::arg("j"))
       .def("rank", &alouette::core::BoundaryGrid::rank)
       .def("size", &alouette::core::BoundaryGrid::size)
-      .def("local_y0", &alouette::core::BoundaryGrid::local_y0)
-      .def("local_ny", &alouette::core::BoundaryGrid::local_ny)
-      .def("local_x0", &alouette::core::BoundaryGrid::local_x0)
-      .def("local_nx", &alouette::core::BoundaryGrid::local_nx);
+      .def("localY0", &alouette::core::BoundaryGrid::localY0)
+      .def("localNy", &alouette::core::BoundaryGrid::localNy)
+      .def("localX0", &alouette::core::BoundaryGrid::localX0)
+      .def("localNx", &alouette::core::BoundaryGrid::localNx);
 
   // ---- FieldState ---------------------------------------------------------
   py::class_<PyFieldState>(
@@ -726,48 +726,48 @@ void bind_problems(py::module_& m) {
            }),
            py::arg("grid"), py::arg("device") = std::string("host"))
       .def("execution", &PyFieldState::execution)
-      .def("local_shape", &PyFieldState::local_shape)
-      .def("local_origin", &PyFieldState::local_origin)
+      .def("localShape", &PyFieldState::localShape)
+      .def("localOrigin", &PyFieldState::localOrigin)
       .def_static("periodic", &PyFieldState::periodic, py::arg("grid"),
                   py::arg("fft") = std::string("r2c"),
                   py::arg("device") = std::string("host"),
                   py::arg("comm") = py::none(),
                   "Construct a periodic FieldState matched to heFFTe's pencil "
                   "slab for the given grid, FFT kind, and MPI communicator.")
-      .def("add_field", &PyFieldState::add_field, py::arg("name"),
+      .def("addField", &PyFieldState::addField, py::arg("name"),
            py::arg("with_history") = true)
-      .def("register_field", &PyFieldState::add_field, py::arg("name"),
+      .def("registerField", &PyFieldState::addField, py::arg("name"),
            py::arg("with_history") = true)
-      .def("has_field", &PyFieldState::has_field, py::arg("name"))
-      .def("has_history", &PyFieldState::has_history, py::arg("name"))
-      .def("field_names", &PyFieldState::field_names)
-      .def("set_field_local", &PyFieldState::set_field_local, py::arg("name"),
+      .def("hasField", &PyFieldState::hasField, py::arg("name"))
+      .def("hasHistory", &PyFieldState::hasHistory, py::arg("name"))
+      .def("fieldNames", &PyFieldState::fieldNames)
+      .def("setFieldLocal", &PyFieldState::setFieldLocal, py::arg("name"),
            py::arg("values"), py::arg("previous") = false)
-      .def("set_field_global", &PyFieldState::set_field_global, py::arg("name"),
+      .def("setFieldGlobal", &PyFieldState::setFieldGlobal, py::arg("name"),
            py::arg("values"), py::arg("previous") = false)
-      .def("field_snapshot", &PyFieldState::field_snapshot, py::arg("name"),
+      .def("fieldSnapshot", &PyFieldState::fieldSnapshot, py::arg("name"),
            py::arg("previous") = false)
-      .def("initialize_field", &PyFieldState::initialize_field, py::arg("name"),
+      .def("initializeField", &PyFieldState::initializeField, py::arg("name"),
            py::arg("coeff"), py::arg("t") = 0.0)
       .def("project", &PyFieldState::project, py::arg("name"), py::arg("coeff"),
            py::arg("t") = 0.0)
-      .def("copy_current_to_previous", &PyFieldState::copy_current_to_previous,
+      .def("copyCurrentToPrevious", &PyFieldState::copyCurrentToPrevious,
            py::arg("name"))
       .def("update", &PyFieldState::update)
       .def("revert", &PyFieldState::revert)
-      .def("check_finite", &PyFieldState::check_finite,
+      .def("checkFinite", &PyFieldState::checkFinite,
            py::arg("comm") = py::none());
 
   // Attach the FieldState overload onto the existing Model registration.
   auto model_cls = m.attr("Model");
   py::class_<alouette::Model, std::unique_ptr<alouette::Model>>(model_cls)
-      .def("derived_field", &derived_field_from_state, py::arg("name"),
+      .def("derivedField", &derivedFieldFromState, py::arg("name"),
            py::arg("state"), py::arg("fields") = std::nullopt,
            py::arg("previous") = false,
            "Recover a derived field directly from a FieldState. When `fields` "
-           "is omitted, resolves the model's field_name(a) entries if all are "
+           "is omitted, resolves the model's fieldName(a) entries if all are "
            "present, or all FieldState fields in insertion order when the "
-           "count matches model.n_fields(); otherwise pass `fields=[...]` "
+           "count matches model.nFields(); otherwise pass `fields=[...]` "
            "explicitly. Set previous=True to evaluate on the previous (s0) "
            "state. Device fields are staged to Host automatically. Returns an "
            "owned numpy array shaped (Nz, Ny, Nx) for this rank's local slab.");
@@ -836,16 +836,16 @@ void bind_problems(py::module_& m) {
                     &alouette::FieldStateCheckpointInfo::history_fields)
       .def_readonly("metrics", &alouette::FieldStateCheckpointInfo::metrics);
 
-  m.def("save_field_state_h5",
+  m.def("saveFieldStateH5",
         [](const std::string& path, const PyFieldState& state, double t,
            double dt, const alouette::Parameters& metrics, py::object comm) {
-          require_init("save_field_state_h5");
-          void* opaque = extract_mpi_comm(comm, "save_field_state_h5");
+          requireInit("saveFieldStateH5");
+          void* opaque = extractMpiComm(comm, "saveFieldStateH5");
           if (opaque == nullptr) {
-            opaque = alouette::Runtime::mpi_comm();
+            opaque = alouette::Runtime::mpiComm();
           }
           py::gil_scoped_release release;
-          alouette::save_field_state_h5(path, state.state(), t, dt, metrics,
+          alouette::saveFieldStateH5(path, state.state(), t, dt, metrics,
                                         opaque);
         },
         py::arg("path"), py::arg("state"), py::arg("t"), py::arg("dt"),
@@ -854,15 +854,15 @@ void bind_problems(py::module_& m) {
         "COLLECTIVE. Write a full FieldState (current + previous) to parallel "
         "HDF5.");
 
-  m.def("load_field_state_h5",
+  m.def("loadFieldStateH5",
         [](const std::string& path, PyFieldState& state, py::object comm) {
-          require_init("load_field_state_h5");
-          void* opaque = extract_mpi_comm(comm, "load_field_state_h5");
+          requireInit("loadFieldStateH5");
+          void* opaque = extractMpiComm(comm, "loadFieldStateH5");
           if (opaque == nullptr) {
-            opaque = alouette::Runtime::mpi_comm();
+            opaque = alouette::Runtime::mpiComm();
           }
           py::gil_scoped_release release;
-          return alouette::load_field_state_h5(path, state.state(), opaque);
+          return alouette::loadFieldStateH5(path, state.state(), opaque);
         },
         py::arg("path"), py::arg("state"), py::arg("comm") = py::none(),
         "COLLECTIVE. Transactionally validate and load a FieldState HDF5 "
@@ -889,10 +889,10 @@ void bind_problems(py::module_& m) {
       .def(py::init([](std::string out_dir, std::string label,
                        std::vector<std::string> fields, int every,
                        py::object comm) {
-             require_init("VtiPostProcessing");
-             void* opaque = extract_mpi_comm(comm, "VtiPostProcessing");
+             requireInit("VtiPostProcessing");
+             void* opaque = extractMpiComm(comm, "VtiPostProcessing");
              if (opaque == nullptr) {
-               opaque = alouette::Runtime::mpi_comm();
+               opaque = alouette::Runtime::mpiComm();
              }
              return std::make_shared<alouette::VtiPostProcessing>(
                  std::move(out_dir), std::move(label), std::move(fields), every,
@@ -907,10 +907,10 @@ void bind_problems(py::module_& m) {
       m, "CheckpointPostProcessing",
       "Periodic parallel-HDF5 FieldState checkpoint writer.")
       .def(py::init([](std::string path, int every, py::object comm) {
-             require_init("CheckpointPostProcessing");
-             void* opaque = extract_mpi_comm(comm, "CheckpointPostProcessing");
+             requireInit("CheckpointPostProcessing");
+             void* opaque = extractMpiComm(comm, "CheckpointPostProcessing");
              if (opaque == nullptr) {
-               opaque = alouette::Runtime::mpi_comm();
+               opaque = alouette::Runtime::mpiComm();
              }
              return std::make_shared<alouette::CheckpointPostProcessing>(
                  std::move(path), every, opaque);
@@ -924,11 +924,11 @@ void bind_problems(py::module_& m) {
       "Periodic CSV logger for global field statistics and metrics.")
       .def(py::init([](std::string csv_path, std::vector<std::string> fields,
                        py::object comm, int every) {
-             require_init("CsvDiagnosticsPostProcessing");
+             requireInit("CsvDiagnosticsPostProcessing");
              void* opaque =
-                 extract_mpi_comm(comm, "CsvDiagnosticsPostProcessing");
+                 extractMpiComm(comm, "CsvDiagnosticsPostProcessing");
              if (opaque == nullptr) {
-               opaque = alouette::Runtime::mpi_comm();
+               opaque = alouette::Runtime::mpiComm();
              }
              return std::make_shared<alouette::CsvDiagnosticsPostProcessing>(
                  std::move(csv_path), std::move(fields), opaque, every);
@@ -946,7 +946,7 @@ void bind_problems(py::module_& m) {
       .def("reads", &alouette::Problem::reads)
       .def("writes", &alouette::Problem::writes)
       .def("identity", &alouette::Problem::identity)
-      .def("set_solver_parameters", &alouette::Problem::set_solver_parameters,
+      .def("setSolverParameters", &alouette::Problem::setSolverParameters,
            py::arg("params"))
       .def("initialize",
            [](alouette::Problem& prob, PyFieldState& state) {
@@ -961,21 +961,21 @@ void bind_problems(py::module_& m) {
              return prob.solve(state.state(), t, dt);
            },
            py::arg("state"), py::arg("t"), py::arg("dt"))
-      .def("add_post_processing",
+      .def("addPostProcessing",
            [](alouette::Problem& prob,
               std::shared_ptr<alouette::PostProcessing> pp) {
-             prob.add_post_processing(
+             prob.addPostProcessing(
                  std::make_unique<ForwardingPostProcessing>(std::move(pp)));
            },
            py::arg("pp"), py::keep_alive<1, 2>())
-      .def("execute_post_processings",
+      .def("executePostProcessings",
            [](alouette::Problem& prob, const PyFieldState& state, double t,
               double dt) {
              py::gil_scoped_release release;
-             prob.execute_post_processings(state.state(), t, dt);
+             prob.executePostProcessings(state.state(), t, dt);
            },
            py::arg("state"), py::arg("t"), py::arg("dt"))
-      .def("last_report", &alouette::Problem::last_report,
+      .def("lastReport", &alouette::Problem::lastReport,
            py::return_value_policy::copy);
 
   py::class_<alouette::SpectralEvolutionProblem, alouette::Problem,
@@ -984,47 +984,47 @@ void bind_problems(py::module_& m) {
       "Periodic Fourier-spectral evolution problem wrapping time integrators.")
       .def(py::init([](std::string name, const alouette::SpectralGrid& grid,
                        const std::string& device, py::object comm) {
-             require_init("SpectralEvolutionProblem");
-             void* opaque = extract_mpi_comm(comm, "SpectralEvolutionProblem");
+             requireInit("SpectralEvolutionProblem");
+             void* opaque = extractMpiComm(comm, "SpectralEvolutionProblem");
              if (opaque == nullptr) {
-               opaque = alouette::Runtime::mpi_comm();
+               opaque = alouette::Runtime::mpiComm();
              }
              const auto execution =
-                 parse_problem_device(device, "SpectralEvolutionProblem");
-             return make_live_shared(new alouette::SpectralEvolutionProblem(
+                 parseProblemDevice(device, "SpectralEvolutionProblem");
+             return makeLiveShared(new alouette::SpectralEvolutionProblem(
                  std::move(name), grid, execution, opaque));
            }),
            py::arg("name"), py::arg("grid"),
            py::arg("device") = std::string("host"),
            py::arg("comm") = py::none(), py::keep_alive<1, 5>())
-      .def("set_model",
+      .def("setModel",
            [](alouette::SpectralEvolutionProblem& prob,
               const std::string& model_name,
               const std::vector<std::string>& field_names) {
-             auto model_unique = alouette::make_physics(model_name);
+             auto model_unique = alouette::makePhysics(model_name);
              std::shared_ptr<alouette::Model> model(std::move(model_unique));
-             prob.set_model(std::move(model), field_names);
+             prob.setModel(std::move(model), field_names);
            },
            py::arg("model"),
            py::arg("field_names") = std::vector<std::string>{})
-      .def("set_model",
+      .def("setModel",
            [](alouette::SpectralEvolutionProblem& prob, py::object model_obj,
               const std::vector<std::string>& field_names) {
              if (!py::isinstance<alouette::Model>(model_obj)) {
                throw std::invalid_argument(
-                   "SpectralEvolutionProblem.set_model: expected a Model "
+                   "SpectralEvolutionProblem.setModel: expected a Model "
                    "instance or registered model name string");
              }
              auto* raw = model_obj.cast<alouette::Model*>();
              std::shared_ptr<alouette::Model> borrowed(
                  raw, [](alouette::Model*) {});
-             prob.set_model(std::move(borrowed), field_names);
+             prob.setModel(std::move(borrowed), field_names);
            },
            py::arg("model"),
            py::arg("field_names") = std::vector<std::string>{},
            py::keep_alive<1, 2>())
-      .def("set_time_integrator",
-           &alouette::SpectralEvolutionProblem::set_time_integrator,
+      .def("setTimeIntegrator",
+           &alouette::SpectralEvolutionProblem::setTimeIntegrator,
            py::arg("scheme"), py::arg("params") = alouette::Parameters{})
       .def("lyapunov", [](const alouette::SpectralEvolutionProblem& prob) {
         py::gil_scoped_release release;
@@ -1038,29 +1038,29 @@ void bind_problems(py::module_& m) {
       .def(py::init([](std::string name,
                        const alouette::core::BoundaryGrid& grid,
                        std::string target_field, const std::string& device) {
-             require_init("BoundaryEvolutionProblem");
+             requireInit("BoundaryEvolutionProblem");
              const auto execution =
-                 parse_problem_device(device, "BoundaryEvolutionProblem");
-             return make_live_shared(new alouette::BoundaryEvolutionProblem(
+                 parseProblemDevice(device, "BoundaryEvolutionProblem");
+             return makeLiveShared(new alouette::BoundaryEvolutionProblem(
                  std::move(name), grid, std::move(target_field), execution));
            }),
            py::arg("name"), py::arg("grid"), py::arg("target_field"),
            py::arg("device") = std::string("host"), py::keep_alive<1, 3>())
-      .def("set_diffusivity",
+      .def("setDiffusivity",
            static_cast<void (alouette::BoundaryEvolutionProblem::*)(double)>(
-               &alouette::BoundaryEvolutionProblem::set_diffusivity),
+               &alouette::BoundaryEvolutionProblem::setDiffusivity),
            py::arg("constant_D"))
-      .def("set_diffusivity",
+      .def("setDiffusivity",
            static_cast<void (alouette::BoundaryEvolutionProblem::*)(
                std::shared_ptr<const alouette::Coefficient>)>(
-               &alouette::BoundaryEvolutionProblem::set_diffusivity),
+               &alouette::BoundaryEvolutionProblem::setDiffusivity),
            py::arg("coeff"))
-      .def("set_reaction", &alouette::BoundaryEvolutionProblem::set_reaction,
+      .def("setReaction", &alouette::BoundaryEvolutionProblem::setReaction,
            py::arg("coeff"))
-      .def("set_mass_scale", &alouette::BoundaryEvolutionProblem::set_mass_scale,
+      .def("setMassScale", &alouette::BoundaryEvolutionProblem::setMassScale,
            py::arg("c") = 1.0)
-      .def("add_boundary_condition",
-           &alouette::BoundaryEvolutionProblem::add_boundary_condition,
+      .def("addBoundaryCondition",
+           &alouette::BoundaryEvolutionProblem::addBoundaryCondition,
            py::arg("bc"));
 
   py::class_<alouette::SteadyConductionProblem, alouette::Problem,
@@ -1070,36 +1070,36 @@ void bind_problems(py::module_& m) {
       .def(py::init([](std::string name,
                        const alouette::core::BoundaryGrid& grid,
                        std::string target_field, const std::string& device) {
-             require_init("SteadyConductionProblem");
+             requireInit("SteadyConductionProblem");
              const auto execution =
-                 parse_problem_device(device, "SteadyConductionProblem");
-             return make_live_shared(new alouette::SteadyConductionProblem(
+                 parseProblemDevice(device, "SteadyConductionProblem");
+             return makeLiveShared(new alouette::SteadyConductionProblem(
                  std::move(name), grid, std::move(target_field), execution));
            }),
            py::arg("name"), py::arg("grid"),
            py::arg("target_field") = std::string("T"),
            py::arg("device") = std::string("host"), py::keep_alive<1, 3>())
-      .def("set_conductivity",
-           &alouette::SteadyConductionProblem::set_conductivity,
+      .def("setConductivity",
+           &alouette::SteadyConductionProblem::setConductivity,
            py::arg("coeff"))
-      .def("set_conductivity_field",
+      .def("setConductivityField",
            static_cast<void (alouette::SteadyConductionProblem::*)(
                const std::string&)>(
-               &alouette::SteadyConductionProblem::set_conductivity_field),
+               &alouette::SteadyConductionProblem::setConductivityField),
            py::arg("field_name"))
-      .def("set_conductivity_field",
+      .def("setConductivityField",
            static_cast<void (alouette::SteadyConductionProblem::*)(
                const std::string&,
                std::shared_ptr<const alouette::Coefficient>)>(
-               &alouette::SteadyConductionProblem::set_conductivity_field),
+               &alouette::SteadyConductionProblem::setConductivityField),
            py::arg("field_name"), py::arg("law"))
-      .def("set_source", &alouette::SteadyConductionProblem::set_source,
+      .def("setSource", &alouette::SteadyConductionProblem::setSource,
            py::arg("coeff"))
-      .def("set_source_field",
-           &alouette::SteadyConductionProblem::set_source_field,
+      .def("setSourceField",
+           &alouette::SteadyConductionProblem::setSourceField,
            py::arg("field_name"))
-      .def("add_boundary_condition",
-           &alouette::SteadyConductionProblem::add_boundary_condition,
+      .def("addBoundaryCondition",
+           &alouette::SteadyConductionProblem::addBoundaryCondition,
            py::arg("bc"));
 
   py::enum_<alouette::HomogenizationKind>(
@@ -1114,33 +1114,33 @@ void bind_problems(py::module_& m) {
       .def(py::init([](std::string name, const alouette::SpectralGrid& grid,
                        alouette::HomogenizationKind kind,
                        const std::string& device, py::object comm) {
-             require_init("HomogenizationProblem");
-             void* opaque = extract_mpi_comm(comm, "HomogenizationProblem");
+             requireInit("HomogenizationProblem");
+             void* opaque = extractMpiComm(comm, "HomogenizationProblem");
              if (opaque == nullptr) {
-               opaque = alouette::Runtime::mpi_comm();
+               opaque = alouette::Runtime::mpiComm();
              }
              const auto execution =
-                 parse_problem_device(device, "HomogenizationProblem");
-             return make_live_shared(new alouette::HomogenizationProblem(
+                 parseProblemDevice(device, "HomogenizationProblem");
+             return makeLiveShared(new alouette::HomogenizationProblem(
                  std::move(name), grid, kind, execution, opaque));
            }),
            py::arg("name"), py::arg("grid"), py::arg("kind"),
            py::arg("device") = std::string("host"),
            py::arg("comm") = py::none(), py::keep_alive<1, 6>())
-      .def("set_phase_field", &alouette::HomogenizationProblem::set_phase_field,
+      .def("setPhaseField", &alouette::HomogenizationProblem::setPhaseField,
            py::arg("field_name"), py::arg("phi_phase0") = 0.0,
            py::arg("phi_phase1") = 1.0)
-      .def("set_scalar_map", &alouette::HomogenizationProblem::set_scalar_map,
+      .def("setScalarMap", &alouette::HomogenizationProblem::setScalarMap,
            py::arg("rule"), py::arg("prop0"), py::arg("prop1"))
-      .def("set_elastic_isotropic_phases",
-           &alouette::HomogenizationProblem::set_elastic_isotropic_phases,
+      .def("setElasticIsotropicPhases",
+           &alouette::HomogenizationProblem::setElasticIsotropicPhases,
            py::arg("E0"), py::arg("nu0"), py::arg("E1"), py::arg("nu1"))
-      .def("set_cadence", &alouette::HomogenizationProblem::set_cadence,
+      .def("setCadence", &alouette::HomogenizationProblem::setCadence,
            py::arg("every_steps"))
-      .def("set_mgis_host_only_guard",
-           &alouette::HomogenizationProblem::set_mgis_host_only_guard,
+      .def("setMgisHostOnlyGuard",
+           &alouette::HomogenizationProblem::setMgisHostOnlyGuard,
            py::arg("active"))
-      .def("last_effective_tensor", &effective_tensor_numpy,
+      .def("lastEffectiveTensor", &effectiveTensorNumpy,
            "Effective tensor from the most recent evaluated step: (3, 3) for "
            "Thermal, (6, 6) for Elastic, or empty (0,) before first solve.");
 
@@ -1149,15 +1149,15 @@ void bind_problems(py::module_& m) {
       m, "StaggeredCoupling",
       "Single-sweep transactional staggered coupling driver.")
       .def(py::init([](py::object comm) {
-             require_init("StaggeredCoupling");
-             void* opaque = extract_mpi_comm(comm, "StaggeredCoupling");
+             requireInit("StaggeredCoupling");
+             void* opaque = extractMpiComm(comm, "StaggeredCoupling");
              if (opaque == nullptr) {
-               opaque = alouette::Runtime::mpi_comm();
+               opaque = alouette::Runtime::mpiComm();
              }
              return std::make_unique<alouette::StaggeredCoupling>(opaque);
            }),
            py::arg("comm") = py::none(), py::keep_alive<1, 2>())
-      .def("add_problem", &alouette::StaggeredCoupling::add_problem,
+      .def("addProblem", &alouette::StaggeredCoupling::addProblem,
            py::arg("problem"), py::keep_alive<1, 2>())
       .def("initialize",
            [](alouette::StaggeredCoupling& c, PyFieldState& state) {
@@ -1172,11 +1172,11 @@ void bind_problems(py::module_& m) {
              return c.execute(state.state(), t, dt);
            },
            py::arg("state"), py::arg("t"), py::arg("dt"))
-      .def("execute_post_processings",
+      .def("executePostProcessings",
            [](alouette::StaggeredCoupling& c, const PyFieldState& state,
               double t, double dt) {
              py::gil_scoped_release release;
-             c.execute_post_processings(state.state(), t, dt);
+             c.executePostProcessings(state.state(), t, dt);
            },
            py::arg("state"), py::arg("t"), py::arg("dt"));
 
@@ -1184,19 +1184,19 @@ void bind_problems(py::module_& m) {
       m, "PicardCoupling",
       "Fixed-point Picard coupling driver with collective L2 convergence.")
       .def(py::init([](py::object comm, int max_iters, double rtol) {
-             require_init("PicardCoupling");
-             void* opaque = extract_mpi_comm(comm, "PicardCoupling");
+             requireInit("PicardCoupling");
+             void* opaque = extractMpiComm(comm, "PicardCoupling");
              if (opaque == nullptr) {
-               opaque = alouette::Runtime::mpi_comm();
+               opaque = alouette::Runtime::mpiComm();
              }
              return std::make_unique<alouette::PicardCoupling>(opaque, max_iters,
                                                             rtol);
            }),
            py::arg("comm") = py::none(), py::arg("max_iters") = 10,
            py::arg("rtol") = 1e-6, py::keep_alive<1, 2>())
-      .def("add_problem", &alouette::PicardCoupling::add_problem,
+      .def("addProblem", &alouette::PicardCoupling::addProblem,
            py::arg("problem"), py::keep_alive<1, 2>())
-      .def("max_iters", &alouette::PicardCoupling::max_iters)
+      .def("maxIters", &alouette::PicardCoupling::maxIters)
       .def("rtol", &alouette::PicardCoupling::rtol)
       .def("initialize",
            [](alouette::PicardCoupling& c, PyFieldState& state) {
@@ -1211,42 +1211,42 @@ void bind_problems(py::module_& m) {
              return c.execute(state.state(), t, dt);
            },
            py::arg("state"), py::arg("t"), py::arg("dt"))
-      .def("execute_post_processings",
+      .def("executePostProcessings",
            [](alouette::PicardCoupling& c, const PyFieldState& state, double t,
               double dt) {
              py::gil_scoped_release release;
-             c.execute_post_processings(state.state(), t, dt);
+             c.executePostProcessings(state.state(), t, dt);
            },
            py::arg("state"), py::arg("t"), py::arg("dt"));
 
   // ---- Opt-in physics plugin registry / JIT -------------------------------
-  m.def("registered_physics_names", &alouette::registered_physics_names,
+  m.def("registeredPhysicsNames", &alouette::registeredPhysicsNames,
         "Sorted list of registered and built-in physics model names.");
-  m.def("physics_plugin_cache_dir", &alouette::physics_plugin_cache_dir,
+  m.def("physicsPluginCacheDir", &alouette::physicsPluginCacheDir,
         "Default directory for cached JIT-compiled physics plugins.");
-  m.def("compute_physics_cache_key", &alouette::compute_physics_cache_key,
+  m.def("computePhysicsCacheKey", &alouette::computePhysicsCacheKey,
         py::arg("json_spec"), py::arg("abi_stamp") = std::string(),
         "Deterministic 32-hex cache key for a JSON physics specification.");
-  m.def("load_physics",
+  m.def("loadPhysics",
         [](const std::string& path, const std::string& name,
            const alouette::Parameters& overrides) {
           py::gil_scoped_release release;
-          return alouette::load_physics(path, name, overrides);
+          return alouette::loadPhysics(path, name, overrides);
         },
         py::arg("path"), py::arg("name") = std::string(),
         py::arg("overrides") = alouette::Parameters{},
         "Load a compiled physics plugin shared library with optional runtime "
         "parameter overrides.");
-  m.def("compile_physics",
+  m.def("compilePhysics",
         [](const std::string& json_spec, const alouette::Parameters& overrides,
            py::object comm, const std::string& cache_dir,
            const std::string& cxx_compiler, const std::string& codegen_python,
            const std::string& codegen_script, const std::string& include_dir) {
           void* opaque = nullptr;
           if (!comm.is_none()) {
-            opaque = extract_mpi_comm(comm, "compile_physics");
+            opaque = extractMpiComm(comm, "compilePhysics");
           } else if (alouette::Runtime::usable()) {
-            opaque = alouette::Runtime::mpi_comm();
+            opaque = alouette::Runtime::mpiComm();
           }
           alouette::JitCompileOptions opts;
           opts.cache_dir = cache_dir;
@@ -1255,7 +1255,7 @@ void bind_problems(py::module_& m) {
           opts.codegen_script = codegen_script;
           opts.include_dir = include_dir;
           py::gil_scoped_release release;
-          return alouette::compile_physics(json_spec, overrides, opaque, opts);
+          return alouette::compilePhysics(json_spec, overrides, opaque, opts);
         },
         py::arg("json_spec"), py::arg("overrides") = alouette::Parameters{},
         py::arg("comm") = py::none(), py::arg("cache_dir") = std::string(),

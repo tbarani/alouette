@@ -55,16 +55,16 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    void* comm = alouette::Runtime::mpi_comm();
+    void* comm = alouette::Runtime::mpiComm();
 
     // ---- 1. model and global grid ------------------------------------------
     auto model = std::make_shared<alouette::generated::FreeEnergy_spinodal_ch>();
     const alouette::SpectralGrid2D grid(kN, kN, kL, kL);
 
     // ---- 2. decomposition-matched FieldState -------------------------------
-    alouette::FieldState state = alouette_examples::make_periodic_state(
+    alouette::FieldState state = alouette_examples::makePeriodicState(
         grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
-    state.add_field("phi", true);
+    state.addField("phi", true);
 
     // Every rank reports its own slab once. This is the ONE place where
     // per-rank output is the point: it makes the decomposition visible.
@@ -84,13 +84,13 @@ int main(int argc, char** argv) {
     // NoiseCoefficient hashes the GLOBAL index (ox0 + i, oy0 + j, oz0 + k), so
     // every rank count starts from the exact same physical field.
     const alouette::NoiseCoefficient ic(kMean, kAmp, kSeed);
-    state.initialize_field("phi", ic, 0.0);
+    state.initializeField("phi", ic, 0.0);
 
     // ---- 4. composable evolution problem -----------------------------------
     alouette::SpectralEvolutionProblem problem(
         "spinodal_ch", grid, alouette::ExecutionKind::Host, comm);
-    problem.set_model(model, {"phi"});
-    problem.set_time_integrator(
+    problem.setModel(model, {"phi"});
+    problem.setTimeIntegrator(
         "StabilizedSemiImplicit",
         alouette::Parameters{{"fft", "r2c"}, {"dt", kDt}});
     problem.initialize(state);
@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
         out_dir, "parallel", {"phi"}, 1, comm);
 
     const double F0 = problem.lyapunov();  // collective
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("parallel_output: %dx%d, L=%g, dt=%g, steps=%ld\n", kN, kN,
                   kL, kDt, steps);
       std::printf("  F(0) = %.12g\n", F0);
@@ -120,10 +120,10 @@ int main(int argc, char** argv) {
 
     // ---- 7. final report ---------------------------------------------------
     const double F1 = problem.lyapunov();  // collective
-    const double mean = alouette_examples::global_mean(state.current("phi"),
+    const double mean = alouette_examples::globalMean(state.current("phi"),
                                                        grid);
     const std::string pvd = out_dir + "/parallel.pvd";
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("  F(%ld) = %.12g  (compare across np: must agree)\n", steps,
                   F1);
       std::printf("  mean phi = %.12g  (conserved)\n", mean);

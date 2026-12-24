@@ -40,7 +40,7 @@ namespace {
 constexpr double kGReference922 = 0.366769983;
 
 /// Refuse an unknown key: the config contract refuses at every level.
-void require_known(const nlohmann::json& object, const char* const* keys,
+void requireKnown(const nlohmann::json& object, const char* const* keys,
                    std::size_t count, const char* where) {
   for (auto it = object.begin(); it != object.end(); ++it) {
     bool known = false;
@@ -54,7 +54,7 @@ void require_known(const nlohmann::json& object, const char* const* keys,
 }
 
 /// The switching weight h = eta_b^2 / Q at one cell.
-double switching_weight(const double* eta, std::size_t count) {
+double switchingWeight(const double* eta, std::size_t count) {
   double q = 0.0;
   for (std::size_t p = 0; p < count; ++p) q += eta[p] * eta[p];
   if (q == 0.0) {
@@ -63,16 +63,16 @@ double switching_weight(const double* eta, std::size_t count) {
   return eta[0] * eta[0] / q;
 }
 
-/// Build the parameter set: kim_parameters(grains) with the JSON overrides.
-alouette::FissionGasParams build_params(const nlohmann::json& spec) {
+/// Build the parameter set: kimParameters(grains) with the JSON overrides.
+alouette::FissionGasParams buildParams(const nlohmann::json& spec) {
   const nlohmann::json empty;
   const nlohmann::json& pj =
       spec.contains("params") ? spec.at("params") : empty;
   static const char* kKeys[] = {
-      "grains",                      "barrier_coeff",
+      "grains",                      "barrierCoeff",
       "kappa",                       "interaction_bubble",
       "interaction_grain",           "mobility",
-      "stabilization",               "atomic_volume",
+      "stabilization",               "atomicVolume",
       "gas_curvature_matrix",        "gas_curvature_bubble",
       "gas_equilibrium_matrix",      "gas_equilibrium_bubble",
       "vacancy_curvature_matrix",    "vacancy_curvature_bubble",
@@ -80,15 +80,15 @@ alouette::FissionGasParams build_params(const nlohmann::json& spec) {
       "diffusivity_gas",             "diffusivity_vacancy",
       "reference_diffusivity_gas",   "reference_diffusivity_vacancy",
       "production_gas",              "production_vacancy"};
-  require_known(pj, kKeys, sizeof(kKeys) / sizeof(kKeys[0]), "params");
+  requireKnown(pj, kKeys, sizeof(kKeys) / sizeof(kKeys[0]), "params");
 
   const std::size_t grains = pj.value("grains", 2);
-  alouette::FissionGasParams p = alouette::FissionGas::kim_parameters(grains);
-  if (pj.contains("barrier_coeff")) p.barrier_coeff = pj.at("barrier_coeff");
+  alouette::FissionGasParams p = alouette::FissionGas::kimParameters(grains);
+  if (pj.contains("barrierCoeff")) p.barrier_coeff = pj.at("barrierCoeff");
   if (pj.contains("kappa")) p.kappa = pj.at("kappa");
   if (pj.contains("mobility")) p.mobility = pj.at("mobility");
   if (pj.contains("stabilization")) p.stabilization = pj.at("stabilization");
-  if (pj.contains("atomic_volume")) p.atomic_volume = pj.at("atomic_volume");
+  if (pj.contains("atomicVolume")) p.atomic_volume = pj.at("atomicVolume");
   if (pj.contains("interaction_bubble") || pj.contains("interaction_grain")) {
     const double bubble = pj.value("interaction_bubble", 0.922);
     const double grain = pj.value("interaction_grain", 1.5);
@@ -133,21 +133,21 @@ alouette::FissionGasParams build_params(const nlohmann::json& spec) {
 
 /// Lay the initial condition down, looping over the LOCAL slab with the
 /// GLOBAL coordinates.
-nlohmann::json init_ic(alouette::StabilizedSemiImplicit& solver,
+nlohmann::json initIc(alouette::StabilizedSemiImplicit& solver,
              const nlohmann::json& spec, const alouette::FissionGasParams& p) {
   const nlohmann::json empty;
   const nlohmann::json& ic =
-      spec.contains("initial_condition") ? spec.at("initial_condition") : empty;
+      spec.contains("initialCondition") ? spec.at("initialCondition") : empty;
   static const char* kIcKeys[] = {"kind", "values", "radius"};
-  require_known(ic, kIcKeys, sizeof(kIcKeys) / sizeof(kIcKeys[0]),
-                "initial_condition");
+  requireKnown(ic, kIcKeys, sizeof(kIcKeys) / sizeof(kIcKeys[0]),
+                "initialCondition");
   const std::string kind = ic.value("kind", "bubble_gb");
-  const int n_fields = solver.n_fields();
+  const int n_fields = solver.nFields();
   const int phases = static_cast<int>(p.phases);
   const alouette::SpectralGrid& g = solver.grid();
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
-  const int z0 = solver.local_z0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
+  const int z0 = solver.localZ0();
   const bool device = solver.execution() == alouette::ExecutionKind::Cuda;
   const auto [nx0, ny0, nz0] = solver.field(0).shape3();
   std::unique_ptr<alouette::Field<double>> staging;
@@ -160,7 +160,7 @@ nlohmann::json init_ic(alouette::StabilizedSemiImplicit& solver,
     if (!values.is_array() ||
         values.size() != static_cast<std::size_t>(n_fields)) {
       throw std::invalid_argument(
-          "initial_condition: 'values' must be an array of " +
+          "initialCondition: 'values' must be an array of " +
           std::to_string(n_fields) + " numbers");
     }
     for (int a = 0; a < n_fields; ++a) {
@@ -169,12 +169,12 @@ nlohmann::json init_ic(alouette::StabilizedSemiImplicit& solver,
       for (int k = 0; k < f.extent(2); ++k)
         for (int j = 0; j < f.extent(1); ++j)
           for (int i = 0; i < f.extent(0); ++i) f.host(i, j, k) = value;
-      if (staging) solver.field(a).copy_from(*staging);
+      if (staging) solver.field(a).copyFrom(*staging);
     }
     return {{"initializer", "uniform_v1"}, {"values", values}};
   }
   if (kind != "bubble_gb") {
-    throw std::invalid_argument("initial_condition: unknown kind '" + kind +
+    throw std::invalid_argument("initialCondition: unknown kind '" + kind +
                                 "' (expected 'uniform' or 'bubble_gb')");
   }
 
@@ -231,7 +231,7 @@ nlohmann::json init_ic(alouette::StabilizedSemiImplicit& solver,
           } else {
             // The species fields at the Gibbs-Thomson state of that radius:
             // c_s = c_eq(h) + mu H_s(h)/Va, H_s = (1-h)/k_ms + h/k_bs.
-            const double h = switching_weight(eta, static_cast<std::size_t>(phases));
+            const double h = switchingWeight(eta, static_cast<std::size_t>(phases));
             const alouette::FissionGasSpecies& s =
                 (a == phases) ? p.gas : p.vacancy;
             const double h_s = (1.0 - h) / s.curvature_matrix +
@@ -243,7 +243,7 @@ nlohmann::json init_ic(alouette::StabilizedSemiImplicit& solver,
         }
       }
     }
-    if (staging) solver.field(a).copy_from(*staging);
+    if (staging) solver.field(a).copyFrom(*staging);
   }
   return {{"initializer", "bubble_gb_logistic_v1"}, {"radius_width_units", radius_units},
           {"radius", radius}, {"interface_width", l}, {"profile_xi", xi},
@@ -262,20 +262,20 @@ void usage(FILE* stream = stderr) {
                "            --execution host|device|cuda (default host; GPU %s)\n"
                "            --device-transport staged|aware (GPU MPI buffers, default staged; alias --cuda-transport)\n"
                "            --device-share-device       (allow shared GPUs for correctness tests; alias --cuda-share-device)\n",
-               alouette::cuda_execution_compiled() ? "compiled" : "not compiled");
+               alouette::cudaExecutionCompiled() ? "compiled" : "not compiled");
 }
 
-void usage_stderr() { usage(stderr); }
+void usageStderr() { usage(stderr); }
 
 }  // namespace
 
 namespace alouette::cli {
 
-void fission_gas_run_help() { usage(stdout); }
+void fissionGasRunHelp() { usage(stdout); }
 
-int fission_gas_run_main(int argc, char** argv) {
-  return run_cli_driver("fission_gas_run", usage_stderr, [&](CliRuntime& runtime) -> int {
-    runtime.start_mpi(argc, argv);
+int fissionGasRunMain(int argc, char** argv) {
+  return runCliDriver("fission_gas_run", usageStderr, [&](CliRuntime& runtime) -> int {
+    runtime.startMpi(argc, argv);
     std::string params_json;
     std::string out_dir = "out";
     long steps = 100;
@@ -291,31 +291,31 @@ int fission_gas_run_main(int argc, char** argv) {
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
       auto next = [&](const char* name) -> std::string {
-        return next_value(argc, argv, k, name);
+        return nextValue(argc, argv, k, name);
       };
       if (k == 1 && arg == "fission_gas_run") {
         // already the command
       } else if (arg == "--params") {
         params_json = next("--params");
       } else if (arg == "--steps") {
-        steps = nonnegative_long(next("--steps"), "--steps");
+        steps = nonnegativeLong(next("--steps"), "--steps");
       } else if (arg == "--dt") {
-        dt = positive_double(next("--dt"), "--dt");
+        dt = positiveDouble(next("--dt"), "--dt");
       } else if (arg == "--out") {
         out_dir = next("--out");
       } else if (arg == "--snapshot-every") {
-        snap_every = nonnegative_long(next("--snapshot-every"), "--snapshot-every");
+        snap_every = nonnegativeLong(next("--snapshot-every"), "--snapshot-every");
       } else if (arg == "--restart") {
         restart_path = next("--restart");
       } else if (arg == "--checkpoint") {
         checkpoint_path = next("--checkpoint");
       } else if (arg == "--checkpoint-every") {
-        checkpoint_every = nonnegative_long(next("--checkpoint-every"), "--checkpoint-every");
+        checkpoint_every = nonnegativeLong(next("--checkpoint-every"), "--checkpoint-every");
       } else if (arg == "--format") {
         format_name = next("--format");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
-      } else if (try_parse_execution_flag(argc, argv, k, exec_opts)) {
+      } else if (tryParseExecutionFlag(argc, argv, k, exec_opts)) {
         // handled by ExecutionOptions
       } else {
         throw std::invalid_argument("unknown argument '" + arg + "'");
@@ -326,16 +326,16 @@ int fission_gas_run_main(int argc, char** argv) {
     }
 
     const alouette::OutputFormat output_format =
-        alouette::parse_output_format(format_name, "--format");
-    const alouette::FftKind fft_kind = parse_fft_kind(fft_name);
+        alouette::parseOutputFormat(format_name, "--format");
+    const alouette::FftKind fft_kind = parseFftKind(fft_name);
 
     runtime.start(argc, argv, exec_opts);
 
     const nlohmann::json spec =
-        collective_read_json(params_json, alouette::Runtime::mpi_comm());
-    static const char* kTopKeys[] = {"grid", "params", "initial_condition",
+        collectiveReadJson(params_json, alouette::Runtime::mpiComm());
+    static const char* kTopKeys[] = {"grid", "params", "initialCondition",
                                      "output"};
-    require_known(spec, kTopKeys, sizeof(kTopKeys) / sizeof(kTopKeys[0]),
+    requireKnown(spec, kTopKeys, sizeof(kTopKeys) / sizeof(kTopKeys[0]),
                   "the params JSON");
     if (!spec.contains("grid")) {
       throw std::invalid_argument("the params JSON requires a 'grid' block");
@@ -344,7 +344,7 @@ int fission_gas_run_main(int argc, char** argv) {
     // Grid.
     const nlohmann::json& gj = spec.at("grid");
     static const char* kGridKeys[] = {"Nx", "Ny", "Nz", "Lx", "Ly", "Lz"};
-    require_known(gj, kGridKeys, sizeof(kGridKeys) / sizeof(kGridKeys[0]),
+    requireKnown(gj, kGridKeys, sizeof(kGridKeys) / sizeof(kGridKeys[0]),
                   "grid");
     const int Nx = gj.value("Nx", 64);
     const int Ny = gj.value("Ny", 64);
@@ -354,30 +354,30 @@ int fission_gas_run_main(int argc, char** argv) {
     const double Lz = gj.value("Lz", 1.0);
     alouette::SpectralGrid grid(Nx, Ny, Nz, Lx, Ly, Lz);
 
-    const alouette::FissionGas model(build_params(spec));
+    const alouette::FissionGas model(buildParams(spec));
     const nlohmann::json no_output;
     const nlohmann::json& oj =
         spec.contains("output") ? spec.at("output") : no_output;
     static const char* kOutKeys[] = {"label"};
-    require_known(oj, kOutKeys, sizeof(kOutKeys) / sizeof(kOutKeys[0]),
+    requireKnown(oj, kOutKeys, sizeof(kOutKeys) / sizeof(kOutKeys[0]),
                   "output");
     const std::string label = oj.value("label", "fission_gas");
 
     alouette::StabilizedSemiImplicit solver(
         grid, model, dt, nullptr, fft_kind, exec_opts.execution,
         exec_opts.cuda_transport);
-    const auto transfers_before_io = alouette::field_transfers();
+    const auto transfers_before_io = alouette::fieldTransfers();
     const bool device = solver.execution() == alouette::ExecutionKind::Cuda;
     nlohmann::json initialization;
     if (!restart_path.empty()) {
       // The checkpoint supplies the state, so no IC is laid down on top.
-      solver.load_checkpoint(restart_path);
+      solver.loadCheckpoint(restart_path);
       initialization = {{"initializer", "checkpoint"}, {"path", restart_path}};
     } else {
       try {
-        alouette::core::collective_guard(
-            solver.mpi_comm(), "fission_gas_run initialization", [&] {
-              initialization = init_ic(solver, spec, model.params());
+        alouette::core::collectiveGuard(
+            solver.mpiComm(), "fission_gas_run initialization", [&] {
+              initialization = initIc(solver, spec, model.params());
             });
       } catch (const std::runtime_error& e) {
         throw std::invalid_argument(e.what());
@@ -385,7 +385,7 @@ int fission_gas_run_main(int argc, char** argv) {
     }
 
     int rank = 0;
-    MPI_Comm_rank(alouette::core::to_mpi_comm(solver.mpi_comm()), &rank);
+    MPI_Comm_rank(alouette::core::toMpiComm(solver.mpiComm()), &rank);
     if (rank == 0) {
       std::printf("alouette fission_gas_run: grid=%dx%dx%d dt=%g steps=%ld\n",
                   Nx, Ny, Nz, dt, steps);
@@ -397,16 +397,16 @@ int fission_gas_run_main(int argc, char** argv) {
 
     // One series, every field and every derived field in one frame.
     alouette::OutputSeries series(out_dir, label,
-                                  alouette::output_grid(solver.grid()),
-                                  alouette::Runtime::mpi_comm(), output_format);
+                                  alouette::outputGrid(solver.grid()),
+                                  alouette::Runtime::mpiComm(), output_format);
     nlohmann::json run_context = {{"command", "fission_gas_run"},
         {"status", "configured"}, {"requested_steps", steps}, {"completed_steps", 0},
         {"initialization", initialization}, {"output_directory", out_dir}, {"label", label},
-        {"output_format", alouette::output_format_name(output_format)},
-        {"snapshot_every", snap_every}, {"checkpoint_path", checkpoint_path},
+        {"output_format", alouette::outputFormatName(output_format)},
+        {"snapshot_every", snap_every}, {"checkpointPath", checkpoint_path},
         {"checkpoint_every", checkpoint_every}};
-    const std::string manifest_path = out_dir + "/run_manifest.json";
-    solver.write_run_manifest(manifest_path, run_context.dump());
+    const std::string manifest_path = out_dir + "/runManifest.json";
+    solver.writeRunManifest(manifest_path, run_context.dump());
     const bool writes_frames = snap_every > 0 && steps >= snap_every;
     if (!device || writes_frames) {
       for (int a = 0; a < static_cast<int>(model.params().phases); ++a) {
@@ -414,14 +414,14 @@ int fission_gas_run_main(int argc, char** argv) {
       }
       series.add("c_g", solver.field(static_cast<int>(model.params().phases)));
       series.add("c_v", solver.field(static_cast<int>(model.params().phases) + 1));
-      const alouette::ConstFields derived_views = solver_state_views(solver);
+      const alouette::ConstFields derived_views = solverStateViews(solver);
       constexpr std::array<const char*, 7> kDerivedCandidates = {
           "h", "mu_g", "mu_v", "chi_g", "chi_v", "rho_g", "rho_v"};
-      register_derived_fields(series, solver, model, derived_views,
+      registerDerivedFields(series, solver, model, derived_views,
                               kDerivedCandidates, true);
     }
 
-    const long completed_steps = run_periodic_loop(
+    const long completed_steps = runPeriodicLoop(
         solver, series,
         {steps, snap_every, checkpoint_path, checkpoint_every});
 
@@ -430,12 +430,12 @@ int fission_gas_run_main(int argc, char** argv) {
     // ranks; only the printing is rank-0 guarded (house rule 8).
     const double F = solver.lyapunov();
     const std::vector<double> field_means =
-        compute_field_means(solver, solver.n_fields());
+        computeFieldMeans(solver, solver.nFields());
     if (rank == 0) {
       std::printf("time %a\n", solver.time());
       std::printf("F %a\n", F);
       const char* names[] = {"eta", "c_g", "c_v"};
-      for (int a = 0; a < solver.n_fields(); ++a) {
+      for (int a = 0; a < solver.nFields(); ++a) {
         const std::string name =
             a < static_cast<int>(model.params().phases)
                 ? std::string(names[0]) + std::to_string(a)
@@ -443,12 +443,12 @@ int fission_gas_run_main(int argc, char** argv) {
         std::printf("mean %s %a\n", name.c_str(),
                     field_means[static_cast<std::size_t>(a)]);
       }
-      std::printf("  output          = %s\n", series.collector_path().c_str());
+      std::printf("  output          = %s\n", series.collectorPath().c_str());
     }
     run_context["status"] = "completed";
     run_context["completed_steps"] = completed_steps;
-    record_cuda_field_io(run_context, solver, series, transfers_before_io);
-    solver.write_run_manifest(manifest_path, run_context.dump());
+    recordCudaFieldIo(run_context, solver, series, transfers_before_io);
+    solver.writeRunManifest(manifest_path, run_context.dump());
     return 0;
   });
 }

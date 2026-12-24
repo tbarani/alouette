@@ -25,9 +25,9 @@ pass=0
 fail=0
 declare -a ROWS=()
 
-# record_ctest <test_id> <ctest-name>
+# recordCtest <test_id> <ctest-name>
 # The tree must be BUILT (this script does not build).
-record_ctest() {
+recordCtest() {
   local id="$1" name="$2" rc=0 st
   if OMP_NUM_THREADS=1 ctest --test-dir "$BUILD" -R "^${name}$" \
        --output-on-failure >/dev/null 2>&1; then
@@ -40,8 +40,8 @@ record_ctest() {
     "$id" "$st" "$name" >>"$RAW"
 }
 
-# record_static <test_id> <status> <note>
-record_static() {
+# recordStatic <test_id> <status> <note>
+recordStatic() {
   local id="$1" st="$2" note="$3"
   ROWS+=("$id|$st|-")
   printf '{"test_id":"%s","status":"%s","note":"%s"}\n' \
@@ -57,22 +57,22 @@ for name in \
     m6.laminate_rule m6.normal_spectral m6.scalar_maps \
     m6.pipeline_endtoend m6.composite_vs_threshold \
     m6.elastic_composite; do
-  record_ctest "$name" "$name"
+  recordCtest "$name" "$name"
 done
 
 # --- the not-implemented surface: stated, never silently omitted -----------
 # docs/DESIGN_M6_PIPELINE.md sec 9 + the sec 6 results paragraph.
-record_static m6.thermal_tensor_input untested \
+recordStatic m6.thermal_tensor_input untested \
   "the voxel-centered thermal variant (note D5's v2): a tensor voxel has no expression in M4's face/bond network -- a NEW scheme with its own checks, not a tweak; v1's scalar rules carry the measured benefit"
-record_static m6.subvoxel_image_compositing untested \
+recordStatic m6.subvoxel_image_compositing untested \
   "the DAN/Mirtich sub-voxel machinery for the binary label-image input (note sec 9): the composite rides the PHASE-FIELD input; the image path keeps its existing pure-phase semantics"
-record_static m6.bm4_elastic_precipitate untested \
+recordStatic m6.bm4_elastic_precipitate untested \
   "the fully-coupled elasto-chemical benchmark (note appendix A, the complete spec recorded): a milestone-sized extension beyond the plan's post-hoc M6; if taken up it is its own re-scoped milestone; the traction-free-not-periodic deviation and the 10-30 percent reference spread are the standing findings"
-record_static m6.nonlinear_composites untested \
+recordStatic m6.nonlinear_composites untested \
   "the nonlinear composite voxels (P7/P8/P15's per-voxel Newton): the plan's M6 is the steady linear pipeline (note sec 9)"
-record_static m6.mgis_property_lambda untested \
+recordStatic m6.mgis_property_lambda untested \
   "the MGIS property path for lambda(phi) (the D12 shape): the optional extension; the direct scalar rules are the core (note sec 9)"
-record_static m6.multirank_mirrors untested \
+recordStatic m6.multirank_mirrors untested \
   "the multi-rank mpirun mirrors of the m6 checks: the 2D-first discipline; the SPMD pass is validated at the implementation level (the precompute's global band/fallback counts invariant at np=1/2/4) but no mpirun ctest entry exists yet"
 
 # --- the report --------------------------------------------------------------

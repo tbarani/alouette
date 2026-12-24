@@ -46,14 +46,14 @@ class FieldRealTransform {
   /// \param out   Physical output slab; may alias rhs.
   /// \param mass  Nonnegative, rank-uniform mass.
   /// \param scale Nonnegative, rank-uniform Laplacian coefficient.
-  void apply_inverse(const Field<double>& rhs, Field<double>& out, double mass, double scale);
+  void applyInverse(const Field<double>& rhs, Field<double>& out, double mass, double scale);
 
   /// \brief Apply the inverse of `mass + scale * (-laplacian)` on pre-validated slabs.
   /// \param rhs   Physical input slab.
   /// \param out   Physical output slab; may alias rhs.
   /// \param mass  Nonnegative, rank-uniform mass.
   /// \param scale Nonnegative, rank-uniform Laplacian coefficient.
-  void apply_inverse_unchecked(const Field<double>& rhs, Field<double>& out,
+  void applyInverseUnchecked(const Field<double>& rhs, Field<double>& out,
                                double mass, double scale);
 
   /// \cond INTERNAL

@@ -16,7 +16,7 @@ namespace alouette {
 
 void Problem::initialize(FieldState& /*state*/) {}
 
-void Problem::set_solver_parameters(const Parameters& params) {
+void Problem::setSolverParameters(const Parameters& params) {
   solver_params_.merge(params);
 }
 
@@ -24,22 +24,22 @@ void Problem::update(FieldState& /*state*/) {}
 
 void Problem::revert(FieldState& /*state*/) {}
 
-void Problem::add_post_processing(std::unique_ptr<PostProcessing> pp) {
+void Problem::addPostProcessing(std::unique_ptr<PostProcessing> pp) {
   if (!pp) {
     throw std::invalid_argument(
-        "Problem::add_post_processing: post-processing must not be null");
+        "Problem::addPostProcessing: post-processing must not be null");
   }
   post_processings_.push_back(std::move(pp));
 }
 
-void Problem::execute_post_processings(const FieldState& state, double t,
+void Problem::executePostProcessings(const FieldState& state, double t,
                                        double dt) {
   for (auto& pp : post_processings_) {
     pp->execute(state, t, dt, last_report_.metrics);
   }
 }
 
-const SolveReport& Problem::last_report() const noexcept {
+const SolveReport& Problem::lastReport() const noexcept {
   return last_report_;
 }
 
@@ -48,7 +48,7 @@ std::string Problem::identity() const {
   doc["name"] = name();
   doc["reads"] = reads();
   doc["solver_parameters"] =
-      nlohmann::json::parse(solver_params_.to_json_string());
+      nlohmann::json::parse(solver_params_.toJsonString());
   doc["writes"] = writes();
   return doc.dump();
 }

@@ -24,7 +24,7 @@ constexpr int kHexWidth = 16;
 
 // The generator resolves coefficients as double. Normalize JSON integers and
 // floats alike, so 1, 1.0 and 1e0 do not spuriously identify different physics.
-void normalize_numbers(nlohmann::json& value) {
+void normalizeNumbers(nlohmann::json& value) {
   if (value.is_number()) {
     double number = value.get<double>();
     if (!std::isfinite(number)) {
@@ -33,30 +33,30 @@ void normalize_numbers(nlohmann::json& value) {
     if (number == 0.0) number = 0.0;  // canonical positive zero
     value = number;
   } else if (value.is_structured()) {
-    for (auto& child : value) normalize_numbers(child);
+    for (auto& child : value) normalizeNumbers(child);
   }
 }
 }  // namespace
 
-std::string canonical_physics_definition(const std::string& declaration) {
+std::string canonicalPhysicsDefinition(const std::string& declaration) {
   try {
     auto spec = nlohmann::json::parse(declaration);
     if (!spec.is_object()) {
       throw std::invalid_argument("physics definition: expected a JSON object");
     }
-    for (const char* key : {"grid", "initial_condition", "notes", "description"}) {
+    for (const char* key : {"grid", "initialCondition", "notes", "description"}) {
       spec.erase(key);
     }
-    normalize_numbers(spec);
+    normalizeNumbers(spec);
     return spec.dump();
   } catch (const nlohmann::json::exception& error) {
     throw std::invalid_argument(std::string("physics definition: ") + error.what());
   }
 }
 
-std::string physics_fingerprint(const std::string& declaration) {
+std::string physicsFingerprint(const std::string& declaration) {
   if (declaration.empty()) return {};
-  const std::string canonical = canonical_physics_definition(declaration);
+  const std::string canonical = canonicalPhysicsDefinition(declaration);
   std::uint64_t hash = kFnvOffset;
   for (const unsigned char byte : canonical) {
     hash ^= byte;
@@ -68,21 +68,21 @@ std::string physics_fingerprint(const std::string& declaration) {
   return out.str();
 }
 
-void validate_physics_definition(const Model& model,
+void validatePhysicsDefinition(const Model& model,
                                  const std::string& declaration) {
-  const std::string compiled = model.physics_definition();
+  const std::string compiled = model.physicsDefinition();
   if (compiled.empty()) {
     throw std::invalid_argument("model '" + model.name() +
                                 "' does not provide a compiled physics definition");
   }
-  if (canonical_physics_definition(compiled) !=
-      canonical_physics_definition(declaration)) {
+  if (canonicalPhysicsDefinition(compiled) !=
+      canonicalPhysicsDefinition(declaration)) {
     throw std::invalid_argument(
         "compiled physics mismatch for model '" + model.name() +
-        "' (compiled " + physics_fingerprint(compiled) + ", requested " +
-        physics_fingerprint(declaration) +
+        "' (compiled " + physicsFingerprint(compiled) + ", requested " +
+        physicsFingerprint(declaration) +
         "). Rebuild after changing the free-energy declaration; grid and "
-        "initial_condition may change without rebuilding.");
+        "initialCondition may change without rebuilding.");
   }
 }
 }  // namespace alouette

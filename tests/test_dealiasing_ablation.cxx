@@ -64,7 +64,7 @@ RunResult run(bool dealias) {
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, g_dt);
-  solver.set_dealiasing(dealias);
+  solver.setDealiasing(dealias);
   auto& phi = solver.field(0);
 
   std::mt19937_64 rng(0xA110E7ULL);

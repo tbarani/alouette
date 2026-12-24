@@ -35,7 +35,7 @@ T integer(const std::string& text, const char* flag, bool positive) {
 }
 enum class DoubleDomain { Finite, NonNegative, Positive };
 
-double parse_double_domain(const std::string& text, const char* flag, DoubleDomain domain) {
+double parseDoubleDomain(const std::string& text, const char* flag, DoubleDomain domain) {
   double value{};
   const auto result = std::from_chars(text.data(), text.data() + text.size(), value,
                                       std::chars_format::general);
@@ -57,34 +57,34 @@ double parse_double_domain(const std::string& text, const char* flag, DoubleDoma
 }
 }  // namespace
 
-std::string next_value(int argc, char** argv, int& index, const char* flag) {
+std::string nextValue(int argc, char** argv, int& index, const char* flag) {
   if (index + 1 >= argc || std::string(argv[index + 1]).starts_with("--")) {
     throw std::invalid_argument(std::string("missing value for ") + flag);
   }
   return argv[++index];
 }
-long nonnegative_long(const std::string& text, const char* flag) {
+long nonnegativeLong(const std::string& text, const char* flag) {
   return integer<long>(text, flag, false);
 }
-int positive_int(const std::string& text, const char* flag) {
+int positiveInt(const std::string& text, const char* flag) {
   return integer<int>(text, flag, true);
 }
-unsigned unsigned_seed(const std::string& text, const char* flag) {
+unsigned unsignedSeed(const std::string& text, const char* flag) {
   return integer<unsigned>(text, flag, false);
 }
-double positive_double(const std::string& text, const char* flag) {
-  return parse_double_domain(text, flag, DoubleDomain::Positive);
+double positiveDouble(const std::string& text, const char* flag) {
+  return parseDoubleDomain(text, flag, DoubleDomain::Positive);
 }
-double nonnegative_double(const char* flag, const std::string& text) {
-  return parse_double_domain(text, flag, DoubleDomain::NonNegative);
+double nonnegativeDouble(const char* flag, const std::string& text) {
+  return parseDoubleDomain(text, flag, DoubleDomain::NonNegative);
 }
-double finite_double(const char* flag, const std::string& text) {
-  return parse_double_domain(text, flag, DoubleDomain::Finite);
+double finiteDouble(const char* flag, const std::string& text) {
+  return parseDoubleDomain(text, flag, DoubleDomain::Finite);
 }
 
-alouette::ExecutionKind parse_execution(const std::string& text, const char* flag) {
+alouette::ExecutionKind parseExecution(const std::string& text, const char* flag) {
   if (text == "device" || text == "cuda") {
-    if (!alouette::device_execution_compiled()) {
+    if (!alouette::deviceExecutionCompiled()) {
       throw std::invalid_argument(std::string(flag) + " " + text +
                                   " requires ALOUETTE_WITH_GPU=ON");
     }
@@ -97,7 +97,7 @@ alouette::ExecutionKind parse_execution(const std::string& text, const char* fla
                               "' (expected host, device, or cuda)");
 }
 
-alouette::CudaTransport parse_cuda_transport(const std::string& text, const char* flag) {
+alouette::CudaTransport parseCudaTransport(const std::string& text, const char* flag) {
   if (text == "staged") {
     return alouette::CudaTransport::Staged;
   }
@@ -108,15 +108,15 @@ alouette::CudaTransport parse_cuda_transport(const std::string& text, const char
                               "' (expected staged or aware)");
 }
 
-bool try_parse_execution_flag(int argc, char** argv, int& index, ExecutionOptions& opts) {
+bool tryParseExecutionFlag(int argc, char** argv, int& index, ExecutionOptions& opts) {
   const std::string arg = argv[index];
   if (arg == "--execution") {
-    opts.execution = parse_execution(next_value(argc, argv, index, "--execution"), "--execution");
+    opts.execution = parseExecution(nextValue(argc, argv, index, "--execution"), "--execution");
     return true;
   }
   if (arg == "--device-transport" || arg == "--cuda-transport") {
     opts.cuda_transport =
-        parse_cuda_transport(next_value(argc, argv, index, arg.c_str()), arg.c_str());
+        parseCudaTransport(nextValue(argc, argv, index, arg.c_str()), arg.c_str());
     opts.cuda_transport_set = true;
     return true;
   }
@@ -127,7 +127,7 @@ bool try_parse_execution_flag(int argc, char** argv, int& index, ExecutionOption
   return false;
 }
 
-void validate_execution_options(const ExecutionOptions& opts) {
+void validateExecutionOptions(const ExecutionOptions& opts) {
   if (opts.execution != alouette::ExecutionKind::Cuda &&
       (opts.cuda_share_device || opts.cuda_transport_set ||
        opts.cuda_transport != alouette::CudaTransport::Staged)) {
@@ -149,7 +149,7 @@ CliRuntime::~CliRuntime() {
   }
 }
 
-void CliRuntime::start_mpi(int& argc, char**& argv) {
+void CliRuntime::startMpi(int& argc, char**& argv) {
   int mpi_up = 0;
   MPI_Initialized(&mpi_up);
   if (mpi_up == 0) {
@@ -161,14 +161,14 @@ void CliRuntime::start_mpi(int& argc, char**& argv) {
   if (ranks == 1) {
     return;
   }
-  void* comm = alouette::Runtime::mpi_comm();
+  void* comm = alouette::Runtime::mpiComm();
   const std::string arg_scope = command_name_ + " arguments";
   const std::string buf_scope = command_name_ + " argument buffer";
   try {
     std::string local;
     std::string root;
     int length = 0;
-    alouette::core::collective_guard(comm, arg_scope.c_str(), [&] {
+    alouette::core::collectiveGuard(comm, arg_scope.c_str(), [&] {
       for (int i = 1; i < argc; ++i) {
         local.append(argv[i]).push_back('\0');
       }
@@ -178,12 +178,12 @@ void CliRuntime::start_mpi(int& argc, char**& argv) {
       length = static_cast<int>(local.size());
     });
     MPI_Bcast(&length, 1, MPI_INT, 0, MPI_COMM_WORLD);
-    alouette::core::collective_guard(comm, buf_scope.c_str(), [&] {
+    alouette::core::collectiveGuard(comm, buf_scope.c_str(), [&] {
       root = local;
       root.resize(static_cast<std::size_t>(length));
     });
     MPI_Bcast(root.data(), length, MPI_CHAR, 0, MPI_COMM_WORLD);
-    alouette::core::collective_guard(comm, arg_scope.c_str(), [&] {
+    alouette::core::collectiveGuard(comm, arg_scope.c_str(), [&] {
       if (local != root) {
         throw std::invalid_argument(
             "ranks must use identical CLI arguments (including --execution)");
@@ -198,7 +198,7 @@ void CliRuntime::start(int& argc, char**& argv, alouette::ExecutionKind executio
                        bool share_cuda) {
   if (execution == alouette::ExecutionKind::Cuda) {
     try {
-      alouette::Runtime::configure_cuda(alouette::Runtime::mpi_comm(), share_cuda);
+      alouette::Runtime::configureCuda(alouette::Runtime::mpiComm(), share_cuda);
     } catch (const std::runtime_error& e) {
       throw std::invalid_argument(e.what());
     }
@@ -208,7 +208,7 @@ void CliRuntime::start(int& argc, char**& argv, alouette::ExecutionKind executio
 }
 
 void CliRuntime::start(int& argc, char**& argv, const ExecutionOptions& opts) {
-  validate_execution_options(opts);
+  validateExecutionOptions(opts);
   start(argc, argv, opts.execution, opts.cuda_share_device);
 }
 

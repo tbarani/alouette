@@ -66,7 +66,7 @@ FIELDS = 5       # three order parameters + c_g + c_v
 ANCHOR = None    # argv[1]
 
 
-def make_kwargs(**overrides):
+def makeKwargs(**overrides):
     """The anchor's pinned nondimensional configuration, as binding kwargs.
 
     Every value is passed EXPLICITLY: the binding's defaults are Kim's
@@ -102,7 +102,7 @@ def make_kwargs(**overrides):
     return kwargs
 
 
-def parse_anchor_stdout(text):
+def parseAnchorStdout(text):
     """Parse the anchor's `%a` diagnostics into a dictionary.
 
     The keys are "F", ("mean", a), ("cell", name, i, j). A missing line is
@@ -126,7 +126,7 @@ def parse_anchor_stdout(text):
     return values
 
 
-def sequential_mean(u):
+def sequentialMean(u):
     """The anchor's mean: plain addition in the k -> j -> i order.
 
     :param u The (Nz, Ny, Nx) array.
@@ -150,7 +150,7 @@ class FissionGasBindingTest(unittest.TestCase):
         cls.dir = tempfile.mkdtemp(prefix="fission_gas_anchor_")
         proc = subprocess.run([ANCHOR, cls.dir], check=True,
                               capture_output=True, text=True)
-        cls.anchor = parse_anchor_stdout(proc.stdout)
+        cls.anchor = parseAnchorStdout(proc.stdout)
         cls.ic = np.fromfile(os.path.join(cls.dir, "ic.bin"),
                              dtype=np.float64)
         cls.final = np.fromfile(os.path.join(cls.dir, "final.bin"),
@@ -165,16 +165,16 @@ class FissionGasBindingTest(unittest.TestCase):
         alouette.init()
         cls.grid = alouette.Grid(nx=NX, ny=NY, lx=2.0 * math.pi,
                                  ly=2.0 * math.pi)
-        cls.model = alouette.FissionGas(**make_kwargs())
+        cls.model = alouette.FissionGas(**makeKwargs())
         cls.solver = alouette.Solver(cls.grid, cls.model, dt=DT)
         for a in range(FIELDS):
-            cls.solver.set_field(a, np.array(cls.ic[a], copy=True))
+            cls.solver.setField(a, np.array(cls.ic[a], copy=True))
         for _ in range(STEPS):
             cls.solver.step()
         cls.global_fields = [cls.solver.gather(a) for a in range(FIELDS)]
         # Every solver/view/model must be dropped before the strict
         # finalize(); the class-level objects are released in tearDownClass.
-        cls.views = [cls.model.derived_field(name, cls.solver)
+        cls.views = [cls.model.derivedField(name, cls.solver)
                      for name in ("h", "mu_g", "chi_v")]
         cls.F = cls.solver.lyapunov()
 
@@ -189,17 +189,17 @@ class FissionGasBindingTest(unittest.TestCase):
         alouette.finalize()
         shutil.rmtree(cls.dir, ignore_errors=True)
 
-    def test_the_factory_is_exposed_as_kwargs(self):
-        """`kim_parameters` returns a constructible keyword dictionary."""
-        kwargs = alouette.FissionGas.kim_parameters(3)
+    def testTheFactoryIsExposedAsKwargs(self):
+        """`kimParameters` returns a constructible keyword dictionary."""
+        kwargs = alouette.FissionGas.kimParameters(3)
         self.assertEqual(kwargs["phases"], 4)
         self.assertEqual(len(kwargs["interaction"]), 4)
         model = alouette.FissionGas(**kwargs)
-        self.assertEqual(model.n_nonconserved(), 4)
-        self.assertEqual(model.n_conserved(), 2)
-        self.assertEqual(model.n_fields(), 6)
+        self.assertEqual(model.nNonconserved(), 4)
+        self.assertEqual(model.nConserved(), 2)
+        self.assertEqual(model.nFields(), 6)
 
-    def test_the_five_fields_are_byte_identical(self):
+    def testTheFiveFieldsAreByteIdentical(self):
         """The primary comparison: every field, byte for byte."""
         for a in range(FIELDS):
             self.assertEqual(
@@ -207,20 +207,20 @@ class FissionGasBindingTest(unittest.TestCase):
                 np.ascontiguousarray(self.final[a]).tobytes(),
                 "field {0} is not bit-identical to the C++ anchor".format(a))
 
-    def test_the_lyapunov_is_bit_identical(self):
+    def testTheLyapunovIsBitIdentical(self):
         """The same C++ call on the same state: no tolerance."""
         self.assertIn("F", self.anchor, "the anchor printed no F line")
         self.assertEqual(self.F, self.anchor["F"])
 
-    def test_the_means_use_the_anchor_loop_order(self):
+    def testTheMeansUseTheAnchorLoopOrder(self):
         """Plain k -> j -> i addition, never numpy's pairwise sum."""
         for a in range(FIELDS):
             key = ("mean", a)
             self.assertIn(key, self.anchor, "the anchor printed no mean line")
-            self.assertEqual(sequential_mean(self.global_fields[a]),
+            self.assertEqual(sequentialMean(self.global_fields[a]),
                              self.anchor[key])
 
-    def test_the_derived_fields_match_the_anchor(self):
+    def testTheDerivedFieldsMatchTheAnchor(self):
         """h, mu_g and chi_v at the pinned cells, through the model."""
         h = self.views[0]
         mu_g = self.views[1]
@@ -230,17 +230,17 @@ class FissionGasBindingTest(unittest.TestCase):
         self.assertEqual(chi_v[0, 20, 10],
                          self.anchor[("cell", "chi_v", 10, 20)])
 
-    def test_the_reference_diffusivity_is_honoured(self):
+    def testTheReferenceDiffusivityIsHonoured(self):
         """An explicit D_ref != D must change the state."""
-        default = alouette.FissionGas(**make_kwargs())
+        default = alouette.FissionGas(**makeKwargs())
         explicit = alouette.FissionGas(
-            **make_kwargs(reference_diffusivity_gas=2.0,
+            **makeKwargs(reference_diffusivity_gas=2.0,
                           reference_diffusivity_vacancy=2.0))
         s_default = alouette.Solver(self.grid, default, dt=DT)
         s_explicit = alouette.Solver(self.grid, explicit, dt=DT)
         for a in range(FIELDS):
-            s_default.set_field(a, np.array(self.ic[a], copy=True))
-            s_explicit.set_field(a, np.array(self.ic[a], copy=True))
+            s_default.setField(a, np.array(self.ic[a], copy=True))
+            s_explicit.setField(a, np.array(self.ic[a], copy=True))
         s_default.step()
         s_explicit.step()
         differs = False
@@ -256,8 +256,8 @@ class FissionGasBindingTest(unittest.TestCase):
         default = None
         explicit = None
 
-    def test_the_factory_dict_marshals_kims_table(self):
-        """kim_parameters(2) must marshal Kim's Table 1 exactly.
+    def testTheFactoryDictMarshalsKimsTable(self):
+        """kimParameters(2) must marshal Kim's Table 1 exactly.
 
         The C++ G0 check pins the FACTORY against the table; this pins the
         DICT COPY the binding hands to Python. A copy-paste bug in the
@@ -285,23 +285,23 @@ class FissionGasBindingTest(unittest.TestCase):
             reference_diffusivity_gas=None,
             reference_diffusivity_vacancy=None,
             production_gas=0.0, production_vacancy=0.0)
-        kwargs = alouette.FissionGas.kim_parameters(2)
+        kwargs = alouette.FissionGas.kimParameters(2)
         self.assertEqual(sorted(kwargs), sorted(expected),
                          "the marshaled keys differ")
         for key in expected:
             self.assertEqual(
                 kwargs[key], expected[key],
-                "kim_parameters marshals {0} wrongly".format(key))
+                "kimParameters marshals {0} wrongly".format(key))
         from_dict = alouette.FissionGas(**kwargs)
         from_literals = alouette.FissionGas(**expected)
         s_dict = alouette.Solver(self.grid, from_dict, dt=DT)
         s_literals = alouette.Solver(self.grid, from_literals, dt=DT)
         for a in range(FIELDS):
-            s_dict.set_field(a, np.array(self.ic[a], copy=True))
-            s_literals.set_field(a, np.array(self.ic[a], copy=True))
+            s_dict.setField(a, np.array(self.ic[a], copy=True))
+            s_literals.setField(a, np.array(self.ic[a], copy=True))
         for name in ("h", "chi_g", "chi_v", "mu_g", "mu_v"):
-            left = np.asarray(from_dict.derived_field(name, s_dict))
-            right = np.asarray(from_literals.derived_field(name, s_literals))
+            left = np.asarray(from_dict.derivedField(name, s_dict))
+            right = np.asarray(from_literals.derivedField(name, s_literals))
             self.assertEqual(
                 left.tobytes(), right.tobytes(),
                 "{0} differs between the factory dict and the "
@@ -311,23 +311,23 @@ class FissionGasBindingTest(unittest.TestCase):
         from_dict = None
         from_literals = None
 
-    def test_the_refusals_map_to_python_exceptions(self):
+    def testTheRefusalsMapToPythonExceptions(self):
         """ValueError for a bad configuration; IndexError for a bad index."""
         with self.assertRaises(ValueError):
-            alouette.FissionGas(**make_kwargs(
+            alouette.FissionGas(**makeKwargs(
                 interaction=[[0.0, 0.1], [0.1, 0.0]]))  # ragged for 3
         with self.assertRaises(ValueError):
-            alouette.FissionGas(**make_kwargs(
+            alouette.FissionGas(**makeKwargs(
                 interaction=[[0.0, 0.1, 0.2], [0.3, 0.0, 0.4],
                              [0.2, 0.4, 0.0]]))  # asymmetric
         with self.assertRaises(ValueError):
-            alouette.FissionGas(**make_kwargs(
+            alouette.FissionGas(**makeKwargs(
                 interaction=[[1.0, 0.1, 0.2], [0.1, 0.0, 0.3],
                              [0.2, 0.3, 0.0]]))  # nonzero diagonal
         with self.assertRaises(ValueError):
-            alouette.FissionGas(**make_kwargs(gas_curvature_matrix=-1.0))
+            alouette.FissionGas(**makeKwargs(gas_curvature_matrix=-1.0))
         with self.assertRaises(ValueError):
-            self.model.derived_field("not_a_fission_gas_field", self.solver)
+            self.model.derivedField("not_a_fission_gas_field", self.solver)
         with self.assertRaises(IndexError):
             self.solver.field(FIELDS + 7)
 

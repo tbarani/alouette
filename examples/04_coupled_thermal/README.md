@@ -74,16 +74,16 @@ sharp-interface estimate is $\Gamma \approx 0.59$. **Measured, for this seed**
 1. **model**: `alouette::ThermalPhaseField` with $\alpha_a = 3$, $\alpha_b = 1$,
    $S_L = 0.4$, $T_m = 1$, $c_p = 1$, $W = \kappa = L_\phi = 1$, $S = 0.1$.
 2. **grid & state**: `SpectralGrid2D(64, 64, 8, 8)` with
-   `alouette_examples::make_periodic_state(...)`. Register `"phi"` and `"H"`
+   `alouette_examples::makePeriodicState(...)`. Register `"phi"` and `"H"`
    with history, and derived `"T"` and `"alpha"` with `with_history = false`.
 3. **initial state**: `alouette::TanhCircleCoefficient` for `"phi"`, and `"H"`
    initialized via `model.enthalpy(phi, t0)` and mirrored into `previous("H")`.
 4. **problem**: `SpectralEvolutionProblem("coupled_thermal", grid, ...)` with
-   `set_model(model, {"phi", "H"})` — verified so `writes()` excludes `"T"` and
+   `setModel(model, {"phi", "H"})` — verified so `writes()` excludes `"T"` and
    `"alpha"`.
 5. **post-processing**: `VtiPostProcessing` writes `{"phi", "H", "T", "alpha"}`
    (`every = 1`), called every 200 steps after refreshing `"T"` and `"alpha"`
-   via `model.derived_field(...)`.
+   via `model.derivedField(...)`.
 6. **explicit time loop**: 2000 steps of $\Delta t = 10^{-3}$, calling
    `problem.solve(state, t, kDt)` and `state.update()`.
 7. **final report**: mean-$H$ drift (the conservation check; **`lyapunov()` is
@@ -115,7 +115,7 @@ inside `with alouette.session():`, using `FieldState.periodic`,
 `TanhCircleCoefficient`, `SpectralEvolutionProblem`, and `VtiPostProcessing`
 (`argv[1]` = steps, `argv[2]` = undercooling). `H` is initialized from the
 enthalpy formula, and `_refresh_derived(model, state)` updates `"T"` and
-`"alpha"` directly via `model.derived_field(..., state, ["phi", "H"])` before
+`"alpha"` directly via `model.derivedField(..., state, ["phi", "H"])` before
 writing VTI frames. Run from the repository root with the spack-env Python:
 
 ```bash
@@ -137,4 +137,4 @@ OMP_NUM_THREADS=1 python examples/04_coupled_thermal/coupled_thermal.py 4000 0.1
 
 * `include/alouette/models/ThermalPhaseField.h`, the enthalpy-form derivation.
 * `docs/DESIGN_THERMAL_LATENT_SIGN.md`, the latent-sign defect and fix.
-* `tests/test_thermal_phase_field.cxx`, the checked identities.
+* `tests/testThermalPhaseField.cxx`, the checked identities.

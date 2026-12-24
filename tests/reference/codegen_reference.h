@@ -132,7 +132,7 @@ inline constexpr double spinodal_ch_mobility[] = {1.0};
  * \param fn Callback invoked once per model, in a stable order.
  */
 template <class Fn>
-void for_each_model(Fn&& fn) {
+void forEachModel(Fn&& fn) {
   {
     alouette::generated::FreeEnergy_double_well_ch m;
     ModelReference r{"double_well_ch", 1, 0, kNSamples, double_well_ch_field_values, double_well_ch_explicit_rhs, double_well_ch_bulk_value, double_well_ch_mobility};

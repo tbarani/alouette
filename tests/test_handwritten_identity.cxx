@@ -26,20 +26,20 @@ void require(bool ok, const std::string& message) {
 }
 
 void seed(StabilizedSemiImplicit& solver, double offset) {
-  for (int a = 0; a < solver.n_fields(); ++a) {
+  for (int a = 0; a < solver.nFields(); ++a) {
     auto& f = solver.field(a);
     for (std::size_t i = 0; i < f.size(); ++i) {
-      f.host_data()[i] = offset + a + 0.001 * i;
+      f.hostData()[i] = offset + a + 0.001 * i;
     }
   }
-  solver.set_time(offset);
+  solver.setTime(offset);
 }
 
 std::vector<std::vector<double>> snapshot(const StabilizedSemiImplicit& solver) {
   std::vector<std::vector<double>> result;
-  for (int a = 0; a < solver.n_fields(); ++a) {
+  for (int a = 0; a < solver.nFields(); ++a) {
     const auto& f = solver.field(a);
-    result.emplace_back(f.host_data(), f.host_data() + f.size());
+    result.emplace_back(f.hostData(), f.hostData() + f.size());
   }
   return result;
 }
@@ -47,8 +47,8 @@ std::vector<std::vector<double>> snapshot(const StabilizedSemiImplicit& solver) 
 void unchanged(const StabilizedSemiImplicit& solver,
                const std::vector<std::vector<double>>& before, double time) {
   require(solver.time() == time, "refusal changed clock");
-  for (int a = 0; a < solver.n_fields(); ++a) {
-    require(std::memcmp(solver.field(a).host_data(), before[a].data(),
+  for (int a = 0; a < solver.nFields(); ++a) {
+    require(std::memcmp(solver.field(a).hostData(), before[a].data(),
         before[a].size() * sizeof(double)) == 0, "field bytes differ");
   }
 }
@@ -59,8 +59,8 @@ void refuses(StabilizedSemiImplicit& solver, const std::string& path,
   const double time = solver.time();
   bool failed = false;
   try {
-    if (save) solver.save_checkpoint(path);
-    else solver.load_checkpoint(path);
+    if (save) solver.saveCheckpoint(path);
+    else solver.loadCheckpoint(path);
   } catch (const std::exception& error) {
     failed = true;
     require(std::string(error.what()).find(message) != std::string::npos,
@@ -72,28 +72,28 @@ void refuses(StabilizedSemiImplicit& solver, const std::string& path,
 
 void mismatch(const SpectralGrid& grid, const Model& baseline,
               const Model& other, const std::string& path) {
-  require(baseline.physics_definition() != other.physics_definition(),
+  require(baseline.physicsDefinition() != other.physicsDefinition(),
           "changed coefficient/formulation omitted");
   StabilizedSemiImplicit source(grid, baseline, 0.01);
   seed(source, 0.2);
-  source.save_checkpoint(path);
+  source.saveCheckpoint(path);
   StabilizedSemiImplicit target(grid, other, 0.01);
   seed(target, 0.7);
   refuses(target, path, "physics");
 }
 
 template<class ModelType, class Params>
-void coefficient_sweep(const SpectralGrid& grid, const Params& params,
+void coefficientSweep(const SpectralGrid& grid, const Params& params,
                        const std::vector<double Params::*>& members,
                        const std::string& path) {
   ModelType model(params);
   StabilizedSemiImplicit source(grid, model, 0.01);
   seed(source, 0.2);
-  source.save_checkpoint(path);
+  source.saveCheckpoint(path);
   ModelType same(params);
   StabilizedSemiImplicit target(grid, same, 0.01);
   seed(target, 0.7);
-  const auto info = target.load_checkpoint(path, {});
+  const auto info = target.loadCheckpoint(path, {});
   require(!info.physics_definition.empty(), "handwritten checkpoint lacks identity");
   unchanged(target, snapshot(source), source.time());
   int rank = 0, size = 1;
@@ -111,30 +111,30 @@ void coefficient_sweep(const SpectralGrid& grid, const Params& params,
     if (size > 1) refuses(mismatch, path, "differs between ranks", true);
   }
   // Rejected writes must not replace the last good checkpoint.
-  target.load_checkpoint(path);
+  target.loadCheckpoint(path);
   unchanged(target, snapshot(source), source.time());
 
   // Explicit low-level fixture with verified numerics but missing physics.
   std::vector<NamedField> fields;
-  for (int a = 0; a < source.n_fields(); ++a) {
+  for (int a = 0; a < source.nFields(); ++a) {
     fields.push_back({"u" + std::to_string(a), &source.field(a)});
   }
-  write_checkpoint(path, output_grid(source.grid()), fields, source.time(),
-      model.name(), Runtime::mpi_comm(), {}, source.integration_metadata());
+  writeCheckpoint(path, outputGrid(source.grid()), fields, source.time(),
+      model.name(), Runtime::mpiComm(), {}, source.integrationMetadata());
   refuses(target, path, "physics");
 }
 
 void run(int nz) {
   SpectralGrid grid(16, 12, nz, 8.0, 6.0, 2.0);
   const auto suffix = std::to_string(nz) + ".h5";
-  coefficient_sweep<ThermalPhaseField>(grid, ThermalPhaseFieldParams{}, {
+  coefficientSweep<ThermalPhaseField>(grid, ThermalPhaseFieldParams{}, {
       &ThermalPhaseFieldParams::alpha_alpha, &ThermalPhaseFieldParams::alpha_beta,
       &ThermalPhaseFieldParams::latent, &ThermalPhaseFieldParams::melting,
       &ThermalPhaseFieldParams::cp, &ThermalPhaseFieldParams::W,
       &ThermalPhaseFieldParams::kappa, &ThermalPhaseFieldParams::L_phi,
       &ThermalPhaseFieldParams::stabilization}, "thermal_identity_" + suffix);
-  auto fg = FissionGas::kim_parameters(2);
-  coefficient_sweep<FissionGas>(grid, fg, {
+  auto fg = FissionGas::kimParameters(2);
+  coefficientSweep<FissionGas>(grid, fg, {
       &FissionGasParams::barrier_coeff, &FissionGasParams::kappa,
       &FissionGasParams::mobility, &FissionGasParams::stabilization,
       &FissionGasParams::atomic_volume, &FissionGasParams::diffusivity_gas,
@@ -160,8 +160,8 @@ void run(int nz) {
   changed.interaction[1] *= 1.01;
   changed.interaction[fg.phases] = changed.interaction[1];
   mismatch(grid, baseline, FissionGas(changed), "table_identity_" + suffix);
-  require(FissionGas(FissionGas::kim_parameters(1)).physics_definition() !=
-          baseline.physics_definition(), "phase count omitted");
+  require(FissionGas(FissionGas::kimParameters(1)).physicsDefinition() !=
+          baseline.physicsDefinition(), "phase count omitted");
 }
 
 void affine() {
@@ -175,13 +175,13 @@ void affine() {
   // under test are raised while computing the loading model's physics
   // identity, so the fixture content itself is irrelevant.
   {
-    FissionGas fixture_model(FissionGas::kim_parameters(1));
+    FissionGas fixture_model(FissionGas::kimParameters(1));
     StabilizedSemiImplicit fixture(grid, fixture_model, 0.01);
     seed(fixture, 0.2);
-    fixture.save_checkpoint(path);
+    fixture.saveCheckpoint(path);
   }
 
-  auto fg = FissionGas::kim_parameters(1);
+  auto fg = FissionGas::kimParameters(1);
   if (rank == size - 1) {
     fg.manufactured_source = [](int, double, double, double, double, double&) {
       return false;
@@ -205,11 +205,11 @@ void affine() {
   class BadIdentityThermal : public ThermalPhaseField {
    public:
     BadIdentityThermal(int rank, int size) : rank_(rank), size_(size) {}
-    std::string physics_definition() const override {
+    std::string physicsDefinition() const override {
       if (rank_ == size_ - 1) {
         throw std::invalid_argument("non-finite coefficient");
       }
-      return ThermalPhaseField::physics_definition();
+      return ThermalPhaseField::physicsDefinition();
     }
 
    private:
@@ -221,7 +221,7 @@ void affine() {
   refuses(invalid_solver, path, "non-finite coefficient", true);
 }
 
-void cross_rank_checkpoint(const std::string& mode, const std::string& path) {
+void crossRankCheckpoint(const std::string& mode, const std::string& path) {
   // Cross-decomposition checkpoint restart with a retained handwritten model:
   // the file is written at one rank count and read back at another. Field
   // values are defined by GLOBAL indices, so any rank decomposition produces
@@ -229,21 +229,21 @@ void cross_rank_checkpoint(const std::string& mode, const std::string& path) {
   ThermalPhaseField model(ThermalPhaseFieldParams{});
   SpectralGrid grid(16, 12, 8.0, 6.0);
   StabilizedSemiImplicit solver(grid, model, 0.01);
-  for (int a = 0; a < solver.n_fields(); ++a) {
+  for (int a = 0; a < solver.nFields(); ++a) {
     auto& f = solver.field(a);
     for (int j = 0; j < f.extent(1); ++j) {
       for (int i = 0; i < f.extent(0); ++i) {
-        f.host(i, j, 0) = 2.0 + a + 0.001 * (i + 16 * (j + solver.local_y0()));
+        f.host(i, j, 0) = 2.0 + a + 0.001 * (i + 16 * (j + solver.localY0()));
       }
     }
   }
-  solver.set_time(0.25);
+  solver.setTime(0.25);
   if (mode == "write") {
-    solver.save_checkpoint(path);
+    solver.saveCheckpoint(path);
   } else {
     const auto expected = snapshot(solver);
     seed(solver, 0.7);
-    solver.load_checkpoint(path);
+    solver.loadCheckpoint(path);
     unchanged(solver, expected, 0.25);
   }
 }
@@ -259,7 +259,7 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   try {
     if (argc == 3) {
-      cross_rank_checkpoint(argv[1], argv[2]);
+      crossRankCheckpoint(argv[1], argv[2]);
     } else {
       run(1);
       run(4);

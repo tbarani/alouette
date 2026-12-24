@@ -35,7 +35,7 @@ constexpr int kLongSteps = 2000;
 
 // Deterministic, decomposition-independent IC: the value at global (i, j)
 // depends only on (i, j), so any pencil layout fills the same global field.
-double noise_at(int i, int j) {
+double noiseAt(int i, int j) {
   std::uint32_t h = 0x9E3779B9u;
   h ^= static_cast<std::uint32_t>(i) * 0x85EBCA6Bu;
   h ^= static_cast<std::uint32_t>(j) * 0xC2B2AE35u;
@@ -63,8 +63,8 @@ State measure(const alouette::StabilizedSemiImplicit& s, int global_nx,
   const alouette::Field<double>& phi = s.field(0);
   const int nx = phi.extent(0);
   const int ny = phi.extent(1);
-  const int x0 = s.local_x0();
-  const int y0 = s.local_y0();
+  const int x0 = s.localX0();
+  const int y0 = s.localY0();
 
   double l_sum = 0.0;
   double l_l2 = 0.0;
@@ -123,7 +123,7 @@ static int run() {
 
   // The solver works on a COPY of the grid, so its own grid() is the only
   // authority on where this rank's slab sits in the global index space.
-  const int y0 = solver.local_y0();
+  const int y0 = solver.localY0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
   if (nx != kN) {
@@ -135,7 +135,7 @@ static int run() {
   }
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
-      solver.field(0).host(i, j) = noise_at(i, y0 + j);
+      solver.field(0).host(i, j) = noiseAt(i, y0 + j);
     }
   }
 

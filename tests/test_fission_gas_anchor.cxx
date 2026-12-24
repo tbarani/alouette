@@ -35,7 +35,7 @@ constexpr int kPhases = 3;
 constexpr int kFields = kPhases + 2;  // the order parameters and c_g, c_v
 
 /// The pinned parameter set. Every number is repeated on the Python side.
-alouette::FissionGasParams pinned_parameters() {
+alouette::FissionGasParams pinnedParameters() {
   alouette::FissionGasParams p;
   p.phases = kPhases;
   p.barrier_coeff = 1.0;
@@ -56,7 +56,7 @@ alouette::FissionGasParams pinned_parameters() {
 }
 
 /// The deterministic initial condition, a function of the GLOBAL index.
-double initial_value(int field, int i, int j) {
+double initialValue(int field, int i, int j) {
   const double x = kTwoPi * static_cast<double>(i) / static_cast<double>(kNx);
   const double y = kTwoPi * static_cast<double>(j) / static_cast<double>(kNy);
   switch (field) {
@@ -74,7 +74,7 @@ double initial_value(int field, int i, int j) {
 }
 
 /// Write one field, in the GLOBAL (k, j, i) C order, as bare doubles.
-void write_field(std::ofstream& out, const alouette::Field<double>& f) {
+void writeField(std::ofstream& out, const alouette::Field<double>& f) {
   for (int k = 0; k < kNz; ++k)
     for (int j = 0; j < kNy; ++j)
       for (int i = 0; i < kNx; ++i) {
@@ -84,7 +84,7 @@ void write_field(std::ofstream& out, const alouette::Field<double>& f) {
 }
 
 /// Write a newline-terminated `%a` diagnostic.
-void print_hex(const char* label, double value) {
+void printHex(const char* label, double value) {
   std::printf("%s %a\n", label, value);
 }
 
@@ -116,21 +116,21 @@ int main(int argc, char** argv) {
     const std::filesystem::path dir(argv[1]);
     std::filesystem::create_directories(dir);
 
-    const alouette::FissionGas model(pinned_parameters());
+    const alouette::FissionGas model(pinnedParameters());
     const alouette::SpectralGrid grid(kNx, kNy, kTwoPi, kTwoPi);
     alouette::StabilizedSemiImplicit solver(grid, model, kDt);
     for (int a = 0; a < kFields; ++a)
       for (int j = 0; j < kNy; ++j)
         for (int i = 0; i < kNx; ++i)
           solver.field(a).host(i, j) =
-              initial_value(a, i, j);
+              initialValue(a, i, j);
 
     // The IC, so Python does not have to reproduce the transcendental
     // functions bit for bit: the state is DATA, and the transfer is what the
     // check tests.
     {
       std::ofstream out(dir / "ic.bin", std::ios::binary);
-      for (int a = 0; a < kFields; ++a) write_field(out, solver.field(a));
+      for (int a = 0; a < kFields; ++a) writeField(out, solver.field(a));
       if (!out) throw std::runtime_error("cannot write ic.bin");
     }
 
@@ -138,7 +138,7 @@ int main(int argc, char** argv) {
 
     {
       std::ofstream out(dir / "final.bin", std::ios::binary);
-      for (int a = 0; a < kFields; ++a) write_field(out, solver.field(a));
+      for (int a = 0; a < kFields; ++a) writeField(out, solver.field(a));
       if (!out) throw std::runtime_error("cannot write final.bin");
     }
 
@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
       throw std::runtime_error(
           "a non-finite Lyapunov is not a reference (lower dt, never raise it)");
     }
-    print_hex("F", f);
+    printHex("F", f);
     for (int a = 0; a < kFields; ++a) {
       double total = 0.0;
       for (int k = 0; k < kNz; ++k)
@@ -162,13 +162,13 @@ int main(int argc, char** argv) {
     }
 
     // The derived fields at two pinned cells, through the same interface the
-    // binding exposes (Model::derived_field).
+    // binding exposes (Model::derivedField).
     alouette::ConstFields us;
     for (int a = 0; a < kFields; ++a)
       us.emplace_back(std::cref(solver.field(a)));
     alouette::Field<double> probe("probe", kNx, kNy, kNz);
     for (const char* name : {"h", "mu_g", "chi_v"}) {
-      if (!model.derived_field(name, us, probe))
+      if (!model.derivedField(name, us, probe))
         throw std::runtime_error(std::string("the model does not provide ") +
                                  name);
       const int i = name[0] == 'h' ? 3 : (name[0] == 'm' ? 3 : 10);

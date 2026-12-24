@@ -111,7 +111,7 @@ class Matrix {
 /// \param j Row index along the slow axis.
 /// \param nx Cells along the fast axis.
 /// \return The flat index in that order.
-inline int index_of(int i, int j, int nx) {
+inline int indexOf(int i, int j, int nx) {
   return i + nx * j;
 }
 
@@ -138,7 +138,7 @@ inline Matrix assemble(const int nx, const int ny, const double hx,
   const bool yd = (faces.y_faces == FaceKind::Dirichlet);
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
-      const int c = index_of(i, j, nx);
+      const int c = indexOf(i, j, nx);
       const double kc = k[c];
       // x direction: an interior bond, or the half-cell to a prescribed face.
       // NO wrap: cell 0 has no left neighbour and cell nx-1 has no right one.
@@ -188,7 +188,7 @@ inline Matrix assemble(const int nx, const int ny, const double hx,
  * \param faces Face kinds and prescribed temperatures.
  * \return The vector.
  */
-inline std::vector<double> boundary_rhs(
+inline std::vector<double> boundaryRhs(
     const int nx, const int ny, const double hx, const double hy,
     const std::vector<double>& k,
     const alouette::thermal::BoundaryData& faces) {
@@ -198,15 +198,15 @@ inline std::vector<double> boundary_rhs(
   const double ihy2 = 1.0 / (hy * hy);
   if (faces.y_faces == FaceKind::Dirichlet) {
     for (int i = 0; i < nx; ++i) {
-      b[index_of(i, 0, nx)] += 2.0 * k[index_of(i, 0, nx)] * faces.bottom * ihy2;
-      const int top = index_of(i, ny - 1, nx);
+      b[indexOf(i, 0, nx)] += 2.0 * k[indexOf(i, 0, nx)] * faces.bottom * ihy2;
+      const int top = indexOf(i, ny - 1, nx);
       b[top] += 2.0 * k[top] * faces.top * ihy2;
     }
   }
   if (faces.x_faces == FaceKind::Dirichlet) {
     for (int j = 0; j < ny; ++j) {
-      const int l = index_of(0, j, nx);
-      const int r = index_of(nx - 1, j, nx);
+      const int l = indexOf(0, j, nx);
+      const int r = indexOf(nx - 1, j, nx);
       b[l] += 2.0 * k[l] * faces.left * ihx2;
       b[r] += 2.0 * k[r] * faces.right * ihx2;
     }
@@ -230,13 +230,13 @@ inline std::vector<double> lift(const int nx, const int ny,
     for (int j = 0; j < ny; ++j) {
       const double t = (j + 0.5) / static_cast<double>(ny);
       const double v = faces.bottom + (faces.top - faces.bottom) * t;
-      for (int i = 0; i < nx; ++i) ell[index_of(i, j, nx)] = v;
+      for (int i = 0; i < nx; ++i) ell[indexOf(i, j, nx)] = v;
     }
   } else {
     for (int i = 0; i < nx; ++i) {
       const double t = (i + 0.5) / static_cast<double>(nx);
       const double v = faces.left + (faces.right - faces.left) * t;
-      for (int j = 0; j < ny; ++j) ell[index_of(i, j, nx)] = v;
+      for (int j = 0; j < ny; ++j) ell[indexOf(i, j, nx)] = v;
     }
   }
   return ell;
@@ -270,7 +270,7 @@ inline std::vector<double> solve(const int nx, const int ny, const double hx,
                                 const alouette::thermal::BoundaryData& faces) {
   const Matrix a = assemble(nx, ny, hx, hy, k, faces);
   std::vector<double> rhs = s;
-  const std::vector<double> b = boundary_rhs(nx, ny, hx, hy, k, faces);
+  const std::vector<double> b = boundaryRhs(nx, ny, hx, hy, k, faces);
   for (std::size_t c = 0; c < rhs.size(); ++c) rhs[c] += b[c];
   const std::vector<double> ell = lift(nx, ny, faces);
   std::vector<double> ae(ell.size(), 0.0);

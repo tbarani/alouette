@@ -36,12 +36,12 @@ static int run() {
 
   alouette::Field<std::complex<double>> phi_hat("phi_hat", Nx, Ny);
 
-  auto fft = alouette::make_heffte_backend_2d_c2c(Nx, Ny,
-                                                  alouette::Runtime::mpi_comm());
+  auto fft = alouette::makeHeffteBackend2dC2c(Nx, Ny,
+                                                  alouette::Runtime::mpiComm());
   fft->forward(phi.data(), phi_hat.data());
 
   alouette::SpectralGrid2D grid(Nx, Ny, L, L);
-  grid.apply_dx(phi_hat);
+  grid.applyDx(phi_hat);
 
   alouette::Field<double> dx_phi("dx_phi", Nx, Ny);
   fft->inverse(phi_hat.data(), dx_phi.data());

@@ -25,7 +25,7 @@
 #include <map>
 #endif
 
-// examples/support.h: the rank-0 guard, make_periodic_state, and global reductions.
+// examples/support.h: the rank-0 guard, makePeriodicState, and global reductions.
 #include "support.h"
 
 #include <mpi.h>
@@ -88,7 +88,7 @@ constexpr double kNoiseAmplitude = 0.3;
 /// Per-component phase step of the noise pattern: 2 pi / 12.
 constexpr double kNoisePhaseStep = kTwoPi / 12.0;
 
-/// FFT kind shared between `make_periodic_state` and `MechanicsCell`.
+/// FFT kind shared between `makePeriodicState` and `MechanicsCell`.
 constexpr alouette::FftKind kProbeFftKind = alouette::FftKind::R2C;
 
 /// The five 2D generalized-plane-strain unit loads, in TFEL index order.
@@ -118,7 +118,7 @@ class UsageError : public std::runtime_error {
  * \brief Build the default typed parameter set for the M5 disk fixture.
  * \return Populated `alouette::Parameters` container.
  */
-alouette::Parameters default_fixture_params() {
+alouette::Parameters defaultFixtureParams() {
   return alouette::Parameters{
       {"nx", kNx},
       {"ny", kNy},
@@ -144,7 +144,7 @@ alouette::Parameters default_fixture_params() {
  * \param area_fraction Target inclusion area fraction.
  * \return The radius, in cells.
  */
-double disk_radius(int nx, double area_fraction) {
+double diskRadius(int nx, double area_fraction) {
   return static_cast<double>(nx) * std::sqrt(area_fraction / kPi);
 }
 
@@ -156,16 +156,16 @@ double disk_radius(int nx, double area_fraction) {
  * \param gy0    Global y index of this rank's local j = 0.
  * \param params Fixture parameter container.
  */
-void fill_disk(alouette::Field<double>& lambda, alouette::Field<double>& mu,
+void fillDisk(alouette::Field<double>& lambda, alouette::Field<double>& mu,
                int gx0, int gy0, const alouette::Parameters& params) {
-  const double r = disk_radius(params.get<int>("nx"),
-                               params.get_double("disk_area_fraction"));
+  const double r = diskRadius(params.get<int>("nx"),
+                               params.getDouble("disk_area_fraction"));
   const double r2 = r * r;
-  const double center = params.get_double("disk_center");
-  const double lam_in = params.get_double("inclusion_lambda");
-  const double lam_out = params.get_double("matrix_lambda");
-  const double mu_in = params.get_double("inclusion_mu");
-  const double mu_out = params.get_double("matrix_mu");
+  const double center = params.getDouble("disk_center");
+  const double lam_in = params.getDouble("inclusion_lambda");
+  const double lam_out = params.getDouble("matrix_lambda");
+  const double mu_in = params.getDouble("inclusion_mu");
+  const double mu_out = params.getDouble("matrix_mu");
 
   const int nx = lambda.extent(0);
   const int ny = lambda.extent(1);
@@ -189,7 +189,7 @@ void fill_disk(alouette::Field<double>& lambda, alouette::Field<double>& mu,
  * \param value The value to count (the inclusion's shear modulus).
  * \return The global number of cells holding `value`.
  */
-int global_count_equal(const alouette::Field<double>& f, double value) {
+int globalCountEqual(const alouette::Field<double>& f, double value) {
   int local = 0;
   const int nx = f.extent(0);
   const int ny = f.extent(1);
@@ -219,7 +219,7 @@ int global_count_equal(const alouette::Field<double>& f, double value) {
  * \param Ny        Global y extent (the noise's period along y).
  * \param amplitude Perturbation amplitude.
  */
-void perturb_iterate(alouette::homogenization::mechanics::MechanicsCell& cell,
+void perturbIterate(alouette::homogenization::mechanics::MechanicsCell& cell,
                      int gx0, int gy0, int Nx, int Ny, double amplitude) {
   for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents;
        ++a) {
@@ -246,7 +246,7 @@ void perturb_iterate(alouette::homogenization::mechanics::MechanicsCell& cell,
  * \param kind The operator kind (the cell's own report).
  * \return "WillotHEX1" or "Continuum".
  */
-const char* operator_name(
+const char* operatorName(
     alouette::homogenization::mechanics::GreenOperatorKind kind) {
   switch (kind) {
     case alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1:
@@ -269,21 +269,21 @@ const char* operator_name(
  * \param params    Fixture parameter container.
  * \param label     Name of the loaded component, for the printed line.
  */
-void run_load(alouette::homogenization::mechanics::MechanicsCell& cell,
+void runLoad(alouette::homogenization::mechanics::MechanicsCell& cell,
               int component, int gx0, int gy0,
               const alouette::Parameters& params, const char* label) {
   const int nx = params.get<int>("nx");
   const int ny = params.get<int>("ny");
   const int max_iter = params.get<int>("max_iter");
-  const double eta_tol = params.get_double("eta_tol");
-  const double amplitude = params.get_double("noise_amplitude");
+  const double eta_tol = params.getDouble("eta_tol");
+  const double amplitude = params.getDouble("noise_amplitude");
 
   std::array<double, alouette::homogenization::mechanics::kSymComponents> E{};
   E[static_cast<std::size_t>(component)] = 1.0;
-  cell.set_applied_strain(E);
-  perturb_iterate(cell, gx0, gy0, nx, ny, amplitude);
+  cell.setAppliedStrain(E);
+  perturbIterate(cell, gx0, gy0, nx, ny, amplitude);
   const bool converged = cell.solve(max_iter, eta_tol);
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("   load E = %-4s  iterations = %-6d  eta = %.3e  "
                 "converged = %s\n",
                 label, cell.iterations(), cell.residual(),
@@ -306,10 +306,10 @@ void sweep(alouette::homogenization::mechanics::MechanicsCell& cell, int gx0,
            int gy0, const alouette::Parameters& params, double cstar[6][6]) {
   for (std::size_t l = 0; l < kLoadComponents2d.size(); ++l) {
     const int component = kLoadComponents2d[l];
-    run_load(cell, component, gx0, gy0, params, kLoadLabels2d[l]);
+    runLoad(cell, component, gx0, gy0, params, kLoadLabels2d[l]);
     for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents;
          ++ij) {
-      cstar[ij][component] = cell.mean_stress(ij);
+      cstar[ij][component] = cell.meanStress(ij);
     }
   }
 }
@@ -319,7 +319,7 @@ void sweep(alouette::homogenization::mechanics::MechanicsCell& cell, int gx0,
  * \param c       The measured stiffness; c[ij][kl] = C*_{ij,kl}.
  * \param caption The table's title (the path that produced it).
  */
-void print_cstar(const double c[6][6], const char* caption) {
+void printCstar(const double c[6][6], const char* caption) {
   std::printf("   %s =\n", caption);
   std::printf("        %-6s", "load:");
   for (const char* name : kComponentNames) {
@@ -349,7 +349,7 @@ void print_cstar(const double c[6][6], const char* caption) {
  * \param mu     The shear modulus.
  * \return Young's modulus.
  */
-double lame_to_young(double lambda, double mu) {
+double lameToYoung(double lambda, double mu) {
   return mu * (3.0 * lambda + 2.0 * mu) / (lambda + mu);
 }
 
@@ -359,7 +359,7 @@ double lame_to_young(double lambda, double mu) {
  * \param mu     The shear modulus.
  * \return Poisson's ratio.
  */
-double lame_to_poisson(double lambda, double mu) {
+double lameToPoisson(double lambda, double mu) {
   return lambda / (2.0 * (lambda + mu));
 }
 
@@ -369,7 +369,7 @@ double lame_to_poisson(double lambda, double mu) {
  * \param mgis    The --mgis path's measured stiffness.
  * \param eta_tol Convergence tolerance on the monitor eta.
  */
-void print_cstar_comparison(const double direct[6][6],
+void printCstarComparison(const double direct[6][6],
                             const double mgis[6][6], double eta_tol) {
   std::printf("   entry-wise comparison (direct vs --mgis; the 6 measured "
               "rows x 5 load columns):\n");
@@ -420,7 +420,7 @@ struct Options {
  * \brief Print the command-line usage text.
  * \param stream Output stream (`stdout` for `--help`).
  */
-void print_usage(FILE* stream) {
+void printUsage(FILE* stream) {
   std::fprintf(
       stream,
       "mechanics_cell: M5 steady elastic cell problem on a 2D two-phase disk.\n"
@@ -441,7 +441,7 @@ void print_usage(FILE* stream) {
  * \param behaviour OUT: the behaviour name half.
  * \throws UsageError If the spec has no colon or an empty half.
  */
-void parse_mgis_spec(const std::string& spec, std::string& library,
+void parseMgisSpec(const std::string& spec, std::string& library,
                      std::string& behaviour) {
   const std::size_t colon = spec.rfind(':');
   if (colon == std::string::npos || colon == 0 || colon + 1 >= spec.size()) {
@@ -462,7 +462,7 @@ void parse_mgis_spec(const std::string& spec, std::string& library,
  * \throws UsageError On an unknown option, missing value, repeated `--mgis`,
  *         malformed `<lib>:<behaviour>` spec, or unexpected positional arg.
  */
-Options parse_args(int argc, char** argv) {
+Options parseArgs(int argc, char** argv) {
   Options opt;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -477,7 +477,7 @@ Options parse_args(int argc, char** argv) {
                          argv[i + 1] + "'): one behaviour per run");
       }
       opt.mgis_spec = argv[++i];
-      parse_mgis_spec(opt.mgis_spec, opt.mgis_lib, opt.mgis_behaviour);
+      parseMgisSpec(opt.mgis_spec, opt.mgis_lib, opt.mgis_behaviour);
     } else if (!arg.empty() && arg[0] == '-') {
       throw UsageError("unknown option '" + arg +
                        "' (usage: mechanics_cell "
@@ -509,7 +509,7 @@ Options parse_args(int argc, char** argv) {
  * \param local_ny    This rank's slab extent along y.
  * \return 0 on success.
  */
-int run_mgis(const Options& opt, const alouette::SpectralGrid& grid,
+int runMgis(const Options& opt, const alouette::SpectralGrid& grid,
              const alouette::Parameters& params,
              const alouette::Field<double>& lambda_disk,
              const alouette::Field<double>& mu_disk, const double direct[6][6],
@@ -520,19 +520,19 @@ int run_mgis(const Options& opt, const alouette::SpectralGrid& grid,
     for (int i = 0; i < local_nx; ++i) {
       const double lam = lambda_disk.host(i, j);
       const double mu = mu_disk.host(i, j);
-      young.host(i, j) = lame_to_young(lam, mu);
-      poisson.host(i, j) = lame_to_poisson(lam, mu);
+      young.host(i, j) = lameToYoung(lam, mu);
+      poisson.host(i, j) = lameToPoisson(lam, mu);
     }
   }
   std::map<std::string, alouette::Field<double>> properties;
   properties.emplace("YoungModulus", young);
   properties.emplace("PoissonRatio", poisson);
 
-  const double c0_lambda = params.get_double("c0_lambda");
-  const double c0_mu = params.get_double("c0_mu");
-  const double eta_tol = params.get_double("eta_tol");
+  const double c0_lambda = params.getDouble("c0_lambda");
+  const double c0_mu = params.getDouble("c0_mu");
+  const double eta_tol = params.getDouble("eta_tol");
 
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("\n-- MFront/MGIS path: --mgis %s\n", opt.mgis_spec.c_str());
     std::printf("   library:   %s\n", opt.mgis_lib.c_str());
     std::printf("   behaviour: %s (MgisHypothesis::Tridimensional, the 2D "
@@ -554,16 +554,16 @@ int run_mgis(const Options& opt, const alouette::SpectralGrid& grid,
       alouette::materials::MgisHypothesis::Tridimensional, kMgisTimeStep,
       properties, kMgisTemperature);
   alouette::homogenization::mechanics::MechanicsCell cell(
-      grid, alouette::Runtime::mpi_comm(), law,
+      grid, alouette::Runtime::mpiComm(), law,
       alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1,
       c0_lambda, c0_mu);
 
   double mgis[6][6] = {};
   sweep(cell, gx0, gy0, params, mgis);
 
-  if (alouette_examples::is_rank0()) {
-    print_cstar(mgis, "C* (--mgis path)");
-    print_cstar_comparison(direct, mgis, eta_tol);
+  if (alouette_examples::isRank0()) {
+    printCstar(mgis, "C* (--mgis path)");
+    printCstarComparison(direct, mgis, eta_tol);
   }
   return 0;
 }
@@ -576,20 +576,20 @@ int run_mgis(const Options& opt, const alouette::SpectralGrid& grid,
  * \return 0 on success.
  */
 int run(const Options& opt) {
-  const alouette::Parameters params = default_fixture_params();
+  const alouette::Parameters params = defaultFixtureParams();
   const int nx = params.get<int>("nx");
   const int ny = params.get<int>("ny");
-  const double lx = params.get_double("lx");
-  const double ly = params.get_double("ly");
+  const double lx = params.getDouble("lx");
+  const double ly = params.getDouble("ly");
 
   const alouette::SpectralGrid2D grid(nx, ny, lx, ly);
 
   // Decomposition-matched FieldState holding the per-voxel Lame coefficients.
-  alouette::FieldState state = alouette_examples::make_periodic_state(
+  alouette::FieldState state = alouette_examples::makePeriodicState(
       grid, alouette::ExecutionKind::Host, kProbeFftKind,
-      alouette::Runtime::mpi_comm());
-  state.add_field("lambda_disk", false);
-  state.add_field("mu_disk", false);
+      alouette::Runtime::mpiComm());
+  state.addField("lambda_disk", false);
+  state.addField("mu_disk", false);
 
   const auto& geom = state.geometry();
   const int local_nx = geom.local_nx;
@@ -599,7 +599,7 @@ int run(const Options& opt) {
 
   int np = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &np);
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("mechanics_cell: M5 steady elastic cell problem, %dx%d cells "
                 "(2D), Lx = Ly = %g (h = %g), np = %d\n",
                 nx, ny, lx, lx / static_cast<double>(nx), np);
@@ -612,49 +612,49 @@ int run(const Options& opt) {
 
   auto& lambda_disk = state.current("lambda_disk");
   auto& mu_disk = state.current("mu_disk");
-  fill_disk(lambda_disk, mu_disk, gx0, gy0, params);
+  fillDisk(lambda_disk, mu_disk, gx0, gy0, params);
 
-  const double incl_mu = params.get_double("inclusion_mu");
-  const int n_incl = global_count_equal(mu_disk, incl_mu);
+  const double incl_mu = params.getDouble("inclusion_mu");
+  const int n_incl = globalCountEqual(mu_disk, incl_mu);
   const double cells = static_cast<double>(nx) * static_cast<double>(ny);
   const double f2 = static_cast<double>(n_incl) / cells;
   const double f1 = 1.0 - f2;
 
   alouette::homogenization::mechanics::MechanicsCell cell(
-      grid, alouette::Runtime::mpi_comm(), lambda_disk, mu_disk);
-  if (alouette_examples::is_rank0()) {
+      grid, alouette::Runtime::mpiComm(), lambda_disk, mu_disk);
+  if (alouette_examples::isRank0()) {
     std::printf("\n-- Fixture: two-phase disk (cell-centre rule)\n");
     std::printf("   dims: %d x %d voxels, h = 1; disk r = %.9g cells at "
                 "(%.0f, %.0f), nominal area fraction %g\n",
                 nx, ny,
-                disk_radius(nx, params.get_double("disk_area_fraction")),
-                params.get_double("disk_center"),
-                params.get_double("disk_center"),
-                params.get_double("disk_area_fraction"));
+                diskRadius(nx, params.getDouble("disk_area_fraction")),
+                params.getDouble("disk_center"),
+                params.getDouble("disk_center"),
+                params.getDouble("disk_area_fraction"));
     std::printf("   phases (2): 1 (matrix) (lambda, mu) = (%g, %g);  2 "
                 "(inclusion) (lambda, mu) = (%g, %g), contrast %g\n",
-                params.get_double("matrix_lambda"),
-                params.get_double("matrix_mu"),
-                params.get_double("inclusion_lambda"), incl_mu,
-                params.get_double("inclusion_lambda") /
-                    params.get_double("matrix_lambda"));
+                params.getDouble("matrix_lambda"),
+                params.getDouble("matrix_mu"),
+                params.getDouble("inclusion_lambda"), incl_mu,
+                params.getDouble("inclusion_lambda") /
+                    params.getDouble("matrix_lambda"));
     std::printf("   measured fractions (global voxel counts): f1 = %d/%d = "
                 "%.10g, f2 = %d/%d = %.10g\n",
                 nx * ny - n_incl, nx * ny, f1, n_incl, nx * ny, f2);
     std::printf("   operator: %s;  C0 = (lambda0, mu0) = (%g, %g)  [the D4 "
                 "midpoint of the voxel extremes]\n",
-                operator_name(cell.kind()), cell.lambda0(), cell.mu0());
+                operatorName(cell.kind()), cell.lambda0(), cell.mu0());
   }
 
   double direct[6][6] = {};
   sweep(cell, gx0, gy0, params, direct);
-  if (alouette_examples::is_rank0()) {
-    print_cstar(direct, "C* (direct path, built-in IsotropicLaw)");
+  if (alouette_examples::isRank0()) {
+    printCstar(direct, "C* (direct path, built-in IsotropicLaw)");
   }
 
   if (!opt.mgis_lib.empty()) {
 #ifdef ALOUETTE_HAVE_MGIS
-    run_mgis(opt, grid, params, lambda_disk, mu_disk, direct, gx0, gy0,
+    runMgis(opt, grid, params, lambda_disk, mu_disk, direct, gx0, gy0,
              local_nx, local_ny);
 #endif
   }
@@ -675,14 +675,14 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    const Options opt = parse_args(argc, argv);
+    const Options opt = parseArgs(argc, argv);
     if (opt.help) {
-      if (alouette_examples::is_rank0()) {
-        print_usage(stdout);
+      if (alouette_examples::isRank0()) {
+        printUsage(stdout);
       }
     } else {
 #ifndef ALOUETTE_HAVE_MGIS
-      if (!opt.mgis_spec.empty() && alouette_examples::is_rank0()) {
+      if (!opt.mgis_spec.empty() && alouette_examples::isRank0()) {
         std::fprintf(stderr,
                      "mechanics_cell: --mgis %s was given, but this build was "
                      "configured with MFront/MGIS support OFF "

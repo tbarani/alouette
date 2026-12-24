@@ -27,7 +27,7 @@ namespace alouette {
  *   uhat_a^* = [ uhat_a^n + h * sum_{i=0}^{p-1} beta_i * Nhat_a^{n-i} ]
  *              / [ 1 - h * Lhat_a(k) ]
  *
- * and, when corrector_steps() > 0, the corrector is
+ * and, when correctorSteps() > 0, the corrector is
  *
  *   uhat_a^{n+1} = [ uhat_a^n + h * sum_{i=0}^{q-1} alpha_i * Nhat_a^{n+1-i} ]
  *                  / [ 1 - h * Lhat_a(k) ] ,
@@ -37,20 +37,20 @@ namespace alouette {
  *
  * There is NO stabilization constant S here -- Marlin's scheme has none.
  * Stability comes from the implicit linear term plus substepping
- * (set_substeps), which is why Marlin runs these cases with substeps = 2000.
+ * (setSubsteps), which is why Marlin runs these cases with substeps = 2000.
  *
  * Requested order k selects the ABk rule (k samples in the sum). A change of
  * step size DISCARDS the multistep history and the scheme ramps back up on
  * new-spacing samples; the changed update runs AB1 with its corrector capped
  * at AM2. The corrector evaluates the manufactured source at the stage END
- * t + h, with t the stage time handed to apply_update (audit F03/F05/F06).
+ * t + h, with t the stage time handed to applyUpdate (audit F03/F05/F06).
  *
  * The scheme is FIRST ORDER regardless of predictor_order, because the
  * backward-Euler linear term caps the order (measured: AB1/AB2/AB3 dt-halving
  * ratios all about 2.0). That measurement is why the stabilized scheme remains
  * the default.
  *
- * Only apply_update differs from the base class, so the FFT plumbing,
+ * Only applyUpdate differs from the base class, so the FFT plumbing,
  * dealiasing, source term and Lyapunov gather are shared.
  */
 class AdamsBashforthMoulton : public StabilizedSemiImplicit {
@@ -73,7 +73,7 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    * \param mpi_comm Communicator for every collective (the FFT backend,
    *         lyapunov(), both checkpoint paths), inherited from the base
    *         constructor and used nowhere else here: this scheme overrides only
-   *         apply_update. `nullptr`, the default, means Runtime::mpi_comm()
+   *         applyUpdate. `nullptr`, the default, means Runtime::mpiComm()
    *         and is byte-identical to the pre-parameter behaviour.
    * \param kind  Transform kind (FftKind::R2C default, FftKind::C2C full
    *         spectrum), forwarded to the base constructor (docs/DESIGN_R2C.md
@@ -117,13 +117,13 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    * \param order Requested order.
    * \throws std::invalid_argument If order is outside 1..kMaxOrder.
    */
-  void set_predictor_order(int order);
+  void setPredictorOrder(int order);
   /**
    * \brief Adams-Moulton corrector order, 1..kMaxOrder. Default 2.
    * \param order Requested corrector order.
    * \throws std::invalid_argument If order is outside 1..kMaxOrder.
    */
-  void set_corrector_order(int order);
+  void setCorrectorOrder(int order);
   /**
    * \brief Number of corrector iterations. Default 0, i.e. predictor only --
    *        which is what Marlin's benchmarks use.
@@ -134,23 +134,23 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    * \param steps Number of corrector iterations per substep.
    * \throws std::invalid_argument If steps < 0.
    */
-  void set_corrector_steps(int steps);
+  void setCorrectorSteps(int steps);
 
   /**
    * \brief Requested Adams-Bashforth predictor order.
    * \return pred_order_, in 1..kMaxOrder.
    */
-  int predictor_order() const { return pred_order_; }
+  int predictorOrder() const { return pred_order_; }
   /**
    * \brief Requested Adams-Moulton corrector order.
    * \return corr_order_, in 1..kMaxOrder.
    */
-  int corrector_order() const { return corr_order_; }
+  int correctorOrder() const { return corr_order_; }
   /**
    * \brief Number of corrector iterations per substep.
    * \return corr_steps_; 0 means predictor only.
    */
-  int corrector_steps() const { return corr_steps_; }
+  int correctorSteps() const { return corr_steps_; }
 
   /**
    * \brief Record ABM orders and multistep history availability.
@@ -162,7 +162,7 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    * `history` is `"omitted_reset_required"`.
    * \return Version-one numerical configuration with history status.
    */
-  CheckpointIntegration integration_metadata() const override;
+  CheckpointIntegration integrationMetadata() const override;
 
   /**
    * \brief Inverse-transform active `hist_[a][s]` slots into Host real fields.
@@ -172,7 +172,7 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    *
    * \return Staged history payload (empty when `hist_len_ == 0`).
    */
-  CheckpointHistoryPayload stage_checkpoint_history() const override;
+  CheckpointHistoryPayload stageCheckpointHistory() const override;
 
   /**
    * \brief Validate and forward-transform staged real-space slots back into `hist_`.
@@ -182,35 +182,35 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    *         or field shapes are invalid.
    * \throws std::runtime_error If any restored slot contains non-finite values.
    */
-  void restore_checkpoint_history(const CheckpointHistoryPayload& payload) override;
+  void restoreCheckpointHistory(const CheckpointHistoryPayload& payload) override;
 
   /**
    * \brief Validate and forward-transform checkpoint history into staging buffers.
    *
    * Live `hist_`, `hist_len_`, and `last_h_` remain untouched until
-   * `commit_staged_checkpoint_history()` is called.
+   * `commitStagedCheckpointHistory()` is called.
    *
    * \param payload Host-staged history slots read from a checkpoint.
    * \throws std::invalid_argument If `hist_len`, `last_h`, slot count, residency,
    *         or field shapes are invalid.
    * \throws std::runtime_error If any staged slot contains non-finite values.
    */
-  void stage_checkpoint_history_restore(
+  void stageCheckpointHistoryRestore(
       const CheckpointHistoryPayload& payload) override;
 
   /**
    * \brief Swap previously staged multistep history into live `hist_`.
    */
-  void commit_staged_checkpoint_history() noexcept override;
+  void commitStagedCheckpointHistory() noexcept override;
 
   /**
    * \brief Release any staged multistep history without modifying live state.
    */
-  void discard_staged_checkpoint_history() noexcept override;
+  void discardStagedCheckpointHistory() noexcept override;
 
  protected:
   /** \brief Drop history only after a successful explicitly permitted restart. */
-  void reset_checkpoint_history() noexcept override;
+  void resetCheckpointHistory() noexcept override;
   /**
    * \brief Bytes in the pre-allocated Nhat history and the u^n copy.
    *
@@ -221,7 +221,7 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    *
    * \return The scheme-owned bytes.
    */
-  std::size_t scheme_history_bytes() const override;
+  std::size_t schemeHistoryBytes() const override;
   /**
    * \brief One Adams-Bashforth predictor plus optional Adams-Moulton
    *        corrector iterations.
@@ -237,7 +237,7 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    * \param t Physical time at the START of this update; the corrector
    *          evaluates the manufactured source at the stage END t + h.
    */
-  void apply_update(double h, double t) override;
+  void applyUpdate(double h, double t) override;
 
  private:
   /// Requested Adams-Bashforth predictor order (default 2).

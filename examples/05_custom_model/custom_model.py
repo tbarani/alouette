@@ -33,7 +33,7 @@ DECLARATION = (Path(__file__).resolve().parents[2] / "free_energies" /
                "spinodal_ch.json")
 
 
-def analytic_reference(kappa, M):
+def analyticReference(kappa, M):
     """The spinodal and fastest-mode reference, derived from the PARAMETERS.
 
     `spinodal_ch` declares f = (phi^2 - 1)^2 / 4, so f'' = 3 phi^2 - 1 (at
@@ -108,7 +108,7 @@ def _run_body(steps):
     # ---- 1. model ----------------------------------------------------------
     if rank == 0:
         print(f"custom_model (Python mirror): registry has "
-              f"{len(alouette.model_names())} declared models")
+              f"{len(alouette.modelNames())} declared models")
         # The C++ example's model is hand-written and therefore NOT in the
         # registry; its name is refused with the list of names that exist.
         try:
@@ -121,20 +121,20 @@ def _run_body(steps):
     # ---- 2. grid and decomposition-matched FieldState ----------------------
     grid = alouette.Grid(nx=N, ny=N, lx=L, ly=L)
     state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    state.add_field("phi", with_history=True)
+    state.addField("phi", with_history=True)
 
     # ---- 3. initial state via global-index NoiseCoefficient ----------------
     ic = alouette.NoiseCoefficient(MEAN, AMPLITUDE, SEED)
-    state.initialize_field("phi", ic, 0.0)
-    mean0 = _global_mean(state.field_snapshot("phi"), grid)
+    state.initializeField("phi", ic, 0.0)
+    mean0 = _global_mean(state.fieldSnapshot("phi"), grid)
 
     # ---- 4. composable evolution problem -----------------------------------
     problem = alouette.SpectralEvolutionProblem("custom_model", grid)
-    problem.set_model(model, ["phi"])
+    problem.setModel(model, ["phi"])
     int_params = alouette.Parameters()
-    int_params.set_str("fft", "r2c")
-    int_params.set_double("dt", DT)
-    problem.set_time_integrator("StabilizedSemiImplicit", int_params)
+    int_params.setStr("fft", "r2c")
+    int_params.setDouble("dt", DT)
+    problem.setTimeIntegrator("StabilizedSemiImplicit", int_params)
     problem.initialize(state)
 
     # ---- 5. post-processing ------------------------------------------------
@@ -143,13 +143,13 @@ def _run_body(steps):
     vti_pp = alouette.VtiPostProcessing(OUT_DIR, LABEL, ["phi"], every=1)
 
     # The analytic reference values, derived from the declaration's parameters.
-    fpp, lam_star, sigma_star = analytic_reference(kappa, M)
+    fpp, lam_star, sigma_star = analyticReference(kappa, M)
     F0 = problem.lyapunov()  # COLLECTIVE: every rank must call it.
     if rank == 0:
         print(f"custom_model: {N}x{N}, L={L:g}, dt={DT:g}, steps={steps}")
-        print(f"  model '{model.name()}': n_fields={model.n_fields()} "
-              f"({model.n_nonconserved()} non-conserved + "
-              f"{model.n_conserved()} conserved)")
+        print(f"  model '{model.name()}': nFields={model.nFields()} "
+              f"({model.nNonconserved()} non-conserved + "
+              f"{model.nConserved()} conserved)")
         print("  derived 'mu': NOT provided by a generated CH model (the")
         print("    C++ example's is hand-written); the frames carry phi. "
               "Grand-potential")
@@ -173,8 +173,8 @@ def _run_body(steps):
         report = problem.solve(state, t, DT)
         t += DT
         if n % SNAP_EVERY == 0:
-            F_now = report.metrics.get_double("lyapunov")
-            pmin, pmax = _global_min_max(state.field_snapshot("phi"))
+            F_now = report.metrics.getDouble("lyapunov")
+            pmin, pmax = _global_min_max(state.fieldSnapshot("phi"))
             vti_pp.execute(state, t, DT, report.metrics)  # COLLECTIVE
             frame_count += 1
             if rank == 0:
@@ -183,7 +183,7 @@ def _run_body(steps):
 
     # ---- 7. final report ---------------------------------------------------
     F1 = problem.lyapunov()  # COLLECTIVE
-    mean1 = _global_mean(state.field_snapshot("phi"), grid)
+    mean1 = _global_mean(state.fieldSnapshot("phi"), grid)
     pvd = f"{OUT_DIR}/{LABEL}.pvd"
     if rank == 0:
         print(f"  F({steps}) = {F1:.10g}")

@@ -35,7 +35,7 @@ constexpr double kL = 6.283185307179586476925286766559;
 constexpr double kDt = 0.05;
 
 /// Extract the quoted value of the `Spacing="..."` attribute, or `""`.
-std::string spacing_attr(const std::string& body) {
+std::string spacingAttr(const std::string& body) {
   const std::string key = "Spacing=\"";
   const std::size_t at = body.find(key);
   if (at == std::string::npos) {
@@ -50,7 +50,7 @@ std::string spacing_attr(const std::string& body) {
 }
 
 // Parse `Extent="a b c d 0 0"` occurrences out of a VTK XML body.
-std::vector<std::array<int, 4>> parse_extents(const std::string& body,
+std::vector<std::array<int, 4>> parseExtents(const std::string& body,
                                               const std::string& key) {
   std::vector<std::array<int, 4>> out;
   std::size_t pos = 0;
@@ -90,8 +90,8 @@ static int run(const std::string& out_dir) {
 
   // A smooth, position-dependent field so a transposed or shifted slab is
   // visible rather than looking plausible.
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
   for (int j = 0; j < ny; ++j) {
@@ -108,12 +108,12 @@ static int run(const std::string& out_dir) {
 
   // The whole post-processing story, in four lines.
   alouette::OutputSeries out(out_dir, "m2_mosaic",
-                             alouette::output_grid(solver.grid()),
-                             alouette::Runtime::mpi_comm());
+                             alouette::outputGrid(solver.grid()),
+                             alouette::Runtime::mpiComm());
   out.add("u0", solver.field(0));
   out.write(solver.time());
-  const std::string frame = out.frame_path(0);
-  const std::string pvd = out.collector_path();
+  const std::string frame = out.framePath(0);
+  const std::string pvd = out.collectorPath();
 
   int failures = 0;
   if (rank == 0) {
@@ -132,7 +132,7 @@ static int run(const std::string& out_dir) {
     const bool is_pvti = frame.size() > 5 &&
                          frame.compare(frame.size() - 5, 5, ".pvti") == 0;
     const std::string key = is_pvti ? "<Piece Extent=\"" : "<Piece Extent=\"";
-    const auto ext = parse_extents(body, key);
+    const auto ext = parseExtents(body, key);
     if (ext.empty()) {
       std::fprintf(stderr, "FAIL: %s declares no pieces\n", frame.c_str());
       ++failures;
@@ -186,8 +186,8 @@ static int run(const std::string& out_dir) {
     //    _r0.vti piece prints 0.098174770424681035.
     if (is_pvti) {
       const std::string piece0 = dir + "/" + stem + "_r0.vti";
-      const std::string collector_spacing = spacing_attr(body);
-      const std::string piece_spacing = spacing_attr(slurp(piece0));
+      const std::string collector_spacing = spacingAttr(body);
+      const std::string piece_spacing = spacingAttr(slurp(piece0));
       std::printf("  Spacing collector=\"%s\" piece_r0=\"%s\"\n",
                   collector_spacing.c_str(), piece_spacing.c_str());
       if (collector_spacing.empty() || collector_spacing != piece_spacing) {

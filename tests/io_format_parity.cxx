@@ -21,7 +21,7 @@
 
 namespace {
 
-int positive_int(const std::string& text) {
+int positiveInt(const std::string& text) {
   int value = 0;
   const auto result = std::from_chars(text.data(), text.data() + text.size(),
                                       value);
@@ -34,14 +34,14 @@ int positive_int(const std::string& text) {
   return value;
 }
 
-void write_mode(const std::string& directory, const std::string& format,
+void writeMode(const std::string& directory, const std::string& format,
                 int nx, int ny) {
   constexpr double kTwoPi = 6.283185307179586;
   constexpr double kDt = 0.01;
   constexpr double kPhi0 = 0.3;
   const alouette::OutputFormat output_format =
-      alouette::parse_output_format(format);
-  auto model = alouette::generated::make_model("mms_ch");
+      alouette::parseOutputFormat(format);
+  auto model = alouette::generated::makeModel("mms_ch");
   if (!model) {
     throw std::runtime_error("test_io_format_parity: mms_ch is unavailable");
   }
@@ -57,8 +57,8 @@ void write_mode(const std::string& directory, const std::string& format,
   }
   solver.step();
   alouette::OutputSeries series(directory, "mms_ch",
-                                alouette::output_grid(solver.grid()),
-                                alouette::Runtime::mpi_comm(), output_format);
+                                alouette::outputGrid(solver.grid()),
+                                alouette::Runtime::mpiComm(), output_format);
   series.add("u0", solver.field(0));
   series.write(solver.time());
 }
@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
           "usage: test_io_format_parity write <directory> "
           "<ascii|binary|hdf5> <nx> <ny>");
     }
-    write_mode(argv[2], argv[3], positive_int(argv[4]), positive_int(argv[5]));
+    writeMode(argv[2], argv[3], positiveInt(argv[4]), positiveInt(argv[5]));
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
     rc = 2;

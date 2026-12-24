@@ -22,7 +22,7 @@
 
 // Generated from free_energies/spinodal_ch.json by tools/codegen_free_energy.py.
 #include "free_energy_spinodal_ch.h"
-// examples/support.h: decomposition-safe noise, global reductions, make_periodic_state.
+// examples/support.h: decomposition-safe noise, global reductions, makePeriodicState.
 #include "support.h"
 
 #include <mpi.h>
@@ -115,7 +115,7 @@ struct Options {
  * \param name  OUT: the printed name (the same token).
  * \throws UsageError On an unknown token.
  */
-void parse_map(const std::string& token,
+void parseMap(const std::string& token,
                alouette::homogenization::composite::ScalarMap& map,
                std::string& name) {
   using alouette::homogenization::composite::ScalarMap;
@@ -141,7 +141,7 @@ void parse_map(const std::string& token,
  * \return The parsed value (> 0, finite).
  * \throws UsageError On a malformed, non-positive, or non-finite value.
  */
-double parse_positive_double(const std::string& raw, const char* flag) {
+double parsePositiveDouble(const std::string& raw, const char* flag) {
   std::size_t consumed = 0;
   double value = 0.0;
   try {
@@ -164,7 +164,7 @@ double parse_positive_double(const std::string& raw, const char* flag) {
  * \return The parsed value (>= 1).
  * \throws UsageError On a malformed or non-positive value.
  */
-long parse_positive_long(const std::string& raw, const char* flag) {
+long parsePositiveLong(const std::string& raw, const char* flag) {
   std::size_t consumed = 0;
   long value = 0;
   try {
@@ -183,7 +183,7 @@ long parse_positive_long(const std::string& raw, const char* flag) {
 /**
  * \brief Print the command-line grammar to stdout.
  */
-void print_usage() {
+void printUsage() {
   std::printf(
       "effective_properties: M6 post-hoc pipeline -- a CH spinodal drives a\n"
       "  per-snapshot thermal homogenization; lambda*(t) prints as a table.\n"
@@ -218,7 +218,7 @@ void print_usage() {
  * \throws UsageError On an unknown flag, missing/malformed value, or
  *         incompatible flag combination.
  */
-Options parse_args(int argc, char** argv) {
+Options parseArgs(int argc, char** argv) {
   Options opt;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -229,7 +229,7 @@ Options parse_args(int argc, char** argv) {
       return std::string(argv[++i]);
     };
     if (arg == "--map") {
-      parse_map(value("--map"), opt.map, opt.map_name);
+      parseMap(value("--map"), opt.map, opt.map_name);
     } else if (arg == "--execution") {
       const auto what = value("--execution");
       if (what == "cuda") {
@@ -242,13 +242,13 @@ Options parse_args(int argc, char** argv) {
     } else if (arg == "--cuda-allow-shared") {
       opt.allow_shared = true;
     } else if (arg == "--steps") {
-      opt.steps = parse_positive_long(value("--steps"), "--steps");
+      opt.steps = parsePositiveLong(value("--steps"), "--steps");
       opt.steps_given = true;
     } else if (arg == "--dt") {
-      opt.dt = parse_positive_double(value("--dt"), "--dt");
+      opt.dt = parsePositiveDouble(value("--dt"), "--dt");
     } else if (arg == "--snapshot-every") {
       opt.snapshot_every =
-          parse_positive_long(value("--snapshot-every"), "--snapshot-every");
+          parsePositiveLong(value("--snapshot-every"), "--snapshot-every");
       opt.snapshot_every_given = true;
     } else if (arg == "--lambdas") {
       const std::string raw = value("--lambdas");
@@ -260,8 +260,8 @@ Options parse_args(int argc, char** argv) {
             "positive values (e.g. 1,10); got '" +
             raw + "'");
       }
-      opt.lambda1 = parse_positive_double(raw.substr(0, comma), "--lambdas");
-      opt.lambda2 = parse_positive_double(raw.substr(comma + 1), "--lambdas");
+      opt.lambda1 = parsePositiveDouble(raw.substr(0, comma), "--lambdas");
+      opt.lambda2 = parsePositiveDouble(raw.substr(comma + 1), "--lambdas");
     } else if (arg == "--out") {
       opt.out_dir = value("--out");
       if (opt.out_dir.empty()) {
@@ -269,7 +269,7 @@ Options parse_args(int argc, char** argv) {
       }
     } else if (arg == "--checkpoint-every") {
       opt.checkpoint_every =
-          parse_positive_long(value("--checkpoint-every"), "--checkpoint-every");
+          parsePositiveLong(value("--checkpoint-every"), "--checkpoint-every");
     } else if (arg == "--from-checkpoint") {
       opt.from_checkpoint = value("--from-checkpoint");
       if (opt.from_checkpoint.empty()) {
@@ -313,17 +313,17 @@ Options parse_args(int argc, char** argv) {
  * \param grid  Global spectral grid.
  * \return Globally averaged value of `"phi"`.
  */
-double mean_phi(const alouette::FieldState& state,
+double meanPhi(const alouette::FieldState& state,
                 const alouette::SpectralGrid& grid) {
   const auto& phi = state.current("phi");
   if (phi.residency() == alouette::FieldResidency::Host) {
-    return alouette_examples::global_mean(phi, grid);
+    return alouette_examples::globalMean(phi, grid);
   }
   const auto shape = phi.shape3();
   alouette::Field<double> host_phi("phi_host", shape[0], shape[1], shape[2],
                                    alouette::FieldResidency::Host);
-  host_phi.copy_from(phi);
-  return alouette_examples::global_mean(host_phi, grid);
+  host_phi.copyFrom(phi);
+  return alouette_examples::globalMean(host_phi, grid);
 }
 
 /**
@@ -334,7 +334,7 @@ double mean_phi(const alouette::FieldState& state,
  * \param lambda2 Phase-2 property.
  * \return Rule value at fraction `f`.
  */
-double uniform_property(alouette::homogenization::composite::ScalarMap map,
+double uniformProperty(alouette::homogenization::composite::ScalarMap map,
                         double f, double lambda1, double lambda2) {
   using alouette::homogenization::composite::ScalarMap;
   if (f <= 0.0) {
@@ -378,9 +378,9 @@ struct SnapshotRow {
  * \param state   Decomposition-matched FieldState.
  * \param restart Checkpoint path, or empty for in-process runs.
  */
-void print_characteristics(const Options& opt, const alouette::FieldState& state,
+void printCharacteristics(const Options& opt, const alouette::FieldState& state,
                            const std::string& restart) {
-  if (!alouette_examples::is_rank0()) {
+  if (!alouette_examples::isRank0()) {
     return;
   }
   int np = 1;
@@ -411,7 +411,7 @@ void print_characteristics(const Options& opt, const alouette::FieldState& state
       g.local_nx, g.local_ny, g.local_nz, g.ox0, g.oy0, g.oz0);
   if (!restart.empty()) {
     std::printf(
-        "   restart: %s (loaded via load_field_state_h5; layout validated)\n",
+        "   restart: %s (loaded via loadFieldStateH5; layout validated)\n",
         restart.c_str());
   } else {
     std::printf(
@@ -425,7 +425,7 @@ void print_characteristics(const Options& opt, const alouette::FieldState& state
  * \brief Print the lambda*(t) table header.
  * \param map_name Selected map name.
  */
-void print_table_header(const std::string& map_name) {
+void printTableHeader(const std::string& map_name) {
   std::printf(
       "\n-- lambda*(t) under the %s map (HomogenizationProblem::Thermal; "
       "max iters across loads)\n",
@@ -439,7 +439,7 @@ void print_table_header(const std::string& map_name) {
  * \brief Print one row of the lambda*(t) table.
  * \param row Snapshot measurements.
  */
-void print_table_row(const SnapshotRow& row) {
+void printTableRow(const SnapshotRow& row) {
   const std::string step =
       (row.step >= 0) ? std::to_string(row.step) : std::string("-");
   std::printf("   %6s %10.4f %13.9f %10.3e %8ld %8ld %7d %13.8g %13.8g\n",
@@ -454,7 +454,7 @@ void print_table_row(const SnapshotRow& row) {
  * \param step CH step index.
  * \return Checkpoint file path.
  */
-std::string checkpoint_path(const Options& opt, long step) {
+std::string checkpointPath(const Options& opt, long step) {
   const std::string dir = opt.out_dir.empty() ? std::string(".") : opt.out_dir;
   char name[64];
   std::snprintf(name, sizeof name, "effective_properties_%06ld.h5", step);
@@ -467,19 +467,19 @@ std::string checkpoint_path(const Options& opt, long step) {
  * \param state  FieldState holding `"phi"`, `"lambda"`, and `"f2"`.
  * \param opt    Parsed command-line options (map and property pair).
  */
-void populate_frame_fields(
+void populateFrameFields(
     alouette::homogenization::composite::PhaseFieldMap& pf_map,
     alouette::FieldState& state, const Options& opt) {
   const auto& phi = state.current("phi");
   const auto shape = phi.shape3();
   alouette::Field<double> phi_host("phi_host", shape[0], shape[1], shape[2],
                                    alouette::FieldResidency::Host);
-  phi_host.copy_from(phi);
+  phi_host.copyFrom(phi);
   auto geom = pf_map.compute(phi_host);
   const auto prop =
-      pf_map.scalar_property(geom, opt.map, opt.lambda1, opt.lambda2);
-  state.current("lambda").copy_from(prop);
-  state.current("f2").copy_from(geom.f2);
+      pf_map.scalarProperty(geom, opt.map, opt.lambda1, opt.lambda2);
+  state.current("lambda").copyFrom(prop);
+  state.current("f2").copyFrom(geom.f2);
 }
 
 /**
@@ -494,7 +494,7 @@ void populate_frame_fields(
  * \param fill_frames True to populate `"lambda"` and `"f2"` on `state`.
  * \return Measured snapshot row.
  */
-SnapshotRow analyse_snapshot(
+SnapshotRow analyseSnapshot(
     alouette::HomogenizationProblem& hom,
     alouette::homogenization::composite::PhaseFieldMap& pf_map,
     alouette::FieldState& state, const alouette::SpectralGrid& grid,
@@ -504,22 +504,22 @@ SnapshotRow analyse_snapshot(
     throw std::runtime_error("thermal load exhausted its iteration budget");
   }
   if (fill_frames) {
-    populate_frame_fields(pf_map, state, opt);
+    populateFrameFields(pf_map, state, opt);
   }
 
   SnapshotRow row;
   row.step = step;
   row.time = t;
-  row.f2_lever = (mean_phi(state, grid) - kC1) / (kC2 - kC1);
+  row.f2_lever = (meanPhi(state, grid) - kC1) / (kC2 - kC1);
   row.band_voxels =
-      static_cast<long>(report.metrics.get_or<int>("band_voxels", 0));
+      static_cast<long>(report.metrics.getOr<int>("bandVoxels", 0));
   row.fallback_voxels =
-      static_cast<long>(report.metrics.get_or<int>("fallback_voxels", 0));
+      static_cast<long>(report.metrics.getOr<int>("fallbackVoxels", 0));
   const double cells = static_cast<double>(kNx) * static_cast<double>(kNy);
   row.band_fraction = static_cast<double>(row.band_voxels) / cells;
   row.iters = report.iterations;
 
-  const auto& k_eff = hom.last_effective_tensor();
+  const auto& k_eff = hom.lastEffectiveTensor();
   if (k_eff.size() >= 5) {
     row.lambda_star[0][0] = k_eff[0];
     row.lambda_star[0][1] = k_eff[1];
@@ -535,14 +535,14 @@ SnapshotRow analyse_snapshot(
  * \param opt  Parsed command-line options.
  * \return Decomposition-matched `FieldState` with `phi`, `lambda`, and `f2`.
  */
-alouette::FieldState make_state(const alouette::SpectralGrid& grid,
+alouette::FieldState makeState(const alouette::SpectralGrid& grid,
                                 const Options& opt) {
-  alouette::FieldState state = alouette_examples::make_periodic_state(
+  alouette::FieldState state = alouette_examples::makePeriodicState(
       grid, opt.execution, alouette::FftKind::R2C,
-      alouette::Runtime::mpi_comm());
-  state.add_field("phi", true);
-  state.add_field("lambda", false);
-  state.add_field("f2", false);
+      alouette::Runtime::mpiComm());
+  state.addField("phi", true);
+  state.addField("lambda", false);
+  state.addField("f2", false);
   return state;
 }
 
@@ -551,12 +551,12 @@ alouette::FieldState make_state(const alouette::SpectralGrid& grid,
  * \param hom Target `HomogenizationProblem` to configure.
  * \param opt Parsed command-line options.
  */
-void configure_homogenization(alouette::HomogenizationProblem& hom,
+void configureHomogenization(alouette::HomogenizationProblem& hom,
                               const Options& opt) {
-  hom.set_phase_field("phi", kC1, kC2);
-  hom.set_scalar_map(opt.map, opt.lambda1, opt.lambda2);
-  hom.set_cadence(1);
-  hom.set_solver_parameters(alouette::Parameters{
+  hom.setPhaseField("phi", kC1, kC2);
+  hom.setScalarMap(opt.map, opt.lambda1, opt.lambda2);
+  hom.setCadence(1);
+  hom.setSolverParameters(alouette::Parameters{
       {"max_iter", kMaxIter}, {"eta_tol", kEtaTol}, {"fft", "r2c"}});
 }
 
@@ -565,10 +565,10 @@ void configure_homogenization(alouette::HomogenizationProblem& hom,
  * \param opt Parsed command-line options.
  * \return 0 on success.
  */
-int run_pipeline(const Options& opt) {
-  void* comm = alouette::Runtime::mpi_comm();
+int runPipeline(const Options& opt) {
+  void* comm = alouette::Runtime::mpiComm();
   const alouette::SpectralGrid2D grid(kNx, kNy, kLx, kLy);
-  alouette::FieldState state = make_state(grid, opt);
+  alouette::FieldState state = makeState(grid, opt);
 
   // Initialize phi with deterministic global-index noise around 0.
   const auto& g = state.geometry();
@@ -576,19 +576,19 @@ int run_pipeline(const Options& opt) {
   if (phi.residency() == alouette::FieldResidency::Device) {
     alouette::Field<double> seed("phase_ic", g.local_nx, g.local_ny,
                                  g.local_nz, alouette::FieldResidency::Host);
-    alouette_examples::fill_noise(seed, g.ox0, g.oy0, 0.0, kNoiseAmplitude,
+    alouette_examples::fillNoise(seed, g.ox0, g.oy0, 0.0, kNoiseAmplitude,
                                   kSeed);
-    phi.copy_from(seed);
+    phi.copyFrom(seed);
   } else {
-    alouette_examples::fill_noise(phi, g.ox0, g.oy0, 0.0, kNoiseAmplitude,
+    alouette_examples::fillNoise(phi, g.ox0, g.oy0, 0.0, kNoiseAmplitude,
                                   kSeed);
   }
   state.update();
 
   auto model = std::make_shared<alouette::generated::FreeEnergy_spinodal_ch>();
   alouette::SpectralEvolutionProblem evolution("ch", grid, opt.execution, comm);
-  evolution.set_model(model, {"phi"});
-  evolution.set_time_integrator(
+  evolution.setModel(model, {"phi"});
+  evolution.setTimeIntegrator(
       "StabilizedSemiImplicit",
       alouette::Parameters{{"fft", "r2c"}, {"dt", opt.dt}});
   evolution.initialize(state);
@@ -596,7 +596,7 @@ int run_pipeline(const Options& opt) {
   alouette::HomogenizationProblem hom(
       "thermal", grid, alouette::HomogenizationKind::Thermal, opt.execution,
       comm);
-  configure_homogenization(hom, opt);
+  configureHomogenization(hom, opt);
   hom.initialize(state);
 
   alouette::homogenization::composite::PhaseFieldMap pf_map(
@@ -611,23 +611,23 @@ int run_pipeline(const Options& opt) {
         std::vector<std::string>{"phi", "lambda", "f2"}, 1, comm);
   }
 
-  print_characteristics(opt, state, "");
+  printCharacteristics(opt, state, "");
 
   const double F0 = evolution.lyapunov();
-  const double mean0 = mean_phi(state, grid);
+  const double mean0 = meanPhi(state, grid);
 
-  if (alouette_examples::is_rank0()) {
-    print_table_header(opt.map_name);
+  if (alouette_examples::isRank0()) {
+    printTableHeader(opt.map_name);
   }
 
   const bool need_frames_0 = have_out || (opt.checkpoint_every > 0);
   double t = 0.0;
-  SnapshotRow first = analyse_snapshot(hom, pf_map, state, grid, opt, t, 0,
+  SnapshotRow first = analyseSnapshot(hom, pf_map, state, grid, opt, t, 0,
                                        need_frames_0);
-  if (alouette_examples::is_rank0()) {
-    print_table_row(first);
+  if (alouette_examples::isRank0()) {
+    printTableRow(first);
     const double anchor =
-        uniform_property(opt.map, first.f2_lever, opt.lambda1, opt.lambda2);
+        uniformProperty(opt.map, first.f2_lever, opt.lambda1, opt.lambda2);
     const double dev_xx = std::abs(first.lambda_star[0][0] - anchor) / anchor;
     const double dev_yy = std::abs(first.lambda_star[1][1] - anchor) / anchor;
     std::printf(
@@ -641,11 +641,11 @@ int run_pipeline(const Options& opt) {
   }
   long checkpoints = 0;
   if (opt.checkpoint_every > 0) {
-    const std::string path = checkpoint_path(opt, 0);
-    alouette::save_field_state_h5(path, state, t, opt.dt,
+    const std::string path = checkpointPath(opt, 0);
+    alouette::saveFieldStateH5(path, state, t, opt.dt,
                                   alouette::Parameters{{"step", 0}}, comm);
     ++checkpoints;
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("   checkpoint: %s (step 0)\n", path.c_str());
     }
   }
@@ -663,10 +663,10 @@ int run_pipeline(const Options& opt) {
     const bool do_snap = (n % opt.snapshot_every == 0);
     const bool do_ckpt = (opt.checkpoint_every > 0 && n % opt.checkpoint_every == 0);
     if (do_snap) {
-      last = analyse_snapshot(hom, pf_map, state, grid, opt, t, n,
+      last = analyseSnapshot(hom, pf_map, state, grid, opt, t, n,
                               have_out || do_ckpt);
-      if (alouette_examples::is_rank0()) {
-        print_table_row(last);
+      if (alouette_examples::isRank0()) {
+        printTableRow(last);
       }
       lever_drift =
           std::max(lever_drift, std::abs(last.f2_lever - first.f2_lever));
@@ -677,24 +677,24 @@ int run_pipeline(const Options& opt) {
         vti_pp->execute(state, t, opt.dt, alouette::Parameters{});
       }
     } else if (do_ckpt) {
-      populate_frame_fields(pf_map, state, opt);
+      populateFrameFields(pf_map, state, opt);
     }
     if (do_ckpt) {
-      const std::string path = checkpoint_path(opt, n);
-      alouette::save_field_state_h5(
+      const std::string path = checkpointPath(opt, n);
+      alouette::saveFieldStateH5(
           path, state, t, opt.dt,
           alouette::Parameters{{"step", static_cast<int>(n)}}, comm);
       ++checkpoints;
-      if (alouette_examples::is_rank0()) {
+      if (alouette_examples::isRank0()) {
         std::printf("   checkpoint: %s (step %ld)\n", path.c_str(), n);
       }
     }
   }
 
   const double F1 = evolution.lyapunov();
-  const double mean1 = mean_phi(state, grid);
+  const double mean1 = meanPhi(state, grid);
 
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("\n-- invariants and the series' endpoints\n");
     std::printf(
         "   lever fraction: max |f2(t) - f2(0)| = %.3e (CH conserves <phi>)\n",
@@ -724,7 +724,7 @@ int run_pipeline(const Options& opt) {
     }
     if (opt.checkpoint_every > 0) {
       std::printf(
-          "   %ld checkpoint(s) written via save_field_state_h5; load one with "
+          "   %ld checkpoint(s) written via saveFieldStateH5; load one with "
           "--from-checkpoint <file>\n",
           checkpoints);
     }
@@ -737,18 +737,18 @@ int run_pipeline(const Options& opt) {
  * \param opt Parsed command-line options.
  * \return 0 on success.
  */
-int run_from_checkpoint(const Options& opt) {
-  void* comm = alouette::Runtime::mpi_comm();
+int runFromCheckpoint(const Options& opt) {
+  void* comm = alouette::Runtime::mpiComm();
   const alouette::SpectralGrid2D grid(kNx, kNy, kLx, kLy);
-  alouette::FieldState state = make_state(grid, opt);
+  alouette::FieldState state = makeState(grid, opt);
 
   const alouette::FieldStateCheckpointInfo info =
-      alouette::load_field_state_h5(opt.from_checkpoint, state, comm);
+      alouette::loadFieldStateH5(opt.from_checkpoint, state, comm);
 
   auto model = std::make_shared<alouette::generated::FreeEnergy_spinodal_ch>();
   alouette::SpectralEvolutionProblem evolution("ch", grid, opt.execution, comm);
-  evolution.set_model(model, {"phi"});
-  evolution.set_time_integrator(
+  evolution.setModel(model, {"phi"});
+  evolution.setTimeIntegrator(
       "StabilizedSemiImplicit",
       alouette::Parameters{{"fft", "r2c"}, {"dt", opt.dt}});
   evolution.initialize(state);
@@ -756,29 +756,29 @@ int run_from_checkpoint(const Options& opt) {
   alouette::HomogenizationProblem hom(
       "thermal", grid, alouette::HomogenizationKind::Thermal, opt.execution,
       comm);
-  configure_homogenization(hom, opt);
+  configureHomogenization(hom, opt);
   hom.initialize(state);
   alouette::homogenization::composite::PhaseFieldMap pf_map(
       grid, comm, kC1, kC2, alouette::FftKind::R2C,
       alouette::ExecutionKind::Host);
 
-  print_characteristics(opt, state, opt.from_checkpoint);
+  printCharacteristics(opt, state, opt.from_checkpoint);
 
   const double F = evolution.lyapunov();
-  const double mean = mean_phi(state, grid);
-  const long step = info.metrics.get_or<int>("step", -1);
+  const double mean = meanPhi(state, grid);
+  const long step = info.metrics.getOr<int>("step", -1);
 
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf(
         "   loaded state: t = %.10g, F = %.10g, mean phi = %.12g\n",
         info.time, F, mean);
-    print_table_header(opt.map_name);
+    printTableHeader(opt.map_name);
   }
 
   const SnapshotRow row =
-      analyse_snapshot(hom, pf_map, state, grid, opt, info.time, step, false);
-  if (alouette_examples::is_rank0()) {
-    print_table_row(row);
+      analyseSnapshot(hom, pf_map, state, grid, opt, info.time, step, false);
+  if (alouette_examples::isRank0()) {
+    printTableRow(row);
   }
   return 0;
 }
@@ -788,19 +788,19 @@ int run_from_checkpoint(const Options& opt) {
 /**
  * \brief Example 14 entry point.
  * \param argc Argument count; forwarded to alouette::Runtime::init.
- * \param argv Argument vector; see print_usage() for the grammar.
+ * \param argv Argument vector; see printUsage() for the grammar.
  * \return 0 on success, 2 on a usage error, 1 if the run threw.
  */
 int main(int argc, char** argv) {
   bool own_mpi = false;
   int rc = 0;
   try {
-    const Options opt = parse_args(argc, argv);
+    const Options opt = parseArgs(argc, argv);
     if (opt.help) {
-      print_usage();
+      printUsage();
     } else {
       if (opt.execution == alouette::ExecutionKind::Cuda) {
-        if (!alouette::cuda_execution_compiled()) {
+        if (!alouette::cudaExecutionCompiled()) {
           throw UsageError("--execution cuda requires ALOUETTE_WITH_GPU=ON");
         }
         int initialized = 0;
@@ -809,12 +809,12 @@ int main(int argc, char** argv) {
           MPI_Init(&argc, &argv);
           own_mpi = true;
         }
-        alouette::Runtime::configure_cuda(alouette::Runtime::mpi_comm(),
+        alouette::Runtime::configureCuda(alouette::Runtime::mpiComm(),
                                           opt.allow_shared);
       }
       alouette::Runtime::init(argc, argv);
-      rc = opt.from_checkpoint.empty() ? run_pipeline(opt)
-                                       : run_from_checkpoint(opt);
+      rc = opt.from_checkpoint.empty() ? runPipeline(opt)
+                                       : runFromCheckpoint(opt);
     }
   } catch (const UsageError& e) {
     std::fprintf(stderr, "effective_properties: %s\n", e.what());

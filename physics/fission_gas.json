@@ -1,18 +1,18 @@
 {
-  "schema_version": 2,
+  "schemaVersion": 2,
   "name": "fission_gas",
-  "description": "3-phase (bubble + 2 grains, N=3) parabolic grand-potential representation matching Kim et al. (2022) Table 1 parameters with scalar barrier B = m [sum(eta^4/4 - eta^2/2) + sum(gamma*eta_i^2*eta_j^2) + 1/4]. Note: q_sum = sum(eta_i^2) must be positive during evolution.",
+  "description": "3-phase (bubble + 2 grains, N=3) parabolic grand-potential representation matching Kim et al. (2022) Table 1 parameters with scalar barrier B = m [sum(eta^4/4 - eta^2/2) + sum(gamma*eta_i^2*eta_j^2) + 1/4]. Note: qSum = sum(eta_i^2) must be positive during evolution.",
   "parameters": {
-    "barrier_coeff": 1.875e7,
+    "barrierCoeff": 1.875e7,
     "kappa": 5.4e-7,
     "mobility": 1.254e-16,
-    "gamma_bg": 0.922,
-    "gamma_gg": 1.5,
-    "atomic_volume": 4.09e-29,
-    "curvature_matrix": 2.57e9,
-    "curvature_bubble": 9.0e10,
-    "equilibrium_matrix": 0.0,
-    "equilibrium_bubble": 0.454,
+    "gammaBg": 0.922,
+    "gammaGg": 1.5,
+    "atomicVolume": 4.09e-29,
+    "curvatureMatrix": 2.57e9,
+    "curvatureBubble": 9.0e10,
+    "equilibriumMatrix": 0.0,
+    "equilibriumBubble": 0.454,
     "diffusivity": 6.4e-21,
     "S": 0.0
   },
@@ -47,34 +47,34 @@
     }
   ],
   "expressions": {
-    "q_sum": "eta_b**2 + eta_g1**2 + eta_g2**2",
-    "h_b": "eta_b**2 / q_sum",
-    "h_g1": "eta_g1**2 / q_sum",
-    "h_g2": "eta_g2**2 / q_sum"
+    "qSum": "eta_b**2 + eta_g1**2 + eta_g2**2",
+    "hB": "eta_b**2 / qSum",
+    "hG1": "eta_g1**2 / qSum",
+    "hG2": "eta_g2**2 / qSum"
   },
-  "helmholtz": "barrier_coeff * ((eta_b**4 / 4 - eta_b**2 / 2) + (eta_g1**4 / 4 - eta_g1**2 / 2) + (eta_g2**4 / 4 - eta_g2**2 / 2) + gamma_bg * (eta_b**2 * eta_g1**2 + eta_b**2 * eta_g2**2) + gamma_gg * (eta_g1**2 * eta_g2**2) + 1 / 4)",
-  "grand_potential": {
-    "composition_field": "c",
+  "helmholtz": "barrierCoeff * ((eta_b**4 / 4 - eta_b**2 / 2) + (eta_g1**4 / 4 - eta_g1**2 / 2) + (eta_g2**4 / 4 - eta_g2**2 / 2) + gammaBg * (eta_b**2 * eta_g1**2 + eta_b**2 * eta_g2**2) + gammaGg * (eta_g1**2 * eta_g2**2) + 1 / 4)",
+  "grandPotential": {
+    "compositionField": "c",
     "phases": {
       "bubble": {
-        "f": "0.5 * curvature_bubble * (c - equilibrium_bubble)**2",
-        "interpolation": "h_b"
+        "f": "0.5 * curvatureBubble * (c - equilibriumBubble)**2",
+        "interpolation": "hB"
       },
       "grain1": {
-        "f": "0.5 * curvature_matrix * (c - equilibrium_matrix)**2",
-        "interpolation": "h_g1"
+        "f": "0.5 * curvatureMatrix * (c - equilibriumMatrix)**2",
+        "interpolation": "hG1"
       },
       "grain2": {
-        "f": "0.5 * curvature_matrix * (c - equilibrium_matrix)**2",
-        "interpolation": "h_g2"
+        "f": "0.5 * curvatureMatrix * (c - equilibriumMatrix)**2",
+        "interpolation": "hG2"
       }
     },
-    "mobility": "diffusivity * (h_b / curvature_bubble + (h_g1 + h_g2) / curvature_matrix)",
-    "ref_diffusivity": "diffusivity"
+    "mobility": "diffusivity * (hB / curvatureBubble + (hG1 + hG2) / curvatureMatrix)",
+    "refDiffusivity": "diffusivity"
   },
   "derived": {
-    "h": "h_b",
-    "mu_per_defect": "mu * atomic_volume",
-    "rho": "c / atomic_volume"
+    "h": "hB",
+    "muPerDefect": "mu * atomicVolume",
+    "rho": "c / atomicVolume"
   }
 }

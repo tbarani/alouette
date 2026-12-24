@@ -46,7 +46,7 @@ constexpr double kMaxCount =
  * \return `value`, unchanged.
  * \throws std::invalid_argument If it is below 1.
  */
-int require_count(int value, const char* name) {
+int requireCount(int value, const char* name) {
   if (value < 1) {
     throw std::invalid_argument(std::string("RealTransform: ") + name +
                                 " must be >= 1, got " + std::to_string(value));
@@ -63,7 +63,7 @@ int require_count(int value, const char* name) {
  * \param what Whose argument it is, for the message.
  * \throws std::invalid_argument On any extent mismatch (including a 3D field).
  */
-void require_box(const Field<double>& f, int nx, int ny, const char* what) {
+void requireBox(const Field<double>& f, int nx, int ny, const char* what) {
   const auto shape = f.shape3();
   if (shape[0] != nx || shape[1] != ny || shape[2] != 1) {
     throw std::invalid_argument(
@@ -91,7 +91,7 @@ void require_box(const Field<double>& f, int nx, int ny, const char* what) {
  * \param idist   Stride between lines.
  * \param scale   Factor applied to every copied element.
  */
-void copy_batch(const double* src, double* dst, int n, int howmany, int istride,
+void copyBatch(const double* src, double* dst, int n, int howmany, int istride,
                 int idist, double scale) {
   if (istride == 1 && idist == n) {
     const std::size_t total =
@@ -115,16 +115,16 @@ void copy_batch(const double* src, double* dst, int n, int howmany, int istride,
 
 }  // namespace
 
-double real_eigenvalue(RealBasis basis, int mode, int n, double h) {
-  require_count(n, "n");
+double realEigenvalue(RealBasis basis, int mode, int n, double h) {
+  requireCount(n, "n");
   if (!std::isfinite(h) || h <= 0.0) {
     throw std::invalid_argument(
-        "real_eigenvalue: h must be positive and finite, got " +
+        "realEigenvalue: h must be positive and finite, got " +
         std::to_string(h));
   }
   if (mode < 0 || mode >= n) {
     throw std::invalid_argument(
-        "real_eigenvalue: mode " + std::to_string(mode) +
+        "realEigenvalue: mode " + std::to_string(mode) +
         " outside [0, " + std::to_string(n) + ")");
   }
   // CosineII counts modes from 0 (its mode 0 is the constant, eigenvalue 0);
@@ -161,7 +161,7 @@ struct RealLineTransformImpl {
   /// Release the plans, then the buffers.
   ~RealLineTransformImpl() {
     if (forward_plan != nullptr || inverse_plan != nullptr) {
-      std::lock_guard<std::mutex> lock(fftw_planner_mutex());
+      std::lock_guard<std::mutex> lock(fftwPlannerMutex());
       if (forward_plan != nullptr) {
         fftw_destroy_plan(forward_plan);
       }
@@ -188,7 +188,7 @@ struct RealLineTransformImpl {
    * \return The plan.
    * \throws std::runtime_error If FFTW refuses it.
    */
-  fftw_plan make_plan(fftw_r2r_kind kind, int n, int howmany, int istride,
+  fftw_plan makePlan(fftw_r2r_kind kind, int n, int howmany, int istride,
                       int idist) {
     const int nvec[1] = {n};
     // FFTW_ESTIMATE: the only measure that neither reads nor rewrites the
@@ -201,7 +201,7 @@ struct RealLineTransformImpl {
     // different question, and `kind` below is one element for rank 1).
     fftw_plan plan = nullptr;
     {
-      std::lock_guard<std::mutex> lock(fftw_planner_mutex());
+      std::lock_guard<std::mutex> lock(fftwPlannerMutex());
       plan = fftw_plan_many_r2r(1, nvec, howmany, in, nullptr, istride, idist,
                                 out, nullptr, istride, idist, &kind,
                                 FFTW_ESTIMATE);
@@ -220,10 +220,10 @@ struct RealLineTransformImpl {
 
 RealLineTransform::RealLineTransform(int n, RealBasis basis, int howmany,
                                      int istride, int idist)
-    : n_(require_count(n, "n")),
-      howmany_(require_count(howmany, "howmany")),
-      istride_(require_count(istride, "istride")),
-      idist_(require_count(idist, "idist")),
+    : n_(requireCount(n, "n")),
+      howmany_(requireCount(howmany, "howmany")),
+      istride_(requireCount(istride, "istride")),
+      idist_(requireCount(idist, "idist")),
       basis_(basis) {
   const double span = static_cast<double>(howmany_ - 1) *
                           static_cast<double>(idist_) +
@@ -251,9 +251,9 @@ RealLineTransform::RealLineTransform(int n, RealBasis basis, int howmany,
   const fftw_r2r_kind inverse_kind =
       (basis_ == RealBasis::CosineII) ? FFTW_REDFT01 : FFTW_RODFT01;
   impl_->forward_plan =
-      impl_->make_plan(forward_kind, n_, howmany_, istride_, idist_);
+      impl_->makePlan(forward_kind, n_, howmany_, istride_, idist_);
   impl_->inverse_plan =
-      impl_->make_plan(inverse_kind, n_, howmany_, istride_, idist_);
+      impl_->makePlan(inverse_kind, n_, howmany_, istride_, idist_);
 }
 
 RealLineTransform::~RealLineTransform() = default;
@@ -280,7 +280,7 @@ void RealLineTransform::execute(const double* in, double* out,
         "RealLineTransform: the input and output batches overlap; this "
         "transform keeps its input read-only and cannot do that in place");
   }
-  copy_batch(in, impl_->in, n_, howmany_, istride_, idist_, 1.0);
+  copyBatch(in, impl_->in, n_, howmany_, istride_, idist_, 1.0);
   fftw_execute(backward ? impl_->inverse_plan : impl_->forward_plan);
   // The forward multiplies by 2n; the inverse undoes exactly that, so a
   // forward/inverse pair is the identity and a tensor product of per-axis
@@ -288,13 +288,13 @@ void RealLineTransform::execute(const double* in, double* out,
   // the other.
   const double scale =
       backward ? 1.0 / (kForwardFactor * static_cast<double>(n_)) : 1.0;
-  copy_batch(impl_->out, out, n_, howmany_, istride_, idist_, scale);
+  copyBatch(impl_->out, out, n_, howmany_, istride_, idist_, scale);
 }
 
 RealTransform::RealTransform(int nx, int ny, double hx, double hy, RealBasis bx,
                              RealBasis by)
-    : nx_(require_count(nx, "nx")),
-      ny_(require_count(ny, "ny")),
+    : nx_(requireCount(nx, "nx")),
+      ny_(requireCount(ny, "ny")),
       hx_(hx),
       hy_(hy),
       bx_(bx),
@@ -309,26 +309,26 @@ RealTransform::RealTransform(int nx, int ny, double hx, double hy, RealBasis bx,
 }
 
 double RealTransform::eigenvalue(int p, int q) const {
-  return real_eigenvalue(bx_, p, nx_, hx_) + real_eigenvalue(by_, q, ny_, hy_);
+  return realEigenvalue(bx_, p, nx_, hx_) + realEigenvalue(by_, q, ny_, hy_);
 }
 
-void RealTransform::forward_buffers(const double* in, double* coeff) {
-  line_x_->forward(in, scratch_.host_data());
-  line_y_->forward(scratch_.host_data(), coeff);
+void RealTransform::forwardBuffers(const double* in, double* coeff) {
+  line_x_->forward(in, scratch_.hostData());
+  line_y_->forward(scratch_.hostData(), coeff);
 }
 
-void RealTransform::inverse_buffers(const double* coeff, double* out) {
-  line_y_->inverse(coeff, scratch_.host_data());
-  line_x_->inverse(scratch_.host_data(), out);
+void RealTransform::inverseBuffers(const double* coeff, double* out) {
+  line_y_->inverse(coeff, scratch_.hostData());
+  line_x_->inverse(scratch_.hostData(), out);
 }
 
-void RealTransform::divide_diagonal(double* coefficients, double mass,
+void RealTransform::divideDiagonal(double* coefficients, double mass,
                                     double scale) const {
   for (int j = 0; j < ny_; ++j) {
-    const double lambda_y = real_eigenvalue(by_, j, ny_, hy_);
+    const double lambda_y = realEigenvalue(by_, j, ny_, hy_);
     for (int i = 0; i < nx_; ++i) {
       const double diag =
-          mass + scale * (real_eigenvalue(bx_, i, nx_, hx_) + lambda_y);
+          mass + scale * (realEigenvalue(bx_, i, nx_, hx_) + lambda_y);
       coefficients[static_cast<std::size_t>(i) +
                    static_cast<std::size_t>(nx_) * static_cast<std::size_t>(j)] /=
           diag;
@@ -337,29 +337,29 @@ void RealTransform::divide_diagonal(double* coefficients, double mass,
 }
 
 void RealTransform::forward(const Field<double>& in, Field<double>& coeff) {
-  require_box(in, nx_, ny_, "input");
-  require_box(coeff, nx_, ny_, "output");
-  forward_buffers(in.host_data(), coeff.host_data());
+  requireBox(in, nx_, ny_, "input");
+  requireBox(coeff, nx_, ny_, "output");
+  forwardBuffers(in.hostData(), coeff.hostData());
 }
 
 void RealTransform::inverse(const Field<double>& coeff, Field<double>& out) {
-  require_box(coeff, nx_, ny_, "input");
-  require_box(out, nx_, ny_, "output");
-  inverse_buffers(coeff.host_data(), out.host_data());
+  requireBox(coeff, nx_, ny_, "input");
+  requireBox(out, nx_, ny_, "output");
+  inverseBuffers(coeff.hostData(), out.hostData());
 }
 
-void RealTransform::apply_inverse(const Field<double>& rhs, Field<double>& out,
+void RealTransform::applyInverse(const Field<double>& rhs, Field<double>& out,
                                   double mass, double scale) {
-  require_box(rhs, nx_, ny_, "input");
-  require_box(out, nx_, ny_, "output");
+  requireBox(rhs, nx_, ny_, "input");
+  requireBox(out, nx_, ny_, "output");
   if (!std::isfinite(mass) || mass < 0.0) {
     throw std::invalid_argument(
-        "RealTransform::apply_inverse: mass must be finite and >= 0, got " +
+        "RealTransform::applyInverse: mass must be finite and >= 0, got " +
         std::to_string(mass));
   }
   if (!std::isfinite(scale) || scale < 0.0) {
     throw std::invalid_argument(
-        "RealTransform::apply_inverse: scale must be finite and >= 0, got " +
+        "RealTransform::applyInverse: scale must be finite and >= 0, got " +
         std::to_string(scale));
   }
   // The smallest entry of the diagonal. A SineII axis has no zero mode; a
@@ -367,10 +367,10 @@ void RealTransform::apply_inverse(const Field<double>& rhs, Field<double>& out,
   // mass is singular on its constant mode and this API refuses it rather than
   // inventing a gauge.
   const double lambda_min =
-      real_eigenvalue(bx_, 0, nx_, hx_) + real_eigenvalue(by_, 0, ny_, hy_);
+      realEigenvalue(bx_, 0, nx_, hx_) + realEigenvalue(by_, 0, ny_, hy_);
   if (mass + scale * lambda_min <= 0.0) {
     throw std::invalid_argument(
-        "RealTransform::apply_inverse: the reference operator is singular "
+        "RealTransform::applyInverse: the reference operator is singular "
         "(mass = " +
         std::to_string(mass) +
         " cannot lift the zero mode of an all-insulated box at scale = " +
@@ -383,9 +383,9 @@ void RealTransform::apply_inverse(const Field<double>& rhs, Field<double>& out,
   // transformed back through the scratch into `out`. The scratch is never both
   // input and output of one pass, and the final x pass reads only the scratch,
   // so writing over `out` is safe.
-  forward_buffers(rhs.host_data(), out.host_data());
-  divide_diagonal(out.host_data(), mass, scale);
-  inverse_buffers(out.host_data(), out.host_data());
+  forwardBuffers(rhs.hostData(), out.hostData());
+  divideDiagonal(out.hostData(), mass, scale);
+  inverseBuffers(out.hostData(), out.hostData());
 }
 
 }  // namespace fft

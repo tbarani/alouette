@@ -25,23 +25,23 @@
 namespace alouette {
 namespace {
 
-MPI_Comm as_comm(void* comm) { return core::to_mpi_comm(comm); }
+MPI_Comm asComm(void* comm) { return core::toMpiComm(comm); }
 
-void rollback_all(FieldState& state, const std::vector<Problem*>& problems) {
+void rollbackAll(FieldState& state, const std::vector<Problem*>& problems) {
   state.revert();
   for (auto* problem : problems) {
     problem->revert(state);
   }
 }
 
-void commit_all(FieldState& state, const std::vector<Problem*>& problems) {
+void commitAll(FieldState& state, const std::vector<Problem*>& problems) {
   state.update();
   for (auto* problem : problems) {
     problem->update(state);
   }
 }
 
-std::vector<std::string> collect_written_fields(
+std::vector<std::string> collectWrittenFields(
     const std::vector<Problem*>& problems) {
   std::vector<std::string> unique_names;
   std::unordered_set<std::string> seen;
@@ -57,7 +57,7 @@ std::vector<std::string> collect_written_fields(
 
 }  // namespace
 
-void CouplingBase::add_problem(Problem& problem) {
+void CouplingBase::addProblem(Problem& problem) {
   problems_.push_back(&problem);
 }
 
@@ -71,18 +71,18 @@ void CouplingBase::initialize(FieldState& state) {
   }
 }
 
-void CouplingBase::execute_post_processings(const FieldState& state, double t,
+void CouplingBase::executePostProcessings(const FieldState& state, double t,
                                             double dt) {
   for (auto* problem : problems_) {
-    problem->execute_post_processings(state, t, dt);
+    problem->executePostProcessings(state, t, dt);
   }
 }
 
 StaggeredCoupling::StaggeredCoupling(void* mpi_comm) : mpi_comm_(mpi_comm) {}
 
 SolveReport StaggeredCoupling::execute(FieldState& state, double t, double dt) {
-  MPI_Comm comm = as_comm(mpi_comm_);
-  void* opaque_comm = core::from_mpi_comm(comm);
+  MPI_Comm comm = asComm(mpi_comm_);
+  void* opaque_comm = core::fromMpiComm(comm);
 
   SolveReport agg;
   agg.converged = true;
@@ -92,7 +92,7 @@ SolveReport StaggeredCoupling::execute(FieldState& state, double t, double dt) {
   try {
     for (auto* problem : problems_) {
       SolveReport report;
-      core::collective_guard(opaque_comm, problem->name().c_str(),
+      core::collectiveGuard(opaque_comm, problem->name().c_str(),
                              [&] { report = problem->solve(state, t, dt); });
       agg.converged = agg.converged && report.converged;
       agg.iterations += report.iterations;
@@ -102,7 +102,7 @@ SolveReport StaggeredCoupling::execute(FieldState& state, double t, double dt) {
       }
     }
   } catch (const std::runtime_error&) {
-    rollback_all(state, problems_);
+    rollbackAll(state, problems_);
     throw;
   }
 
@@ -121,9 +121,9 @@ SolveReport StaggeredCoupling::execute(FieldState& state, double t, double dt) {
   agg.residual = global_res;
 
   if (agg.converged) {
-    commit_all(state, problems_);
+    commitAll(state, problems_);
   } else {
-    rollback_all(state, problems_);
+    rollbackAll(state, problems_);
   }
   return agg;
 }
@@ -140,23 +140,23 @@ PicardCoupling::PicardCoupling(void* mpi_comm, int max_iters, double rtol)
 }
 
 SolveReport PicardCoupling::execute(FieldState& state, double t, double dt) {
-  MPI_Comm comm = as_comm(mpi_comm_);
-  void* opaque_comm = core::from_mpi_comm(comm);
+  MPI_Comm comm = asComm(mpi_comm_);
+  void* opaque_comm = core::fromMpiComm(comm);
 
-  const std::vector<std::string> written = collect_written_fields(problems_);
+  const std::vector<std::string> written = collectWrittenFields(problems_);
   const std::size_t nf = written.size();
-  const auto [lnx, lny, lnz] = state.local_shape();
+  const auto [lnx, lny, lnz] = state.localShape();
   const FieldResidency residency = state.residency();
 
   std::vector<std::unique_ptr<Field<double>>> prev_sweep;
   std::unique_ptr<Field<double>> diff_buf;
   try {
-    core::collective_guard(opaque_comm, "PicardCoupling", [&] {
+    core::collectiveGuard(opaque_comm, "PicardCoupling", [&] {
       prev_sweep.reserve(nf);
       for (const auto& name : written) {
         auto buf = std::make_unique<Field<double>>(name + "_picard_prev", lnx,
                                                    lny, lnz, residency);
-        buf->copy_from(state.current(name));
+        buf->copyFrom(state.current(name));
         prev_sweep.push_back(std::move(buf));
       }
       if (nf > 0) {
@@ -165,7 +165,7 @@ SolveReport PicardCoupling::execute(FieldState& state, double t, double dt) {
       }
     });
   } catch (const std::runtime_error&) {
-    rollback_all(state, problems_);
+    rollbackAll(state, problems_);
     throw;
   }
 
@@ -181,7 +181,7 @@ SolveReport PicardCoupling::execute(FieldState& state, double t, double dt) {
 
       for (auto* problem : problems_) {
         SolveReport report;
-        core::collective_guard(opaque_comm, problem->name().c_str(),
+        core::collectiveGuard(opaque_comm, problem->name().c_str(),
                                [&] { report = problem->solve(state, t, dt); });
         sweep_conv = sweep_conv && report.converged;
         if (!report.metrics.empty()) {
@@ -196,13 +196,13 @@ SolveReport PicardCoupling::execute(FieldState& state, double t, double dt) {
       double max_rel = 0.0;
       if (nf > 0) {
         std::vector<double> local_sq(2 * nf, 0.0);
-        core::collective_guard(opaque_comm, "PicardCoupling", [&] {
+        core::collectiveGuard(opaque_comm, "PicardCoupling", [&] {
           for (std::size_t k = 0; k < nf; ++k) {
             const auto& curr = state.current(written[k]);
-            diff_buf->copy_from(curr);
+            diff_buf->copyFrom(curr);
             detail::FieldOps::axpy(*diff_buf, -1.0, *prev_sweep[k]);
-            local_sq[2 * k] = detail::FieldOps::sum_squares(*diff_buf);
-            local_sq[2 * k + 1] = detail::FieldOps::sum_squares(curr);
+            local_sq[2 * k] = detail::FieldOps::sumSquares(*diff_buf);
+            local_sq[2 * k + 1] = detail::FieldOps::sumSquares(curr);
           }
         });
 
@@ -225,22 +225,22 @@ SolveReport PicardCoupling::execute(FieldState& state, double t, double dt) {
 
       if (global_conv != 0 && max_rel < rtol_) {
         agg.converged = true;
-        commit_all(state, problems_);
+        commitAll(state, problems_);
         return agg;
       }
 
-      core::collective_guard(opaque_comm, "PicardCoupling", [&] {
+      core::collectiveGuard(opaque_comm, "PicardCoupling", [&] {
         for (std::size_t k = 0; k < nf; ++k) {
-          prev_sweep[k]->copy_from(state.current(written[k]));
+          prev_sweep[k]->copyFrom(state.current(written[k]));
         }
       });
     }
   } catch (const std::runtime_error&) {
-    rollback_all(state, problems_);
+    rollbackAll(state, problems_);
     throw;
   }
 
-  rollback_all(state, problems_);
+  rollbackAll(state, problems_);
   throw std::runtime_error(
       "PicardCoupling: failed to converge in " + std::to_string(max_iters_) +
       " iterations (residual=" + std::to_string(agg.residual) +

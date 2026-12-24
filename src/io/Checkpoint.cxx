@@ -31,8 +31,8 @@ namespace alouette {
 namespace {
 
 // Documented void* <-> MPI_Comm boundary (keeps mpi.h out of public headers).
-MPI_Comm as_comm(void* comm) {
-  return core::to_mpi_comm(comm);
+MPI_Comm asComm(void* comm) {
+  return core::toMpiComm(comm);
 }
 
 // Format 1 was binary; 2 was HDF5 without identity; 3 added physics identity;
@@ -130,16 +130,16 @@ class H5Id {
   herr_t (*closer_)(hid_t){nullptr};
 };
 
-H5Id make_mpio_fapl(MPI_Comm comm, void* opaque_comm) {
+H5Id makeMpioFapl(MPI_Comm comm, void* opaque_comm) {
   H5Id fapl(H5Pcreate(H5P_FILE_ACCESS), H5Pclose);
-  const std::string create_failure = core::collective_failure(
+  const std::string create_failure = core::collectiveFailure(
       fapl.get() >= 0, "HDF5 failed to create file-access property list",
       opaque_comm);
   if (!create_failure.empty()) {
     throw std::runtime_error(create_failure);
   }
   const herr_t rc = H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL);
-  const std::string mpio_failure = core::collective_failure(
+  const std::string mpio_failure = core::collectiveFailure(
       rc >= 0, "HDF5 failed to enable parallel file access", opaque_comm);
   if (!mpio_failure.empty()) {
     throw std::runtime_error(mpio_failure);
@@ -156,7 +156,7 @@ H5Id make_mpio_fapl(MPI_Comm comm, void* opaque_comm) {
 // pointer into it. A malformed file is refused with a named error before any
 // such read -- never a partial one.
 
-const char* space_class_name(H5S_class_t c) {
+const char* spaceClassName(H5S_class_t c) {
   switch (c) {
     case H5S_SCALAR:
       return "scalar";
@@ -169,7 +169,7 @@ const char* space_class_name(H5S_class_t c) {
   }
 }
 
-const char* type_class_name(H5T_class_t c) {
+const char* typeClassName(H5T_class_t c) {
   switch (c) {
     case H5T_INTEGER:
       return "integer";
@@ -187,7 +187,7 @@ const char* type_class_name(H5T_class_t c) {
 // Require a single-element attribute of the given type class. HDF5's own
 // scalar form (rank 0) and a rank-1/1-element simple dataspace both qualify;
 // anything else is a malformed file.
-void require_scalar_attr(hid_t attr, const char* name, H5T_class_t want,
+void requireScalarAttr(hid_t attr, const char* name, H5T_class_t want,
                          const char* want_name) {
   H5Id space(require(H5Aget_space(attr),
                      std::string("get the dataspace of attribute ") + name),
@@ -200,7 +200,7 @@ void require_scalar_attr(hid_t attr, const char* name, H5T_class_t want,
   if (!one_element) {
     throw std::runtime_error(
         std::string("checkpoint: attribute '") + name +
-        "' is not a single scalar (dataspace class " + space_class_name(sc) +
+        "' is not a single scalar (dataspace class " + spaceClassName(sc) +
         ", rank " + std::to_string(ndims) + ", " + std::to_string(npoints) +
         " elements) -- the file is malformed");
   }
@@ -211,12 +211,12 @@ void require_scalar_attr(hid_t attr, const char* name, H5T_class_t want,
   if (tc != want) {
     throw std::runtime_error(
         std::string("checkpoint: attribute '") + name + "' has type class " +
-        type_class_name(tc) + " (expected " + want_name +
+        typeClassName(tc) + " (expected " + want_name +
         ") -- the file is malformed");
   }
 }
 
-void write_double_attr(hid_t loc, const char* name, double value) {
+void writeDoubleAttr(hid_t loc, const char* name, double value) {
   H5Id space(require(H5Screate(H5S_SCALAR), "create a scalar dataspace"),
              H5Sclose);
   H5Id attr(require(H5Acreate2(loc, name, H5T_NATIVE_DOUBLE, space.get(),
@@ -226,7 +226,7 @@ void write_double_attr(hid_t loc, const char* name, double value) {
   check(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
 }
 
-void write_int_attr(hid_t loc, const char* name, int value) {
+void writeIntAttr(hid_t loc, const char* name, int value) {
   H5Id space(require(H5Screate(H5S_SCALAR), "create a scalar dataspace"),
              H5Sclose);
   H5Id attr(require(H5Acreate2(loc, name, H5T_NATIVE_INT, space.get(),
@@ -236,7 +236,7 @@ void write_int_attr(hid_t loc, const char* name, int value) {
   check(H5Awrite(attr.get(), H5T_NATIVE_INT, &value), name);
 }
 
-void write_string_attr(hid_t loc, const char* name, const std::string& value) {
+void writeStringAttr(hid_t loc, const char* name, const std::string& value) {
   H5Id strtype(require(H5Tcopy(H5T_C_S1), "copy a string type"), H5Tclose);
   check(H5Tset_size(strtype.get(), H5T_VARIABLE), "size a string type");
   H5Id space(require(H5Screate(H5S_SCALAR), "create a scalar dataspace"),
@@ -249,31 +249,31 @@ void write_string_attr(hid_t loc, const char* name, const std::string& value) {
   check(H5Awrite(attr.get(), strtype.get(), &p), name);
 }
 
-double read_double_attr(hid_t loc, const char* name) {
+double readDoubleAttr(hid_t loc, const char* name) {
   H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
   if (attr.get() < 0) {
     throw std::runtime_error(std::string("checkpoint: missing attribute ") +
                              name);
   }
-  require_scalar_attr(attr.get(), name, H5T_FLOAT, "float");
+  requireScalarAttr(attr.get(), name, H5T_FLOAT, "float");
   double v = 0.0;
   check(H5Aread(attr.get(), H5T_NATIVE_DOUBLE, &v), name);
   return v;
 }
 
-int read_int_attr(hid_t loc, const char* name) {
+int readIntAttr(hid_t loc, const char* name) {
   H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
   if (attr.get() < 0) {
     throw std::runtime_error(std::string("checkpoint: missing attribute ") +
                              name);
   }
-  require_scalar_attr(attr.get(), name, H5T_INTEGER, "integer");
+  requireScalarAttr(attr.get(), name, H5T_INTEGER, "integer");
   int v = 0;
   check(H5Aread(attr.get(), H5T_NATIVE_INT, &v), name);
   return v;
 }
 
-std::string read_string_attr(hid_t loc, const char* name) {
+std::string readStringAttr(hid_t loc, const char* name) {
   H5Id strtype(require(H5Tcopy(H5T_C_S1), "copy a string type"), H5Tclose);
   check(H5Tset_size(strtype.get(), H5T_VARIABLE), "size a string type");
   H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
@@ -281,7 +281,7 @@ std::string read_string_attr(hid_t loc, const char* name) {
     throw std::runtime_error(std::string("checkpoint: missing attribute ") +
                              name);
   }
-  require_scalar_attr(attr.get(), name, H5T_STRING, "string");
+  requireScalarAttr(attr.get(), name, H5T_STRING, "string");
   char* raw = nullptr;
   check(H5Aread(attr.get(), strtype.get(), &raw), name);
   const std::string out = (raw != nullptr) ? raw : "";
@@ -291,18 +291,18 @@ std::string read_string_attr(hid_t loc, const char* name) {
   return out;
 }
 
-void check_close(const char* what, double got, double want) {
+void checkClose(const char* what, double got, double want) {
   const double scale = std::max(1.0, std::abs(want));
   if (std::abs(got - want) > 1e-12 * scale) {
-    throw std::runtime_error(std::string("read_checkpoint: ") + what +
+    throw std::runtime_error(std::string("readCheckpoint: ") + what +
                              " mismatch (file has " + std::to_string(got) +
                              ", solver has " + std::to_string(want) + ")");
   }
 }
 
-std::string field_dataset(int a) { return "u" + std::to_string(a); }
+std::string fieldDataset(int a) { return "u" + std::to_string(a); }
 
-std::string abm_history_dataset(int s, int a) {
+std::string abmHistoryDataset(int s, int a) {
   return "abm_hist_s" + std::to_string(s) + "_f" + std::to_string(a);
 }
 
@@ -315,11 +315,11 @@ constexpr int kMaxFields = 1024;
 // A field dataset is validated on its own -- a simple dataspace of rank 3 with
 // shape (nz, ny, nx) -- rather than the reader inferring it from the root
 // attributes (audit F08).
-void validate_field_dataset_space(hid_t fspace, const std::string& name, int nx,
+void validateFieldDatasetSpace(hid_t fspace, const std::string& name, int nx,
                                   int ny, int nz) {
   if (H5Sget_simple_extent_type(fspace) != H5S_SIMPLE ||
       H5Sget_simple_extent_ndims(fspace) != 3) {
-    throw std::runtime_error("read_checkpoint: dataset " + name +
+    throw std::runtime_error("readCheckpoint: dataset " + name +
                              " is not a 3-D (nz, ny, nx) array -- the file is "
                              "malformed");
   }
@@ -330,7 +330,7 @@ void validate_field_dataset_space(hid_t fspace, const std::string& name, int nx,
       dims[1] != static_cast<hsize_t>(ny) ||
       dims[2] != static_cast<hsize_t>(nx)) {
     throw std::runtime_error(
-        "read_checkpoint: dataset " + name + " has shape (" +
+        "readCheckpoint: dataset " + name + " has shape (" +
         std::to_string(dims[0]) + ", " + std::to_string(dims[1]) + ", " +
         std::to_string(dims[2]) + ") but the header says (" +
         std::to_string(nz) + ", " + std::to_string(ny) + ", " +
@@ -341,7 +341,7 @@ void validate_field_dataset_space(hid_t fspace, const std::string& name, int nx,
 // A (nz, ny, nx) memory dataspace for this rank's slab, or H5S_NULL when the
 // rank owns no cells (a 0-length dimension is legal but a 0 hyperslab count is
 // not, so an empty rank selects nothing and is handed a dummy buffer).
-H5Id slab_memory_space(int lnx, int lny, int lnz) {
+H5Id slabMemorySpace(int lnx, int lny, int lnz) {
   if (lnx <= 0 || lny <= 0 || lnz <= 0) {
     return H5Id(require(H5Screate(H5S_NULL), "create a null dataspace"),
                 H5Sclose);
@@ -354,7 +354,7 @@ H5Id slab_memory_space(int lnx, int lny, int lnz) {
               H5Sclose);
 }
 
-void select_slab(hid_t fspace, const OutputGrid& grid, int lnx, int lny,
+void selectSlab(hid_t fspace, const OutputGrid& grid, int lnx, int lny,
                  int lnz) {
   if (lnx <= 0 || lny <= 0 || lnz <= 0) {
     check(H5Sselect_none(fspace), "select nothing");
@@ -371,7 +371,7 @@ void select_slab(hid_t fspace, const OutputGrid& grid, int lnx, int lny,
         "select the slab");
 }
 
-void validate_integration(const CheckpointIntegration& data) {
+void validateIntegration(const CheckpointIntegration& data) {
   if (data.version == 0) return;
   if (data.version != kIntegrationVersion) {
     throw std::runtime_error("checkpoint: unsupported integration metadata version");
@@ -399,39 +399,39 @@ void validate_integration(const CheckpointIntegration& data) {
   }
 }
 
-void write_integration(hid_t file, const CheckpointIntegration& data) {
-  write_int_attr(file, "integration_version", data.version);
+void writeIntegration(hid_t file, const CheckpointIntegration& data) {
+  writeIntAttr(file, "integration_version", data.version);
   if (data.version == 0) return;
-  write_string_attr(file, "integration_scheme", data.scheme);
-  write_string_attr(file, "integration_filter", data.filter);
-  write_double_attr(file, "integration_dt", data.dt);
-  write_int_attr(file, "integration_substeps", data.substeps);
-  write_int_attr(file, "integration_predictor_order", data.predictor_order);
-  write_int_attr(file, "integration_corrector_order", data.corrector_order);
-  write_int_attr(file, "integration_corrector_steps", data.corrector_steps);
-  write_string_attr(file, "integration_history", data.history);
+  writeStringAttr(file, "integration_scheme", data.scheme);
+  writeStringAttr(file, "integration_filter", data.filter);
+  writeDoubleAttr(file, "integration_dt", data.dt);
+  writeIntAttr(file, "integration_substeps", data.substeps);
+  writeIntAttr(file, "integration_predictor_order", data.predictor_order);
+  writeIntAttr(file, "integration_corrector_order", data.corrector_order);
+  writeIntAttr(file, "integration_corrector_steps", data.corrector_steps);
+  writeStringAttr(file, "integration_history", data.history);
 }
 
-CheckpointIntegration read_integration(hid_t file) {
+CheckpointIntegration readIntegration(hid_t file) {
   CheckpointIntegration data;
-  data.version = read_int_attr(file, "integration_version");
+  data.version = readIntAttr(file, "integration_version");
   if (data.version == 0) return data;
   if (data.version != kIntegrationVersion) {
     throw std::runtime_error("checkpoint: unsupported integration metadata version");
   }
-  data.scheme = read_string_attr(file, "integration_scheme");
-  data.filter = read_string_attr(file, "integration_filter");
-  data.dt = read_double_attr(file, "integration_dt");
-  data.substeps = read_int_attr(file, "integration_substeps");
-  data.predictor_order = read_int_attr(file, "integration_predictor_order");
-  data.corrector_order = read_int_attr(file, "integration_corrector_order");
-  data.corrector_steps = read_int_attr(file, "integration_corrector_steps");
-  data.history = read_string_attr(file, "integration_history");
-  validate_integration(data);
+  data.scheme = readStringAttr(file, "integration_scheme");
+  data.filter = readStringAttr(file, "integration_filter");
+  data.dt = readDoubleAttr(file, "integration_dt");
+  data.substeps = readIntAttr(file, "integration_substeps");
+  data.predictor_order = readIntAttr(file, "integration_predictor_order");
+  data.corrector_order = readIntAttr(file, "integration_corrector_order");
+  data.corrector_steps = readIntAttr(file, "integration_corrector_steps");
+  data.history = readStringAttr(file, "integration_history");
+  validateIntegration(data);
   return data;
 }
 
-void validate_restart(CheckpointInfo& info, const CheckpointIntegration& expected,
+void validateRestart(CheckpointInfo& info, const CheckpointIntegration& expected,
                       const CheckpointRestartOptions& options) {
   if (expected.version == 0) return;  // explicit low-level opt-out
   const auto& stored = info.integration;
@@ -477,37 +477,37 @@ void validate_restart(CheckpointInfo& info, const CheckpointIntegration& expecte
   }
 }
 
-void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
+void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
                            const std::vector<NamedField>& fields, double time,
                            const std::string& model, void* mpi_comm,
                            const std::string& physics_definition,
                            const CheckpointIntegration& integration,
                            const CheckpointHistoryPayload* history) {
-  MPI_Comm comm = as_comm(mpi_comm);
+  MPI_Comm comm = asComm(mpi_comm);
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5): the collective
   // helpers take the house's opaque communicator, which must not be null.
-  void* const opaque_comm = core::from_mpi_comm(comm);
+  void* const opaque_comm = core::fromMpiComm(comm);
   int lnx = 0;
   int lny = 0;
   int lnz = 0;
   const bool has_history = (history != nullptr && history->hist_len > 0);
   CheckpointIntegration effective_integration = integration;
-  core::collective_guard(opaque_comm, "write_checkpoint preflight", [&] {
-    validate_integration(effective_integration);
+  core::collectiveGuard(opaque_comm, "writeCheckpoint preflight", [&] {
+    validateIntegration(effective_integration);
     if (fields.empty()) {
-      throw std::invalid_argument("write_checkpoint: no fields to save");
+      throw std::invalid_argument("writeCheckpoint: no fields to save");
     }
     if (grid.global_nx <= 0 || grid.global_ny <= 0 || grid.global_nz <= 0) {
       throw std::invalid_argument(
-          "write_checkpoint: global extents must be > 0");
+          "writeCheckpoint: global extents must be > 0");
     }
     const Field<double>* first = fields.front().data;
     if (first == nullptr) {
-      throw std::invalid_argument("write_checkpoint: null field");
+      throw std::invalid_argument("writeCheckpoint: null field");
     }
     for (const NamedField& f : fields) {
       if (f.data == nullptr) {
-        throw std::invalid_argument("write_checkpoint: null field '" + f.name +
+        throw std::invalid_argument("writeCheckpoint: null field '" + f.name +
                                     "'");
       }
       if (f.data->residency() != FieldResidency::Host) {
@@ -517,7 +517,7 @@ void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
           f.data->extent(1) != first->extent(1) ||
           f.data->extent(2) != first->extent(2)) {
         throw std::invalid_argument(
-            "write_checkpoint: all fields must share one slab shape");
+            "writeCheckpoint: all fields must share one slab shape");
       }
     }
     lnx = first->extent(0);
@@ -528,26 +528,26 @@ void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
         grid.local_y0 + lny > grid.global_ny ||
         grid.local_z0 + lnz > grid.global_nz) {
       throw std::invalid_argument(
-          "write_checkpoint: the local slab does not fit the global grid");
+          "writeCheckpoint: the local slab does not fit the global grid");
     }
     if (has_history) {
       if (history->hist_len > kSchemaOneMaxAbmOrder - 1 ||
           !(history->last_h > 0.0) || !std::isfinite(history->last_h)) {
         throw std::invalid_argument(
-            "write_checkpoint: invalid ABM history metadata");
+            "writeCheckpoint: invalid ABM history metadata");
       }
       const std::size_t want_slots =
           static_cast<std::size_t>(history->hist_len) * fields.size();
       if (history->real_slots.size() != want_slots) {
         throw std::invalid_argument(
-            "write_checkpoint: ABM history slot count mismatch");
+            "writeCheckpoint: ABM history slot count mismatch");
       }
       for (const Field<double>& slot : history->real_slots) {
         if (slot.residency() != FieldResidency::Host ||
             slot.extent(0) != lnx || slot.extent(1) != lny ||
             slot.extent(2) != lnz) {
           throw std::invalid_argument(
-              "write_checkpoint: ABM history slot residency or shape mismatch");
+              "writeCheckpoint: ABM history slot residency or shape mismatch");
         }
       }
       if (effective_integration.scheme == "adams_bashforth_moulton") {
@@ -560,7 +560,7 @@ void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
 
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
   // every rank has passed the preflight guard above.
-  H5Id fapl = make_mpio_fapl(comm, opaque_comm);
+  H5Id fapl = makeMpioFapl(comm, opaque_comm);
 
   // A09 (the 2026-11-09 audit): never truncate the destination in place. The
   // previous recovery point survives an interrupted save because the new file
@@ -568,31 +568,31 @@ void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
   const std::string tmp = path + ".tmp";
   H5Id file(H5Fcreate(tmp.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl.get()),
             H5Fclose);
-  const std::string create_failure = core::collective_failure(
+  const std::string create_failure = core::collectiveFailure(
       file.get() >= 0, "checkpoint: HDF5 failed to create " + tmp, opaque_comm);
   if (!create_failure.empty()) {
     throw std::runtime_error(create_failure);
   }
 
   // ---- metadata, as attributes on the root group ------------------------
-  write_int_attr(file.get(), "format_version", kFormatVersion);
-  write_int_attr(file.get(), "nx", grid.global_nx);
-  write_int_attr(file.get(), "ny", grid.global_ny);
-  write_int_attr(file.get(), "nz", grid.global_nz);
-  write_double_attr(file.get(), "lx", grid.lx);
-  write_double_attr(file.get(), "ly", grid.ly);
-  write_double_attr(file.get(), "lz", grid.lz);
-  write_double_attr(file.get(), "time", time);
-  write_string_attr(file.get(), "model", model);
-  write_string_attr(file.get(), "physics_definition", physics_definition);
-  write_integration(file.get(), effective_integration);
-  write_int_attr(file.get(), "abm_hist_len",
+  writeIntAttr(file.get(), "format_version", kFormatVersion);
+  writeIntAttr(file.get(), "nx", grid.global_nx);
+  writeIntAttr(file.get(), "ny", grid.global_ny);
+  writeIntAttr(file.get(), "nz", grid.global_nz);
+  writeDoubleAttr(file.get(), "lx", grid.lx);
+  writeDoubleAttr(file.get(), "ly", grid.ly);
+  writeDoubleAttr(file.get(), "lz", grid.lz);
+  writeDoubleAttr(file.get(), "time", time);
+  writeStringAttr(file.get(), "model", model);
+  writeStringAttr(file.get(), "physicsDefinition", physics_definition);
+  writeIntegration(file.get(), effective_integration);
+  writeIntAttr(file.get(), "abm_hist_len",
                  has_history ? history->hist_len : 0);
-  write_double_attr(file.get(), "abm_last_h",
+  writeDoubleAttr(file.get(), "abm_last_h",
                     has_history ? history->last_h : -1.0);
-  write_int_attr(file.get(), "n_fields", static_cast<int>(fields.size()));
+  writeIntAttr(file.get(), "nFields", static_cast<int>(fields.size()));
   for (std::size_t a = 0; a < fields.size(); ++a) {
-    write_string_attr(file.get(), ("field_name_" + std::to_string(a)).c_str(),
+    writeStringAttr(file.get(), ("field_name_" + std::to_string(a)).c_str(),
                       fields[a].name);
   }
 
@@ -603,12 +603,12 @@ void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
   H5Id fspace;
   H5Id mspace;
   H5Id dxpl;
-  core::collective_guard(opaque_comm, "write_checkpoint", [&] {
+  core::collectiveGuard(opaque_comm, "writeCheckpoint", [&] {
     fspace = H5Id(
         require(H5Screate_simple(3, dims, nullptr), "create the dataspace"),
         H5Sclose);
-    mspace = slab_memory_space(lnx, lny, lnz);
-    select_slab(fspace.get(), grid, lnx, lny, lnz);
+    mspace = slabMemorySpace(lnx, lny, lnz);
+    selectSlab(fspace.get(), grid, lnx, lny, lnz);
 
     dxpl = H5Id(
         require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
@@ -624,7 +624,7 @@ void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
     H5Id dset(H5Dcreate2(file.get(), dname.c_str(), H5T_NATIVE_DOUBLE,
                          fspace.get(), H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
               H5Oclose);
-    const std::string dcreate_failure = core::collective_failure(
+    const std::string dcreate_failure = core::collectiveFailure(
         dset.get() >= 0, "checkpoint: HDF5 failed to create a dataset",
         opaque_comm);
     if (!dcreate_failure.empty()) {
@@ -636,9 +636,9 @@ void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
         H5Dwrite(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                  dxpl.get(), buf);
     const std::string close_what = "close dataset " + dname;
-    core::collective_guard(opaque_comm, "write_checkpoint",
+    core::collectiveGuard(opaque_comm, "writeCheckpoint",
                            [&] { dset.close(close_what.c_str()); });
-    const std::string write_failure = core::collective_failure(
+    const std::string write_failure = core::collectiveFailure(
         write_status >= 0, "checkpoint: HDF5 failed to write a dataset",
         opaque_comm);
     if (!write_failure.empty()) {
@@ -647,7 +647,7 @@ void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
   };
 
   for (std::size_t a = 0; a < fields.size(); ++a) {
-    write_one_dataset(field_dataset(static_cast<int>(a)), *fields[a].data);
+    write_one_dataset(fieldDataset(static_cast<int>(a)), *fields[a].data);
   }
   if (has_history) {
     const int nf = static_cast<int>(fields.size());
@@ -656,12 +656,12 @@ void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
         const std::size_t idx =
             static_cast<std::size_t>(s) * static_cast<std::size_t>(nf) +
             static_cast<std::size_t>(a);
-        write_one_dataset(abm_history_dataset(s, a), history->real_slots[idx]);
+        write_one_dataset(abmHistoryDataset(s, a), history->real_slots[idx]);
       }
     }
   }
 
-  core::collective_guard(opaque_comm, "write_checkpoint",
+  core::collectiveGuard(opaque_comm, "writeCheckpoint",
                          [&] { file.close("close the checkpoint file"); });
 
   MPI_Barrier(comm);
@@ -676,34 +676,34 @@ void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
       std::filesystem::rename(tmp, path, ec);
       if (ec) {
         renamed = false;
-        rename_error = "write_checkpoint: cannot rename " + tmp + " to " +
+        rename_error = "writeCheckpoint: cannot rename " + tmp + " to " +
                        path + ": " + ec.message();
       }
     }
   } catch (const std::exception& error) {
     renamed = false;
     rename_error =
-        std::string("write_checkpoint: the rename failed: ") + error.what();
+        std::string("writeCheckpoint: the rename failed: ") + error.what();
   }
   const std::string rename_failure =
-      core::collective_failure(renamed, rename_error, opaque_comm);
+      core::collectiveFailure(renamed, rename_error, opaque_comm);
   if (!rename_failure.empty()) {
     throw std::runtime_error(rename_failure);
   }
 }
 
-CheckpointHistoryPayload read_abm_history_datasets(
+CheckpointHistoryPayload readAbmHistoryDatasets(
     const std::string& path, const OutputGrid& grid, const CheckpointInfo& info,
     int lnx, int lny, int lnz, void* mpi_comm) {
-  MPI_Comm comm = as_comm(mpi_comm);
-  void* const opaque_comm = core::from_mpi_comm(comm);
+  MPI_Comm comm = asComm(mpi_comm);
+  void* const opaque_comm = core::fromMpiComm(comm);
 
-  H5Id fapl = make_mpio_fapl(comm, opaque_comm);
+  H5Id fapl = makeMpioFapl(comm, opaque_comm);
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
-  const std::string open_failure = core::collective_failure(
+  const std::string open_failure = core::collectiveFailure(
       file.get() >= 0,
-      "read_checkpoint: cannot open " + path + " for reading ABM history",
+      "readCheckpoint: cannot open " + path + " for reading ABM history",
       opaque_comm);
   if (!open_failure.empty()) {
     throw std::runtime_error(open_failure);
@@ -722,8 +722,8 @@ CheckpointHistoryPayload read_abm_history_datasets(
   const std::size_t total_slots =
       static_cast<std::size_t>(info.abm_hist_len) *
       static_cast<std::size_t>(info.n_fields);
-  core::collective_guard(opaque_comm, "read_checkpoint ABM history", [&] {
-    mspace = slab_memory_space(lnx, lny, lnz);
+  core::collectiveGuard(opaque_comm, "readCheckpoint ABM history", [&] {
+    mspace = slabMemorySpace(lnx, lny, lnz);
     dxpl = H5Id(
         require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
         H5Pclose);
@@ -734,9 +734,9 @@ CheckpointHistoryPayload read_abm_history_datasets(
       for (int a = 0; a < info.n_fields; ++a) {
         if (empty) {
           // Empty slab ranks still participate in collective reads with dummy buf.
-          payload.real_slots.emplace_back(abm_history_dataset(s, a), 1, 1, 1);
+          payload.real_slots.emplace_back(abmHistoryDataset(s, a), 1, 1, 1);
         } else {
-          payload.real_slots.emplace_back(abm_history_dataset(s, a), lnx, lny,
+          payload.real_slots.emplace_back(abmHistoryDataset(s, a), lnx, lny,
                                           lnz);
         }
       }
@@ -746,22 +746,22 @@ CheckpointHistoryPayload read_abm_history_datasets(
   double dummy = 0.0;
   for (int s = 0; s < info.abm_hist_len; ++s) {
     for (int a = 0; a < info.n_fields; ++a) {
-      const std::string dname = abm_history_dataset(s, a);
+      const std::string dname = abmHistoryDataset(s, a);
       H5Id dset(H5Dopen2(file.get(), dname.c_str(), H5P_DEFAULT), H5Oclose);
-      const std::string dopen_failure = core::collective_failure(
-          dset.get() >= 0, "read_checkpoint: missing dataset " + dname,
+      const std::string dopen_failure = core::collectiveFailure(
+          dset.get() >= 0, "readCheckpoint: missing dataset " + dname,
           opaque_comm);
       if (!dopen_failure.empty()) {
         throw std::runtime_error(dopen_failure);
       }
       H5Id fspace;
-      core::collective_guard(opaque_comm, "read_checkpoint ABM history", [&] {
+      core::collectiveGuard(opaque_comm, "readCheckpoint ABM history", [&] {
         fspace = H5Id(
             require(H5Dget_space(dset.get()), "get the dataspace of " + dname),
             H5Sclose);
-        validate_field_dataset_space(fspace.get(), dname, info.nx, info.ny,
+        validateFieldDatasetSpace(fspace.get(), dname, info.nx, info.ny,
                                      info.nz);
-        select_slab(fspace.get(), grid, lnx, lny, lnz);
+        selectSlab(fspace.get(), grid, lnx, lny, lnz);
       });
       const std::size_t slot_idx =
           static_cast<std::size_t>(s) * static_cast<std::size_t>(info.n_fields) +
@@ -771,22 +771,22 @@ CheckpointHistoryPayload read_abm_history_datasets(
       const herr_t read_status =
           H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                   dxpl.get(), buf);
-      core::collective_guard(opaque_comm, "read_checkpoint ABM history", [&] {
+      core::collectiveGuard(opaque_comm, "readCheckpoint ABM history", [&] {
         dset.close(("close dataset " + dname).c_str());
       });
-      const std::string read_failure = core::collective_failure(
+      const std::string read_failure = core::collectiveFailure(
           read_status >= 0,
           "checkpoint: HDF5 failed to read dataset " + dname, opaque_comm);
       if (!read_failure.empty()) {
         throw std::runtime_error(read_failure);
       }
-      core::collective_guard(opaque_comm, "read_checkpoint ABM history", [&] {
+      core::collectiveGuard(opaque_comm, "readCheckpoint ABM history", [&] {
         if (!empty) {
           const double* p = payload.real_slots[slot_idx].data();
           if (!std::all_of(p, p + slab_cells,
                            [](double x) { return std::isfinite(x); })) {
             throw std::runtime_error(
-                "read_checkpoint: nonfinite ABM history payload in dataset " +
+                "readCheckpoint: nonfinite ABM history payload in dataset " +
                 dname);
           }
         }
@@ -794,7 +794,7 @@ CheckpointHistoryPayload read_abm_history_datasets(
     }
   }
 
-  core::collective_guard(opaque_comm, "read_checkpoint ABM history", [&] {
+  core::collectiveGuard(opaque_comm, "readCheckpoint ABM history", [&] {
     file.close("close the checkpoint file");
   });
   return payload;
@@ -802,16 +802,16 @@ CheckpointHistoryPayload read_abm_history_datasets(
 
 }  // namespace
 
-void write_checkpoint(const std::string& path, const OutputGrid& grid,
+void writeCheckpoint(const std::string& path, const OutputGrid& grid,
                       const std::vector<NamedField>& fields, double time,
                       const std::string& model, void* mpi_comm,
                       const std::string& physics_definition,
                       const CheckpointIntegration& integration) {
-  write_checkpoint_impl(path, grid, fields, time, model, mpi_comm,
+  writeCheckpointImpl(path, grid, fields, time, model, mpi_comm,
                         physics_definition, integration, nullptr);
 }
 
-CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
+CheckpointInfo readCheckpoint(const std::string& path, const OutputGrid& grid,
                                const std::vector<Field<double>*>& fields,
                                const std::string& expected_model,
                                void* mpi_comm,
@@ -819,16 +819,16 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                const CheckpointIntegration& expected_integration,
                                const CheckpointRestartOptions& options,
                                const std::string& compatible_model) {
-  MPI_Comm comm = as_comm(mpi_comm);
+  MPI_Comm comm = asComm(mpi_comm);
   // Sanctioned opaque MPI boundary, including the nullptr -> WORLD fallback.
-  void* const opaque_comm = core::from_mpi_comm(comm);
+  void* const opaque_comm = core::fromMpiComm(comm);
   int lnx = 0;
   int lny = 0;
   int lnz = 0;
-  core::collective_guard(opaque_comm, "read_checkpoint preflight", [&] {
-    validate_integration(expected_integration);
+  core::collectiveGuard(opaque_comm, "readCheckpoint preflight", [&] {
+    validateIntegration(expected_integration);
     if (fields.empty()) {
-      throw std::invalid_argument("read_checkpoint: no fields to fill");
+      throw std::invalid_argument("readCheckpoint: no fields to fill");
     }
     for (const auto* f : fields) {
       if (!f || f->residency() != FieldResidency::Host) {
@@ -838,7 +838,7 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
           f->extent(1) != fields.front()->extent(1) ||
           f->extent(2) != fields.front()->extent(2)) {
         throw std::runtime_error(
-            "read_checkpoint: all fields must share one slab shape");
+            "readCheckpoint: all fields must share one slab shape");
       }
     }
     lnx = fields.front()->extent(0);
@@ -846,97 +846,97 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
     lnz = fields.front()->extent(2);
     if (grid.local_x0 < 0 || grid.local_y0 < 0 || grid.local_z0 < 0) {
       throw std::runtime_error(
-          "read_checkpoint: negative local slab offset");
+          "readCheckpoint: negative local slab offset");
     }
   });
 
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
   // every rank has passed the preflight guard above.
-  H5Id fapl = make_mpio_fapl(comm, opaque_comm);
+  H5Id fapl = makeMpioFapl(comm, opaque_comm);
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
-  const std::string open_failure = core::collective_failure(
+  const std::string open_failure = core::collectiveFailure(
       file.get() >= 0,
-      "read_checkpoint: cannot open " + path + " for reading", opaque_comm);
+      "readCheckpoint: cannot open " + path + " for reading", opaque_comm);
   if (!open_failure.empty()) {
     throw std::runtime_error(open_failure);
   }
 
   CheckpointInfo info;
-  core::collective_guard(opaque_comm, "", [&] {
-    const int version = read_int_attr(file.get(), "format_version");
+  core::collectiveGuard(opaque_comm, "", [&] {
+    const int version = readIntAttr(file.get(), "format_version");
     if (version != kFormatVersion && version != kIntegrationMetadataVersion &&
         version != kPhysicsIdentityVersion && version != kLegacyHdf5Version) {
-      throw std::runtime_error("read_checkpoint: unsupported format version " +
+      throw std::runtime_error("readCheckpoint: unsupported format version " +
                                std::to_string(version) + " (this build reads " +
                                std::to_string(kFormatVersion) + ")");
     }
-    info.nx = read_int_attr(file.get(), "nx");
-    info.ny = read_int_attr(file.get(), "ny");
-    info.nz = read_int_attr(file.get(), "nz");
-    info.lx = read_double_attr(file.get(), "lx");
-    info.ly = read_double_attr(file.get(), "ly");
-    info.lz = read_double_attr(file.get(), "lz");
-    info.time = read_double_attr(file.get(), "time");
-    info.model = read_string_attr(file.get(), "model");
+    info.nx = readIntAttr(file.get(), "nx");
+    info.ny = readIntAttr(file.get(), "ny");
+    info.nz = readIntAttr(file.get(), "nz");
+    info.lx = readDoubleAttr(file.get(), "lx");
+    info.ly = readDoubleAttr(file.get(), "ly");
+    info.lz = readDoubleAttr(file.get(), "lz");
+    info.time = readDoubleAttr(file.get(), "time");
+    info.model = readStringAttr(file.get(), "model");
     if (version >= kPhysicsIdentityVersion) {
       info.physics_definition =
-          read_string_attr(file.get(), "physics_definition");
+          readStringAttr(file.get(), "physicsDefinition");
     }
     if (version >= kIntegrationMetadataVersion) {
-      info.integration = read_integration(file.get());
+      info.integration = readIntegration(file.get());
     }
     if (version >= kFormatVersion) {
-      info.abm_hist_len = read_int_attr(file.get(), "abm_hist_len");
-      info.abm_last_h = read_double_attr(file.get(), "abm_last_h");
+      info.abm_hist_len = readIntAttr(file.get(), "abm_hist_len");
+      info.abm_last_h = readDoubleAttr(file.get(), "abm_last_h");
       if (info.abm_hist_len < 0 ||
           info.abm_hist_len > kSchemaOneMaxAbmOrder - 1) {
         throw std::runtime_error(
-            "read_checkpoint: abm_hist_len out of range -- the file is malformed");
+            "readCheckpoint: abm_hist_len out of range -- the file is malformed");
       }
       if (!std::isfinite(info.abm_last_h)) {
         throw std::runtime_error(
-            "read_checkpoint: non-finite abm_last_h -- the file is malformed");
+            "readCheckpoint: non-finite abm_last_h -- the file is malformed");
       }
       if (info.abm_hist_len > 0) {
         if (!(info.abm_last_h > 0.0) ||
             info.integration.scheme != "adams_bashforth_moulton" ||
             info.integration.history != "saved") {
           throw std::runtime_error(
-              "read_checkpoint: malformed ABM history metadata");
+              "readCheckpoint: malformed ABM history metadata");
         }
       } else if (info.integration.scheme == "adams_bashforth_moulton" &&
                  info.integration.history != "omitted_reset_required") {
         throw std::runtime_error(
-            "read_checkpoint: malformed empty ABM history metadata");
+            "readCheckpoint: malformed empty ABM history metadata");
       }
     }
-    info.n_fields = read_int_attr(file.get(), "n_fields");
+    info.n_fields = readIntAttr(file.get(), "nFields");
 
     // ---- metadata validation, before any of it drives a loop (audit F08) ----
     if (info.nx <= 0 || info.ny <= 0 || info.nz <= 0) {
       throw std::runtime_error(
-          "read_checkpoint: non-positive global extents in the file (" +
+          "readCheckpoint: non-positive global extents in the file (" +
           std::to_string(info.nx) + "x" + std::to_string(info.ny) + "x" +
           std::to_string(info.nz) + ") -- the file is malformed");
     }
     if (!std::isfinite(info.lx) || !std::isfinite(info.ly) ||
         !std::isfinite(info.lz) || !std::isfinite(info.time)) {
       throw std::runtime_error(
-          "read_checkpoint: non-finite domain length or time in the file (lx=" +
+          "readCheckpoint: non-finite domain length or time in the file (lx=" +
           std::to_string(info.lx) + ", ly=" + std::to_string(info.ly) +
           ", lz=" + std::to_string(info.lz) +
           ", time=" + std::to_string(info.time) + ") -- the file is malformed");
     }
     if (info.n_fields < 1 || info.n_fields > kMaxFields) {
-      throw std::runtime_error("read_checkpoint: field count " +
+      throw std::runtime_error("readCheckpoint: field count " +
                                std::to_string(info.n_fields) +
                                " is outside 1.." +
                                std::to_string(kMaxFields) +
                                " -- the file is malformed");
     }
     for (int a = 0; a < info.n_fields; ++a) {
-      info.field_names.push_back(read_string_attr(
+      info.field_names.push_back(readStringAttr(
           file.get(), ("field_name_" + std::to_string(a)).c_str()));
     }
 
@@ -944,18 +944,18 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
     if (info.nx != grid.global_nx || info.ny != grid.global_ny ||
         info.nz != grid.global_nz) {
       throw std::runtime_error(
-          "read_checkpoint: grid mismatch (file " + std::to_string(info.nx) +
+          "readCheckpoint: grid mismatch (file " + std::to_string(info.nx) +
           "x" + std::to_string(info.ny) + "x" + std::to_string(info.nz) +
           ", solver " + std::to_string(grid.global_nx) + "x" +
           std::to_string(grid.global_ny) + "x" +
           std::to_string(grid.global_nz) + ")");
     }
-    check_close("domain length Lx", info.lx, grid.lx);
-    check_close("domain length Ly", info.ly, grid.ly);
-    check_close("domain length Lz", info.lz, grid.lz);
+    checkClose("domain length Lx", info.lx, grid.lx);
+    checkClose("domain length Ly", info.ly, grid.ly);
+    checkClose("domain length Lz", info.lz, grid.lz);
     if (info.n_fields != static_cast<int>(fields.size())) {
       throw std::runtime_error(
-          "read_checkpoint: field-count mismatch (file has " +
+          "readCheckpoint: field-count mismatch (file has " +
           std::to_string(info.n_fields) + ", solver has " +
           std::to_string(fields.size()) + ")");
     }
@@ -963,13 +963,13 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
         grid.local_y0 + lny > grid.global_ny ||
         grid.local_z0 + lnz > grid.global_nz) {
       throw std::runtime_error(
-          "read_checkpoint: the local slab does not fit the global grid");
+          "readCheckpoint: the local slab does not fit the global grid");
     }
 
     // ---- the model is checked with every dataset still unread --------------
     if (!info.model.empty() && !expected_model.empty() &&
         info.model != expected_model && info.model != compatible_model) {
-      throw std::runtime_error("read_checkpoint: '" + path + "' holds model '" +
+      throw std::runtime_error("readCheckpoint: '" + path + "' holds model '" +
                                info.model + "' but this solver runs '" +
                                expected_model + "'");
     }
@@ -980,15 +980,15 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
   const bool physics_matches = expected_physics.empty() ||
       (!info.physics_definition.empty() &&
        info.physics_definition == expected_physics);
-  const std::string physics_error = core::collective_failure(
+  const std::string physics_error = core::collectiveFailure(
       physics_matches,
-      "read_checkpoint: compiled physics mismatch or unavailable identity; "
+      "readCheckpoint: compiled physics mismatch or unavailable identity; "
       "legacy checkpoints cannot verify generated-model coefficients",
-      core::from_mpi_comm(comm));  // sanctioned opaque MPI boundary
+      core::fromMpiComm(comm));  // sanctioned opaque MPI boundary
   if (!physics_error.empty()) throw std::runtime_error(physics_error);
 
-  core::collective_guard(opaque_comm, "read_checkpoint integration", [&] {
-    validate_restart(info, expected_integration, options);
+  core::collectiveGuard(opaque_comm, "readCheckpoint integration", [&] {
+    validateRestart(info, expected_integration, options);
   });
 
   const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
@@ -999,8 +999,8 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
   H5Id mspace;
   H5Id dxpl;
   std::vector<std::vector<double>> staging;
-  core::collective_guard(opaque_comm, "read_checkpoint", [&] {
-    mspace = slab_memory_space(lnx, lny, lnz);
+  core::collectiveGuard(opaque_comm, "readCheckpoint", [&] {
+    mspace = slabMemorySpace(lnx, lny, lnz);
     dxpl = H5Id(
         require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
         H5Pclose);
@@ -1013,22 +1013,22 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
 
   double dummy = 0.0;
   for (int a = 0; a < info.n_fields; ++a) {
-    const std::string dname = field_dataset(a);
+    const std::string dname = fieldDataset(a);
     H5Id dset(H5Dopen2(file.get(), dname.c_str(), H5P_DEFAULT), H5Oclose);
-    const std::string dopen_failure = core::collective_failure(
-        dset.get() >= 0, "read_checkpoint: missing dataset " + dname,
+    const std::string dopen_failure = core::collectiveFailure(
+        dset.get() >= 0, "readCheckpoint: missing dataset " + dname,
         opaque_comm);
     if (!dopen_failure.empty()) {
       throw std::runtime_error(dopen_failure);
     }
     H5Id fspace;
-    core::collective_guard(opaque_comm, "read_checkpoint", [&] {
+    core::collectiveGuard(opaque_comm, "readCheckpoint", [&] {
       fspace = H5Id(
           require(H5Dget_space(dset.get()), "get the dataspace of " + dname),
           H5Sclose);
-      validate_field_dataset_space(fspace.get(), dname, info.nx, info.ny,
+      validateFieldDatasetSpace(fspace.get(), dname, info.nx, info.ny,
                                    info.nz);
-      select_slab(fspace.get(), grid, lnx, lny, lnz);
+      selectSlab(fspace.get(), grid, lnx, lny, lnz);
     });
     void* buf = empty
                     ? static_cast<void*>(&dummy)
@@ -1037,10 +1037,10 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
     const herr_t read_status =
         H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                 dxpl.get(), buf);
-    core::collective_guard(opaque_comm, "read_checkpoint", [&] {
+    core::collectiveGuard(opaque_comm, "readCheckpoint", [&] {
       dset.close(("close dataset " + dname).c_str());
     });
-    const std::string read_failure = core::collective_failure(
+    const std::string read_failure = core::collectiveFailure(
         read_status >= 0, "checkpoint: HDF5 failed to read dataset " + dname,
         opaque_comm);
     if (!read_failure.empty()) {
@@ -1048,7 +1048,7 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
     }
   }
 
-  core::collective_guard(opaque_comm, "read_checkpoint", [&] {
+  core::collectiveGuard(opaque_comm, "readCheckpoint", [&] {
     file.close("close the checkpoint file");
   });
 
@@ -1063,27 +1063,27 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
   return info;
 }
 
-void save_solver_checkpoint(const StabilizedSemiImplicit& solver,
+void saveSolverCheckpoint(const StabilizedSemiImplicit& solver,
                             const std::string& path) {
-  const std::vector<Field<double>> staging = solver.stage_host_state();
+  const std::vector<Field<double>> staging = solver.stageHostState();
   std::vector<NamedField> fields;
   fields.reserve(staging.size());
   for (std::size_t a = 0; a < staging.size(); ++a) {
     fields.push_back({"u" + std::to_string(a), &staging[a]});
   }
-  void* const opaque_comm = solver.mpi_comm();
+  void* const opaque_comm = solver.mpiComm();
   std::string physics;
-  core::collective_guard(opaque_comm, "checkpoint physics identity", [&] {
-    const std::string definition = solver.model().physics_definition();
+  core::collectiveGuard(opaque_comm, "checkpoint physics identity", [&] {
+    const std::string definition = solver.model().physicsDefinition();
     physics = definition.empty()
                   ? std::string{}
-                  : canonical_physics_definition(definition);
+                  : canonicalPhysicsDefinition(definition);
   });
   // HDF5 attributes are global: never let rank-dependent model coefficients
   // produce an apparently verified recovery point with one rank's metadata.
   // Sanctioned opaque communicator boundary; mpi.h stays out of the public API.
-  MPI_Comm comm = as_comm(opaque_comm);
-  core::collective_guard(opaque_comm, "checkpoint physics identity", [&] {
+  MPI_Comm comm = asComm(opaque_comm);
+  core::collectiveGuard(opaque_comm, "checkpoint physics identity", [&] {
     if (physics.size() >
         static_cast<std::size_t>(std::numeric_limits<int>::max())) {
       throw std::runtime_error(
@@ -1093,34 +1093,34 @@ void save_solver_checkpoint(const StabilizedSemiImplicit& solver,
   int length = static_cast<int>(physics.size());
   MPI_Bcast(&length, 1, MPI_INT, 0, comm);
   std::string root_physics;
-  core::collective_guard(opaque_comm, "checkpoint physics identity buffer",
+  core::collectiveGuard(opaque_comm, "checkpoint physics identity buffer",
                          [&] {
                            root_physics = physics;
                            root_physics.resize(static_cast<std::size_t>(length));
                          });
   MPI_Bcast(root_physics.data(), length, MPI_CHAR, 0, comm);
-  core::collective_guard(opaque_comm, "checkpoint physics identity", [&] {
+  core::collectiveGuard(opaque_comm, "checkpoint physics identity", [&] {
     if (physics != root_physics) {
       throw std::runtime_error(
           "checkpoint physics identity differs between ranks");
     }
   });
-  const CheckpointHistoryPayload history = solver.stage_checkpoint_history();
-  write_checkpoint_impl(path, output_grid(solver.grid()), fields, solver.time(),
+  const CheckpointHistoryPayload history = solver.stageCheckpointHistory();
+  writeCheckpointImpl(path, outputGrid(solver.grid()), fields, solver.time(),
                         solver.model().name(), opaque_comm, physics,
-                        solver.integration_metadata(), &history);
+                        solver.integrationMetadata(), &history);
 }
 
-CheckpointInfo load_solver_checkpoint(StabilizedSemiImplicit& solver,
+CheckpointInfo loadSolverCheckpoint(StabilizedSemiImplicit& solver,
                                       const std::string& path,
                                       const CheckpointRestartOptions& options) {
-  solver.check_restart_target();
-  void* const opaque_comm = solver.mpi_comm();
-  const auto shape = solver.local_shape();
+  solver.checkRestartTarget();
+  void* const opaque_comm = solver.mpiComm();
+  const auto shape = solver.localShape();
   std::vector<Field<double>> staging;
   std::vector<Field<double>*> fields;
-  core::collective_guard(opaque_comm, "checkpoint read buffers", [&] {
-    const int nf = solver.n_fields();
+  core::collectiveGuard(opaque_comm, "checkpoint read buffers", [&] {
+    const int nf = solver.nFields();
     staging.reserve(static_cast<std::size_t>(nf));
     fields.reserve(static_cast<std::size_t>(nf));
     for (int a = 0; a < nf; ++a) {
@@ -1129,20 +1129,20 @@ CheckpointInfo load_solver_checkpoint(StabilizedSemiImplicit& solver,
     }
   });
   std::string physics;
-  core::collective_guard(opaque_comm, "checkpoint physics identity", [&] {
-    const std::string definition = solver.model().physics_definition();
+  core::collectiveGuard(opaque_comm, "checkpoint physics identity", [&] {
+    const std::string definition = solver.model().physicsDefinition();
     physics = definition.empty()
                   ? std::string{}
-                  : canonical_physics_definition(definition);
+                  : canonicalPhysicsDefinition(definition);
   });
-  const OutputGrid grid = output_grid(solver.grid());
-  CheckpointInfo info = read_checkpoint(
+  const OutputGrid grid = outputGrid(solver.grid());
+  CheckpointInfo info = readCheckpoint(
       path, grid, fields, solver.model().name(), opaque_comm, physics,
-      solver.integration_metadata(), options);
+      solver.integrationMetadata(), options);
   if (!info.history_reset && info.abm_hist_len > 0) {
-    const CheckpointHistoryPayload history = read_abm_history_datasets(
+    const CheckpointHistoryPayload history = readAbmHistoryDatasets(
         path, grid, info, shape[0], shape[1], shape[2], opaque_comm);
-    solver.stage_checkpoint_history_restore(history);
+    solver.stageCheckpointHistoryRestore(history);
     struct StagedHistoryGuard {
       StabilizedSemiImplicit& target;
       bool dismissed{false};
@@ -1150,18 +1150,18 @@ CheckpointInfo load_solver_checkpoint(StabilizedSemiImplicit& solver,
           : target(s) {}
       ~StagedHistoryGuard() {
         if (!dismissed) {
-          target.discard_staged_checkpoint_history();
+          target.discardStagedCheckpointHistory();
         }
       }
       StagedHistoryGuard(const StagedHistoryGuard&) = delete;
       StagedHistoryGuard& operator=(const StagedHistoryGuard&) = delete;
       void dismiss() noexcept { dismissed = true; }
     } guard(solver);
-    solver.restore_host_state(staging, info.time, path, info, options);
-    solver.commit_staged_checkpoint_history();
+    solver.restoreHostState(staging, info.time, path, info, options);
+    solver.commitStagedCheckpointHistory();
     guard.dismiss();
   } else {
-    solver.restore_host_state(staging, info.time, path, info, options);
+    solver.restoreHostState(staging, info.time, path, info, options);
   }
   return info;
 }

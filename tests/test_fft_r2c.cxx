@@ -46,7 +46,7 @@ constexpr double kNyquistDetectTol = 1e-6;
 constexpr double kTwoPi = 6.283185307179586476925286766559;
 
 // Deterministic pseudo-random fill of this rank's slab.
-void fill_random(alouette::Field<double>& f, unsigned long long seed) {
+void fillRandom(alouette::Field<double>& f, unsigned long long seed) {
   std::mt19937_64 rng(seed);
   std::uniform_real_distribution<double> dist(-1.0, 1.0);
   const int nx = f.extent(0);
@@ -63,7 +63,7 @@ void fill_random(alouette::Field<double>& f, unsigned long long seed) {
 
 // A smooth periodic real field sampled at GLOBAL indices, so a distributed
 // fill is the same analytical field on every rank.
-void fill_wave(alouette::Field<double>& f, const std::array<int, 3>& low,
+void fillWave(alouette::Field<double>& f, const std::array<int, 3>& low,
                int Nx, int Ny, int Nz) {
   const int nx = f.extent(0);
   const int ny = f.extent(1);
@@ -82,7 +82,7 @@ void fill_wave(alouette::Field<double>& f, const std::array<int, 3>& low,
 }
 
 // The Hermitian weight of a stored mode at global kx.
-double hermite_weight(int gx, int Nx, bool double_nyquist) {
+double hermiteWeight(int gx, int Nx, bool double_nyquist) {
   const bool even = (Nx % 2 == 0);
   const int nyquist = Nx / 2;
   if (gx == 0) {
@@ -95,10 +95,10 @@ double hermite_weight(int gx, int Nx, bool double_nyquist) {
 }
 
 // The stored-spectrum sum on this rank, weighted per the rule above.
-double weighted_sum_local(const alouette::Field<std::complex<double>>& hat,
+double weightedSumLocal(const alouette::Field<std::complex<double>>& hat,
                           const alouette::FftBackend& fft, int Nx,
                           bool double_nyquist) {
-  const std::array<int, 3> low = fft.outbox_low();
+  const std::array<int, 3> low = fft.outboxLow();
   const int nx = hat.extent(0);
   const int ny = hat.extent(1);
   const int nz = hat.extent(2);
@@ -106,7 +106,7 @@ double weighted_sum_local(const alouette::Field<std::complex<double>>& hat,
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        const double w = hermite_weight(low[0] + i, Nx, double_nyquist);
+        const double w = hermiteWeight(low[0] + i, Nx, double_nyquist);
         sum += w * std::norm(hat.host(i, j, k));
       }
     }
@@ -115,17 +115,17 @@ double weighted_sum_local(const alouette::Field<std::complex<double>>& hat,
 }
 
 // Global weighted sum (house rule 8: one MPI_Allreduce, never a per-rank sum).
-double weighted_sum(const alouette::Field<std::complex<double>>& hat,
+double weightedSum(const alouette::Field<std::complex<double>>& hat,
                     const alouette::FftBackend& fft, int Nx,
                     bool double_nyquist) {
-  const double local = weighted_sum_local(hat, fft, Nx, double_nyquist);
+  const double local = weightedSumLocal(hat, fft, Nx, double_nyquist);
   double total = 0.0;
   MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM,
                 MPI_COMM_WORLD);
   return total;
 }
 
-double real_energy_local(const alouette::Field<double>& f) {
+double realEnergyLocal(const alouette::Field<double>& f) {
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   const int nz = f.extent(2);
@@ -141,8 +141,8 @@ double real_energy_local(const alouette::Field<double>& f) {
   return sum;
 }
 
-double real_energy(const alouette::Field<double>& f) {
-  const double local = real_energy_local(f);
+double realEnergy(const alouette::Field<double>& f) {
+  const double local = realEnergyLocal(f);
   double total = 0.0;
   MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM,
                 MPI_COMM_WORLD);
@@ -151,7 +151,7 @@ double real_energy(const alouette::Field<double>& f) {
 
 // Max |a - b| over this rank, then a global max. Both fields are this rank's
 // local slab, so a mismatch on any rank fails everywhere.
-double max_abs_diff(const alouette::Field<double>& a,
+double maxAbsDiff(const alouette::Field<double>& a,
                     const alouette::Field<double>& b) {
   double local = 0.0;
   const int nx = a.extent(0);
@@ -170,7 +170,7 @@ double max_abs_diff(const alouette::Field<double>& a,
   return total;
 }
 
-double max_abs(const alouette::Field<double>& f) {
+double maxAbs(const alouette::Field<double>& f) {
   double local = 0.0;
   const int nx = f.extent(0);
   const int ny = f.extent(1);
@@ -198,27 +198,27 @@ int report(int rank, const char* check, bool ok, const char* detail) {
 }
 
 // One round-trip + weighted-Parseval leg over the r2c backend.
-int roundtrip_case(int Nx, int Ny, int Nz, bool random_fill, int rank,
+int roundtripCase(int Nx, int Ny, int Nz, bool random_fill, int rank,
                    const char* label) {
-  auto fft = alouette::make_heffte_backend_r2c(Nx, Ny, Nz,
-                                               alouette::Runtime::mpi_comm());
+  auto fft = alouette::makeHeffteBackendR2c(Nx, Ny, Nz,
+                                               alouette::Runtime::mpiComm());
   int failures = 0;
-  const std::array<int, 3> in_low = fft->inbox_low();
-  const std::array<int, 3> in_high = fft->inbox_high();
+  const std::array<int, 3> in_low = fft->inboxLow();
+  const std::array<int, 3> in_high = fft->inboxHigh();
   const int nx = in_high[0] - in_low[0] + 1;
   const int ny = in_high[1] - in_low[1] + 1;
   const int nz = in_high[2] - in_low[2] + 1;
 
-  const std::array<int, 3> out_high = fft->outbox_high();
-  const int sx = out_high[0] - fft->outbox_low()[0] + 1;
-  const int sy = out_high[1] - fft->outbox_low()[1] + 1;
-  const int sz = out_high[2] - fft->outbox_low()[2] + 1;
+  const std::array<int, 3> out_high = fft->outboxHigh();
+  const int sx = out_high[0] - fft->outboxLow()[0] + 1;
+  const int sy = out_high[1] - fft->outboxLow()[1] + 1;
+  const int sz = out_high[2] - fft->outboxLow()[2] + 1;
 
   alouette::Field<double> in("in", nx, ny, nz);
   if (random_fill) {
-    fill_random(in, 0xC0FFEEULL);
+    fillRandom(in, 0xC0FFEEULL);
   } else {
-    fill_wave(in, in_low, Nx, Ny, Nz);
+    fillWave(in, in_low, Nx, Ny, Nz);
   }
   alouette::Field<std::complex<double>> hat("hat", sx, sy, sz);
   alouette::Field<double> back("back", nx, ny, nz);
@@ -226,15 +226,15 @@ int roundtrip_case(int Nx, int Ny, int Nz, bool random_fill, int rank,
   fft->forward(in.data(), hat.data());
   fft->inverse(hat.data(), back.data());
 
-  const double scale = std::max(max_abs(in), 1.0);
-  const double err = max_abs_diff(in, back) / scale;
+  const double scale = std::max(maxAbs(in), 1.0);
+  const double err = maxAbsDiff(in, back) / scale;
   std::printf("%s: round-trip rel err = %.3e\n", label, err);
   failures += report(rank, "r2c roundtrip", err <= kRoundTripTol,
                      "round trip at machine epsilon");
 
   const double ntot = static_cast<double>(Nx) * Ny * Nz;
-  const double exact = ntot * real_energy(in);
-  const double weighted = weighted_sum(hat, *fft, Nx, false);
+  const double exact = ntot * realEnergy(in);
+  const double weighted = weightedSum(hat, *fft, Nx, false);
   const double parseval_err =
       std::abs(weighted - exact) / std::max(exact, 1e-300);
   std::printf("%s: weighted Parseval rel err = %.3e\n", label, parseval_err);
@@ -248,38 +248,38 @@ int roundtrip_case(int Nx, int Ny, int Nz, bool random_fill, int rank,
 }
 
 // fft.r2c_roundtrip (np=1): 2D and a small 3D case, random real input.
-int run_roundtrip(int rank) {
+int runRoundtrip(int rank) {
   int failures = 0;
-  failures += roundtrip_case(64, 64, 1, true, rank, "2D 64x64");
-  failures += roundtrip_case(16, 12, 10, true, rank, "3D 16x12x10");
+  failures += roundtripCase(64, 64, 1, true, rank, "2D 64x64");
+  failures += roundtripCase(16, 12, 10, true, rank, "3D 16x12x10");
 
   // np=1 only: the total outbox count is the global one.
   int np = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &np);
   if (np == 1) {
-    auto fft = alouette::make_heffte_backend_r2c(64, 64, 1,
-                                                 alouette::Runtime::mpi_comm());
-    const bool ok = fft->size_outbox() == (64 / 2 + 1) * 64;
+    auto fft = alouette::makeHeffteBackendR2c(64, 64, 1,
+                                                 alouette::Runtime::mpiComm());
+    const bool ok = fft->sizeOutbox() == (64 / 2 + 1) * 64;
     failures += report(rank, "r2c outbox size", ok,
-                       "size_outbox == (Nx/2+1)*Ny*Nz");
+                       "sizeOutbox == (Nx/2+1)*Ny*Nz");
   }
   return failures;
 }
 
 // fft.r2c_nyquist_control (np=1): the negative control.
-int run_nyquist_control(int rank) {
+int runNyquistControl(int rank) {
   constexpr int Nx = 64;
   constexpr int Ny = 64;
-  auto fft = alouette::make_heffte_backend_r2c(Nx, Ny, 1,
-                                               alouette::Runtime::mpi_comm());
+  auto fft = alouette::makeHeffteBackendR2c(Nx, Ny, 1,
+                                               alouette::Runtime::mpiComm());
   alouette::Field<double> in("in", Nx, Ny, 1);
-  fill_random(in, 0xDEADBEEFULL);
+  fillRandom(in, 0xDEADBEEFULL);
   alouette::Field<std::complex<double>> hat("hat", Nx / 2 + 1, Ny, 1);
   fft->forward(in.data(), hat.data());
 
-  const double exact = static_cast<double>(Nx) * Ny * real_energy(in);
-  const double good = weighted_sum(hat, *fft, Nx, false);
-  const double doubled = weighted_sum(hat, *fft, Nx, true);
+  const double exact = static_cast<double>(Nx) * Ny * realEnergy(in);
+  const double good = weightedSum(hat, *fft, Nx, false);
+  const double doubled = weightedSum(hat, *fft, Nx, true);
   const double good_err = std::abs(good - exact) / std::max(exact, 1e-300);
   const double doubled_err =
       std::abs(doubled - exact) / std::max(exact, 1e-300);
@@ -296,16 +296,16 @@ int run_nyquist_control(int rank) {
 }
 
 // fft.r2c_vs_c2c (np=1): stored spectrum vs truncated c2c spectrum.
-int run_vs_c2c(int rank) {
+int runVsC2c(int rank) {
   constexpr int Nx = 32;
   constexpr int Ny = 16;
   constexpr int Nz = 8;
-  auto c2c = alouette::make_heffte_backend_c2c(Nx, Ny, Nz,
-                                               alouette::Runtime::mpi_comm());
-  auto r2c = alouette::make_heffte_backend_r2c(Nx, Ny, Nz,
-                                               alouette::Runtime::mpi_comm());
+  auto c2c = alouette::makeHeffteBackendC2c(Nx, Ny, Nz,
+                                               alouette::Runtime::mpiComm());
+  auto r2c = alouette::makeHeffteBackendR2c(Nx, Ny, Nz,
+                                               alouette::Runtime::mpiComm());
   alouette::Field<double> in("in", Nx, Ny, Nz);
-  fill_random(in, 0x5EEDULL);
+  fillRandom(in, 0x5EEDULL);
 
   alouette::Field<std::complex<double>> full("full", Nx, Ny, Nz);
   alouette::Field<std::complex<double>> half("half", Nx / 2 + 1, Ny, Nz);
@@ -333,7 +333,7 @@ int run_vs_c2c(int rank) {
   alouette::Field<double> back_r2c("back_r2c", Nx, Ny, Nz);
   c2c->inverse(full.data(), back_c2c.data());
   r2c->inverse(half.data(), back_r2c.data());
-  const double rt = max_abs_diff(back_c2c, back_r2c);
+  const double rt = maxAbsDiff(back_c2c, back_r2c);
   std::printf("r2c vs c2c: inverse round trips differ by %.3e\n", rt);
   failures += report(rank, "r2c vs c2c", rt <= kBackendAgreementTol,
                      "inverse round trips agree");
@@ -341,11 +341,11 @@ int run_vs_c2c(int rank) {
 }
 
 // fft.r2c_derivative (np=1): d/dx sin(x) = cos(x), analytically periodic.
-int run_derivative(int rank) {
+int runDerivative(int rank) {
   constexpr int Nx = 128;
   constexpr int Ny = 128;
-  auto fft = alouette::make_heffte_backend_2d_r2c(Nx, Ny,
-                                                  alouette::Runtime::mpi_comm());
+  auto fft = alouette::makeHeffteBackend2dR2c(Nx, Ny,
+                                                  alouette::Runtime::mpiComm());
   alouette::Field<double> phi("phi", Nx, Ny);
   for (int j = 0; j < Ny; ++j) {
     for (int i = 0; i < Nx; ++i) {
@@ -357,7 +357,7 @@ int run_derivative(int rank) {
   fft->forward(phi.data(), hat.data());
 
   alouette::SpectralGrid2D grid(Nx, Ny, kTwoPi, kTwoPi);
-  grid.apply_dx(hat);
+  grid.applyDx(hat);
 
   alouette::Field<double> dx("dx", Nx, Ny, 1);
   fft->inverse(hat.data(), dx.data());
@@ -375,29 +375,29 @@ int run_derivative(int rank) {
 }
 
 // r2c.odd_nx_roundtrip (np=1): Nx = 63 stores (Nx+1)/2 = 32 modes, no Nyquist.
-int run_odd(int rank) {
+int runOdd(int rank) {
   constexpr int Nx = 63;
   constexpr int Ny = 32;
-  auto fft = alouette::make_heffte_backend_2d_r2c(Nx, Ny,
-                                                  alouette::Runtime::mpi_comm());
-  const int sx = fft->outbox_high()[0] - fft->outbox_low()[0] + 1;
+  auto fft = alouette::makeHeffteBackend2dR2c(Nx, Ny,
+                                                  alouette::Runtime::mpiComm());
+  const int sx = fft->outboxHigh()[0] - fft->outboxLow()[0] + 1;
   int failures = report(rank, "r2c odd nx", sx == (Nx + 1) / 2,
                         "odd Nx stores (Nx+1)/2 modes");
 
   alouette::Field<double> in("in", Nx, Ny);
-  fill_random(in, 0x0DDULL);
+  fillRandom(in, 0x0DDULL);
   alouette::Field<std::complex<double>> hat("hat", sx, Ny, 1);
   alouette::Field<double> back("back", Nx, Ny);
   fft->forward(in.data(), hat.data());
   fft->inverse(hat.data(), back.data());
 
-  const double err = max_abs_diff(in, back) / std::max(max_abs(in), 1.0);
+  const double err = maxAbsDiff(in, back) / std::max(maxAbs(in), 1.0);
   std::printf("odd Nx: round-trip rel err = %.3e\n", err);
   failures += report(rank, "r2c odd nx", err <= kRoundTripTol,
                      "odd-Nx round trip at machine epsilon");
 
-  const double exact = static_cast<double>(Nx) * Ny * real_energy(in);
-  const double good = weighted_sum(hat, *fft, Nx, false);
+  const double exact = static_cast<double>(Nx) * Ny * realEnergy(in);
+  const double good = weightedSum(hat, *fft, Nx, false);
   const double parseval_err =
       std::abs(good - exact) / std::max(exact, 1e-300);
   std::printf("odd Nx: weighted Parseval rel err = %.3e\n", parseval_err);
@@ -405,14 +405,14 @@ int run_odd(int rank) {
                      "odd-Nx weighted Parseval (weight 1 only at kx=0)");
 
   // The Nyquist flag is inert for odd Nx: no stored mode can match Nx/2.
-  const double doubled = weighted_sum(hat, *fft, Nx, true);
+  const double doubled = weightedSum(hat, *fft, Nx, true);
   failures += report(rank, "r2c odd nx", std::abs(doubled - good) == 0.0,
                      "no Nyquist column exists for odd Nx");
   return failures;
 }
 
 // fft.r2c_np2 / fft.r2c_np4: distributed shape, round trip and Parseval.
-int run_distributed(int rank) {
+int runDistributed(int rank) {
   int failures = 0;
   constexpr int Nx2 = 64;
   constexpr int Ny2 = 64;
@@ -420,10 +420,10 @@ int run_distributed(int rank) {
   constexpr int Ny3 = 12;
   constexpr int Nz3 = 4;
 
-  auto fft2 = alouette::make_heffte_backend_2d_r2c(
-      Nx2, Ny2, alouette::Runtime::mpi_comm());
-  auto fft3 = alouette::make_heffte_backend_r2c(
-      Nx3, Ny3, Nz3, alouette::Runtime::mpi_comm());
+  auto fft2 = alouette::makeHeffteBackend2dR2c(
+      Nx2, Ny2, alouette::Runtime::mpiComm());
+  auto fft3 = alouette::makeHeffteBackendR2c(
+      Nx3, Ny3, Nz3, alouette::Runtime::mpiComm());
 
   struct Case {
     alouette::FftBackend* fft;
@@ -436,10 +436,10 @@ int run_distributed(int rank) {
                          {fft3.get(), Nx3, Ny3, Nz3, "3D 32x12x4"}};
 
   for (const Case& c : cases) {
-    const std::array<int, 3> in_low = c.fft->inbox_low();
-    const std::array<int, 3> in_high = c.fft->inbox_high();
-    const std::array<int, 3> out_low = c.fft->outbox_low();
-    const std::array<int, 3> out_high = c.fft->outbox_high();
+    const std::array<int, 3> in_low = c.fft->inboxLow();
+    const std::array<int, 3> in_high = c.fft->inboxHigh();
+    const std::array<int, 3> out_low = c.fft->outboxLow();
+    const std::array<int, 3> out_high = c.fft->outboxHigh();
     const int nx = in_high[0] - in_low[0] + 1;
     const int ny = in_high[1] - in_low[1] + 1;
     const int nz = in_high[2] - in_low[2] + 1;
@@ -458,21 +458,21 @@ int run_distributed(int rank) {
                        "per-rank outbox shape and low corner");
 
     alouette::Field<double> in("in", nx, ny, nz);
-    fill_wave(in, in_low, c.Nx, c.Ny, c.Nz);
+    fillWave(in, in_low, c.Nx, c.Ny, c.Nz);
     alouette::Field<std::complex<double>> hat("hat", sx, sy, sz);
     alouette::Field<double> back("back", nx, ny, nz);
     c.fft->forward(in.data(), hat.data());
     c.fft->inverse(hat.data(), back.data());
 
-    const double err = max_abs_diff(in, back) / std::max(max_abs(in), 1.0);
+    const double err = maxAbsDiff(in, back) / std::max(maxAbs(in), 1.0);
     std::printf("%s distributed round-trip rel err = %.3e\n", c.label, err);
     failures += report(rank, "r2c distributed", err <= kRoundTripTol,
                        "distributed round trip at machine epsilon");
 
     const double ntot =
         static_cast<double>(c.Nx) * c.Ny * c.Nz;
-    const double exact = ntot * real_energy(in);
-    const double weighted = weighted_sum(hat, *c.fft, c.Nx, false);
+    const double exact = ntot * realEnergy(in);
+    const double weighted = weightedSum(hat, *c.fft, c.Nx, false);
     const double parseval_err =
         std::abs(weighted - exact) / std::max(exact, 1e-300);
     std::printf("%s distributed weighted Parseval rel err = %.3e\n", c.label,
@@ -508,7 +508,7 @@ int run_distributed(int rank) {
 // Number of doubles whose BYTES changed between `got` and `want`. memcmp, not
 // `!=`: the contract is that forward reads its input, so even a signed zero
 // must survive.
-std::size_t count_changed_doubles(const double* got, const double* want,
+std::size_t countChangedDoubles(const double* got, const double* want,
                                   std::size_t count) {
   std::size_t changed = 0;
   for (std::size_t n = 0; n < count; ++n) {
@@ -520,23 +520,23 @@ std::size_t count_changed_doubles(const double* got, const double* want,
 }
 
 // One backend/grid leg of the input-preservation check.
-int input_preserved_case(alouette::FftKind kind, int Nx, int Ny, int Nz,
+int inputPreservedCase(alouette::FftKind kind, int Nx, int Ny, int Nz,
                          int rank, const char* label) {
-  auto fft = alouette::make_heffte_backend(kind, Nx, Ny, Nz,
-                                           alouette::Runtime::mpi_comm());
-  const std::array<int, 3> in_low = fft->inbox_low();
-  const std::array<int, 3> in_high = fft->inbox_high();
+  auto fft = alouette::makeHeffteBackend(kind, Nx, Ny, Nz,
+                                           alouette::Runtime::mpiComm());
+  const std::array<int, 3> in_low = fft->inboxLow();
+  const std::array<int, 3> in_high = fft->inboxHigh();
   const int nx = in_high[0] - in_low[0] + 1;
   const int ny = in_high[1] - in_low[1] + 1;
   const int nz = in_high[2] - in_low[2] + 1;
-  const std::array<int, 3> out_low = fft->outbox_low();
-  const std::array<int, 3> out_high = fft->outbox_high();
+  const std::array<int, 3> out_low = fft->outboxLow();
+  const std::array<int, 3> out_high = fft->outboxHigh();
   const int sx = out_high[0] - out_low[0] + 1;
   const int sy = out_high[1] - out_low[1] + 1;
   const int sz = out_high[2] - out_low[2] + 1;
 
   alouette::Field<double> in("in", nx, ny, nz);
-  fill_random(in, 0x9A11CEULL);
+  fillRandom(in, 0x9A11CEULL);
   // The reference copy, taken BEFORE the transform. Comparing against `in`
   // after the call is exactly the blind spot that hid the bug.
   alouette::Field<double> saved("saved", nx, ny, nz);
@@ -552,7 +552,7 @@ int input_preserved_case(alouette::FftKind kind, int Nx, int Ny, int Nz,
   fft->forward(in.data(), hat.data());
 
   const std::size_t count = static_cast<std::size_t>(nx) * ny * nz;
-  std::size_t changed_local = count_changed_doubles(in.data(), saved.data(), count);
+  std::size_t changed_local = countChangedDoubles(in.data(), saved.data(), count);
   // The contract is per rank, so a change on ANY rank fails the check: reduce
   // the worst count (house rule 8, one global reduction).
   unsigned long long changed_l = static_cast<unsigned long long>(changed_local);
@@ -571,7 +571,7 @@ int input_preserved_case(alouette::FftKind kind, int Nx, int Ny, int Nz,
   // fails too, independently of the byte check above.
   alouette::Field<double> back("back", nx, ny, nz);
   fft->inverse(hat.data(), back.data());
-  const double err = max_abs_diff(saved, back) / std::max(max_abs(saved), 1.0);
+  const double err = maxAbsDiff(saved, back) / std::max(maxAbs(saved), 1.0);
   std::snprintf(detail, sizeof(detail),
                 "%s: round trip against the ORIGINAL input rel err = %.3e",
                 label, err);
@@ -582,13 +582,13 @@ int input_preserved_case(alouette::FftKind kind, int Nx, int Ny, int Nz,
 // fft.r2c_input_preserved: the line grid is the regression shape (Nx=2048,
 // Ny=Nz=1, np=1); 64x64 is the ordinary 2D case; the c2c line case guards the
 // other kind.
-int run_input_preserved(int rank) {
+int runInputPreserved(int rank) {
   int failures = 0;
-  failures += input_preserved_case(alouette::FftKind::R2C, 2048, 1, 1, rank,
+  failures += inputPreservedCase(alouette::FftKind::R2C, 2048, 1, 1, rank,
                                    "r2c line 2048x1x1");
-  failures += input_preserved_case(alouette::FftKind::R2C, 64, 64, 1, rank,
+  failures += inputPreservedCase(alouette::FftKind::R2C, 64, 64, 1, rank,
                                    "r2c 2D 64x64");
-  failures += input_preserved_case(alouette::FftKind::C2C, 2048, 1, 1, rank,
+  failures += inputPreservedCase(alouette::FftKind::C2C, 2048, 1, 1, rank,
                                    "c2c line 2048x1x1");
   return failures;
 }
@@ -615,19 +615,19 @@ int main(int argc, char** argv) {
 
   int failures = 0;
   if (mode == "roundtrip") {
-    failures = run_roundtrip(rank);
+    failures = runRoundtrip(rank);
   } else if (mode == "nyquist") {
-    failures = run_nyquist_control(rank);
+    failures = runNyquistControl(rank);
   } else if (mode == "vs_c2c") {
-    failures = run_vs_c2c(rank);
+    failures = runVsC2c(rank);
   } else if (mode == "derivative") {
-    failures = run_derivative(rank);
+    failures = runDerivative(rank);
   } else if (mode == "odd") {
-    failures = run_odd(rank);
+    failures = runOdd(rank);
   } else if (mode == "distributed") {
-    failures = run_distributed(rank);
+    failures = runDistributed(rank);
   } else if (mode == "input_preserved") {
-    failures = run_input_preserved(rank);
+    failures = runInputPreserved(rank);
   } else {
     if (rank == 0) {
       std::fprintf(stderr, "FAIL: unknown mode `%s`\n", mode.c_str());

@@ -58,7 +58,7 @@ def say(message: str) -> None:
         print(message, flush=True)
 
 
-def disk_indicator() -> np.ndarray:
+def diskIndicator() -> np.ndarray:
     """Binary phase indicator for the disk fixture: 1 inside, 0 outside."""
     radius = K_NX * np.sqrt(K_DISK_FRACTION / np.pi)
     i = np.arange(K_NX)[None, :] - (K_NX // 2)
@@ -67,18 +67,18 @@ def disk_indicator() -> np.ndarray:
     return phi[None, :, :]  # (Nz, Ny, Nx) = (1, 64, 64)
 
 
-def disk_lambda() -> np.ndarray:
+def diskLambda() -> np.ndarray:
     """The disk fixture: a centred disk of K_DISK_LAM2 in a K_DISK_LAM1 matrix."""
-    return np.where(disk_indicator() >= 0.5, K_DISK_LAM2, K_DISK_LAM1)
+    return np.where(diskIndicator() >= 0.5, K_DISK_LAM2, K_DISK_LAM1)
 
 
-def laminate_lambda() -> np.ndarray:
+def laminateLambda() -> np.ndarray:
     """The two-layer laminate: i < K_SPLIT gets K_LAM1, the rest K_LAM2."""
     lam = np.where(np.arange(K_NX)[None, None, :] < K_SPLIT, K_LAM1, K_LAM2)
     return np.broadcast_to(lam, (1, K_NY, K_NX)).copy()
 
 
-def solve_matrix(lam: np.ndarray, max_iter: int) -> list:
+def solveMatrix(lam: np.ndarray, max_iter: int) -> list:
     """Sweep both unit loads and return the 2x2 effective-conductivity matrix.
 
     COLLECTIVE: the constructor and solve() are called on every rank (the
@@ -92,7 +92,7 @@ def solve_matrix(lam: np.ndarray, max_iter: int) -> list:
     cell = alouette.ThermalCell(grid, lam)
     star = [[0.0, 0.0], [0.0, 0.0]]
     for axis in (0, 1):
-        cell.set_applied_gradient(axis)
+        cell.setAppliedGradient(axis)
         ok = cell.solve(max_iter=max_iter, eta_tol=K_ETA_TOL)
         say(f"   load E = e_{axis}  iterations = {cell.iterations():<6d}"
             f"  eta = {cell.residual():.3e}  converged = {ok}")
@@ -101,7 +101,7 @@ def solve_matrix(lam: np.ndarray, max_iter: int) -> list:
     return star
 
 
-def print_matrix(tag: str, star: list) -> None:
+def printMatrix(tag: str, star: list) -> None:
     """Print the d x d matrix the way the C++ example does.
 
     :param tag: The fixture's (or the structure's) name.
@@ -113,7 +113,7 @@ def print_matrix(tag: str, star: list) -> None:
         say(prefix + "[ " + "  ".join(f"{value:.10g}" for value in row) + " ]")
 
 
-def run_fixtures(max_iter: int) -> None:
+def runFixtures(max_iter: int) -> None:
     """The default flow: the two analytic fixtures on the 64 x 64 grid.
 
     :param max_iter: The per-solve iteration budget.
@@ -124,8 +124,8 @@ def run_fixtures(max_iter: int) -> None:
     # The disk: the reference is the Wiener bracket (the arithmetic mean's
     # bounds), not an exact target -- the rasterised disk has no closed form.
     say("\n1. the disk fixture (lambda 1 vs 100, 25% area):")
-    star = solve_matrix(disk_lambda(), max_iter)
-    print_matrix("disk", star)
+    star = solveMatrix(diskLambda(), max_iter)
+    printMatrix("disk", star)
     fraction = K_DISK_FRACTION
     lo = 1.0 / (fraction / K_DISK_LAM2 + (1.0 - fraction) / K_DISK_LAM1)
     hi = fraction * K_DISK_LAM2 + (1.0 - fraction) * K_DISK_LAM1
@@ -144,37 +144,37 @@ def run_fixtures(max_iter: int) -> None:
     say("\n1b. the same disk via HomogenizationProblem(Thermal):")
     disk_grid = alouette.Grid(nx=K_NX, ny=K_NY, lx=K_LX, ly=K_LY)
     disk_state = alouette.FieldState.periodic(disk_grid, fft="r2c")
-    disk_state.add_field("phi", with_history=False)
-    disk_state.set_field_global("phi", disk_indicator())
+    disk_state.addField("phi", with_history=False)
+    disk_state.setFieldGlobal("phi", diskIndicator())
 
     hom_params = alouette.Parameters()
-    hom_params.set_str("fft", "r2c")
-    hom_params.set_int("max_iter", max_iter)
-    hom_params.set_double("eta_tol", K_ETA_TOL)
+    hom_params.setStr("fft", "r2c")
+    hom_params.setInt("max_iter", max_iter)
+    hom_params.setDouble("eta_tol", K_ETA_TOL)
 
     hom = alouette.HomogenizationProblem(
         "disk_hom", disk_grid, alouette.HomogenizationKind.Thermal
     )
-    hom.set_phase_field("phi", 0.0, 1.0)
-    hom.set_scalar_map(
+    hom.setPhaseField("phi", 0.0, 1.0)
+    hom.setScalarMap(
         alouette.ScalarMap.HInterpolation, K_DISK_LAM1, K_DISK_LAM2
     )
-    hom.set_solver_parameters(hom_params)
+    hom.setSolverParameters(hom_params)
     hom.initialize(disk_state)
     hom_report = hom.solve(disk_state, 0.0, 0.0)
-    k_eff = hom.last_effective_tensor()
+    k_eff = hom.lastEffectiveTensor()
     if k_eff.shape == (3, 3):
         hom_star = [[float(k_eff[0, 0]), float(k_eff[0, 1])],
                     [float(k_eff[1, 0]), float(k_eff[1, 1])]]
-        print_matrix("disk_hom", hom_star)
+        printMatrix("disk_hom", hom_star)
         say(f"   converged = {hom_report.converged}  "
             f"(max|k_eff - lambda*| = "
             f"{max(abs(hom_star[r][c] - star[r][c]) for r in range(2) for c in range(2)):.3e})")
 
     # The laminate: the exact discrete answers (the m4.laminate_2d anchors).
     say("\n2. the two-layer laminate (lambda 1 vs 1000, 50/50):")
-    star = solve_matrix(laminate_lambda(), max_iter)
-    print_matrix("laminate", star)
+    star = solveMatrix(laminateLambda(), max_iter)
+    printMatrix("laminate", star)
     series = 2.0 * K_LAM1 * K_LAM2 / (K_LAM1 + K_LAM2)
     parallel = (K_LAM1 + K_LAM2) / 2.0
     for name, computed, reference in (("lambda*_xx (series, harmonic)",
@@ -190,7 +190,7 @@ def run_fixtures(max_iter: int) -> None:
         "see the header) -- the C++ example writes it.")
 
 
-def map_sources(args: argparse.Namespace) -> list:
+def mapSources(args: argparse.Namespace) -> list:
     """The map-source flags actually given, in a fixed order.
 
     :param args: The parsed command line.
@@ -202,7 +202,7 @@ def map_sources(args: argparse.Namespace) -> list:
             if value is not None]
 
 
-def validate_options(args: argparse.Namespace) -> None:
+def validateOptions(args: argparse.Namespace) -> None:
     """The flag-combination refusals that do not depend on the file.
 
     Two violations, each refused before anything is read or solved: a map
@@ -210,12 +210,12 @@ def validate_options(args: argparse.Namespace) -> None:
     flow has no ids), and more than one map source (they define the same
     id -> lambda table). The file-dependent half -- an integral structure
     needs exactly one map source, a real-valued one refuses all of them
-    (D4) -- fires in run_structure, where the dtype is known.
+    (D4) -- fires in runStructure, where the dtype is known.
 
     :param args: The parsed command line.
     :raises ValueError: On either violation.
     """
-    sources = map_sources(args)
+    sources = mapSources(args)
     if args.structure is None and sources:
         raise ValueError(
             " and ".join(sources) + " need --structure: without it the "
@@ -227,7 +227,7 @@ def validate_options(args: argparse.Namespace) -> None:
             "the same id -> lambda table; give exactly one")
 
 
-def parse_inline_lambdas(spec: str) -> list:
+def parseInlineLambdas(spec: str) -> list:
     """Parse "id=lambda,id=lambda" into validated (id, lambda) pairs.
 
     Refused: an empty spec, a chunk that is not exactly one `id=lambda`, a
@@ -281,7 +281,7 @@ def parse_inline_lambdas(spec: str) -> list:
     return pairs
 
 
-def inline_phase_map(pairs: list):
+def inlinePhaseMap(pairs: list):
     """Build a PhaseMap from parsed inline (id, lambda) pairs.
 
     The binding exposes the default constructor, so the inline form is the
@@ -300,10 +300,10 @@ def inline_phase_map(pairs: list):
     return phase_map
 
 
-def phase_map_from_args(args: argparse.Namespace) -> tuple:
+def phaseMapFromArgs(args: argparse.Namespace) -> tuple:
     """The selected map source, as (PhaseMap, printable source text).
 
-    Exactly one of the three flags is present (map_sources/validate_options
+    Exactly one of the three flags is present (mapSources/validateOptions
     have checked the combinations); --coeffs and --phase-map read the file
     directly, --lambdas defines the pairs inline.
 
@@ -313,22 +313,22 @@ def phase_map_from_args(args: argparse.Namespace) -> tuple:
     :raises ValueError: On a malformed --lambdas list.
     """
     if args.coeffs is not None:
-        return (alouette.PhaseMap.from_coeffs(args.coeffs),
+        return (alouette.PhaseMap.fromCoeffs(args.coeffs),
                 f"--coeffs {args.coeffs} (line i = phase i)")
     if args.phase_map is not None:
-        return (alouette.PhaseMap.from_json(args.phase_map),
+        return (alouette.PhaseMap.fromJson(args.phase_map),
                 f"--phase-map {args.phase_map} (explicit pairs)")
-    return (inline_phase_map(parse_inline_lambdas(args.lambdas)),
+    return (inlinePhaseMap(parseInlineLambdas(args.lambdas)),
             f"--lambdas \"{args.lambdas}\"")
 
 
-def structure_format(path: str) -> str:
+def structureFormat(path: str) -> str:
     """The reader selected by the --structure argument's extension.
 
     Case-insensitive, exactly like the C++ example: .png -> the grayscale
-    PNG label image (alouette.read_png_gray; gray value = phase id, design
+    PNG label image (alouette.readPngGray; gray value = phase id, design
     note section 12), .vtk -> the Merope VTK-legacy reader
-    (alouette.read_structure). Anything else is refused here, naming both
+    (alouette.readStructure). Anything else is refused here, naming both
     readers and their formats -- never guessed from the file's bytes, which
     could decode a misnamed file with the wrong parser.
 
@@ -343,12 +343,12 @@ def structure_format(path: str) -> str:
         return "vtk"
     raise ValueError(
         f"unrecognised structure extension for '{path}': expected .vtk "
-        f"(alouette.read_structure, the Merope VTK-legacy reader) or .png "
-        f"(alouette.read_png_gray, the grayscale PNG reader); the extension "
+        f"(alouette.readStructure, the Merope VTK-legacy reader) or .png "
+        f"(alouette.readPngGray, the grayscale PNG reader); the extension "
         f"test is case-insensitive")
 
 
-def print_phase_summary(path: str, fmt: str, structure, phase_map) -> None:
+def printPhaseSummary(path: str, fmt: str, structure, phase_map) -> None:
     """The characteristics summary: what was read, decreasing fractions.
 
     The user requirement of design note section 12 (the C++ example prints
@@ -368,7 +368,7 @@ def print_phase_summary(path: str, fmt: str, structure, phase_map) -> None:
     :param fmt: "png" (pixel wording in the header) or "vtk" (voxel wording;
         the dims are already stated by the structure print one line above).
     :param structure: The integral VoxelStructure (every id in use is
-        covered by phase_map -- to_lambda/fill_local enforced it, D2).
+        covered by phase_map -- toLambda/fillLocal enforced it, D2).
     :param phase_map: The PhaseMap (the lambda columns' source).
     """
     ids = structure.ids.reshape(-1).astype(np.int64)
@@ -407,19 +407,19 @@ def print_phase_summary(path: str, fmt: str, structure, phase_map) -> None:
             f"{max(lambdas_used):.10g}] over all {len(used)} phases in use")
 
 
-def run_structure(args: argparse.Namespace, max_iter: int) -> None:
+def runStructure(args: argparse.Namespace, max_iter: int) -> None:
     """The structure flow: read a .vtk or .png structure and sweep the loads.
 
     The extension selects the reader (case-insensitively): .png through
-    alouette.read_png_gray (gray value = phase id), .vtk through
-    alouette.read_structure; anything else is refused here, naming both.
+    alouette.readPngGray (gray value = phase id), .vtk through
+    alouette.readStructure; anything else is refused here, naming both.
     Every rank reads the same file (the readers are serial and MPI-free),
-    builds the same GLOBAL lambda array (to_lambda is replicated, D9) and
+    builds the same GLOBAL lambda array (toLambda is replicated, D9) and
     calls the constructor/solve unconditionally (COLLECTIVE); only the
     report is rank-0. The grid comes from the file -- SPACING is the
     authority -- and is 2D when nz == 1, 3D otherwise, so the sweep covers
     d = 2 or 3 axes. Both integral paths print the characteristics summary
-    (print_phase_summary): dimensions, scalar name, phase count, and each
+    (printPhaseSummary): dimensions, scalar name, phase count, and each
     phase's surface fraction decreasingly ordered.
 
     :param args: The parsed command line (--structure and the map source).
@@ -429,10 +429,10 @@ def run_structure(args: argparse.Namespace, max_iter: int) -> None:
         with one, a malformed --lambdas list).
     """
     path = args.structure
-    fmt = structure_format(path)
-    structure = (alouette.read_png_gray(path) if fmt == "png"
-                 else alouette.read_structure(path))
-    sources = map_sources(args)
+    fmt = structureFormat(path)
+    structure = (alouette.readPngGray(path) if fmt == "png"
+                 else alouette.readStructure(path))
+    sources = mapSources(args)
 
     # The dtype -- never the SCALARS name -- selects the path (D4/D5).
     if structure.integral and not sources:
@@ -450,11 +450,11 @@ def run_structure(args: argparse.Namespace, max_iter: int) -> None:
             f"apply -- drop the map source")
 
     if structure.integral:
-        phase_map, source_text = phase_map_from_args(args)
-        lam = structure.to_lambda(phase_map)
+        phase_map, source_text = phaseMapFromArgs(args)
+        lam = structure.toLambda(phase_map)
     else:
         source_text = None  # no map source: the payload IS the field (D4)
-        lam = structure.to_lambda()
+        lam = structure.toLambda()
 
     lz = "" if structure.nz == 1 else (
         f", Lz = {structure.nz} * {structure.dz:g} = "
@@ -473,7 +473,7 @@ def run_structure(args: argparse.Namespace, max_iter: int) -> None:
     ids = structure.ids if structure.integral else None
     if structure.integral:
         say(f"   phase source: {source_text}")
-        print_phase_summary(path, fmt, structure, phase_map)
+        printPhaseSummary(path, fmt, structure, phase_map)
 
     if structure.nz == 1:
         grid = alouette.Grid(nx=structure.nx, ny=structure.ny,
@@ -489,7 +489,7 @@ def run_structure(args: argparse.Namespace, max_iter: int) -> None:
     cell = alouette.ThermalCell(grid, lam)
     star = [[0.0] * d for _ in range(d)]
     for axis in range(d):
-        cell.set_applied_gradient(axis)
+        cell.setAppliedGradient(axis)
         ok = cell.solve(max_iter=max_iter, eta_tol=K_ETA_TOL)
         say(f"   load E = e_{axis}  iterations = {cell.iterations():<6d}"
             f"  eta = {cell.residual():.3e}  converged = {ok}")
@@ -517,7 +517,7 @@ def run_structure(args: argparse.Namespace, max_iter: int) -> None:
         fraction_note = f"the voxels holding the maximum lambda {lam_hi:.10g}"
     fraction = n_hi / total
 
-    print_matrix("structure", star)
+    printMatrix("structure", star)
     say(f"   measured high-lambda fraction: {n_hi}/{total} = "
         f"{fraction:.10g} ({fraction_note})")
     say(f"   Wiener bracket from the loaded array: "
@@ -537,7 +537,7 @@ def run_structure(args: argparse.Namespace, max_iter: int) -> None:
         "see the header) -- the C++ example writes it.")
 
 
-def build_parser() -> argparse.ArgumentParser:
+def buildParser() -> argparse.ArgumentParser:
     """The command line: an optional positional budget plus the flags.
 
     argv[1] stays the per-solve iteration budget (the smoke check passes 5,
@@ -588,11 +588,11 @@ def _run_body(args: argparse.Namespace) -> int:
     """
     global _rank
     _rank = alouette.rank()
-    validate_options(args)
+    validateOptions(args)
     if args.structure is not None:
-        run_structure(args, args.max_iter)
+        runStructure(args, args.max_iter)
     else:
-        run_fixtures(args.max_iter)
+        runFixtures(args.max_iter)
     return 0
 
 
@@ -602,7 +602,7 @@ def main(argv) -> int:
     :param argv: The command-line arguments (sys.argv[1:]).
     :return: The process exit code (0, or 1 on a refusal/error).
     """
-    parser = build_parser()
+    parser = buildParser()
     args = parser.parse_args(argv)
 
     rc = 0

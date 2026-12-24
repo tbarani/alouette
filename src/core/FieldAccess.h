@@ -61,7 +61,7 @@ struct FieldAccess {
    * \return Mutable ComplexSpan<Exec> over the field's local elements.
    */
   template <class Exec>
-  static ComplexSpan<Exec> complex_span(Field<std::complex<double>>& field, bool preserve = true);
+  static ComplexSpan<Exec> complexSpan(Field<std::complex<double>>& field, bool preserve = true);
 
   /**
    * \brief Obtain a read-only portable complex span in Exec's memory space.
@@ -71,7 +71,7 @@ struct FieldAccess {
    * \return Read-only ConstComplexSpan<Exec> over the field's local elements.
    */
   template <class Exec>
-  static ConstComplexSpan<Exec> const_complex_span(const Field<std::complex<double>>& field,
+  static ConstComplexSpan<Exec> constComplexSpan(const Field<std::complex<double>>& field,
                                                    bool preserve = true);
 
   /**
@@ -80,7 +80,7 @@ struct FieldAccess {
    * \param field Modified field.
    */
   template <class Exec>
-  static void mark_written(Field<double>& field) noexcept;
+  static void markWritten(Field<double>& field) noexcept;
 
   /**
    * \brief Mark a complex field as modified in Exec's space (invalidates host staging on Device).
@@ -88,7 +88,7 @@ struct FieldAccess {
    * \param field Modified field.
    */
   template <class Exec>
-  static void mark_written(Field<std::complex<double>>& field) noexcept;
+  static void markWritten(Field<std::complex<double>>& field) noexcept;
 };
 
 }  // namespace alouette::detail

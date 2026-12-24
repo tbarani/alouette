@@ -22,7 +22,7 @@ namespace {
 
 int failures = 0;
 
-void check_close(const char* what, double got, double want, double tol) {
+void checkClose(const char* what, double got, double want, double tol) {
   const bool ok = std::abs(got - want) <= tol;
   std::printf("  GOLD %-42s computed=%-19.12g reference=%-19.12g %s\n", what,
               got, want, ok ? "ok" : "MISMATCH");
@@ -31,7 +31,7 @@ void check_close(const char* what, double got, double want, double tol) {
   }
 }
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   std::printf("  %-58s %s\n", what, ok ? "ok" : "FAIL");
   if (!ok) {
     ++failures;
@@ -59,10 +59,10 @@ int run() {
   // ---- field layout ------------------------------------------------------
   // Option A: phi is the non-conserved order parameter, c the CONSERVED
   // composition, and mu is recovered from them rather than evolved.
-  check_true("one non-conserved field (phi) and one conserved (c)",
-             model.n_nonconserved() == 1 && model.n_conserved() == 1);
-  check_true("only the composition conserves mass",
-             !model.conserves_mass(0) && model.conserves_mass(1));
+  checkTrue("one non-conserved field (phi) and one conserved (c)",
+             model.nNonconserved() == 1 && model.nConserved() == 1);
+  checkTrue("only the composition conserves mass",
+             !model.conservesMass(0) && model.conservesMass(1));
 
   // ---- uniform state at the common-tangent equilibrium -------------------
   alouette::Field<double> phi("phi", kN, kN);
@@ -80,42 +80,42 @@ int run() {
   alouette::Field<double> n_phi("n_phi", kN, kN);
   alouette::Field<double> n_mu("n_mu", kN, kN);
   alouette::Fields rhs{std::ref(n_phi), std::ref(n_mu)};
-  model.explicit_rhs(u, rhs);
+  model.explicitRhs(u, rhs);
 
-  check_close("explicit_rhs[phi] at (1/2, mu*)", n_phi.host(0, 0), 0.0, 1e-14);
+  checkClose("explicitRhs[phi] at (1/2, mu*)", n_phi.host(0, 0), 0.0, 1e-14);
   // The composition's source is the REFERENCE-SPLIT form, not c_eq:
   //     n_c = M*mu - Dref*c
   // which combined with L_c = -Dref k^2 and P_c = -k^2 gives exactly
   // div(M grad mu) for ANY Dref. Here M = 1, Dref = M/min(chi) = 2, mu = 1/2,
   // c = 3/4, so n_c = 0.5 - 1.5 = -1.
-  check_close("explicit_rhs[c] at (1/2, mu*) = M*mu - Dref*c", n_mu.host(0, 0),
+  checkClose("explicitRhs[c] at (1/2, mu*) = M*mu - Dref*c", n_mu.host(0, 0),
               -1.0, 1e-14);
 
   // ---- the derived composition ------------------------------------------
   // This is the quantity every validation layer needs and the reason
-  // Model::derived_field exists: c is not a field.
+  // Model::derivedField exists: c is not a field.
   alouette::Field<double> mu("mu", kN, kN);
   alouette::Field<double> untouched("untouched", kN, kN);
   untouched.host(0, 0) = -123.0;
-  check_true("derived_field(\"mu\") is provided", model.derived_field("mu", u, mu));
-  check_close("recovered mu at (1/2, mu*)", mu.host(0, 0), 0.5, 1e-14);
+  checkTrue("derivedField(\"mu\") is provided", model.derivedField("mu", u, mu));
+  checkClose("recovered mu at (1/2, mu*)", mu.host(0, 0), 0.5, 1e-14);
   // c IS a field now, so it must NOT be offered as a derived one: a model that
   // answered here would be handing back a field under a diagnostic name.
-  check_true("derived_field(\"c\") is NOT provided (c is a field)",
-             !model.derived_field("c", u, untouched));
+  checkTrue("derivedField(\"c\") is NOT provided (c is a field)",
+             !model.derivedField("c", u, untouched));
 
   // An unknown key must be REFUSED, not silently filled: the default returns
   // false and leaves `out` untouched, and a caller that ignored the return
   // value would otherwise plot zeros.
-  check_true("derived_field(\"not_a_field\") returns false",
-             !model.derived_field("not_a_field", u, untouched));
-  check_close("...and leaves the output untouched", untouched.host(0, 0), -123.0,
+  checkTrue("derivedField(\"not_a_field\") returns false",
+             !model.derivedField("not_a_field", u, untouched));
+  checkClose("...and leaves the output untouched", untouched.host(0, 0), -123.0,
               0.0);
 
   // ---- the Helmholtz bulk density ---------------------------------------
   alouette::Field<double> bulk("bulk", kN, kN);
-  model.bulk_density(u, bulk);
-  check_close("bulk f at (1/2, mu*)", bulk.host(0, 0), 11.0 / 40.0, 1e-14);
+  model.bulkDensity(u, bulk);
+  checkClose("bulk f at (1/2, mu*)", bulk.host(0, 0), 11.0 / 40.0, 1e-14);
   (void)mu;
 
   // ---- the mu operator must be CONSTANT-COEFFICIENT ----------------------
@@ -124,20 +124,20 @@ int run() {
   // exactly diagonal in Fourier space. chi = 0.5, M = 1 gives -2 k^2.
   alouette::SpectralGrid grid(kN, kN, 1.0, 1.0);
   alouette::Field<std::complex<double>> L("L", kN, kN);
-  model.linear_symbol(1, grid, L);
+  model.linearSymbol(1, grid, L);
   const double k2 = grid.ksq(1, 0);
-  check_close("linear_symbol[c] = -(M/chi) k^2", L.host(1, 0).real(),
+  checkClose("linearSymbol[c] = -(M/chi) k^2", L.host(1, 0).real(),
               -2.0 * k2, 1e-13);
 
   // The order parameter's symbol carries the gradient term, -L kappa k^2.
-  model.linear_symbol(0, grid, L);
-  check_close("linear_symbol[phi] = -L kappa k^2", L.host(1, 0).real(),
+  model.linearSymbol(0, grid, L);
+  checkClose("linearSymbol[phi] = -L kappa k^2", L.host(1, 0).real(),
               -10.0 * k2, 1e-13);
 
   // The composition's SECOND operator: -(M/chi) lap c_eq(phi), which is what
   // makes dc/dt = (M/chi) lap (c - c_eq) spectrally exact.
-  model.nonlinear_symbol(1, grid, L);
-  check_close("nonlinear_symbol[c] = -k^2 (lap of the pointwise source)",
+  model.nonlinearSymbol(1, grid, L);
+  checkClose("nonlinearSymbol[c] = -k^2 (lap of the pointwise source)",
               L.host(1, 0).real(), -k2, 1e-13);
 
   // ---- off equilibrium the driving force must NOT vanish -----------------
@@ -148,15 +148,15 @@ int run() {
       c.host(i, j) = 0.5 + 0.5 * 0.6;
     }
   }
-  model.explicit_rhs(u, rhs);
+  model.explicitRhs(u, rhs);
   // dphi/dt = -L [ g'(1/2) + h_a'(1/2) (omega_a - omega_b) ], and
   // omega_a - omega_b = (Ka - Kb) + (cb - ca) mu = -0.3 + 0.6 mu, so at
   // mu = 0.6 the bracket is (15/8)(3/50) = 9/80 and dphi/dt = -5 (9/80) = -9/16.
-  check_close("explicit_rhs[phi] off equilibrium (mu = 0.6)",
+  checkClose("explicitRhs[phi] off equilibrium (mu = 0.6)",
               n_phi.host(0, 0), -9.0 / 16.0, 1e-13);
   // Off equilibrium the reference-split source moves with mu: M*mu - Dref*c
   // = 1*0.6 - 2*0.8 = -1.0.
-  check_close("explicit_rhs[c] off equilibrium (mu = 0.6)",
+  checkClose("explicitRhs[c] off equilibrium (mu = 0.6)",
               n_mu.host(0, 0), 1.0 * 0.6 - 2.0 * 0.8, 1e-13);
 
   if (failures == 0) {

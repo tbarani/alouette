@@ -38,7 +38,7 @@ invisible to every existing check, which is why they are the stage.
 
 ## The 3D path
 
-Every hook is written for a general dimension (`Runtime::for_each_3d`, the
+Every hook is written for a general dimension (`Runtime::forEach3d`, the
 `FieldDerivatives` axis loop over `d.dim`, the `source` callback's z), but
 "written for" is not "pinned". Two checks pin it:
 
@@ -67,7 +67,7 @@ checkpoint's canonical GLOBAL layout as the gather:
 
 * the np = 1 entry (a ctest fixture setup) evolves the pinned 3D problem
   for N steps and writes `fission_gas_anchor.h5` with
-  `solver.save_checkpoint`, plus the Lyapunov and the field means as
+  `solver.saveCheckpoint`, plus the Lyapunov and the field means as
   hexfloat (`%a`) in a text file;
 * each np > 1 entry evolves the SAME deterministic problem (the IC is a
   function of the GLOBAL index, never of the local one), then constructs a
@@ -148,7 +148,7 @@ parameters are FLAT keyword arguments (`gas_curvature_matrix`,
 would add an unchecked shape to the transfer, and this is the same
 argument that decided `ThermalPhaseField`'s flat surface. The derived
 fields (`h`, `mu_g`, `mu_v`, `chi_g`, `chi_v`, `rho_g`, `rho_v`) go through
-the existing `Model.derived_field(name, solver)` binding, so no new field
+the existing `Model.derivedField(name, solver)` binding, so no new field
 code is needed.
 
 The check `fission_gas.python` is a C++ anchor plus a comparison script,
@@ -179,7 +179,7 @@ Why not extend `phase_field_run`: its JSON is a FREE-ENERGY declaration,
 and the M8 `cli_reproduction` check compares its output bit for bit; a
 branch that changes the shared driver would put that check at risk for no
 physics. The new command reuses the pieces that are already generic
-(`OutputSeries`, `Solver::save_checkpoint`/`load_checkpoint`, the
+(`OutputSeries`, `Solver::saveCheckpoint`/`loadCheckpoint`, the
 `Runtime`), and shares no code with the free-energy driver.
 
 The params JSON, with every block optional except the grid:
@@ -187,19 +187,19 @@ The params JSON, with every block optional except the grid:
     {
       "grid": {"Nx": 64, "Ny": 64, "Nz": 1, "Lx": 12, "Ly": 12, "Lz": 1},
       "params": {
-        "grains": 2, "barrier_coeff": 6.0, "kappa": 0.75,
+        "grains": 2, "barrierCoeff": 6.0, "kappa": 0.75,
         "interaction_bubble": 0.922, "interaction_grain": 1.5,
-        "mobility": 1.0, "stabilization": 2.0, "atomic_volume": 1.0,
+        "mobility": 1.0, "stabilization": 2.0, "atomicVolume": 1.0,
         "gas_curvature_matrix": 1.0, "gas_curvature_bubble": 4.0,
         "gas_equilibrium_matrix": 0.0, "gas_equilibrium_bubble": 0.5,
         "vacancy_curvature_matrix": 1.0, ...,
         "diffusivity_gas": 0.0, ..., "production_gas": 0.0, ...
       },
-      "initial_condition": {"kind": "bubble_gb", "radius": 1.5},
+      "initialCondition": {"kind": "bubble_gb", "radius": 1.5},
       "output": {"label": "fission_gas"}
     }
 
-The defaults are `kim_parameters(grains)`; the JSON overrides what it
+The defaults are `kimParameters(grains)`; the JSON overrides what it
 names, so the SI material and an O(1) nondimensional demo are the same
 code path. Two initial conditions:
 
@@ -243,7 +243,7 @@ the binding, and the 153 already counts them).
 
 No GPU, no 1024-rank weak scaling, no gas release through the periodic
 boundary, no reproduction of the 2019's 3D polycrystal. The CLI is a
-driver, not a calibrated dataset: its defaults are `kim_parameters`, and
+driver, not a calibrated dataset: its defaults are `kimParameters`, and
 the nondimensional demo numbers are a configuration, not a material. The
 write-np>1/read-np1 direction is recorded as generically checked and not
 re-run for the five-field model. The performance pass (the density-to-flux
@@ -294,5 +294,5 @@ All six stage-5 entries are implemented and green on branch
   the real VTK reader, all five fields plus the seven derived arrays present
   in every frame, the restart leg (5 + checkpoint + 5 vs straight 10)
   compared exactly on the hexfloat report, and an unknown params key refused
-  with exit 2. The params JSON defaults to `kim_parameters(grains)` with
+  with exit 2. The params JSON defaults to `kimParameters(grains)` with
   named overrides; unknown keys are refused at every level.

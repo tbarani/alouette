@@ -8,7 +8,7 @@
     "S": 4.0
   },
   "helmholtz": "(phi0**2 - 1)**2 / 4 + (phi1**2 - 1)**2 / 4 + (phi2**2 - 1)**2 / 4 + (phi3**2 - 1)**2 / 4 + phi0**2*phi1**2 + phi0**2*phi2**2 + phi0**2*phi3**2 + phi1**2*phi2**2 + phi1**2*phi3**2 + phi2**2*phi3**2",
-  "gradient_coeff": {
+  "gradientCoeff": {
     "phi0": "kappa",
     "phi1": "kappa",
     "phi2": "kappa",

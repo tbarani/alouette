@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_voxel_fill.cxx
- * \brief The voxel-input checks `voxel.phase_map`, `voxel.fill_local` and
+ * \brief The voxel-input checks `voxel.phase_map`, `voxel.fillLocal` and
  *        `voxel.fill_local_mpi`: the PhaseMap contracts alone, the slab fill
  *        against the global payload order at np = 1, and the same fill under
  *        the single-axis MPI decomposition.
@@ -66,7 +66,7 @@ constexpr int kPairNx = 2;
  * \param z The voxel's z index.
  * \return The payload position p of that voxel.
  */
-std::size_t global_index(int x, int y, int z) {
+std::size_t globalIndex(int x, int y, int z) {
   return static_cast<std::size_t>(x) +
          static_cast<std::size_t>(kNx) *
              (static_cast<std::size_t>(y) +
@@ -80,7 +80,7 @@ std::size_t global_index(int x, int y, int z) {
  * \param y OUT: the voxel's y index.
  * \param z OUT: the voxel's z index.
  */
-void decode_index(std::size_t p, int& x, int& y, int& z) {
+void decodeIndex(std::size_t p, int& x, int& y, int& z) {
   const std::size_t nx = static_cast<std::size_t>(kNx);
   const std::size_t ny = static_cast<std::size_t>(kNy);
   x = static_cast<int>(p % nx);
@@ -103,8 +103,8 @@ void decode_index(std::size_t p, int& x, int& y, int& z) {
  * \param z The voxel's z index.
  * \return The id at that voxel.
  */
-std::uint16_t pattern_id(int x, int y, int z) {
-  const std::size_t p = global_index(x, y, z);
+std::uint16_t patternId(int x, int y, int z) {
+  const std::size_t p = globalIndex(x, y, z);
   if (p == 0) {
     return kFirstSpecial;
   }
@@ -126,7 +126,7 @@ std::uint16_t pattern_id(int x, int y, int z) {
  * \param id The phase id.
  * \return The conductivity of that id.
  */
-double lambda_for(std::uint16_t id) {
+double lambdaFor(std::uint16_t id) {
   return 1.0 + 0.25 * static_cast<double>(id % 4);
 }
 
@@ -139,7 +139,7 @@ double lambda_for(std::uint16_t id) {
  * \param p The payload position.
  * \return The authored value at that position.
  */
-double value_for(std::size_t p) {
+double valueFor(std::size_t p) {
   return 1.5 + 0.25 * static_cast<double>(p);
 }
 
@@ -147,7 +147,7 @@ double value_for(std::size_t p) {
  * \brief Build the in-memory integral fixture (kNx x kNy x kNz).
  * \return The structure with `ids` in x-fastest payload order.
  */
-vx::VoxelStructure make_structure() {
+vx::VoxelStructure makeStructure() {
   vx::VoxelStructure s;
   s.nx = kNx;
   s.ny = kNy;
@@ -161,7 +161,7 @@ vx::VoxelStructure make_structure() {
   for (int z = 0; z < kNz; ++z) {
     for (int y = 0; y < kNy; ++y) {
       for (int x = 0; x < kNx; ++x) {
-        s.ids[global_index(x, y, z)] = pattern_id(x, y, z);
+        s.ids[globalIndex(x, y, z)] = patternId(x, y, z);
       }
     }
   }
@@ -172,7 +172,7 @@ vx::VoxelStructure make_structure() {
  * \brief Build the D2 fixture: two voxels, ids 0x0102 and 0x0201.
  * \return A 2 x 1 x 1 integral structure.
  */
-vx::VoxelStructure make_pair_structure() {
+vx::VoxelStructure makePairStructure() {
   vx::VoxelStructure s;
   s.nx = kPairNx;
   s.ny = 1;
@@ -191,7 +191,7 @@ vx::VoxelStructure make_pair_structure() {
  *        one (`integral = false`, `values` populated).
  * \return The structure with `values` in x-fastest payload order.
  */
-vx::VoxelStructure make_real_structure() {
+vx::VoxelStructure makeRealStructure() {
   vx::VoxelStructure s;
   s.nx = kNx;
   s.ny = kNy;
@@ -205,7 +205,7 @@ vx::VoxelStructure make_real_structure() {
   for (int z = 0; z < kNz; ++z) {
     for (int y = 0; y < kNy; ++y) {
       for (int x = 0; x < kNx; ++x) {
-        s.values[global_index(x, y, z)] = value_for(global_index(x, y, z));
+        s.values[globalIndex(x, y, z)] = valueFor(globalIndex(x, y, z));
       }
     }
   }
@@ -214,15 +214,15 @@ vx::VoxelStructure make_real_structure() {
 
 /**
  * \brief The map covering every id of the integral fixture.
- * \return The PhaseMap with all 96 voxel ids mapped through lambda_for.
+ * \return The PhaseMap with all 96 voxel ids mapped through lambdaFor.
  */
-vx::PhaseMap make_full_map() {
+vx::PhaseMap makeFullMap() {
   vx::PhaseMap m;
   for (int z = 0; z < kNz; ++z) {
     for (int y = 0; y < kNy; ++y) {
       for (int x = 0; x < kNx; ++x) {
-        const std::uint16_t id = pattern_id(x, y, z);
-        m.define(id, lambda_for(id));
+        const std::uint16_t id = patternId(x, y, z);
+        m.define(id, lambdaFor(id));
       }
     }
   }
@@ -232,28 +232,28 @@ vx::PhaseMap make_full_map() {
 /**
  * \brief The reference payload for the mapped full-box fill, in x-fastest
  *        payload order (an independent re-walk of the authored pattern).
- * \return kVoxelCount values, `lambda_for(pattern_id(x, y, z))`.
+ * \return kVoxelCount values, `lambdaFor(patternId(x, y, z))`.
  */
-std::vector<double> expected_mapped_payload() {
+std::vector<double> expectedMappedPayload() {
   std::vector<double> want(kVoxelCount);
   for (std::size_t p = 0; p < kVoxelCount; ++p) {
     int x = 0;
     int y = 0;
     int z = 0;
-    decode_index(p, x, y, z);
-    want[p] = lambda_for(pattern_id(x, y, z));
+    decodeIndex(p, x, y, z);
+    want[p] = lambdaFor(patternId(x, y, z));
   }
   return want;
 }
 
 /**
  * \brief The reference payload for the real-valued full-box fill.
- * \return kVoxelCount values, `value_for(p)`.
+ * \return kVoxelCount values, `valueFor(p)`.
  */
-std::vector<double> expected_real_payload() {
+std::vector<double> expectedRealPayload() {
   std::vector<double> want(kVoxelCount);
   for (std::size_t p = 0; p < kVoxelCount; ++p) {
-    want[p] = value_for(p);
+    want[p] = valueFor(p);
   }
   return want;
 }
@@ -297,7 +297,7 @@ std::string fmt(const T& v) {
  * \return 0 when equal, 1 otherwise.
  */
 template <class T>
-int expect_eq(const std::string& label, const T& computed,
+int expectEq(const std::string& label, const T& computed,
               const T& reference) {
   const bool ok = (computed == reference);
   std::printf("  %-62s computed=%s reference=%s %s\n", label.c_str(),
@@ -311,7 +311,7 @@ int expect_eq(const std::string& label, const T& computed,
  * \param ok The property's value.
  * \return 0 when true, 1 otherwise.
  */
-int expect_true(const std::string& label, bool ok) {
+int expectTrue(const std::string& label, bool ok) {
   std::printf("  %-62s %s\n", label.c_str(), ok ? "ok" : "FAIL");
   return ok ? 0 : 1;
 }
@@ -333,7 +333,7 @@ int expect_true(const std::string& label, bool ok) {
  * \return 0 when it threw `Ex`, 1 on no throw or a wrong type.
  */
 template <class Ex, class F>
-int expect_throw(const std::string& label, const char* expected_type, F&& fn) {
+int expectThrow(const std::string& label, const char* expected_type, F&& fn) {
   try {
     fn();
   } catch (const Ex& e) {
@@ -363,7 +363,7 @@ int expect_throw(const std::string& label, const char* expected_type, F&& fn) {
  * \param id The id that must appear.
  * \return true when the message names the id.
  */
-bool message_names_id(const std::string& what, std::uint16_t id) {
+bool messageNamesId(const std::string& what, std::uint16_t id) {
   char lower[16];
   char padded[16];
   std::snprintf(lower, sizeof lower, "%x", static_cast<unsigned>(id));
@@ -386,17 +386,17 @@ bool message_names_id(const std::string& what, std::uint16_t id) {
  *        AND that the message names the unmapped id.
  * \tparam F The callable type, invoked with no arguments.
  * \param label The check's label, printed with the outcome.
- * \param fn The callable expected to throw (`fill_local`, never `at()`).
+ * \param fn The callable expected to throw (`fillLocal`, never `at()`).
  * \param id The unmapped id the message must name.
  * \return 0 on success, 1 on no throw, a wrong type, or an unnamed id.
  */
 template <class F>
-int expect_throw_naming_id(const std::string& label, F&& fn, std::uint16_t id) {
+int expectThrowNamingId(const std::string& label, F&& fn, std::uint16_t id) {
   try {
     fn();
   } catch (const std::out_of_range& e) {
     const std::string what = e.what();
-    const bool named = message_names_id(what, id);
+    const bool named = messageNamesId(what, id);
     std::printf("  %-62s threw std::out_of_range: \"%s\" -- names id %u: %s\n",
                 label.c_str(), what.c_str(), static_cast<unsigned>(id),
                 named ? "ok" : "FAIL");
@@ -430,7 +430,7 @@ int expect_throw_naming_id(const std::string& label, F&& fn, std::uint16_t id) {
  * \param count The number of doubles in each array.
  * \return 0 when bit-identical, 1 otherwise.
  */
-int compare_double_arrays(const std::string& label, const double* computed,
+int compareDoubleArrays(const std::string& label, const double* computed,
                           const double* reference, std::size_t count) {
   const std::size_t bytes = count * sizeof(double);
   if (std::memcmp(computed, reference, bytes) == 0) {
@@ -468,7 +468,7 @@ int compare_double_arrays(const std::string& label, const double* computed,
  * \param reference The reference payload, same element count and order.
  * \return 0 when bit-identical, 1 on a size or byte mismatch.
  */
-int compare_field_to_payload(const std::string& label,
+int compareFieldToPayload(const std::string& label,
                              const alouette::Field<double>& f,
                              const std::vector<double>& reference) {
   if (f.size() != reference.size()) {
@@ -476,14 +476,14 @@ int compare_field_to_payload(const std::string& label,
                 label.c_str(), f.size(), reference.size());
     return 1;
   }
-  const int rc = compare_double_arrays(label, f.host_data(), reference.data(),
+  const int rc = compareDoubleArrays(label, f.hostData(), reference.data(),
                                        reference.size());
   if (rc == 0 && !reference.empty()) {
     const std::size_t samples[4] = {0, 1, reference.size() / 2,
                                     reference.size() - 1};
     for (const std::size_t p : samples) {
       std::printf("    element %zu: computed=%s reference=%s\n", p,
-                  fmt(f.host_data()[p]).c_str(), fmt(reference[p]).c_str());
+                  fmt(f.hostData()[p]).c_str(), fmt(reference[p]).c_str());
     }
   }
   return rc;
@@ -502,7 +502,7 @@ int compare_field_to_payload(const std::string& label,
  *
  * \return The number of failed checks (0 on success).
  */
-int check_nondegenerate() {
+int checkNondegenerate() {
   int failures = 0;
   const int lengths[3] = {kNx, kNy, kNz};
   for (int axis = 0; axis < 3; ++axis) {
@@ -522,8 +522,8 @@ int check_nondegenerate() {
               int q[3] = {c0, c1, c2};
               p[axis] = a;
               q[axis] = b;
-              if (pattern_id(p[0], p[1], p[2]) ==
-                  pattern_id(q[0], q[1], q[2])) {
+              if (patternId(p[0], p[1], p[2]) ==
+                  patternId(q[0], q[1], q[2])) {
                 ++equal_pairs;
               }
               ++pairs;
@@ -537,7 +537,7 @@ int check_nondegenerate() {
                   "non-degeneracy: ids pairwise distinct along %c (%zu pair "
                   "comparisons, 0 equal expected)",
                   "xyz"[axis], pairs);
-    failures += expect_true(label, equal_pairs == 0);
+    failures += expectTrue(label, equal_pairs == 0);
   }
   // Design D6: a byte swap must change every id (0 and 0x0101 are the
   // palindromic exceptions; neither is in the payload).
@@ -546,15 +546,15 @@ int check_nondegenerate() {
     int x = 0;
     int y = 0;
     int z = 0;
-    decode_index(p, x, y, z);
-    const std::uint16_t id = pattern_id(x, y, z);
+    decodeIndex(p, x, y, z);
+    const std::uint16_t id = patternId(x, y, z);
     const std::uint16_t swapped = static_cast<std::uint16_t>(
         (id >> 8) | static_cast<std::uint16_t>(id << 8));
     if (swapped == id) {
       ++palindromic;
     }
   }
-  failures += expect_eq("non-palindromic ids: byte-swap-distinct count",
+  failures += expectEq("non-palindromic ids: byte-swap-distinct count",
                         kVoxelCount - palindromic, kVoxelCount);
   return failures;
 }
@@ -570,20 +570,20 @@ int check_nondegenerate() {
  * \param full The full-box filled field (kNx x kNy x kNz).
  * \return 0 when every voxel matches, 1 otherwise.
  */
-int check_full_box_voxels(const alouette::Field<double>& full) {
+int checkFullBoxVoxels(const alouette::Field<double>& full) {
   int mismatches = 0;
   int printed = 0;
   for (int k = 0; k < kNz; ++k) {
     for (int j = 0; j < kNy; ++j) {
       for (int i = 0; i < kNx; ++i) {
         const double computed = full.host(i, j, k);
-        const double reference = lambda_for(pattern_id(i, j, k));
+        const double reference = lambdaFor(patternId(i, j, k));
         if (computed != reference) {
           ++mismatches;
           if (printed < 3) {
             std::printf("    MISMATCH (i=%d j=%d k=%d p=%zu): computed=%s "
                         "reference=%s\n",
-                        i, j, k, global_index(i, j, k), fmt(computed).c_str(),
+                        i, j, k, globalIndex(i, j, k), fmt(computed).c_str(),
                         fmt(reference).c_str());
             ++printed;
           }
@@ -597,9 +597,9 @@ int check_full_box_voxels(const alouette::Field<double>& full) {
     const int ks[3] = {0, kNz - 1, 0};
     for (int s = 0; s < 3; ++s) {
       std::printf(
-          "    host(i=%d j=%d k=%d) computed=%s reference(lambda_for(id))=%s\n",
+          "    host(i=%d j=%d k=%d) computed=%s reference(lambdaFor(id))=%s\n",
           xs[s], ys[s], ks[s], fmt(full.host(xs[s], ys[s], ks[s])).c_str(),
-          fmt(lambda_for(pattern_id(xs[s], ys[s], ks[s]))).c_str());
+          fmt(lambdaFor(patternId(xs[s], ys[s], ks[s]))).c_str());
     }
   }
   std::printf("  full-box walk: %zu voxels compared with host(i, j, k), %d "
@@ -626,7 +626,7 @@ int check_full_box_voxels(const alouette::Field<double>& full) {
  * \param global_payload The global reference payload (x-fastest).
  * \return 0 when every local voxel matches, 1 otherwise.
  */
-int check_slab_vs_global(const alouette::Field<double>& slab, int oy0,
+int checkSlabVsGlobal(const alouette::Field<double>& slab, int oy0,
                          int ny_local, int rank,
                          const std::vector<double>& global_payload) {
   int mismatches = 0;
@@ -636,7 +636,7 @@ int check_slab_vs_global(const alouette::Field<double>& slab, int oy0,
       for (int i = 0; i < kNx; ++i) {
         const double computed = slab.host(i, j, k);
         const double reference =
-            global_payload[global_index(i, oy0 + j, k)];
+            global_payload[globalIndex(i, oy0 + j, k)];
         if (computed != reference) {
           ++mismatches;
           if (printed < 3) {
@@ -661,11 +661,11 @@ int check_slab_vs_global(const alouette::Field<double>& slab, int oy0,
     std::printf("    rank %d sample local(i=%d j=%d k=%d) [global y=%d] "
                 "computed=%s reference=%s\n",
                 rank, i, j, k, oy0 + j, fmt(slab.host(i, j, k)).c_str(),
-                fmt(global_payload[global_index(i, oy0 + j, k)]).c_str());
+                fmt(global_payload[globalIndex(i, oy0 + j, k)]).c_str());
     std::printf("    rank %d sample local(i=0 j=0 k=0) [global y=%d] "
                 "computed=%s reference=%s\n",
                 rank, oy0, fmt(slab.host(0, 0, 0)).c_str(),
-                fmt(global_payload[global_index(0, oy0, 0)]).c_str());
+                fmt(global_payload[globalIndex(0, oy0, 0)]).c_str());
   }
   std::printf("  rank %d: box oy0=%d rows=%d; %zu local voxels vs the global "
               "payload; %d mismatch(es)\n",
@@ -681,7 +681,7 @@ int check_slab_vs_global(const alouette::Field<double>& slab, int oy0,
  * \param text The content to write.
  * \return true on success; a diagnostic is printed on failure.
  */
-bool write_text(const std::filesystem::path& path, const std::string& text) {
+bool writeText(const std::filesystem::path& path, const std::string& text) {
   std::ofstream out(path, std::ios::trunc);
   if (!out) {
     std::fprintf(stderr, "FAIL: cannot open '%s' for writing\n",
@@ -701,7 +701,7 @@ bool write_text(const std::filesystem::path& path, const std::string& text) {
  * \param rank OUT: the rank.
  * \param np OUT: the communicator size.
  */
-void world_rank_size(int& rank, int& np) {
+void worldRankSize(int& rank, int& np) {
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 }
@@ -711,19 +711,19 @@ void world_rank_size(int& rank, int& np) {
 /**
  * \brief The `voxel.phase_map` mode: the PhaseMap contracts alone.
  *
- * `from_coeffs` line-index semantics (line i IS phase i), its empty-line and
- * non-numeric refusals; `from_json` explicit pairs (with non-palindromic ids)
+ * `fromCoeffs` line-index semantics (line i IS phase i), its empty-line and
+ * non-numeric refusals; `fromJson` explicit pairs (with non-palindromic ids)
  * and its duplicate-id, negative-id and non-positive-lambda refusals;
  * define/at/covers, the documented define refusals, and `at()` on an unmapped
- * id. The D2 through-`fill_local` control lives in the `fill_local` mode.
+ * id. The D2 through-`fillLocal` control lives in the `fillLocal` mode.
  *
  * \return 0 on success, non-zero when any check failed or the mode was run
  *         under mpirun.
  */
-int run_phase_map() {
+int runPhaseMap() {
   int rank = 0;
   int np = 1;
-  world_rank_size(rank, np);
+  worldRankSize(rank, np);
   if (np != 1) {
     if (rank == 0) {
       std::fprintf(stderr,
@@ -734,7 +734,7 @@ int run_phase_map() {
     return 1;
   }
   std::printf(
-      "voxel.phase_map: PhaseMap alone -- from_coeffs, from_json, "
+      "voxel.phase_map: PhaseMap alone -- fromCoeffs, fromJson, "
       "define/at/covers\n");
 
   const std::filesystem::path dir = "out_voxel_fill";
@@ -758,16 +758,16 @@ int run_phase_map() {
   const std::filesystem::path json_neg_lambda =
       dir / "phases_negative_lambda.json";
   const bool written =
-      write_text(coeffs, "1.5\n0.25\n3\n2.75\n") &&
-      write_text(coeffs_empty, "1.5\n\n2.0\n") &&
-      write_text(coeffs_bad, "1.5\nnot_a_number\n2.0\n") &&
-      write_text(json_ok,
+      writeText(coeffs, "1.5\n0.25\n3\n2.75\n") &&
+      writeText(coeffs_empty, "1.5\n\n2.0\n") &&
+      writeText(coeffs_bad, "1.5\nnot_a_number\n2.0\n") &&
+      writeText(json_ok,
                  R"({"phases":[{"id":0,"lambda":1.5},{"id":258,"lambda":0.0625},{"id":513,"lambda":4.0}]})") &&
-      write_text(json_dup,
+      writeText(json_dup,
                  R"({"phases":[{"id":1,"lambda":1.0},{"id":1,"lambda":2.0}]})") &&
-      write_text(json_neg_id, R"({"phases":[{"id":-1,"lambda":1.0}]})") &&
-      write_text(json_zero, R"({"phases":[{"id":1,"lambda":0.0}]})") &&
-      write_text(json_neg_lambda, R"({"phases":[{"id":1,"lambda":-1.5}]})");
+      writeText(json_neg_id, R"({"phases":[{"id":-1,"lambda":1.0}]})") &&
+      writeText(json_zero, R"({"phases":[{"id":1,"lambda":0.0}]})") &&
+      writeText(json_neg_lambda, R"({"phases":[{"id":1,"lambda":-1.5}]})");
   if (!written) {
     std::fprintf(stderr, "FAIL: cannot author the phase-map fixtures under "
                          "'%s'\n",
@@ -777,105 +777,105 @@ int run_phase_map() {
 
   int failures = 0;
 
-  // ---- from_coeffs: line i IS phase i --------------------------------------
+  // ---- fromCoeffs: line i IS phase i --------------------------------------
   std::printf(
       "  authored Coeffs.txt: \"1.5\\n0.25\\n3\\n2.75\\n\" (line i = phase "
       "i)\n");
   {
-    const vx::PhaseMap m = vx::PhaseMap::from_coeffs(coeffs.string());
-    failures += expect_eq("from_coeffs: 4 lines -> size()", m.size(),
+    const vx::PhaseMap m = vx::PhaseMap::fromCoeffs(coeffs.string());
+    failures += expectEq("fromCoeffs: 4 lines -> size()", m.size(),
                           std::size_t{4});
     const double want[4] = {1.5, 0.25, 3.0, 2.75};
     for (std::size_t i = 0; i < 4; ++i) {
-      const std::string lab = "from_coeffs: at(" + std::to_string(i) + ")";
+      const std::string lab = "fromCoeffs: at(" + std::to_string(i) + ")";
       failures +=
-          expect_eq(lab, m.at(static_cast<std::uint16_t>(i)), want[i]);
-      failures += expect_true("from_coeffs: covers(" + std::to_string(i) + ")",
+          expectEq(lab, m.at(static_cast<std::uint16_t>(i)), want[i]);
+      failures += expectTrue("fromCoeffs: covers(" + std::to_string(i) + ")",
                               m.covers(static_cast<std::uint16_t>(i)));
     }
-    failures += expect_true("from_coeffs: covers(4) is false (no line 4)",
+    failures += expectTrue("fromCoeffs: covers(4) is false (no line 4)",
                             !m.covers(4));
-    failures += expect_throw<std::out_of_range>(
-        "from_coeffs: at(4) on an unmapped phase", "std::out_of_range",
+    failures += expectThrow<std::out_of_range>(
+        "fromCoeffs: at(4) on an unmapped phase", "std::out_of_range",
         [&] { (void)m.at(4); });
-    failures += expect_throw<std::runtime_error>(
-        "from_coeffs refuses an interior EMPTY line", "std::runtime_error",
-        [&] { (void)vx::PhaseMap::from_coeffs(coeffs_empty.string()); });
-    failures += expect_throw<std::runtime_error>(
-        "from_coeffs refuses a non-numeric line", "std::runtime_error",
-        [&] { (void)vx::PhaseMap::from_coeffs(coeffs_bad.string()); });
+    failures += expectThrow<std::runtime_error>(
+        "fromCoeffs refuses an interior EMPTY line", "std::runtime_error",
+        [&] { (void)vx::PhaseMap::fromCoeffs(coeffs_empty.string()); });
+    failures += expectThrow<std::runtime_error>(
+        "fromCoeffs refuses a non-numeric line", "std::runtime_error",
+        [&] { (void)vx::PhaseMap::fromCoeffs(coeffs_bad.string()); });
   }
 
-  // ---- from_json: explicit pairs -------------------------------------------
+  // ---- fromJson: explicit pairs -------------------------------------------
   std::printf(
       "  authored phases.json: id 0 -> 1.5, id 258 (0x0102) -> 0.0625, id 513 "
       "(0x0201) -> 4.0\n");
   {
-    const vx::PhaseMap m = vx::PhaseMap::from_json(json_ok.string());
-    failures += expect_eq("from_json: 3 pairs -> size()", m.size(),
+    const vx::PhaseMap m = vx::PhaseMap::fromJson(json_ok.string());
+    failures += expectEq("fromJson: 3 pairs -> size()", m.size(),
                           std::size_t{3});
-    failures += expect_eq("from_json: at(0)", m.at(0), 1.5);
-    failures += expect_eq("from_json: at(0x0102 = 258)", m.at(kFirstSpecial),
+    failures += expectEq("fromJson: at(0)", m.at(0), 1.5);
+    failures += expectEq("fromJson: at(0x0102 = 258)", m.at(kFirstSpecial),
                           0.0625);
-    failures += expect_eq("from_json: at(0x0201 = 513)", m.at(kLastSpecial),
+    failures += expectEq("fromJson: at(0x0201 = 513)", m.at(kLastSpecial),
                           4.0);
     failures +=
-        expect_true("from_json: covers(513)", m.covers(kLastSpecial));
-    failures += expect_true("from_json: covers(7) is false", !m.covers(7));
-    failures += expect_throw<std::out_of_range>(
-        "from_json: at(7) on an unmapped id", "std::out_of_range",
+        expectTrue("fromJson: covers(513)", m.covers(kLastSpecial));
+    failures += expectTrue("fromJson: covers(7) is false", !m.covers(7));
+    failures += expectThrow<std::out_of_range>(
+        "fromJson: at(7) on an unmapped id", "std::out_of_range",
         [&] { (void)m.at(7); });
-    failures += expect_throw<std::runtime_error>(
-        "from_json refuses a DUPLICATE id", "std::runtime_error",
-        [&] { (void)vx::PhaseMap::from_json(json_dup.string()); });
-    failures += expect_throw<std::runtime_error>(
-        "from_json refuses a NEGATIVE id", "std::runtime_error",
-        [&] { (void)vx::PhaseMap::from_json(json_neg_id.string()); });
-    failures += expect_throw<std::runtime_error>(
-        "from_json refuses lambda = 0 (non-positive)", "std::runtime_error",
-        [&] { (void)vx::PhaseMap::from_json(json_zero.string()); });
-    failures += expect_throw<std::runtime_error>(
-        "from_json refuses lambda = -1.5 (non-positive)", "std::runtime_error",
-        [&] { (void)vx::PhaseMap::from_json(json_neg_lambda.string()); });
+    failures += expectThrow<std::runtime_error>(
+        "fromJson refuses a DUPLICATE id", "std::runtime_error",
+        [&] { (void)vx::PhaseMap::fromJson(json_dup.string()); });
+    failures += expectThrow<std::runtime_error>(
+        "fromJson refuses a NEGATIVE id", "std::runtime_error",
+        [&] { (void)vx::PhaseMap::fromJson(json_neg_id.string()); });
+    failures += expectThrow<std::runtime_error>(
+        "fromJson refuses lambda = 0 (non-positive)", "std::runtime_error",
+        [&] { (void)vx::PhaseMap::fromJson(json_zero.string()); });
+    failures += expectThrow<std::runtime_error>(
+        "fromJson refuses lambda = -1.5 (non-positive)", "std::runtime_error",
+        [&] { (void)vx::PhaseMap::fromJson(json_neg_lambda.string()); });
   }
 
   // ---- define / at / covers, and the documented define refusals ------------
   {
     vx::PhaseMap m;
     m.define(kFirstSpecial, 2.5);
-    failures += expect_eq("define: size() after one phase", m.size(),
+    failures += expectEq("define: size() after one phase", m.size(),
                           std::size_t{1});
-    failures += expect_eq("define: at(258)", m.at(kFirstSpecial), 2.5);
-    failures += expect_true("define: covers(258)", m.covers(kFirstSpecial));
-    failures += expect_true("define: covers(513) is false (not defined)",
+    failures += expectEq("define: at(258)", m.at(kFirstSpecial), 2.5);
+    failures += expectTrue("define: covers(258)", m.covers(kFirstSpecial));
+    failures += expectTrue("define: covers(513) is false (not defined)",
                             !m.covers(kLastSpecial));
 
     m.define(kFirstSpecial, 3.5);
-    failures += expect_eq("define again: size() unchanged (redefinition)",
+    failures += expectEq("define again: size() unchanged (redefinition)",
                           m.size(), std::size_t{1});
-    failures += expect_eq("define again: at(258) is the NEW value",
+    failures += expectEq("define again: at(258) is the NEW value",
                           m.at(kFirstSpecial), 3.5);
 
     // An extra id the (future) box never references is legal, and size()
     // reports it: "a map with extra ids is accepted and reported".
     m.define(7, 0.5);
-    failures += expect_eq("extra id 7 defined: size() reported", m.size(),
+    failures += expectEq("extra id 7 defined: size() reported", m.size(),
                           std::size_t{2});
-    failures += expect_eq("extra id 7: at(7)", m.at(7), 0.5);
-    failures += expect_true("extra id 7: covers(7)", m.covers(7));
+    failures += expectEq("extra id 7: at(7)", m.at(7), 0.5);
+    failures += expectTrue("extra id 7: covers(7)", m.covers(7));
 
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
-    failures += expect_throw<std::invalid_argument>(
+    failures += expectThrow<std::invalid_argument>(
         "define refuses lambda = 0", "std::invalid_argument",
         [&] { m.define(9, 0.0); });
-    failures += expect_throw<std::invalid_argument>(
+    failures += expectThrow<std::invalid_argument>(
         "define refuses lambda = -1", "std::invalid_argument",
         [&] { m.define(9, -1.0); });
-    failures += expect_throw<std::invalid_argument>(
+    failures += expectThrow<std::invalid_argument>(
         "define refuses lambda = NaN", "std::invalid_argument",
         [&] { m.define(9, nan); });
-    failures += expect_throw<std::invalid_argument>(
+    failures += expectThrow<std::invalid_argument>(
         "define refuses lambda = +inf", "std::invalid_argument",
         [&] { m.define(9, inf); });
   }
@@ -883,7 +883,7 @@ int run_phase_map() {
   std::filesystem::remove_all(dir, ec);
   if (failures == 0) {
     std::printf(
-        "\nPASS: voxel.phase_map: from_coeffs line i = phase i, from_json "
+        "\nPASS: voxel.phase_map: fromCoeffs line i = phase i, fromJson "
         "pairs, define/at/covers and every documented refusal\n");
     return 0;
   }
@@ -892,10 +892,10 @@ int run_phase_map() {
   return 1;
 }
 
-// ---- mode 2: voxel.fill_local ----------------------------------------------
+// ---- mode 2: voxel.fillLocal ----------------------------------------------
 
 /**
- * \brief The `voxel.fill_local` mode at np = 1: the mapped and real fill paths
+ * \brief The `voxel.fillLocal` mode at np = 1: the mapped and real fill paths
  *        on an IN-MEMORY structure (no file involved).
  *
  * The checks, in order: the fixture's non-degeneracy self-check; the full-box
@@ -903,21 +903,21 @@ int run_phase_map() {
  * y-split box pair reassembling to the full image; the box-outside-structure
  * refusals (every axis negative and every right overflow) with the exact-fit
  * boundary accepted; the sub-box fill proving shape3() drives the extents; the
- * unmapped-id refusal THROUGH `fill_local` (D2) with its two positive
+ * unmapped-id refusal THROUGH `fillLocal` (D2) with its two positive
  * controls; the real 1:1 fill; the map-free-on-integral, mapped-on-real and
  * non-positive/non-finite-value refusals.
  *
  * \return 0 on success, non-zero when any check failed or the mode was run
  *         under mpirun.
  */
-int run_fill_local() {
+int runFillLocal() {
   int rank = 0;
   int np = 1;
-  world_rank_size(rank, np);
+  worldRankSize(rank, np);
   if (np != 1) {
     if (rank == 0) {
       std::fprintf(stderr,
-                   "FAIL: voxel.fill_local is the np=1 mode; it is wired "
+                   "FAIL: voxel.fillLocal is the np=1 mode; it is wired "
                    "without mpirun (np=%d). The distributed fill is "
                    "voxel.fill_local_mpi.\n",
                    np);
@@ -925,7 +925,7 @@ int run_fill_local() {
     return 1;
   }
   std::printf(
-      "voxel.fill_local: mapped and real fill paths on an IN-MEMORY structure "
+      "voxel.fillLocal: mapped and real fill paths on an IN-MEMORY structure "
       "(%dx%dx%d voxels, x-fastest payload, no file involved)\n",
       kNx, kNy, kNz);
   std::printf(
@@ -933,22 +933,22 @@ int run_fill_local() {
       "0x0201 (513); specials are exact byte-swap partners\n",
       kVoxelCount - 1);
   std::printf(
-      "  lambda_for(id) = 1.0 + 0.25*(id mod 4): values {1.0, 1.25, 1.5, 1.75} "
+      "  lambdaFor(id) = 1.0 + 0.25*(id mod 4): values {1.0, 1.25, 1.5, 1.75} "
       "are binary-exact\n");
 
-  const vx::VoxelStructure s = make_structure();
-  const vx::PhaseMap m = make_full_map();
-  const vx::VoxelStructure sreal = make_real_structure();
-  const std::vector<double> want = expected_mapped_payload();
+  const vx::VoxelStructure s = makeStructure();
+  const vx::PhaseMap m = makeFullMap();
+  const vx::VoxelStructure sreal = makeRealStructure();
+  const std::vector<double> want = expectedMappedPayload();
 
   // ---- the fixture self-check (check-table rule (a) + design D6) ------------
-  int failures = check_nondegenerate();
+  int failures = checkNondegenerate();
 
   // ---- (a) the full box == the global payload order ------------------------
   alouette::Field<double> full("voxels_full", kNx, kNy, kNz);
-  vx::fill_local(s, m, 0, 0, 0, full);
-  failures += check_full_box_voxels(full);
-  failures += compare_field_to_payload(
+  vx::fillLocal(s, m, 0, 0, 0, full);
+  failures += checkFullBoxVoxels(full);
+  failures += compareFieldToPayload(
       "full box: memcmp vs the authored lambda payload", full, want);
 
   // ---- (c) the y-split box PAIR reassembles to the global ------------------
@@ -956,19 +956,19 @@ int run_fill_local() {
     const int half = kNy / 2;
     alouette::Field<double> lo("voxels_ylow", kNx, half, kNz);
     alouette::Field<double> hi("voxels_yhigh", kNx, kNy - half, kNz);
-    vx::fill_local(s, m, 0, 0, 0, lo);
-    vx::fill_local(s, m, 0, half, 0, hi);
+    vx::fillLocal(s, m, 0, 0, 0, lo);
+    vx::fillLocal(s, m, 0, half, 0, hi);
     std::vector<double> assembled(lo.size() + hi.size(), 0.0);
-    std::memcpy(assembled.data(), lo.host_data(),
+    std::memcpy(assembled.data(), lo.hostData(),
                 lo.size() * sizeof(double));
-    std::memcpy(assembled.data() + lo.size(), hi.host_data(),
+    std::memcpy(assembled.data() + lo.size(), hi.hostData(),
                 hi.size() * sizeof(double));
-    failures += compare_double_arrays(
+    failures += compareDoubleArrays(
         "y-split pair (rows [0, Ny/2), then [Ny/2, Ny)) reassembled",
         assembled.data(), want.data(), want.size());
-    failures += compare_double_arrays(
+    failures += compareDoubleArrays(
         "y-split pair vs the single full-box fill's bytes", assembled.data(),
-        full.host_data(), full.size());
+        full.hostData(), full.size());
   }
 
   // ---- (d) box outside the structure is refused, exact fit accepted --------
@@ -980,9 +980,9 @@ int run_fill_local() {
                     "box origin (%d,%d,%d) extents (%d,%d,%d) outside "
                     "structure (%d,%d,%d)",
                     ox, oy, oz, lnx, lny, lnz, s.nx, s.ny, s.nz);
-      return expect_throw<std::invalid_argument>(
+      return expectThrow<std::invalid_argument>(
           label, "std::invalid_argument",
-          [&] { vx::fill_local(s, m, ox, oy, oz, out); });
+          [&] { vx::fillLocal(s, m, ox, oy, oz, out); });
     };
     failures += refused(-1, 0, 0, 2, 2, 1);
     failures += refused(0, -1, 0, 2, 2, 1);
@@ -994,14 +994,14 @@ int run_fill_local() {
     // The boundary: a box whose last voxel is the structure's last voxel is
     // INSIDE and must be accepted (the guard is a strict overflow).
     alouette::Field<double> edge("voxels_edge", 2, 2, 1);
-    vx::fill_local(s, m, kNx - 2, kNy - 2, kNz - 1, edge);
+    vx::fillLocal(s, m, kNx - 2, kNy - 2, kNz - 1, edge);
     int edge_mismatches = 0;
     for (int k = 0; k < 1; ++k) {
       for (int j = 0; j < 2; ++j) {
         for (int i = 0; i < 2; ++i) {
           const double computed = edge.host(i, j, k);
           const double reference =
-              lambda_for(pattern_id(kNx - 2 + i, kNy - 2 + j, kNz - 1 + k));
+              lambdaFor(patternId(kNx - 2 + i, kNy - 2 + j, kNz - 1 + k));
           if (computed != reference) {
             ++edge_mismatches;
           }
@@ -1039,14 +1039,14 @@ int run_fill_local() {
                    lnx, lny, lnz);
       ++failures;
     }
-    vx::fill_local(s, m, ox, oy, oz, sub);
+    vx::fillLocal(s, m, ox, oy, oz, sub);
     std::vector<double> want_sub;
     want_sub.reserve(static_cast<std::size_t>(lnx) * lny * lnz);
     for (int k = 0; k < lnz; ++k) {
       for (int j = 0; j < lny; ++j) {
         for (int i = 0; i < lnx; ++i) {
           want_sub.push_back(
-              lambda_for(pattern_id(ox + i, oy + j, oz + k)));
+              lambdaFor(patternId(ox + i, oy + j, oz + k)));
         }
       }
     }
@@ -1070,69 +1070,69 @@ int run_fill_local() {
         "walk; %d voxel mismatch(es)\n",
         lnx, lny, lnz, ox, oy, oz, sub_mismatches);
     failures += sub_mismatches == 0 ? 0 : 1;
-    failures += compare_field_to_payload(
+    failures += compareFieldToPayload(
         "sub-box fill: memcmp vs the origin-shifted pattern", sub, want_sub);
   }
 
-  // ---- (f) the unmapped-id refusal THROUGH fill_local (D2) -----------------
+  // ---- (f) the unmapped-id refusal THROUGH fillLocal (D2) -----------------
   {
-    const vx::VoxelStructure pair = make_pair_structure();
+    const vx::VoxelStructure pair = makePairStructure();
     vx::PhaseMap partial;
-    partial.define(kFirstSpecial, lambda_for(kFirstSpecial));
+    partial.define(kFirstSpecial, lambdaFor(kFirstSpecial));
 
     alouette::Field<double> both("voxels_pair", kPairNx, 1, 1);
-    failures += expect_throw_naming_id(
-        "fill_local: id 0x0201 (513) in the box but absent from the map",
-        [&] { vx::fill_local(pair, partial, 0, 0, 0, both); }, kLastSpecial);
+    failures += expectThrowNamingId(
+        "fillLocal: id 0x0201 (513) in the box but absent from the map",
+        [&] { vx::fillLocal(pair, partial, 0, 0, 0, both); }, kLastSpecial);
 
     // Positive control 1: a box that EXCLUDES the unmapped voxel fills -- the
     // D2 rule is about the ids in the box, nothing else.
     alouette::Field<double> first("voxels_pair_first", 1, 1, 1);
-    vx::fill_local(pair, partial, 0, 0, 0, first);
-    failures += expect_eq(
-        "fill_local: box [0,1) x [0,1) x [0,1) holds only the mapped 0x0102",
-        first.host(0, 0, 0), lambda_for(kFirstSpecial));
+    vx::fillLocal(pair, partial, 0, 0, 0, first);
+    failures += expectEq(
+        "fillLocal: box [0,1) x [0,1) x [0,1) holds only the mapped 0x0102",
+        first.host(0, 0, 0), lambdaFor(kFirstSpecial));
 
     // Positive control 2: covering the id makes the SAME call succeed with the
     // authored values -- the refusal is about the id, not about the fixture.
     vx::PhaseMap covering;
-    covering.define(kFirstSpecial, lambda_for(kFirstSpecial));
-    covering.define(kLastSpecial, lambda_for(kLastSpecial));
-    vx::fill_local(pair, covering, 0, 0, 0, both);
-    failures += expect_eq("fill_local: id 0x0102 -> lambda",
-                          both.host(0, 0, 0), lambda_for(kFirstSpecial));
-    failures += expect_eq("fill_local: id 0x0201 -> lambda",
-                          both.host(1, 0, 0), lambda_for(kLastSpecial));
+    covering.define(kFirstSpecial, lambdaFor(kFirstSpecial));
+    covering.define(kLastSpecial, lambdaFor(kLastSpecial));
+    vx::fillLocal(pair, covering, 0, 0, 0, both);
+    failures += expectEq("fillLocal: id 0x0102 -> lambda",
+                          both.host(0, 0, 0), lambdaFor(kFirstSpecial));
+    failures += expectEq("fillLocal: id 0x0201 -> lambda",
+                          both.host(1, 0, 0), lambdaFor(kLastSpecial));
   }
 
   // ---- (g) a real-valued structure fills 1:1 -------------------------------
   {
     alouette::Field<double> v("voxels_real", kNx, kNy, kNz);
-    vx::fill_local(sreal, 0, 0, 0, v);
-    failures += compare_field_to_payload(
+    vx::fillLocal(sreal, 0, 0, 0, v);
+    failures += compareFieldToPayload(
         "real structure, full box, 1:1 (memcmp vs the authored values)", v,
-        expected_real_payload());
+        expectedRealPayload());
     const int xs[3] = {0, 1, kNx - 1};
     const int ys[3] = {0, kNy - 1, 0};
     const int ks[3] = {0, 0, kNz - 1};
     for (int t = 0; t < 3; ++t) {
-      const std::size_t p = global_index(xs[t], ys[t], ks[t]);
-      failures += expect_eq("real fill: host(i=" + std::to_string(xs[t]) +
+      const std::size_t p = globalIndex(xs[t], ys[t], ks[t]);
+      failures += expectEq("real fill: host(i=" + std::to_string(xs[t]) +
                                 " j=" + std::to_string(ys[t]) +
                                 " k=" + std::to_string(ks[t]) + ")",
-                            v.host(xs[t], ys[t], ks[t]), value_for(p));
+                            v.host(xs[t], ys[t], ks[t]), valueFor(p));
     }
   }
 
   // ---- (h) the two overload/kind mismatches --------------------------------
   {
     alouette::Field<double> out("voxels_refuse", kNx, kNy, kNz);
-    failures += expect_throw<std::invalid_argument>(
+    failures += expectThrow<std::invalid_argument>(
         "map-free overload on an INTEGRAL structure", "std::invalid_argument",
-        [&] { vx::fill_local(s, 0, 0, 0, out); });
-    failures += expect_throw<std::invalid_argument>(
+        [&] { vx::fillLocal(s, 0, 0, 0, out); });
+    failures += expectThrow<std::invalid_argument>(
         "mapped overload on a REAL-valued structure", "std::invalid_argument",
-        [&] { vx::fill_local(sreal, m, 0, 0, 0, out); });
+        [&] { vx::fillLocal(sreal, m, 0, 0, 0, out); });
   }
 
   // ---- (i) non-positive / non-finite real VALUES are refused ---------------
@@ -1156,25 +1156,25 @@ int run_fill_local() {
       int x = 0;
       int y = 0;
       int z = 0;
-      decode_index(b.p, x, y, z);
+      decodeIndex(b.p, x, y, z);
       char label[160];
       std::snprintf(label, sizeof label,
                     "real fill refuses a %s value at p=%zu (x=%d y=%d z=%d)",
                     b.what, b.p, x, y, z);
       std::printf("    injected value = %s\n", fmt(b.value).c_str());
-      failures += expect_throw<std::invalid_argument>(
+      failures += expectThrow<std::invalid_argument>(
           label, "std::invalid_argument",
-          [&] { vx::fill_local(sbad, 0, 0, 0, out); });
+          [&] { vx::fillLocal(sbad, 0, 0, 0, out); });
     }
   }
 
   if (failures == 0) {
     std::printf(
-        "\nPASS: voxel.fill_local: the full box equals the global payload "
+        "\nPASS: voxel.fillLocal: the full box equals the global payload "
         "order, the y-split pair reassembles to it, and every guard throws\n");
     return 0;
   }
-  std::fprintf(stderr, "FAIL: voxel.fill_local: %d check(s) failed\n",
+  std::fprintf(stderr, "FAIL: voxel.fillLocal: %d check(s) failed\n",
                failures);
   return 1;
 }
@@ -1204,10 +1204,10 @@ int run_fill_local() {
  * \return 0 on success, non-zero when any check failed on any rank; the same
  *         value on every rank.
  */
-int run_fill_local_mpi() {
+int runFillLocalMpi() {
   int rank = 0;
   int np = 1;
-  world_rank_size(rank, np);
+  worldRankSize(rank, np);
 
   if (np <= 0 || kNy % np != 0) {
     std::fprintf(stderr,
@@ -1235,9 +1235,9 @@ int run_fill_local_mpi() {
 
   // SPMD: every rank constructs the SAME fixture in memory. The reader is
   // serial and MPI-free (D1); the distribution is this explicit arithmetic.
-  const vx::VoxelStructure s = make_structure();
-  const vx::PhaseMap m = make_full_map();
-  const std::vector<double> global_payload = expected_mapped_payload();
+  const vx::VoxelStructure s = makeStructure();
+  const vx::PhaseMap m = makeFullMap();
+  const std::vector<double> global_payload = expectedMappedPayload();
 
   int failures = 0;
   alouette::Field<double> slab("voxels_slab", kNx, ny_local, kNz);
@@ -1249,10 +1249,10 @@ int run_fill_local_mpi() {
                  rank, shape[0], shape[1], shape[2], kNx, ny_local, kNz);
     ++failures;
   }
-  vx::fill_local(s, m, 0, oy0, 0, slab);
+  vx::fillLocal(s, m, 0, oy0, 0, slab);
 
   // 1. every local voxel vs the GLOBAL pattern by direct global indexing.
-  failures += check_slab_vs_global(slab, oy0, ny_local, rank, global_payload);
+  failures += checkSlabVsGlobal(slab, oy0, ny_local, rank, global_payload);
 
   // 2. the same process' np=1 image: the slab's bytes must be the rows
   // [oy0, oy0 + ny_local) of the full-box fill, compared plane by plane
@@ -1260,14 +1260,14 @@ int run_fill_local_mpi() {
   // because z strides over the full kNy).
   {
     alouette::Field<double> full("voxels_full_mpi", kNx, kNy, kNz);
-    vx::fill_local(s, m, 0, 0, 0, full);
+    vx::fillLocal(s, m, 0, 0, 0, full);
     for (int k = 0; k < kNz; ++k) {
       const double* slab_plane =
-          slab.host_data() +
+          slab.hostData() +
           static_cast<std::size_t>(k) * static_cast<std::size_t>(kNx) *
               static_cast<std::size_t>(ny_local);
       const double* full_plane =
-          full.host_data() +
+          full.hostData() +
           (static_cast<std::size_t>(k) * static_cast<std::size_t>(kNy) +
            static_cast<std::size_t>(oy0)) *
               static_cast<std::size_t>(kNx);
@@ -1276,7 +1276,7 @@ int run_fill_local_mpi() {
                     "rank %d: slab plane k=%d bytes vs the np=1 image rows "
                     "[%d, %d)",
                     rank, k, oy0, oy0 + ny_local);
-      failures += compare_double_arrays(
+      failures += compareDoubleArrays(
           label, slab_plane, full_plane,
           static_cast<std::size_t>(kNx) *
               static_cast<std::size_t>(ny_local));
@@ -1319,12 +1319,12 @@ int run_fill_local_mpi() {
 int run(int argc, char** argv) {
   int rank = 0;
   int np = 1;
-  world_rank_size(rank, np);
+  worldRankSize(rank, np);
 
   const char* usage =
       "usage: test_voxel_fill <mode>\n"
       "  phase_map       the PhaseMap contracts alone (serial)\n"
-      "  fill_local      the mapped/real fill at np=1 on an in-memory "
+      "  fillLocal      the mapped/real fill at np=1 on an in-memory "
       "structure (serial)\n"
       "  fill_local_mpi  the same fill under mpirun, rank-derived y-split "
       "boxes (mpirun -np 2|4)\n";
@@ -1336,13 +1336,13 @@ int run(int argc, char** argv) {
   }
   const std::string mode(argv[1]);
   if (mode == "phase_map") {
-    return run_phase_map();
+    return runPhaseMap();
   }
   if (mode == "fill_local") {
-    return run_fill_local();
+    return runFillLocal();
   }
   if (mode == "fill_local_mpi") {
-    return run_fill_local_mpi();
+    return runFillLocalMpi();
   }
   if (rank == 0) {
     std::fprintf(stderr, "FAIL: unknown mode '%s'\n%s", argv[1], usage);

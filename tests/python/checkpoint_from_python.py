@@ -34,7 +34,7 @@ WHAT IS BEING VERIFIED (each property, and why each must be bit-exact):
      and wrong). The binding maps the C++ std::runtime_error to
      RuntimeError; the MESSAGE is asserted too, not just the type. Note the
      C++ validation order (io/Checkpoint.cxx, then
-     StabilizedSemiImplicit::load_checkpoint): the field COUNT is checked
+     StabilizedSemiImplicit::loadCheckpoint): the field COUNT is checked
      BEFORE the model NAME, so the specified gp_fixture probe (2 fields vs
      spinodal_ch's 1) necessarily surfaces the field-count refusal. A
      second probe with the same field count and a different name (mms_ch)
@@ -105,16 +105,16 @@ def require(condition, message):
         raise GateFailure(message)
 
 
-def hex_of(value):
+def hexOf(value):
     """Exact hex form of a double, for the house-style failure messages."""
     return float(value).hex()
 
 
-def initial_condition():
+def initialCondition():
     """The deterministic analytic IC, shape (1, Ny, Nx), float64 C-order.
 
     The value at global (i, j) depends only on (i, j), so every rank lays
-    down the same global field through set_field -- there is no
+    down the same global field through setField -- there is no
     decomposition-dependent state anywhere in the check, at any np.
     """
     ix, iy = np.meshgrid(np.arange(NX), np.arange(NY), indexing="ij")
@@ -124,7 +124,7 @@ def initial_condition():
     return np.ascontiguousarray(u0, dtype=np.float64)
 
 
-def make_solver(model_name=MODEL):
+def makeSolver(model_name=MODEL):
     """Build (grid, model, solver) on the pinned problem.
 
     The model must outlive the solver (borrowed in C++); both are returned
@@ -136,7 +136,7 @@ def make_solver(model_name=MODEL):
     return grid, model, solver
 
 
-def field_bytes(solver, a=0):
+def fieldBytes(solver, a=0):
     """Exact storage-order bytes of field `a` (np=1: the whole global field).
 
     The view is C-contiguous shape (nz, ny, nx), which is the same order
@@ -146,7 +146,7 @@ def field_bytes(solver, a=0):
     return solver.field(a).tobytes()
 
 
-def check_bytes(what, got, ref):
+def checkBytes(what, got, ref):
     """Bit-exact byte comparison, with the first differing doubles shown.
 
     The reference is the anchor state this check captured; the comparison is
@@ -170,33 +170,33 @@ def check_bytes(what, got, ref):
         i = int(idx)
         lines.append(
             "  flat index {0}: computed {1!r} ({2}) != reference {3!r} "
-            "({4})".format(i, float(g[i]), hex_of(g[i]), float(r[i]),
-                           hex_of(r[i])))
+            "({4})".format(i, float(g[i]), hexOf(g[i]), float(r[i]),
+                           hexOf(r[i])))
     raise GateFailure("\n".join(lines))
 
 
-def check_double(what, got, ref):
+def checkDouble(what, got, ref):
     """Bit-exact double comparison (hex), for the clock and the Lyapunov."""
     if float(got) == float(ref):
         print("GOLD checkpoint.{0} {1} == {2} ok".format(
-            what, hex_of(got), hex_of(ref)))
+            what, hexOf(got), hexOf(ref)))
         return
     raise GateFailure(
         "{0}: computed {1!r} ({2}) != reference {3!r} ({4})".format(
-            what, float(got), hex_of(got), float(ref), hex_of(ref)))
+            what, float(got), hexOf(got), float(ref), hexOf(ref)))
 
 
-def expect_refusal(model_name, path, required, what):
+def expectRefusal(model_name, path, required, what):
     """Load `path` into a fresh `model_name` solver; it MUST be refused.
 
     Asserts the mapped RuntimeError AND that its message contains every
     string in `required` -- a refusal for the wrong reason (unreadable
     file, wrong grid) must not pass as the refusal this check is about.
     """
-    grid, model, solver = make_solver(model_name)
+    grid, model, solver = makeSolver(model_name)
     message = None
     try:
-        solver.load_checkpoint(path)
+        solver.loadCheckpoint(path)
     except RuntimeError as exc:
         message = str(exc)
     del solver
@@ -213,49 +213,49 @@ def expect_refusal(model_name, path, required, what):
         what, message))
 
 
-def leg_a(ck_np1):
+def legA(ck_np1):
     """np=1: save -> fresh load -> identical continuation; refusals.
 
     Returns (bytes_after_20, time_after_20): the t=20 anchor leg B compares
     the np=4-written checkpoint against.
     """
     # ---- 1/2: run 20 steps, checkpoint, continue 10 more -----------------
-    grid, model, s1 = make_solver()
-    s1.set_field(0, initial_condition())
+    grid, model, s1 = makeSolver()
+    s1.setField(0, initialCondition())
     for _ in range(STEPS_TO_CHECKPOINT):
         s1.step()
-    bytes_after_20 = field_bytes(s1)
+    bytes_after_20 = fieldBytes(s1)
     time_after_20 = s1.time()
-    s1.save_checkpoint(ck_np1)
+    s1.saveCheckpoint(ck_np1)
 
     for _ in range(STEPS_CONTINUATION):
         s1.step()
-    bytes_after_30 = field_bytes(s1)
+    bytes_after_30 = fieldBytes(s1)
     F_after_30 = s1.lyapunov()
 
     # ---- 3/4: a FRESH solver loads and must continue identically ---------
-    grid2, model2, s2 = make_solver()
-    s2.load_checkpoint(ck_np1)
-    check_bytes("np1_roundtrip_t20", field_bytes(s2), bytes_after_20)
-    check_double("np1_time_t20", s2.time(), time_after_20)
+    grid2, model2, s2 = makeSolver()
+    s2.loadCheckpoint(ck_np1)
+    checkBytes("np1_roundtrip_t20", fieldBytes(s2), bytes_after_20)
+    checkDouble("np1_time_t20", s2.time(), time_after_20)
     for _ in range(STEPS_CONTINUATION):
         s2.step()
-    check_bytes("np1_continuation_t30", field_bytes(s2), bytes_after_30)
+    checkBytes("np1_continuation_t30", fieldBytes(s2), bytes_after_30)
     # Same np => the same Allreduce order inside lyapunov(), so this is
     # bit-exact, not merely close (spec: compare .hex()).
-    check_double("np1_F_t30", s2.lyapunov(), F_after_30)
+    checkDouble("np1_F_t30", s2.lyapunov(), F_after_30)
 
     # ---- 5: refusals ------------------------------------------------------
     # The specified leg: gp_fixture against a spinodal_ch checkpoint. It is
     # refused with RuntimeError, but the field-count guard fires first
     # (gp_fixture has 2 fields, spinodal_ch 1), so the message names the
     # count mismatch; require exactly that, not the model name.
-    expect_refusal("gp_fixture", ck_np1, ("mismatch",),
+    expectRefusal("gp_fixture", ck_np1, ("mismatch",),
                    "gp_fixture_refused")
     # The model-NAME guard needs a same-field-count model: mms_ch (1 field)
-    # passes read_checkpoint's grid/length/count checks and reaches the
+    # passes readCheckpoint's grid/length/count checks and reaches the
     # name comparison, whose message must name both models.
-    expect_refusal("mms_ch", ck_np1, ("model", "spinodal_ch", "mms_ch"),
+    expectRefusal("mms_ch", ck_np1, ("model", "spinodal_ch", "mms_ch"),
                    "model_name_refused")
 
     del s1
@@ -267,7 +267,7 @@ def leg_a(ck_np1):
     return bytes_after_20, time_after_20
 
 
-def leg_b(mpirun, ck_np4, bytes_after_20, time_after_20):
+def legB(mpirun, ck_np4, bytes_after_20, time_after_20):
     """Cross-np: an np=4 child writes the checkpoint; np=1 reads it back."""
     # ---- 6: the np=4 child -------------------------------------------------
     child_cmd = [
@@ -297,27 +297,27 @@ def leg_b(mpirun, ck_np4, bytes_after_20, time_after_20):
           .format(NP_CHILD))
 
     # ---- 7: read the np=4 file back at np=1, bit-exactly -------------------
-    grid, model, solver = make_solver()
-    solver.load_checkpoint(ck_np4)
-    check_bytes("np4_to_np1_t20", field_bytes(solver), bytes_after_20)
-    check_double("np4_time_t20", solver.time(), time_after_20)
+    grid, model, solver = makeSolver()
+    solver.loadCheckpoint(ck_np4)
+    checkBytes("np4_to_np1_t20", fieldBytes(solver), bytes_after_20)
+    checkDouble("np4_time_t20", solver.time(), time_after_20)
     del solver
     del model
     del grid
 
 
-def run_child(path):
+def runChild(path):
     """`--save-np4 <path>` under mpirun: 20 steps at this np, save, exit 0."""
     failure = None
     try:
         alouette.init()
         rank = alouette.rank()
         size = alouette.size()
-        grid, model, solver = make_solver()
-        solver.set_field(0, initial_condition())
+        grid, model, solver = makeSolver()
+        solver.setField(0, initialCondition())
         for _ in range(STEPS_TO_CHECKPOINT):
             solver.step()
-        solver.save_checkpoint(path)
+        solver.saveCheckpoint(path)
         time_saved = solver.time()
         del solver
         del model
@@ -334,7 +334,7 @@ def run_child(path):
     return 1
 
 
-def run_gate(argv):
+def runGate(argv):
     """The default mode: the whole check, at np=1."""
     if len(argv) != 2:
         print("usage: {0} <path-to-mpirun>".format(argv[0]),
@@ -360,8 +360,8 @@ def run_gate(argv):
             "its own np=4 child under mpirun, so it must run at np=1 "
             "(ctest registers it without mpirun); got size() = {0}".format(
                 alouette.size()))
-        bytes_after_20, time_after_20 = leg_a(ck_np1)
-        leg_b(mpirun, ck_np4, bytes_after_20, time_after_20)
+        bytes_after_20, time_after_20 = legA(ck_np1)
+        legB(mpirun, ck_np4, bytes_after_20, time_after_20)
     except Exception as exc:  # GateFailure, and anything pybind mapped
         failure = str(exc)
     if failure is not None:
@@ -393,8 +393,8 @@ def main(argv):
             print("usage: {0} --save-np4 <checkpoint-path>".format(argv[0]),
                   file=sys.stderr)
             return 2
-        return run_child(argv[2])
-    return run_gate(argv)
+        return runChild(argv[2])
+    return runGate(argv)
 
 
 if __name__ == "__main__":

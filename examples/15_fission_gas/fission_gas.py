@@ -73,7 +73,7 @@ def wrap(value, period):
     return value - period * np.round(value / period)
 
 
-def bubble_y(k):
+def bubbleY(k):
     """Return the jittered SLOTH bubble centre coordinate along y.
 
     \\param k Bubble index along one grain boundary.
@@ -82,7 +82,7 @@ def bubble_y(k):
     return (k + 0.5 + 0.18 * math.sin(7.3 * k + 1.1)) * SPACING
 
 
-def initial_fields():
+def initialFields():
     """Build the global (5, 1, NY, NX) initial order-parameter arrays.
 
     \\return Float64 NumPy array of shape (5, 1, NY, NX).
@@ -91,7 +91,7 @@ def initial_fields():
     y = np.arange(NY)[:, None] * DY
     eta_b = np.zeros((NY, NX))
     for k in range(BUBBLES):
-        yk = bubble_y(k)
+        yk = bubbleY(k)
         for xgb in (GB1, GB2):
             dx = wrap(x - xgb, LX)
             dy = wrap(y - yk, LY)
@@ -120,7 +120,7 @@ def _populate_derived(model, state):
     """
     evolved = list(EVOLVED)
     for name in DERIVED:
-        state.set_field_local(name, model.derived_field(name, state, evolved))
+        state.setFieldLocal(name, model.derivedField(name, state, evolved))
 
 
 def _run_body(steps, device):
@@ -161,23 +161,23 @@ def _run_body(steps, device):
     model = alouette.FissionGas(**PARAMETERS)
     state = alouette.FieldState.periodic(grid, fft="r2c", device=device)
     for name in EVOLVED:
-        state.add_field(name, with_history=True)
+        state.addField(name, with_history=True)
     for name in DERIVED:
-        state.add_field(name, with_history=False)
+        state.addField(name, with_history=False)
 
-    fields = initial_fields()
+    fields = initialFields()
     for a, name in enumerate(EVOLVED[:3]):
-        state.set_field_global(name, np.ascontiguousarray(fields[a]))
+        state.setFieldGlobal(name, np.ascontiguousarray(fields[a]))
     for name in EVOLVED[3:]:
-        state.set_field_global(name, np.zeros((1, NY, NX), dtype=np.float64))
+        state.setFieldGlobal(name, np.zeros((1, NY, NX), dtype=np.float64))
 
-    h0 = model.derived_field("h", state, list(EVOLVED))
-    state.set_field_global(
+    h0 = model.derivedField("h", state, list(EVOLVED))
+    state.setFieldGlobal(
         "c_g",
         (1.0 - h0) * PARAMETERS["gas_equilibrium_matrix"]
         + h0 * PARAMETERS["gas_equilibrium_bubble"],
     )
-    state.set_field_global(
+    state.setFieldGlobal(
         "c_v",
         (1.0 - h0) * PARAMETERS["vacancy_equilibrium_matrix"]
         + h0 * PARAMETERS["vacancy_equilibrium_bubble"],
@@ -187,11 +187,11 @@ def _run_body(steps, device):
     evolution = alouette.SpectralEvolutionProblem(
         "fission_gas", grid, device=device
     )
-    evolution.set_model(model, list(EVOLVED))
+    evolution.setModel(model, list(EVOLVED))
     evo_params = alouette.Parameters()
-    evo_params.set_str("fft", "r2c")
-    evo_params.set_double("dt", DT)
-    evolution.set_time_integrator("StabilizedSemiImplicit", evo_params)
+    evo_params.setStr("fft", "r2c")
+    evo_params.setDouble("dt", DT)
+    evolution.setTimeIntegrator("StabilizedSemiImplicit", evo_params)
     evolution.initialize(state)
 
     if alouette.rank() == 0:
@@ -204,11 +204,11 @@ def _run_body(steps, device):
 
     def diagnostics(time):
         """Print coupled bubble, inventory, and chemical-potential diagnostics."""
-        eta_b = state.field_snapshot("eta_b")
-        c_g = state.field_snapshot("c_g")
-        c_v = state.field_snapshot("c_v")
-        mu_g = state.field_snapshot("mu_g")
-        mu_v = state.field_snapshot("mu_v")
+        eta_b = state.fieldSnapshot("eta_b")
+        c_g = state.fieldSnapshot("c_g")
+        c_v = state.fieldSnapshot("c_v")
+        mu_g = state.fieldSnapshot("mu_g")
+        mu_v = state.fieldSnapshot("mu_v")
         if alouette.rank() == 0:
             integral = float(np.sum(eta_b)) * cell_area
             left = float(np.sum(eta_b[:, :, : NX // 2])) * cell_area
@@ -228,12 +228,12 @@ def _run_body(steps, device):
     vti_pp.execute(state, t, DT)
     produced_gas = 0.0
     produced_vacancy = 0.0
-    initial_gas = float(np.sum(state.field_snapshot("c_g"))) * cell_area
-    initial_vacancy = float(np.sum(state.field_snapshot("c_v"))) * cell_area
+    initial_gas = float(np.sum(state.fieldSnapshot("c_g"))) * cell_area
+    initial_vacancy = float(np.sum(state.fieldSnapshot("c_v"))) * cell_area
     diagnostics(t)
 
     for n in range(steps):
-        h_now = model.derived_field("h", state, list(EVOLVED))
+        h_now = model.derivedField("h", state, list(EVOLVED))
         produced_gas += (
             PARAMETERS["atomic_volume"]
             * PARAMETERS["production_gas"]
@@ -258,8 +258,8 @@ def _run_body(steps, device):
                 vti_pp.execute(state, t, DT)
             diagnostics(t)
 
-    final_gas = float(np.sum(state.field_snapshot("c_g"))) * cell_area
-    final_vacancy = float(np.sum(state.field_snapshot("c_v"))) * cell_area
+    final_gas = float(np.sum(state.fieldSnapshot("c_g"))) * cell_area
+    final_vacancy = float(np.sum(state.fieldSnapshot("c_v"))) * cell_area
     if alouette.rank() == 0:
         print(
             f"  gas inventory    : delta = {final_gas - initial_gas:.9e}, "

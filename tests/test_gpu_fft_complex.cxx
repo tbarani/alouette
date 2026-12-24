@@ -43,7 +43,7 @@ constexpr int kNx = 7, kNy = 5, kX = 2, kY = 1;
 constexpr double kTolerance = 1e-12;
 static_assert(heffte::is_zcomplex<Complex>::value);
 
-constexpr Complex make_complex(double re, double im) noexcept {
+constexpr Complex makeComplex(double re, double im) noexcept {
 #if defined(KOKKOS_ENABLE_CUDA)
   return Complex{re, im};
 #else
@@ -51,7 +51,7 @@ constexpr Complex make_complex(double re, double im) noexcept {
 #endif
 }
 
-constexpr double real_part(const Complex& z) noexcept {
+constexpr double realPart(const Complex& z) noexcept {
 #if defined(KOKKOS_ENABLE_CUDA)
   return z.x;
 #else
@@ -59,7 +59,7 @@ constexpr double real_part(const Complex& z) noexcept {
 #endif
 }
 
-constexpr double imag_part(const Complex& z) noexcept {
+constexpr double imagPart(const Complex& z) noexcept {
 #if defined(KOKKOS_ENABLE_CUDA)
   return z.y;
 #else
@@ -67,7 +67,7 @@ constexpr double imag_part(const Complex& z) noexcept {
 #endif
 }
 
-heffte::fft3d_r2c<Backend> make_r2c_plan(const DeviceExec& exec,
+heffte::fft3d_r2c<Backend> makeR2cPlan(const DeviceExec& exec,
                                          const heffte::box3d<int>& full,
                                          const heffte::box3d<int>& half,
                                          const heffte::plan_options& opts) {
@@ -81,7 +81,7 @@ heffte::fft3d_r2c<Backend> make_r2c_plan(const DeviceExec& exec,
 #endif
 }
 
-heffte::fft3d<Backend> make_c2c_plan(const DeviceExec& exec,
+heffte::fft3d<Backend> makeC2cPlan(const DeviceExec& exec,
                                      const heffte::box3d<int>& full,
                                      const heffte::plan_options& opts) {
 #if defined(KOKKOS_ENABLE_CUDA)
@@ -98,22 +98,22 @@ void check(double actual, double expected, const char* message) {
   if (!(std::abs(actual - expected) <= kTolerance)) throw std::runtime_error(message);
 }
 
-void check_coefficients(const ComplexView& spectrum, int width, double imag) {
+void checkCoefficients(const ComplexView& spectrum, int width, double imag) {
   const auto host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, spectrum);
   for (int ky = 0; ky < kNy; ++ky) {
     for (int kx = 0; kx < width; ++kx) {
       const double angle = -2.0 * std::numbers::pi *
                           (double(kx * kX) / kNx + double(ky * kY) / kNy);
       const auto value = host(kx + width * ky);
-      check(real_part(value), std::cos(angle) - imag * std::sin(angle),
+      check(realPart(value), std::cos(angle) - imag * std::sin(angle),
             "incorrect real FFT component");
-      check(imag_part(value), std::sin(angle) + imag * std::cos(angle),
+      check(imagPart(value), std::sin(angle) + imag * std::cos(angle),
             "incorrect imag FFT component");
     }
   }
 }
 
-void check_fft() {
+void checkFft() {
   const DeviceExec exec;
   const heffte::box3d<int> full({0, 0, 0}, {kNx - 1, kNy - 1, 0});
   constexpr int kHalfWidth = kNx / 2 + 1;
@@ -122,7 +122,7 @@ void check_fft() {
   opts.use_gpu_aware = false;
 
   {
-    auto plan = make_r2c_plan(exec, full, half, opts);
+    auto plan = makeR2cPlan(exec, full, half, opts);
     RealView input("real", full.count()), result("real_inverse", full.count());
     ComplexView spectrum("half_spectrum", half.count()), scratch("r2c_work", plan.size_workspace());
     auto initial = Kokkos::create_mirror_view(input);
@@ -130,7 +130,7 @@ void check_fft() {
     Kokkos::deep_copy(input, initial);
     plan.forward(input.data(), spectrum.data(), scratch.data());
     exec.fence();
-    check_coefficients(spectrum, kHalfWidth, 0.0);
+    checkCoefficients(spectrum, kHalfWidth, 0.0);
     plan.backward(spectrum.data(), result.data(), scratch.data(), heffte::scale::full);
     exec.fence();
     const auto out = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, result);
@@ -138,21 +138,21 @@ void check_fft() {
   }
   {
     constexpr double kImag = -0.25;
-    auto plan = make_c2c_plan(exec, full, opts);
+    auto plan = makeC2cPlan(exec, full, opts);
     ComplexView input("complex", full.count()), result("complex_inverse", full.count());
     ComplexView spectrum("full_spectrum", full.count()), scratch("c2c_work", plan.size_workspace());
     auto initial = Kokkos::create_mirror_view(input);
-    initial(kX + kNx * kY) = make_complex(1.0, kImag);
+    initial(kX + kNx * kY) = makeComplex(1.0, kImag);
     Kokkos::deep_copy(input, initial);
     plan.forward(input.data(), spectrum.data(), scratch.data());
     exec.fence();
-    check_coefficients(spectrum, kNx, kImag);
+    checkCoefficients(spectrum, kNx, kImag);
     plan.backward(spectrum.data(), result.data(), scratch.data(), heffte::scale::full);
     exec.fence();
     const auto out = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, result);
     for (int i = 0; i < full.count(); ++i) {
-      check(real_part(out(i)), real_part(initial(i)), "incorrect c2c real inverse");
-      check(imag_part(out(i)), imag_part(initial(i)), "incorrect c2c imag inverse");
+      check(realPart(out(i)), realPart(initial(i)), "incorrect c2c real inverse");
+      check(imagPart(out(i)), imagPart(initial(i)), "incorrect c2c imag inverse");
     }
   }
 }
@@ -168,7 +168,7 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int result = 0;
   try {
-    check_fft();
+    checkFft();
     std::cout << "PASS heFFTe device native complex storage, r2c and c2c\n";
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';

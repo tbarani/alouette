@@ -66,14 +66,14 @@ constexpr double kEtaTol = 0.0;
 
 /// Bound for the C* evidence across np: the MPI_Allreduce summation order,
 /// fixed by the design note's `m5.rank_invariance_{1,2,4}` row. Applied
-/// against the anchor's magnitude scale (see compare_with_anchor), because
+/// against the anchor's magnitude scale (see compareWithAnchor), because
 /// the storage's structural-zero entries are cancellation residues whose
 /// np-dependence is absolute, not a fraction of their own value -- a pure
 /// relative bound on them is ill-posed (the m4 measured precedent). The
 /// FIELDS are NOT affected by the summation order (they are compared
 /// byte-for-byte).
 constexpr double kCSRelTol = 1e-12;
-/// Bound on `|mean_strain(a) - E_a|` (the k = 0 bookkeeping self-check:
+/// Bound on `|meanStrain(a) - E_a|` (the k = 0 bookkeeping self-check:
 /// exact by construction, so this only absorbs the summation roundoff; the
 /// exemplar's value).
 constexpr double kMeanStrainTol = 1e-12;
@@ -88,7 +88,7 @@ constexpr std::array<const char*, alouette::homogenization::mechanics::kStrainCo
     kComponentNames = {"xx", "yy", "zz", "xy", "xz", "yz"};
 
 /// The largest file this test ever reads: the global field's byte count
-/// (`kNx kNy` doubles; every slab is a sub-block of it). `read_bytes` refuses
+/// (`kNx kNy` doubles; every slab is a sub-block of it). `readBytes` refuses
 /// anything larger BEFORE allocating: a directory or a corrupt file can report
 /// a bogus stream size, so the size is validated first.
 constexpr std::size_t kMaxReadBytes = static_cast<std::size_t>(kNx) *
@@ -134,7 +134,7 @@ struct LoadRecord {
  * \param rank   This process' rank (used only when `anchor` is false).
  * \return The file name (not a path).
  */
-std::string strain_file_name(int load, int comp, bool anchor, int rank) {
+std::string strainFileName(int load, int comp, bool anchor, int rank) {
   std::string name = anchor ? "strain_" : "slab_";
   name += std::to_string(load);
   name += "_";
@@ -158,7 +158,7 @@ std::string strain_file_name(int load, int comp, bool anchor, int rank) {
  * BEFORE the cell in its own scope (the test_m5_laminate.cxx pattern), so
  * they outlive it.
  *
- * `m5ref::fill_disk` rasterizes in the FIELD's own frame (its file header:
+ * `m5ref::fillDisk` rasterizes in the FIELD's own frame (its file header:
  * an MPI caller that needs a global-index fixture builds its own pattern).
  * A distributed slab's local row j is the GLOBAL row `y0 + j`, so the disk
  * centre is passed shifted (`cy = kDiskCentre - y0`): the resulting pattern
@@ -179,16 +179,16 @@ std::string strain_file_name(int load, int comp, bool anchor, int rank) {
  * \return The cell (never null; construction failures throw). It BORROWS
  *         `lambda` and `mu`: both must outlive it.
  */
-std::unique_ptr<alouette::homogenization::mechanics::MechanicsCell> build_cell(
+std::unique_ptr<alouette::homogenization::mechanics::MechanicsCell> buildCell(
     alouette::Field<double>& lambda, alouette::Field<double>& mu, int y0,
     m5ref::VoxelFractions& fractions) {
-  fractions = m5ref::fill_disk(
+  fractions = m5ref::fillDisk(
       lambda, mu, m5ref::kWillotPhases[0].lambda, m5ref::kWillotPhases[0].mu,
       m5ref::kWillotPhases[1].lambda, m5ref::kWillotPhases[1].mu, kDiskCentre,
       kDiskCentre - static_cast<double>(y0), std::sqrt(kDiskRadiusSquared));
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
   return std::make_unique<alouette::homogenization::mechanics::MechanicsCell>(
-      grid, alouette::Runtime::mpi_comm(), lambda, mu,
+      grid, alouette::Runtime::mpiComm(), lambda, mu,
       alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1,
       alouette::homogenization::mechanics::kAutoMidpoint, alouette::homogenization::mechanics::kAutoMidpoint,
       /*use_anderson=*/false);
@@ -198,18 +198,18 @@ std::unique_ptr<alouette::homogenization::mechanics::MechanicsCell> build_cell(
  * \brief Perturb the strain iterate deterministically, in GLOBAL index space.
  *
  * `strain(a)(i,j) += A sin(2 pi i / Nx + a * (2 pi / 12)) cos(2 pi (y0+j) /
- * Ny)` with A = m5ref::kNoiseAmplitude: the m5ref::perturb_iterate pattern
+ * Ny)` with A = m5ref::kNoiseAmplitude: the m5ref::perturbIterate pattern
  * with the row index taken GLOBAL, so the perturbation is the same function
  * of the global cell at any np (that helper's own header prescribes exactly
  * this for an MPI rank-invariance check). Zero mean and periodic, so it moves
  * the iterate OFF the flat start without disturbing the k = 0 bookkeeping.
- * Call AFTER `set_applied_strain`, which resets the iterate to `eps = E` and
+ * Call AFTER `setAppliedStrain`, which resets the iterate to `eps = E` and
  * clears the Anderson history.
  *
  * \param cell The solver; its six non-const strain(a) views are perturbed.
  * \param y0   Global index of this rank's first owned row.
  */
-void perturb_iterate_global(alouette::homogenization::mechanics::MechanicsCell& cell, int y0) {
+void perturbIterateGlobal(alouette::homogenization::mechanics::MechanicsCell& cell, int y0) {
   for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
     alouette::Field<double>& eps = cell.strain(a);
     const double phase = static_cast<double>(a) * m5ref::kNoisePhaseStep;
@@ -241,9 +241,9 @@ void perturb_iterate_global(alouette::homogenization::mechanics::MechanicsCell& 
  * \param f The field (this rank's slab) to serialize.
  * \return The raw bytes of the field's doubles.
  */
-std::vector<char> field_bytes(const alouette::Field<double>& f) {
+std::vector<char> fieldBytes(const alouette::Field<double>& f) {
   std::vector<char> bytes(f.size() * sizeof(double));
-  std::memcpy(bytes.data(), f.host_data(), bytes.size());
+  std::memcpy(bytes.data(), f.hostData(), bytes.size());
   return bytes;
 }
 
@@ -253,7 +253,7 @@ std::vector<char> field_bytes(const alouette::Field<double>& f) {
  * \param bytes The bytes to write.
  * \return true on success; a diagnostic is printed on failure.
  */
-bool write_bytes(const std::filesystem::path& path,
+bool writeBytes(const std::filesystem::path& path,
                  const std::vector<char>& bytes) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out) {
@@ -274,7 +274,7 @@ bool write_bytes(const std::filesystem::path& path,
  * \param text The content to write.
  * \return true on success; a diagnostic is printed on failure.
  */
-bool write_text(const std::filesystem::path& path, const std::string& text) {
+bool writeText(const std::filesystem::path& path, const std::string& text) {
   std::ofstream out(path, std::ios::trunc);
   if (!out) {
     std::fprintf(stderr, "FAIL: cannot open '%s' for writing\n", path.c_str());
@@ -297,7 +297,7 @@ bool write_text(const std::filesystem::path& path, const std::string& text) {
  * \param bytes     OUT: the file's bytes, resized to the file's length.
  * \return true on success; a diagnostic is printed on failure.
  */
-bool read_bytes(const std::filesystem::path& path, std::size_t max_bytes,
+bool readBytes(const std::filesystem::path& path, std::size_t max_bytes,
                 std::vector<char>& bytes) {
   std::ifstream in(path, std::ios::binary | std::ios::ate);
   if (!in) {
@@ -335,7 +335,7 @@ bool read_bytes(const std::filesystem::path& path, std::size_t max_bytes,
  * \param value OUT: the parsed value.
  * \return true on success; a diagnostic is printed on failure.
  */
-bool read_int_file(const std::filesystem::path& path, int& value) {
+bool readIntFile(const std::filesystem::path& path, int& value) {
   std::ifstream in(path);
   if (!in) {
     std::fprintf(stderr, "FAIL: cannot open '%s' for reading\n", path.c_str());
@@ -369,7 +369,7 @@ bool read_int_file(const std::filesystem::path& path, int& value) {
  * \param values   OUT: the parsed values, in file order.
  * \return true on success; a diagnostic is printed on failure.
  */
-bool read_hex_floats(const std::filesystem::path& path, std::size_t expected,
+bool readHexFloats(const std::filesystem::path& path, std::size_t expected,
                      std::vector<double>& values) {
   std::ifstream in(path);
   if (!in) {
@@ -405,11 +405,11 @@ bool read_hex_floats(const std::filesystem::path& path, std::size_t expected,
  * \brief Run the five unit loads on the cell: set, perturb (global indices),
  *        solve, record, dump.
  *
- * The load protocol is m5ref::run_one_load's (reset, deterministic
+ * The load protocol is m5ref::runOneLoad's (reset, deterministic
  * perturbation, solve, record), with the global-index perturbation this MPI
  * test needs. The dump happens INSIDE the loop because the cell reuses one
  * set of six iterate fields across the loads: a later load's
- * `set_applied_strain` overwrites an earlier one's, so the slabs must be
+ * `setAppliedStrain` overwrites an earlier one's, so the slabs must be
  * serialized while their load is still live.
  *
  * \param cell    The solver (reused across loads).
@@ -420,7 +420,7 @@ bool read_hex_floats(const std::filesystem::path& path, std::size_t expected,
  * \param records OUT: one evidence record per load, in the sweep order.
  * \return Number of failed writes (0 on success).
  */
-int run_all_loads(alouette::homogenization::mechanics::MechanicsCell& cell, int y0,
+int runAllLoads(alouette::homogenization::mechanics::MechanicsCell& cell, int y0,
                   const std::filesystem::path& dir, int rank, bool anchor,
                   std::array<LoadRecord, kNumLoads>& records) {
   int write_fails = 0;
@@ -428,8 +428,8 @@ int run_all_loads(alouette::homogenization::mechanics::MechanicsCell& cell, int 
     const int load = m5ref::kLoadComponents2d[static_cast<std::size_t>(l)];
     std::array<double, alouette::homogenization::mechanics::kStrainComponents> E{};
     E[static_cast<std::size_t>(load)] = 1.0;
-    cell.set_applied_strain(E);
-    perturb_iterate_global(cell, y0);
+    cell.setAppliedStrain(E);
+    perturbIterateGlobal(cell, y0);
     const bool converged = cell.solve(kMaxIter, kEtaTol);
 
     LoadRecord& rec = records[static_cast<std::size_t>(l)];
@@ -438,13 +438,13 @@ int run_all_loads(alouette::homogenization::mechanics::MechanicsCell& cell, int 
     rec.iterations = cell.iterations();
     rec.converged = converged;
     for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
-      rec.mean_stress[static_cast<std::size_t>(a)] = cell.mean_stress(a);
-      rec.mean_strain[static_cast<std::size_t>(a)] = cell.mean_strain(a);
+      rec.mean_stress[static_cast<std::size_t>(a)] = cell.meanStress(a);
+      rec.mean_strain[static_cast<std::size_t>(a)] = cell.meanStrain(a);
     }
 
     for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
-      const std::vector<char> bytes = field_bytes(cell.strain(a));
-      if (!write_bytes(dir / strain_file_name(load, a, anchor, rank), bytes)) {
+      const std::vector<char> bytes = fieldBytes(cell.strain(a));
+      if (!writeBytes(dir / strainFileName(load, a, anchor, rank), bytes)) {
         ++write_fails;
       }
     }
@@ -460,17 +460,17 @@ int run_all_loads(alouette::homogenization::mechanics::MechanicsCell& cell, int 
  * The budget check is the guard on the file header's determinism argument: if
  * a solve stopped early, the comparison would no longer be between like
  * iterates. The k = 0 check is the driver's mean-strain invariant
- * (`<eps> = E` to roundoff); mean_strain() is globally reduced, so every rank
+ * (`<eps> = E` to roundoff); meanStrain() is globally reduced, so every rank
  * sees the same value. It is a rank-LOCAL diagnostic; the verdict is still
- * rank 0's (the commented SPMD argument in run_default covers how a bad local
+ * rank 0's (the commented SPMD argument in runDefault covers how a bad local
  * state reaches rank 0's decision).
  *
  * \param cell    The solved cell.
- * \param records The per-load evidence from run_all_loads.
+ * \param records The per-load evidence from runAllLoads.
  * \param rank    This process' rank, for the diagnostic lines.
  * \return Number of failed local checks (0 on success).
  */
-int check_local_state(alouette::homogenization::mechanics::MechanicsCell& cell,
+int checkLocalState(alouette::homogenization::mechanics::MechanicsCell& cell,
                       const std::array<LoadRecord, kNumLoads>& records,
                       int rank) {
   int fails = 0;
@@ -502,7 +502,7 @@ int check_local_state(alouette::homogenization::mechanics::MechanicsCell& cell,
       const double stress = rec.mean_stress[static_cast<std::size_t>(a)];
       if (!std::isfinite(stress)) {
         std::fprintf(stderr,
-                     "FAIL: rank %d: load %s: mean_stress(%s) is not finite "
+                     "FAIL: rank %d: load %s: meanStress(%s) is not finite "
                      "(%.17g)\n",
                      rank, load_name,
                      kComponentNames[static_cast<std::size_t>(a)], stress);
@@ -546,7 +546,7 @@ int check_local_state(alouette::homogenization::mechanics::MechanicsCell& cell,
  * \param reference The anchor's bytes.
  * \return 0 when bit-identical, 1 otherwise.
  */
-int compare_bytes(const char* label, const std::vector<char>& computed,
+int compareBytes(const char* label, const std::vector<char>& computed,
                   const std::vector<char>& reference) {
   const std::size_t n = computed.size();
   if (reference.size() != n) {
@@ -602,7 +602,7 @@ int compare_bytes(const char* label, const std::vector<char>& computed,
  * \param global  OUT: the reassembled global bytes, `kNx kNy sizeof(double)`.
  * \return 0 on success, 1 on a missing file or a size mismatch.
  */
-int assemble_field(const std::filesystem::path& dir, int load, int comp,
+int assembleField(const std::filesystem::path& dir, int load, int comp,
                    int np, const std::vector<int>& extents,
                    std::vector<char>& global) {
   const std::size_t row_bytes =
@@ -614,9 +614,9 @@ int assemble_field(const std::filesystem::path& dir, int load, int comp,
   global.reserve(global_bytes);
   for (int r = 0; r < np; ++r) {
     const std::filesystem::path path =
-        dir / strain_file_name(load, comp, /*anchor=*/false, r);
+        dir / strainFileName(load, comp, /*anchor=*/false, r);
     std::vector<char> slab;
-    if (!read_bytes(path, kMaxReadBytes, slab)) {
+    if (!readBytes(path, kMaxReadBytes, slab)) {
       return 1;
     }
     const std::size_t expected =
@@ -655,7 +655,7 @@ int assemble_field(const std::filesystem::path& dir, int load, int comp,
  *                mean_stress columns).
  * \return 0 when every check passed, 1 otherwise.
  */
-int compare_with_anchor(const std::filesystem::path& dir, int np,
+int compareWithAnchor(const std::filesystem::path& dir, int np,
                         const std::array<LoadRecord, kNumLoads>& records) {
   // ---- 1. the layout assumption, checked BEFORE it is used ----------------
   std::vector<int> extents(static_cast<std::size_t>(np), 0);
@@ -666,7 +666,7 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
     int ny_r = 0;
     const std::filesystem::path path =
         dir / ("info_" + std::to_string(r) + ".txt");
-    if (!read_int_file(path, ny_r)) {
+    if (!readIntFile(path, ny_r)) {
       layout_ok = false;
       break;
     }
@@ -696,11 +696,11 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
     const int load = m5ref::kLoadComponents2d[static_cast<std::size_t>(l)];
     for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
       std::vector<char> global;
-      if (assemble_field(dir, load, a, np, extents, global) != 0) {
+      if (assembleField(dir, load, a, np, extents, global) != 0) {
         return 1;
       }
       std::vector<char> anchor;
-      if (!read_bytes(dir / strain_file_name(load, a, /*anchor=*/true, 0),
+      if (!readBytes(dir / strainFileName(load, a, /*anchor=*/true, 0),
                       kMaxReadBytes, anchor)) {
         std::fprintf(stderr,
                      "  (the np=1 anchor must run first: ctest wires this "
@@ -712,7 +712,7 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
           std::string("strain[") +
           kComponentNames[static_cast<std::size_t>(load)] + "][" +
           kComponentNames[static_cast<std::size_t>(a)] + "]";
-      failures += compare_bytes(label.c_str(), global, anchor);
+      failures += compareBytes(label.c_str(), global, anchor);
     }
   }
 
@@ -723,7 +723,7 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
   for (int l = 0; l < kNumLoads; ++l) {
     const int load = m5ref::kLoadComponents2d[static_cast<std::size_t>(l)];
     std::vector<double> values;
-    if (!read_hex_floats(
+    if (!readHexFloats(
             dir / ("stress_" + std::to_string(load) + ".txt"),
             alouette::homogenization::mechanics::kStrainComponents, values)) {
       return 1;
@@ -747,7 +747,7 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
       scale = std::max(scale, std::abs(v));
     }
   }
-  std::printf("  C*: mean_stress evidence (5 columns x 6 entries) vs the "
+  std::printf("  C*: meanStress evidence (5 columns x 6 entries) vs the "
               "anchor, |d| <= %g * scale with scale=%a (max(1, "
               "max|reference|)); the MPI_Allreduce summation order\n",
               kCSRelTol, scale);
@@ -782,20 +782,20 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
  * \param ny_local This rank's local y extent (the house uniform split).
  * \return The broadcast verdict: rank 0's decision, seen by every rank.
  */
-int run_default(const std::filesystem::path& dir, int rank, int np,
+int runDefault(const std::filesystem::path& dir, int rank, int np,
                 int ny_local) {
   const int y0 = rank * ny_local;
   // The law borrows the Lame fields (IsotropicLaw.h): both must outlive the
-  // cell, so they are declared BEFORE it in this scope (see build_cell's doc
+  // cell, so they are declared BEFORE it in this scope (see buildCell's doc
   // for the crash a shorter-lived pair produced).
   alouette::Field<double> lambda("lambda_disk", kNx, ny_local);
   alouette::Field<double> mu("mu_disk", kNx, ny_local);
   m5ref::VoxelFractions fractions;  // the local counts; evidence only at np=1
-  auto cell = build_cell(lambda, mu, y0, fractions);
+  auto cell = buildCell(lambda, mu, y0, fractions);
   std::array<LoadRecord, kNumLoads> records{};
   const int write_fails =
-      run_all_loads(*cell, y0, dir, rank, /*anchor=*/false, records);
-  const int local_fails = check_local_state(*cell, records, rank);
+      runAllLoads(*cell, y0, dir, rank, /*anchor=*/false, records);
+  const int local_fails = checkLocalState(*cell, records, rank);
   if (rank == 0) {
     std::printf("m5.rank_invariance (np=%d): plain scheme "
                 "(use_anderson=false), eta_tol=%g, the 5 2D unit loads x %d "
@@ -817,7 +817,7 @@ int run_default(const std::filesystem::path& dir, int rank, int np,
   // counted into the same all-reduced total as the slab dumps: the
   // comparison cannot run without it.
   const int info_fail =
-      write_text(dir / ("info_" + std::to_string(rank) + ".txt"),
+      writeText(dir / ("info_" + std::to_string(rank) + ".txt"),
                  std::to_string(ny_local) + "\n")
           ? 0
           : 1;
@@ -827,7 +827,7 @@ int run_default(const std::filesystem::path& dir, int rank, int np,
   // fixture at this same np is bit-identical -- would let the test pass on
   // evidence this run never produced. The count is a collective so every
   // rank's failure reaches rank 0's verdict (MPI_COMM_WORLD: what
-  // Runtime::mpi_comm() returns and what the cell reduces over).
+  // Runtime::mpiComm() returns and what the cell reduces over).
   const int local_write_fails = write_fails + info_fail;
   int total_write_fails = 0;
   MPI_Allreduce(&local_write_fails, &total_write_fails, 1, MPI_INT, MPI_SUM,
@@ -836,7 +836,7 @@ int run_default(const std::filesystem::path& dir, int rank, int np,
 
   int verdict = 0;
   if (rank == 0) {
-    verdict = compare_with_anchor(dir, np, records);
+    verdict = compareWithAnchor(dir, np, records);
     if (local_fails != 0) {
       verdict = 1;  // rank 0's own state is broken; it decides.
     }
@@ -880,7 +880,7 @@ int run_default(const std::filesystem::path& dir, int rank, int np,
  *             reference, and a multi-rank anchor run would mislabel it).
  * \return 0 on success, 1 on a failed check or a write failure.
  */
-int run_anchor(const std::filesystem::path& dir, int rank, int np) {
+int runAnchor(const std::filesystem::path& dir, int rank, int np) {
   if (np != 1) {
     if (rank == 0) {
       std::fprintf(stderr,
@@ -894,15 +894,15 @@ int run_anchor(const std::filesystem::path& dir, int rank, int np) {
   }
 
   // The law borrows the Lame fields (IsotropicLaw.h): both must outlive the
-  // cell, so they are declared BEFORE it in this scope (see build_cell).
+  // cell, so they are declared BEFORE it in this scope (see buildCell).
   alouette::Field<double> lambda("lambda_disk", kNx, kNy);
   alouette::Field<double> mu("mu_disk", kNx, kNy);
   m5ref::VoxelFractions fractions;
-  auto cell = build_cell(lambda, mu, 0, fractions);
+  auto cell = buildCell(lambda, mu, 0, fractions);
   std::array<LoadRecord, kNumLoads> records{};
   const int write_fails =
-      run_all_loads(*cell, 0, dir, rank, /*anchor=*/true, records);
-  int failures = check_local_state(*cell, records, rank) + write_fails;
+      runAllLoads(*cell, 0, dir, rank, /*anchor=*/true, records);
+  int failures = checkLocalState(*cell, records, rank) + write_fails;
 
   std::printf("  plain scheme (use_anderson=false, eta_tol=%g): %d loads x %d "
               "iterations\n",
@@ -921,7 +921,7 @@ int run_anchor(const std::filesystem::path& dir, int rank, int np) {
           std::abs(rec.mean_strain[static_cast<std::size_t>(a)] - want));
     }
     std::printf("  load %s: iterations=%d eta_final=%.6e <eps_%s>=%.17g "
-                "max|mean_strain-E|=%.3e\n",
+                "max|meanStrain-E|=%.3e\n",
                 kComponentNames[static_cast<std::size_t>(rec.component)],
                 rec.iterations, rec.eta,
                 kComponentNames[static_cast<std::size_t>(rec.component)],
@@ -942,7 +942,7 @@ int run_anchor(const std::filesystem::path& dir, int rank, int np) {
                         .mean_stress[static_cast<std::size_t>(a)]);
       text += line;
     }
-    if (!write_text(dir / ("stress_" + std::to_string(load) + ".txt"),
+    if (!writeText(dir / ("stress_" + std::to_string(load) + ".txt"),
                     text)) {
       ++failures;
     }
@@ -971,7 +971,7 @@ int run_anchor(const std::filesystem::path& dir, int rank, int np) {
  *
  * `--anchor` is optional: the ctest wiring of this trio passes only the
  * output directory, so np = 1 IS the anchor mode. An explicit `--anchor` at
- * np > 1 is refused by run_anchor rather than mislabelling its output.
+ * np > 1 is refused by runAnchor rather than mislabelling its output.
  *
  * \param argc The process' argument count (argv[1] is the output directory,
  *             argv[2], when present, must be --anchor).
@@ -1039,9 +1039,9 @@ int run(int argc, char** argv) {
   }
 
   if (anchor) {
-    return run_anchor(dir, rank, np);
+    return runAnchor(dir, rank, np);
   }
-  return run_default(dir, rank, np, kNy / np);
+  return runDefault(dir, rank, np, kNy / np);
 }
 
 }  // namespace

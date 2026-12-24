@@ -88,7 +88,7 @@ class FrozenTangentLaw final
 
   /// The law carries a tangent (the constant `C0`).
   /// \return Always true.
-  bool supports_tangent() const override { return true; }
+  bool supportsTangent() const override { return true; }
 
   /**
    * \brief The stress plus the CONSTANT tangent `C0` (36 row-major fields).
@@ -97,7 +97,7 @@ class FrozenTangentLaw final
    * \param sigma   OUT: the six per-voxel stress components (overwritten).
    * \param tangent OUT: the 36 per-voxel tangent fields, `K[a*6+b]`.
    */
-  void stress_and_tangent(
+  void stressAndTangent(
       const std::vector<alouette::Field<double>>& strain,
       std::vector<alouette::Field<double>>& sigma,
       std::vector<alouette::Field<double>>& tangent) override {

@@ -96,7 +96,7 @@ different microstructure, and the review that caught it is why this cell is
 
 The interface energies do NOT depend on the width: `sqrt(kappa m) = 3.182`,
 `sigma_mm = 1.5` and `sigma_mb = 1.167 J/m2` exactly (Eq. 15). This is NOT
-`kim_parameters()` (that factory is Kim's 480 nm interface, its 6.4e-21
+`kimParameters()` (that factory is Kim's 480 nm interface, its 6.4e-21
 diffusivities and its zero matrix fractions); the mix is the SLOTH
 reference's own choice, and it is deliberate. Note the temperature mix: Kim's
 curvatures and the 2.507e-13 matrix fraction are 1200 K values, while Kim's
@@ -227,7 +227,7 @@ OMP_NUM_THREADS=1 OMP_PROC_BIND=false \
 ```
 
 Host remains the default. Both the C++ driver and the Python mirror use the
-composable `FieldState` (`make_periodic_state` / `FieldState.periodic`),
+composable `FieldState` (`makePeriodicState` / `FieldState.periodic`),
 `SpectralEvolutionProblem` wrapping `FissionGas`, and `VtiPostProcessing`
 (with `with alouette.session():` in Python). The CUDA path runs the same
 `FissionGas` model through the device companion qualified by
@@ -251,7 +251,7 @@ binding's defaults are Kim's 480 nm set), and writes
 `--device host` (the default) is the same run as before. The mirror is SERIAL
 ONLY (np = 1): the binding
 returns the model's derived fields as the LOCAL slab, so the mirror's
-c construction cannot feed `set_field` at np > 1 until the stage-5 binding
+c construction cannot feed `setField` at np > 1 until the stage-5 binding
 coverage lands, and it refuses `alouette.size() > 1` up front with that
 reason. The C++ driver IS correct under `mpirun` (every diagnostic is a
 global reduction, and the writer picks the `.pvti` mosaic by itself) -- run

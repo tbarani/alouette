@@ -4,7 +4,7 @@
 # \file mechanics_cell.py
 # \brief Python mirror of examples/13_mechanics_cell: M5 steady elastic cell
 #        problem on the 2D 25%-area Willot disk using IsotropicLaw and
-#        MechanicsCell.effective_stiffness().
+#        MechanicsCell.effectiveStiffness().
 # \author Tommaso Barani
 
 import math
@@ -32,7 +32,7 @@ COMPONENT_NAMES = ("xx", "yy", "zz", "xy", "xz", "yz")
 ZZ_INDEX = 2
 
 
-def build_disk_lame(nx_global, ny_global, ox0, oy0, local_nx, local_ny):
+def buildDiskLame(nx_global, ny_global, ox0, oy0, local_nx, local_ny):
     """Build local (1, local_ny, local_nx) Lame arrays for the 2D Willot disk.
 
     \\param nx_global Global cell count along x.
@@ -62,12 +62,12 @@ def build_disk_lame(nx_global, ny_global, ox0, oy0, local_nx, local_ny):
     )
 
 
-def print_cstar(c_eff):
+def printCstar(c_eff):
     """Print the 6x6 effective stiffness matrix in TFEL true-shear order.
 
     \\param c_eff NumPy array of shape (6, 6).
     """
-    print("   C* (IsotropicLaw + MechanicsCell.effective_stiffness) =")
+    print("   C* (IsotropicLaw + MechanicsCell.effectiveStiffness) =")
     header = "        " + f"{'load:':<6}" + "".join(
         f"{name:>15}" for name in COMPONENT_NAMES
     )
@@ -92,10 +92,10 @@ def _run_body(max_iter):
     """
     grid = alouette.Grid(nx=KNX, ny=KNY, lx=KLX, ly=KLY)
     state = alouette.FieldState.periodic(grid, fft="r2c")
-    ox0, oy0, _ = state.local_origin()
-    local_nx, local_ny, _ = state.local_shape()
+    ox0, oy0, _ = state.localOrigin()
+    local_nx, local_ny, _ = state.localShape()
 
-    lam_local, mu_local, n_incl = build_disk_lame(
+    lam_local, mu_local, n_incl = buildDiskLame(
         KNX, KNY, ox0, oy0, local_nx, local_ny
     )
     law = alouette.IsotropicLaw(lam_local, mu_local)
@@ -126,7 +126,7 @@ def _run_body(max_iter):
         )
 
     try:
-        c_eff = cell.effective_stiffness(
+        c_eff = cell.effectiveStiffness(
             max_iter=max_iter, eta_tol=ETA_TOL, use_newton=False
         )
     except RuntimeError as exc:
@@ -139,7 +139,7 @@ def _run_body(max_iter):
 
     if alouette.rank() == 0:
         print(f"   converged=True (last residual={cell.residual():.3e})")
-        print_cstar(c_eff)
+        printCstar(c_eff)
 
 
 def run(max_iter):

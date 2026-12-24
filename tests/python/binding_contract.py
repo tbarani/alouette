@@ -17,27 +17,27 @@ C++ contract, not "what the code printed last time":
     C-order (Nz, Ny, Nx) float64 array -- so a view wraps it with no copy;
   - the headers' ownership rules (Solver borrows its Model; a field view
     keeps its solver alive through the numpy base object);
-  - the generated registry: model_names() must equal the `name` fields of
+  - the generated registry: modelNames() must equal the `name` fields of
     free_energies/*.json, read from the source tree (the CLI reads the same
     declarations, and the two front-ends must not drift);
   - the refusals the C++ side already owns (non-positive extents, unknown
     model, wrong scatter shape, out-of-range field index) surfacing as
     ValueError / IndexError / RuntimeError, never as a silent truncation;
-  - set_field refuses any NON-3-D input (0-D, 1-D, 2-D, 4-D) with a
+  - setField refuses any NON-3-D input (0-D, 1-D, 2-D, 4-D) with a
     ValueError naming the actual rank, raised BEFORE any shape access, and
     leaves the field unchanged (F10 of the 2026-10-18 audit: the
     binding used to read u.shape(0..2) first, so a 0-D/1-D/2-D input died
     inside the shape access and a 4-D input got a bogus 3-tuple message);
   - a valid but non-contiguous 3-D input is still accepted (the scatter
     reads through unchecked<3>() and must honour strides);
-  - A04 (the 2026-11-09 audit): `Model.derived_field` refuses a
+  - A04 (the 2026-11-09 audit): `Model.derivedField` refuses a
     model/solver field-count mismatch with ValueError BEFORE the model
     kernel indexes the supplied vector: pre-fix it read past the end and
     SIGSEGV'd the interpreter (so this case must run in-process);
   - A06 (the 2026-11-09 audit): `advance(h, t)` refuses a non-positive,
     NaN or infinite step and a non-finite stage time with ValueError, and a
     refused call leaves the fields and the clock bit-identical (the same
-    predicate the constructor and set_dt use).
+    predicate the constructor and setDt use).
 
 THE ZERO-COPY PROOF CARRIES ITS OWN NEGATIVE CONTROL. `v += 0.25` writes
 through the view and the companion assertion reads the SOLVER's state
@@ -127,7 +127,7 @@ def check(ok, label, detail=None):
     return bool(ok)
 
 
-def expect_raises(exc_type, fn, label, msg_all=()):
+def expectRaises(exc_type, fn, label, msg_all=()):
     """PASS when fn() raises `exc_type` whose message contains `msg_all`.
 
     A wrong exception type or no exception at all is a FAIL with the
@@ -173,7 +173,7 @@ def finish():
             os._exit(1)
         sys.exit(1)
     print("PASS: m8.binding_contract -- {0} checks: init guard, exception "
-          "mapping, non-3-D set_field refusals, zero-copy view, byte-exact "
+          "mapping, non-3-D setField refusals, zero-copy view, byte-exact "
           "scatter/gather, keep_alive, strict finalize".format(_checks),
           flush=True)
     sys.exit(0)
@@ -193,15 +193,15 @@ except Exception as exc:
           "raised {0}: {1}".format(type(exc).__name__, exc))
     finish()
 
-expect_raises(RuntimeError, alouette.rank,
+expectRaises(RuntimeError, alouette.rank,
               "rank() before init() raises RuntimeError naming init",
               msg_all=("init",))
-expect_raises(RuntimeError, alouette.size,
+expectRaises(RuntimeError, alouette.size,
               "size() before init() raises RuntimeError")
-expect_raises(RuntimeError, lambda: alouette.Solver(grid, model, dt=DT),
+expectRaises(RuntimeError, lambda: alouette.Solver(grid, model, dt=DT),
               "Solver() before init() raises RuntimeError")
-expect_raises(RuntimeError, alouette.configure_cuda,
-              "configure_cuda() before MPI init raises RuntimeError",
+expectRaises(RuntimeError, alouette.configureCuda,
+              "configureCuda() before MPI init raises RuntimeError",
               msg_all=("mpi4py.MPI", "before alouette.init()"))
 
 # --- 2. init ----------------------------------------------------------------
@@ -221,32 +221,32 @@ check(size == 1, "size() == 1",
       "size() returned {0}; the ctest entry runs without mpirun".format(size))
 
 # --- 3. the generated registry vs the declarations --------------------------
-names = alouette.model_names()
+names = alouette.modelNames()
 check(isinstance(names, list) and names == sorted(names),
-      "model_names() is a sorted list")
+      "modelNames() is a sorted list")
 declared = sorted(
     json.loads(path.read_text())["name"]
     for path in (ROOT / "free_energies").glob("*.json"))
 check(names == declared,
-      "model_names() equals the sorted name fields of free_energies/*.json",
+      "modelNames() equals the sorted name fields of free_energies/*.json",
       "module-only: {0}; free_energies-only: {1}".format(
           sorted(set(names) - set(declared)),
           sorted(set(declared) - set(names))))
 
 # --- 4. unknown model: refused, listing what exists -------------------------
-expect_raises(ValueError, lambda: alouette.Model("definitely_not_a_real_model"),
+expectRaises(ValueError, lambda: alouette.Model("definitely_not_a_real_model"),
               "Model(unknown) raises ValueError listing the available names",
               msg_all=("spinodal_ch", "gp_fixture"))
 
 # --- 5. Grid refusals (the C++ constructor's validation, mapped) ------------
-expect_raises(ValueError, lambda: alouette.Grid(nx=0, ny=8, lx=1.0, ly=1.0),
+expectRaises(ValueError, lambda: alouette.Grid(nx=0, ny=8, lx=1.0, ly=1.0),
               "Grid(nx=0, ...) raises ValueError")
-expect_raises(ValueError, lambda: alouette.Grid(nx=8, ny=8, lx=-1.0, ly=1.0),
+expectRaises(ValueError, lambda: alouette.Grid(nx=8, ny=8, lx=-1.0, ly=1.0),
               "Grid(lx=-1.0, ...) raises ValueError")
 
 # --- 6. the live zero-copy view ---------------------------------------------
 solver = alouette.Solver(grid, model, dt=DT)
-solver.set_field(0, np.full(SHAPE, 0.5))
+solver.setField(0, np.full(SHAPE, 0.5))
 view = solver.field(0)
 check(view.shape == SHAPE and view.dtype == np.dtype("float64"),
       "field(0) is a (1, 32, 32) float64 view",
@@ -263,11 +263,11 @@ check(solver.field(0)[0, 7, 9] == 1.0,
       "a single-element write-through is visible through a fresh view")
 
 # --- 7. wrong-scatter-shape refusal names BOTH shapes -----------------------
-expect_raises(ValueError, lambda: solver.set_field(0, np.zeros((NX, NY, NZ))),
-              "set_field with shape (32, 32, 1) raises ValueError naming both",
+expectRaises(ValueError, lambda: solver.setField(0, np.zeros((NX, NY, NZ))),
+              "setField with shape (32, 32, 1) raises ValueError naming both",
               msg_all=("(32, 32, 1)", "(Nz, Ny, Nx)"))
 
-# --- 7b. set_field refuses a non-3-D input BEFORE touching its shape --------
+# --- 7b. setField refuses a non-3-D input BEFORE touching its shape --------
 # F10 (the 2026-10-18 audit): the binding read u.shape(0..2) before checking
 # u.ndim(), so a 0-D/1-D/2-D input died inside the shape access (a
 # deterministic IndexError on pybind11 3.x: "invalid axis: N (ndim = N)";
@@ -283,19 +283,19 @@ for _label, _bad in (
         ("2-D", np.zeros((NY, NX))),
         ("4-D", np.zeros((NZ, NY, NX, 2))),
 ):
-    expect_raises(ValueError,
-                  lambda bad=_bad: solver.set_field(0, bad),
-                  "set_field with a {0} input raises ValueError naming the "
+    expectRaises(ValueError,
+                  lambda bad=_bad: solver.setField(0, bad),
+                  "setField with a {0} input raises ValueError naming the "
                   "expected rank".format(_label),
                   msg_all=("3-D", _label))
     check(np.array_equal(solver.field(0), _before_refusals),
-          "the field is unchanged after the {0} set_field refusal".format(
+          "the field is unchanged after the {0} setField refusal".format(
               _label))
 
-# --- 8. set_field -> gather round trip, byte-exact --------------------------
+# --- 8. setField -> gather round trip, byte-exact --------------------------
 ix, iy = np.meshgrid(np.arange(NX), np.arange(NY), indexing="ij")
 u = (0.5 + 0.1 * np.sin(ix) * np.cos(iy)).reshape(SHAPE)
-solver.set_field(0, u)
+solver.setField(0, u)
 gathered = solver.gather(0)
 if rank != 0:
     check(gathered is None, "gather() returns None on a non-zero rank")
@@ -303,14 +303,14 @@ else:
     check(gathered is not None, "gather() returns the global array on rank 0")
     if gathered is not None:
         check(gathered.tobytes() == np.ascontiguousarray(u).tobytes(),
-              "set_field -> gather round trip is byte-for-byte exact")
+              "setField -> gather round trip is byte-for-byte exact")
         check(np.array_equal(gathered, u),
               "gather() equals the scattered array")
         check(np.array_equal(gathered, solver.field(0)),
               "gather() equals the live field view")
 
 # --- 8b. a valid but NON-CONTIGUOUS 3-D input is still accepted -------------
-# set_field's documented contract is "any strided float64 array with the
+# setField's documented contract is "any strided float64 array with the
 # right shape" (src/python/solver.cxx): the scatter reads through
 # unchecked<3>(), which honours the strides. Pin it -- a regression that
 # demanded C-contiguity would reject a perfectly valid strided view.
@@ -325,10 +325,10 @@ check(not _nc.flags["C_CONTIGUOUS"] and _nc.shape == SHAPE,
       "c_contiguous={0}, strides={1}".format(_nc.flags["C_CONTIGUOUS"],
                                              _nc.strides))
 try:
-    solver.set_field(0, _nc)
-    check(True, "set_field accepts a non-contiguous 3-D input")
+    solver.setField(0, _nc)
+    check(True, "setField accepts a non-contiguous 3-D input")
 except Exception as exc:
-    check(False, "set_field accepts a non-contiguous 3-D input",
+    check(False, "setField accepts a non-contiguous 3-D input",
           "raised {0}: {1}".format(type(exc).__name__, exc))
 _gathered_nc = solver.gather(0)  # collective: every rank calls it
 if rank == 0:
@@ -336,47 +336,47 @@ if rank == 0:
           "the scattered non-contiguous data arrives intact (gather == u)")
 
 # --- 9. out-of-range field indices ------------------------------------------
-expect_raises(IndexError, lambda: solver.field(7), "field(7) raises IndexError")
+expectRaises(IndexError, lambda: solver.field(7), "field(7) raises IndexError")
 # gather validates the index collectively, so the refusal is a RuntimeError
 # naming the failing rank on every rank (the F07-safe contract), not the
 # local-only IndexError field() uses.
-expect_raises(RuntimeError, lambda: solver.gather(7),
+expectRaises(RuntimeError, lambda: solver.gather(7),
               "gather(7) raises the coordinated RuntimeError",
               ("index 7", "out of range"))
 
 # --- 9b. the source-derived workload report ---------------------------------
-_report = solver.workload_report()
+_report = solver.workloadReport()
 check(_report["schema"] == "alouette-solver-workload",
-      "workload_report names its schema")
-check(_report["fields"] == 1 and _report["needs_gradients"] is False,
-      "workload_report describes the spinodal model")
+      "workloadReport names its schema")
+check(_report["fields"] == 1 and _report["needsGradients"] is False,
+      "workloadReport describes the spinodal model")
 check(_report["local_real_cells"] == NX * NY,
-      "workload_report reports this rank's real cells")
+      "workloadReport reports this rank's real cells")
 check(_report["local_spectral_modes"] == (NX // 2 + 1) * NY,
-      "workload_report reports the r2c half spectrum")
-check(_report["transforms_per_step"] == 4,
-      "workload_report counts the four base transforms")
+      "workloadReport reports the r2c half spectrum")
+check(_report["transformsPerStep"] == 4,
+      "workloadReport counts the four base transforms")
 check(_report["bytes"]["total"] ==
       _report["bytes"]["state_real"] + _report["bytes"]["state_spectral"] +
       _report["bytes"]["shared_spectral"] + _report["bytes"]["derivatives"] +
       _report["bytes"]["flux"] + _report["bytes"]["scheme_history"],
-      "workload_report total is the sum of its byte categories")
+      "workloadReport total is the sum of its byte categories")
 check(_report["excluded"] and
       "heffte_plan_and_workspace" in _report["excluded"],
-      "workload_report names the excluded costs")
-check(solver.workload_report() == _report,
-      "workload_report is deterministic")
+      "workloadReport names the excluded costs")
+check(solver.workloadReport() == _report,
+      "workloadReport is deterministic")
 
 # --- 9c. fft="c2c" selects full complex spectrum (not silent r2c) --------
 _c2c_solver = alouette.Solver(grid, model, dt=DT, fft="c2c")
-_c2c_report = _c2c_solver.workload_report()
+_c2c_report = _c2c_solver.workloadReport()
 check(_c2c_report["local_spectral_modes"] == NX * NY,
       "Solver(..., fft='c2c') uses full complex spectrum (Nx * Ny modes)",
       "got {0}, expected {1}".format(_c2c_report["local_spectral_modes"],
                                      NX * NY))
-check(_c2c_solver.run_manifest()["fft"]["representation"] == "c2c",
-      "Solver(..., fft='c2c') records representation='c2c' in run_manifest()")
-expect_raises(ValueError,
+check(_c2c_solver.runManifest()["fft"]["representation"] == "c2c",
+      "Solver(..., fft='c2c') records representation='c2c' in runManifest()")
+expectRaises(ValueError,
               lambda: alouette.Solver(grid, model, dt=DT, fft="bogus"),
               "Solver(..., fft='bogus') raises ValueError",
               msg_all=("unknown fft", "bogus"))
@@ -390,7 +390,7 @@ import mpi4py
 mpi4py.rc.initialize = False
 mpi4py.rc.finalize = False
 from mpi4py import MPI
-expect_raises(ValueError,
+expectRaises(ValueError,
               lambda: alouette.Solver(grid, model, dt=DT, comm=MPI.COMM_NULL),
               "Solver(..., comm=MPI.COMM_NULL) raises ValueError",
               msg_all=("MPI_Comm",))
@@ -427,12 +427,12 @@ except Exception as exc:
 # A04). The check runs IN-PROCESS on purpose: a subprocess wrapper would pass
 # while the interpreter dies.
 _gp = alouette.Model("gp_fixture")
-check(_gp.n_fields() == 2 and model.n_fields() == 1,
+check(_gp.nFields() == 2 and model.nFields() == 1,
       "the A04 fixture is a 2-field GP model against the 1-field CH solver",
-      "gp n_fields={0}, ch n_fields={1}".format(_gp.n_fields(),
-                                                model.n_fields()))
-expect_raises(ValueError, lambda: _gp.derived_field("mu", solver),
-              "derived_field with a mismatched field count raises ValueError",
+      "gp nFields={0}, ch nFields={1}".format(_gp.nFields(),
+                                                model.nFields()))
+expectRaises(ValueError, lambda: _gp.derivedField("mu", solver),
+              "derivedField with a mismatched field count raises ValueError",
               msg_all=("gp_fixture", "declares 2 field(s)",
                        "carries 1 field(s)"))
 del _gp
@@ -441,7 +441,7 @@ del _gp
 # advance(h, t) is the public low-level stage primitive (bound here); h scales
 # every update and t feeds the manufactured source. NaN comparisons are false,
 # so the predicate must be `!(h > 0) || !isfinite(h)` (the constructor and
-# set_dt precedent), and a non-finite t is refused too. A refused call must
+# setDt precedent), and a non-finite t is refused too. A refused call must
 # leave the fields and the clock untouched.
 _state_before_advance = np.array(solver.field(0))  # a copy: the view is live
 _time_before_advance = solver.time()
@@ -454,7 +454,7 @@ for _label, _h, _t in (
         ("advance(+inf, 0)", float("inf"), 0.0),
         ("advance(0.01, +inf)", DT, float("inf")),
 ):
-    expect_raises(ValueError, lambda h=_h, t=_t: solver.advance(h, t),
+    expectRaises(ValueError, lambda h=_h, t=_t: solver.advance(h, t),
                   _label + " raises ValueError")
     check(np.array_equal(solver.field(0), _state_before_advance) and
           solver.time() == _time_before_advance,
@@ -462,7 +462,7 @@ for _label, _h, _t in (
           "time {0} -> {1}".format(_time_before_advance, solver.time()))
 
 # --- 12a. strict finalize() refuses while objects are live ------------------
-refused = expect_raises(RuntimeError, alouette.finalize,
+refused = expectRaises(RuntimeError, alouette.finalize,
                         "finalize() with live Solver objects raises RuntimeError "
                         "naming them",
                         msg_all=("live", "Solver"))
@@ -480,11 +480,11 @@ if refused is None:
 thermal = None
 try:
     thermal = alouette.ThermalPhaseField()
-    check(thermal.name() == "thermal_phase_field" and thermal.n_fields() == 2,
-          "ThermalPhaseField(): name 'thermal_phase_field', n_fields 2",
-          "name={0!r}, n_fields={1}".format(thermal.name(), thermal.n_fields()))
+    check(thermal.name() == "thermal_phase_field" and thermal.nFields() == 2,
+          "ThermalPhaseField(): name 'thermal_phase_field', nFields 2",
+          "name={0!r}, nFields={1}".format(thermal.name(), thermal.nFields()))
 except Exception as exc:
-    check(False, "ThermalPhaseField(): name 'thermal_phase_field', n_fields 2",
+    check(False, "ThermalPhaseField(): name 'thermal_phase_field', nFields 2",
           "raised {0}: {1}".format(type(exc).__name__, exc))
 
 # --- 14. Grid repr ----------------------------------------------------------

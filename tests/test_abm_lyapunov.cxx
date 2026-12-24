@@ -96,8 +96,8 @@ int main(int argc, char** argv) {
       alouette::generated::FreeEnergy_double_well_ch model;
       alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
       alouette::AdamsBashforthMoulton s(grid, model, dt);
-      s.set_predictor_order(2);
-      s.set_corrector_steps(0);
+      s.setPredictorOrder(2);
+      s.setCorrectorSteps(0);
       ic(s.field(0), grid);
       const R r = track(s, steps);
       f1_ab = r.F1;
@@ -109,8 +109,8 @@ int main(int argc, char** argv) {
 
     // The check: neither scheme may let the declared functional rise.
     const std::string base = "scheme.dt_" + std::to_string(dt);
-    rc |= gold::check_le((base + ".si_max_rise").c_str(), rise_si, 0.0);
-    rc |= gold::check_le((base + ".abm_max_rise").c_str(), rise_ab, 0.0);
+    rc |= gold::checkLe((base + ".si_max_rise").c_str(), rise_si, 0.0);
+    rc |= gold::checkLe((base + ".abm_max_rise").c_str(), rise_ab, 0.0);
     if (rise_si > 1e-9 || rise_ab > 1e-9) {
       std::fprintf(stderr,
                    "FAIL: at dt=%.1e a scheme let the Lyapunov rise "

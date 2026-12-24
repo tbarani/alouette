@@ -67,7 +67,7 @@ constexpr double kEtaTol = 0.0;
 
 /// Bound for lambda* across np: the MPI_Allreduce summation order, fixed by
 /// the design note's `m4.rank_invariance_{1,2,4}` row. Applied against the
-/// matrix's magnitude scale (see compare_with_anchor), because the storage's
+/// matrix's magnitude scale (see compareWithAnchor), because the storage's
 /// structural-zero entries are cancellation residues whose np-dependence is
 /// absolute, not a fraction of their own value -- a pure relative bound on
 /// them is ill-posed (measured; see the file header). The fields are NOT
@@ -96,7 +96,7 @@ constexpr const char* kAnchorEps1 = "eps1.bin";
 constexpr const char* kAnchorLambdaStar = "lambda_star.txt";
 
 /// The largest file this test ever reads: the global field's byte count
-/// (`kNx kNy` doubles; every slab is a sub-block of it). `read_bytes` refuses
+/// (`kNx kNy` doubles; every slab is a sub-block of it). `readBytes` refuses
 /// anything larger BEFORE allocating: a directory or a corrupt file can report
 /// a bogus stream size (measured: pointing a slab name at a directory made
 /// `tellg()` return a huge value and an unguarded resize aborted with
@@ -118,7 +118,7 @@ constexpr std::size_t kMaxReadBytes = static_cast<std::size_t>(kNx) *
  * \param lambda The voxel conductivity field (this rank's local slab).
  * \param y0     Global index of this rank's first owned row.
  */
-void fill_disk(alouette::Field<double>& lambda, int y0) {
+void fillDisk(alouette::Field<double>& lambda, int y0) {
   for (int j = 0; j < lambda.extent(1); ++j) {
     const double dj = static_cast<double>(y0 + j) - kDiskCentre;
     for (int i = 0; i < lambda.extent(0); ++i) {
@@ -137,13 +137,13 @@ void fill_disk(alouette::Field<double>& lambda, int y0) {
  * A = kNoiseAmplitude (test_m4_laminate_2d.cxx's helper, with the row index
  * taken GLOBAL so the perturbation is the same function of the global cell at
  * any np). Zero mean and periodic, so it moves the iterate OFF the flat start
- * without disturbing the k = 0 bookkeeping. Call AFTER `set_applied_gradient`,
+ * without disturbing the k = 0 bookkeeping. Call AFTER `setAppliedGradient`,
  * which resets the iterate to `eps = E` and clears the Anderson history.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  * \param y0   Global index of this rank's first owned row.
  */
-void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell, int y0) {
+void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell, int y0) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -172,20 +172,20 @@ void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell, int y
  * \param ny_local This rank's local y extent (the house uniform split).
  * \return The solved cell (never null; construction failures throw).
  */
-std::unique_ptr<alouette::homogenization::thermal::ThermalCell> solve_fixture(int y0,
+std::unique_ptr<alouette::homogenization::thermal::ThermalCell> solveFixture(int y0,
                                                               int ny_local) {
   alouette::Field<double> lambda("lambda_disk", kNx, ny_local);
-  fill_disk(lambda, y0);
+  fillDisk(lambda, y0);
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
   // The plain scheme is REQUIRED for bit-comparability (see the file header).
   // lambda_ref stays NaN, i.e. the D4 midpoint of the field's extremes.
   auto cell = std::make_unique<alouette::homogenization::thermal::ThermalCell>(
-      grid, alouette::Runtime::mpi_comm(), lambda,
+      grid, alouette::Runtime::mpiComm(), lambda,
       alouette::homogenization::thermal::GreenOperatorKind::WillotFD,
       alouette::homogenization::thermal::FaceRule::HarmonicMean,
       std::numeric_limits<double>::quiet_NaN(), /*use_anderson=*/false);
-  cell->set_applied_gradient(kLoad);
-  perturb_iterate(*cell, y0);
+  cell->setAppliedGradient(kLoad);
+  perturbIterate(*cell, y0);
   cell->solve(kMaxIter, kEtaTol);
   return cell;
 }
@@ -197,14 +197,14 @@ std::unique_ptr<alouette::homogenization::thermal::ThermalCell> solve_fixture(in
  * The budget check is the guard on the file header's determinism argument: if
  * a solve stopped early, the comparison would no longer be between like
  * iterates. It is a rank-LOCAL diagnostic; the verdict is still rank 0's (the
- * commented SPMD argument in run_default covers how a bad local state reaches
+ * commented SPMD argument in runDefault covers how a bad local state reaches
  * rank 0's decision).
  *
  * \param cell The solved cell.
  * \param rank This process' rank, for the diagnostic line.
  * \return Number of failed local checks (0 on success).
  */
-int check_local_state(const alouette::homogenization::thermal::ThermalCell& cell, int rank) {
+int checkLocalState(const alouette::homogenization::thermal::ThermalCell& cell, int rank) {
   int fails = 0;
   if (cell.iterations() != kMaxIter) {
     std::fprintf(stderr,
@@ -244,7 +244,7 @@ int check_local_state(const alouette::homogenization::thermal::ThermalCell& cell
  * \param f The field (this rank's slab).
  * \return `sum / (nx ny)` of the local entries.
  */
-double mean_of(const alouette::Field<double>& f) {
+double meanOf(const alouette::Field<double>& f) {
   double sum = 0.0;
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -270,9 +270,9 @@ double mean_of(const alouette::Field<double>& f) {
  * \param f The field (this rank's slab) to serialize.
  * \return The raw bytes of the field's doubles.
  */
-std::vector<char> field_bytes(const alouette::Field<double>& f) {
+std::vector<char> fieldBytes(const alouette::Field<double>& f) {
   std::vector<char> bytes(f.size() * sizeof(double));
-  std::memcpy(bytes.data(), f.host_data(), bytes.size());
+  std::memcpy(bytes.data(), f.hostData(), bytes.size());
   return bytes;
 }
 
@@ -282,7 +282,7 @@ std::vector<char> field_bytes(const alouette::Field<double>& f) {
  * \param bytes The bytes to write.
  * \return true on success; a diagnostic is printed on failure.
  */
-bool write_bytes(const std::filesystem::path& path,
+bool writeBytes(const std::filesystem::path& path,
                  const std::vector<char>& bytes) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out) {
@@ -303,7 +303,7 @@ bool write_bytes(const std::filesystem::path& path,
  * \param text The content to write.
  * \return true on success; a diagnostic is printed on failure.
  */
-bool write_text(const std::filesystem::path& path, const std::string& text) {
+bool writeText(const std::filesystem::path& path, const std::string& text) {
   std::ofstream out(path, std::ios::trunc);
   if (!out) {
     std::fprintf(stderr, "FAIL: cannot open '%s' for writing\n", path.c_str());
@@ -326,7 +326,7 @@ bool write_text(const std::filesystem::path& path, const std::string& text) {
  * \param bytes     OUT: the file's bytes, resized to the file's length.
  * \return true on success; a diagnostic is printed on failure.
  */
-bool read_bytes(const std::filesystem::path& path, std::size_t max_bytes,
+bool readBytes(const std::filesystem::path& path, std::size_t max_bytes,
                 std::vector<char>& bytes) {
   std::ifstream in(path, std::ios::binary | std::ios::ate);
   if (!in) {
@@ -364,7 +364,7 @@ bool read_bytes(const std::filesystem::path& path, std::size_t max_bytes,
  * \param value OUT: the parsed value.
  * \return true on success; a diagnostic is printed on failure.
  */
-bool read_int_file(const std::filesystem::path& path, int& value) {
+bool readIntFile(const std::filesystem::path& path, int& value) {
   std::ifstream in(path);
   if (!in) {
     std::fprintf(stderr, "FAIL: cannot open '%s' for reading\n", path.c_str());
@@ -398,7 +398,7 @@ bool read_int_file(const std::filesystem::path& path, int& value) {
  * \param values   OUT: the parsed values, in file order.
  * \return true on success; a diagnostic is printed on failure.
  */
-bool read_hex_floats(const std::filesystem::path& path, std::size_t expected,
+bool readHexFloats(const std::filesystem::path& path, std::size_t expected,
                      std::vector<double>& values) {
   std::ifstream in(path);
   if (!in) {
@@ -444,7 +444,7 @@ bool read_hex_floats(const std::filesystem::path& path, std::size_t expected,
  * \param reference The anchor's bytes.
  * \return 0 when bit-identical, 1 otherwise.
  */
-int compare_bytes(const char* label, const std::vector<char>& computed,
+int compareBytes(const char* label, const std::vector<char>& computed,
                   const std::vector<char>& reference) {
   const std::size_t n = computed.size();
   if (reference.size() != n) {
@@ -499,7 +499,7 @@ int compare_bytes(const char* label, const std::vector<char>& computed,
  * \param global  OUT: the reassembled global bytes, `kNx kNy sizeof(double)`.
  * \return 0 on success, 1 on a missing file or a size mismatch.
  */
-int assemble_axis(const std::filesystem::path& dir, int axis, int np,
+int assembleAxis(const std::filesystem::path& dir, int axis, int np,
                   const std::vector<int>& extents, std::vector<char>& global) {
   const std::size_t row_bytes =
       static_cast<std::size_t>(kNx) * sizeof(double);
@@ -513,7 +513,7 @@ int assemble_axis(const std::filesystem::path& dir, int axis, int np,
         dir / ("slab" + std::to_string(axis) + "_" + std::to_string(r) +
                ".bin");
     std::vector<char> slab;
-    if (!read_bytes(path, kMaxReadBytes, slab)) {
+    if (!readBytes(path, kMaxReadBytes, slab)) {
       return 1;
     }
     const std::size_t expected =
@@ -550,7 +550,7 @@ int assemble_axis(const std::filesystem::path& dir, int axis, int np,
  * \param cell Rank 0's solved cell, for the `lambda*` comparison.
  * \return 0 when every check passed, 1 otherwise.
  */
-int compare_with_anchor(const std::filesystem::path& dir, int np,
+int compareWithAnchor(const std::filesystem::path& dir, int np,
                         const alouette::homogenization::thermal::ThermalCell& cell) {
   // ---- 1. the layout assumption, checked BEFORE it is used ----------------
   std::vector<int> extents(static_cast<std::size_t>(np), 0);
@@ -561,7 +561,7 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
     int ny_r = 0;
     const std::filesystem::path path =
         dir / ("info_" + std::to_string(r) + ".txt");
-    if (!read_int_file(path, ny_r)) {
+    if (!readIntFile(path, ny_r)) {
       layout_ok = false;
       break;
     }
@@ -589,16 +589,16 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
   std::vector<char> global0;
   std::vector<char> global1;
   int failures = 0;
-  failures += assemble_axis(dir, 0, np, extents, global0);
-  failures += assemble_axis(dir, 1, np, extents, global1);
+  failures += assembleAxis(dir, 0, np, extents, global0);
+  failures += assembleAxis(dir, 1, np, extents, global1);
   if (failures != 0) {
     return 1;
   }
   std::vector<char> anchor0;
   std::vector<char> anchor1;
   {
-    bool anchor_ok = read_bytes(dir / kAnchorEps0, kMaxReadBytes, anchor0);
-    anchor_ok = read_bytes(dir / kAnchorEps1, kMaxReadBytes, anchor1) && anchor_ok;
+    bool anchor_ok = readBytes(dir / kAnchorEps0, kMaxReadBytes, anchor0);
+    anchor_ok = readBytes(dir / kAnchorEps1, kMaxReadBytes, anchor1) && anchor_ok;
     if (!anchor_ok) {
       std::fprintf(stderr,
                    "  (the np=1 anchor must run first: ctest wires this mode "
@@ -607,12 +607,12 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
       return 1;
     }
   }
-  failures += compare_bytes("eps0", global0, anchor0);
-  failures += compare_bytes("eps1", global1, anchor1);
+  failures += compareBytes("eps0", global0, anchor0);
+  failures += compareBytes("eps1", global1, anchor1);
 
   // ---- 3. lambda*: the one documented non-bit comparison ------------------
   std::vector<double> reference;
-  if (!read_hex_floats(dir / kAnchorLambdaStar, 9, reference)) {
+  if (!readHexFloats(dir / kAnchorLambdaStar, 9, reference)) {
     return 1;
   }
   // The magnitude the bound is measured against: the largest |value| in the
@@ -659,10 +659,10 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
  * \param ny_local This rank's local y extent (the house uniform split).
  * \return The broadcast verdict: rank 0's decision, seen by every rank.
  */
-int run_default(const std::filesystem::path& dir, int rank, int np,
+int runDefault(const std::filesystem::path& dir, int rank, int np,
                 int ny_local) {
-  auto cell = solve_fixture(rank * ny_local, ny_local);
-  const int local_fails = check_local_state(*cell, rank);
+  auto cell = solveFixture(rank * ny_local, ny_local);
+  const int local_fails = checkLocalState(*cell, rank);
   if (rank == 0) {
     std::printf("m4.rank_invariance (np=%d): plain scheme, load E=e_x, "
                 "contrast %g, iterations=%d eta_final=%.6e lambda0=%.6f\n",
@@ -673,17 +673,17 @@ int run_default(const std::filesystem::path& dir, int rank, int np,
   // Per-rank dumps: the scopes close the streams before the barrier.
   int write_fails = 0;
   {
-    const std::vector<char> bytes0 = field_bytes(cell->gradient(0));
-    const std::vector<char> bytes1 = field_bytes(cell->gradient(1));
-    if (!write_bytes(dir / ("slab0_" + std::to_string(rank) + ".bin"), bytes0)) {
+    const std::vector<char> bytes0 = fieldBytes(cell->gradient(0));
+    const std::vector<char> bytes1 = fieldBytes(cell->gradient(1));
+    if (!writeBytes(dir / ("slab0_" + std::to_string(rank) + ".bin"), bytes0)) {
       ++write_fails;
     }
-    if (!write_bytes(dir / ("slab1_" + std::to_string(rank) + ".bin"), bytes1)) {
+    if (!writeBytes(dir / ("slab1_" + std::to_string(rank) + ".bin"), bytes1)) {
       ++write_fails;
     }
     // The local y extent of gradient(0): rank 0 sums these over the ranks and
     // refuses to reassemble unless they tile kNy.
-    if (!write_text(dir / ("info_" + std::to_string(rank) + ".txt"),
+    if (!writeText(dir / ("info_" + std::to_string(rank) + ".txt"),
                     std::to_string(cell->gradient(0).extent(1)) + "\n")) {
       ++write_fails;
     }
@@ -693,7 +693,7 @@ int run_default(const std::filesystem::path& dir, int rank, int np,
   // fixture at this same np is bit-identical -- would let the test pass on
   // evidence this run never produced. The count is a collective so every
   // rank's failure reaches rank 0's verdict (MPI_COMM_WORLD: what
-  // Runtime::mpi_comm() returns and what the cell reduces over).
+  // Runtime::mpiComm() returns and what the cell reduces over).
   int total_write_fails = 0;
   MPI_Allreduce(&write_fails, &total_write_fails, 1, MPI_INT, MPI_SUM,
                 MPI_COMM_WORLD);
@@ -701,7 +701,7 @@ int run_default(const std::filesystem::path& dir, int rank, int np,
 
   int verdict = 0;
   if (rank == 0) {
-    verdict = compare_with_anchor(dir, np, *cell);
+    verdict = compareWithAnchor(dir, np, *cell);
     if (local_fails != 0) {
       verdict = 1;  // rank 0's own state is broken; it decides.
     }
@@ -744,7 +744,7 @@ int run_default(const std::filesystem::path& dir, int rank, int np,
  *             reference, and a multi-rank --anchor run would mislabel it).
  * \return 0 on success, 1 on a failed check or a write failure.
  */
-int run_anchor(const std::filesystem::path& dir, int rank, int np) {
+int runAnchor(const std::filesystem::path& dir, int rank, int np) {
   if (np != 1) {
     if (rank == 0) {
       std::fprintf(stderr,
@@ -757,8 +757,8 @@ int run_anchor(const std::filesystem::path& dir, int rank, int np) {
     return 1;
   }
 
-  auto cell = solve_fixture(0, kNy);
-  int failures = check_local_state(*cell, rank);
+  auto cell = solveFixture(0, kNy);
+  int failures = checkLocalState(*cell, rank);
   std::printf("  plain scheme (use_anderson=false, eta_tol=%g): iterations=%d "
               "eta_final=%.6e\n",
               kEtaTol, cell->iterations(), cell->residual());
@@ -767,8 +767,8 @@ int run_anchor(const std::filesystem::path& dir, int rank, int np) {
   // at np=1 the local mean IS the global mean, and it must equal the applied
   // load -- the Green operator leaves k = 0 alone and the driver pins it to E.
   // A dump that is not the bookkept iterate is not a reference.
-  const double mean_x = mean_of(cell->gradient(0));
-  const double mean_y = mean_of(cell->gradient(1));
+  const double mean_x = meanOf(cell->gradient(0));
+  const double mean_y = meanOf(cell->gradient(1));
   std::printf("  k=0 bookkeeping: <eps_0>=%.17g (E=1), <eps_1>=%.17g (E=0)\n",
               mean_x, mean_y);
   if (std::abs(mean_x - 1.0) > kMeanGradientTol) {
@@ -793,10 +793,10 @@ int run_anchor(const std::filesystem::path& dir, int rank, int np) {
   // are written and compared anyway: the file is the STORAGE, not a selection
   // of it, so a future change that leaves different stale entries behind is
   // visible instead of being filtered out by the test.
-  if (!write_bytes(dir / kAnchorEps0, field_bytes(cell->gradient(0)))) {
+  if (!writeBytes(dir / kAnchorEps0, fieldBytes(cell->gradient(0)))) {
     ++failures;
   }
-  if (!write_bytes(dir / kAnchorEps1, field_bytes(cell->gradient(1)))) {
+  if (!writeBytes(dir / kAnchorEps1, fieldBytes(cell->gradient(1)))) {
     ++failures;
   }
   std::string lambda_text;
@@ -807,7 +807,7 @@ int run_anchor(const std::filesystem::path& dir, int rank, int np) {
       lambda_text += line;
     }
   }
-  if (!write_text(dir / kAnchorLambdaStar, lambda_text)) {
+  if (!writeText(dir / kAnchorLambdaStar, lambda_text)) {
     ++failures;
   }
 
@@ -890,9 +890,9 @@ int run(int argc, char** argv) {
   }
 
   if (anchor) {
-    return run_anchor(dir, rank, np);
+    return runAnchor(dir, rank, np);
   }
-  return run_default(dir, rank, np, kNy / np);
+  return runDefault(dir, rank, np, kNy / np);
 }
 
 }  // namespace

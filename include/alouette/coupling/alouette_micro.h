@@ -43,7 +43,7 @@ extern "C" {
 #define AL_MICRO_ERUNTIME 3
 /**
  * \brief An unexpected failure crossed the ABI. The message is in
- *        alouette_micro_last_error; the handle is terminal.
+ *        alouetteMicroLastError; the handle is terminal.
  */
 #define AL_MICRO_EINTERNAL 4
 
@@ -190,7 +190,7 @@ typedef struct {
                             applied; T-lambda refuses a non-zero value, so
                             neutral (zero) is the only accepted one. */
   int map_id;          /**< AL_MICRO_MAP_*: the M6 property map the
-                            alouette_micro_property_field query applies.
+                            alouetteMicroPropertyField query applies.
                             T-lambda/T-feedback: 0..3. T0: not read (the
                             caller's threshold path is its mechanism). */
   int n_sub_max;       /**< The resource cap on the effective substep count.
@@ -217,7 +217,7 @@ typedef struct {
   double chemical_potential[2]; /**< AL_MICRO_PHASE_FIELD: the matrix mu_g,
                             mu_v, mapped by the adapter (design 3.8). Stored
                             and validated; the reservoir exchange that would
-                            consume them is S4 scope and alouette_micro_exchange
+                            consume them is S4 scope and alouetteMicroExchange
                             names the refusal. */
   double time;         /**< The macro clock (s); finite and >= 0. */
   double dt;           /**< The macro step (s); finite and > 0. The micro
@@ -230,13 +230,13 @@ typedef struct {
  *
  * Call AFTER the host's MPI_Init (the ordered lifecycle above) and BEFORE any
  * create. The second call before finalize is a no-op. After
- * alouette_micro_finalize this returns AL_MICRO_ERUNTIME: Kokkos cannot be
+ * alouetteMicroFinalize this returns AL_MICRO_ERUNTIME: Kokkos cannot be
  * re-initialized in the same process.
  *
  * \return AL_MICRO_OK, or AL_MICRO_ERUNTIME on a dead or unrecoverable
  *         runtime.
  */
-int alouette_micro_init(void);
+int alouetteMicroInit(void);
 
 /**
  * \brief Finalize the alouette runtime (only what alouette owns).
@@ -247,7 +247,7 @@ int alouette_micro_init(void);
  *
  * \return AL_MICRO_OK, or AL_MICRO_ESTATE when a handle is still live.
  */
-int alouette_micro_finalize(void);
+int alouetteMicroFinalize(void);
 
 /**
  * \brief Create a micro handle.
@@ -259,14 +259,14 @@ int alouette_micro_finalize(void);
  * \param config   The configuration; copied. Must not be NULL.
  * \param mpi_comm The handle's communicator as the house's opaque `void*`
  *                 (the sanctioned MPI_Comm boundary). NULL means
- *                 Runtime::mpi_comm() (MPI_COMM_WORLD). S0 handles are
+ *                 Runtime::mpiComm() (MPI_COMM_WORLD). S0 handles are
  *                 serial: the communicator must have exactly one rank
  *                 (the adapter passes MPI_COMM_SELF).
  * \param err      Caller's message buffer, or NULL.
  * \param err_len  Capacity of `err` in bytes; <= 0 means "no buffer".
  * \return The handle, or NULL on refusal.
  */
-alouette_micro* alouette_micro_create(const alouette_micro_config* config,
+alouette_micro* alouetteMicroCreate(const alouette_micro_config* config,
                                       void* mpi_comm, char* err, int err_len);
 
 /**
@@ -290,13 +290,13 @@ alouette_micro* alouette_micro_create(const alouette_micro_config* config,
  * \param dims   The shape, `n_dims` entries: `{ny, nx}` for dim 2 and
  *               `{nz, ny, nx}` for dim 3, in the (Nz, Ny, Nx) axis order
  *               (z slowest, x fastest), the Python binding's convention.
- *               Note the asymmetry with alouette_micro_field's OUTPUT `dims`,
+ *               Note the asymmetry with alouetteMicroField's OUTPUT `dims`,
  *               which is always the three `{nz, ny, nx}`. Must not be NULL.
  * \return AL_MICRO_OK, or a nonzero refusal code with the message in
- *         alouette_micro_last_error. A validated refusal leaves the previous
+ *         alouetteMicroLastError. A validated refusal leaves the previous
  *         state intact and the handle usable.
  */
-int alouette_micro_set_microstructure(alouette_micro* h, const double* field,
+int alouetteMicroSetMicrostructure(alouette_micro* h, const double* field,
                                      int n_dims, const int* dims);
 
 /**
@@ -318,7 +318,7 @@ int alouette_micro_set_microstructure(alouette_micro* h, const double* field,
  * \param state The state to copy; must not be NULL.
  * \return AL_MICRO_OK, or a nonzero refusal code.
  */
-int alouette_micro_set_macro_state(alouette_micro* h,
+int alouetteMicroSetMacroState(alouette_micro* h,
                                    const alouette_macro_state* state);
 
 /**
@@ -328,7 +328,7 @@ int alouette_micro_set_macro_state(alouette_micro* h,
  * stored macro state -- `Delta_tau = clock_scale * dt` for T0 and T-lambda (the
  * v1 expression, unchanged), `Delta_tau = clock_scale * r(T) * dt` for
  * T-feedback -- then performs the effective substeps through the solver's
- * `set_dt` + `set_substeps` + `step` (n_sub for T0/T-lambda, the T-feedback
+ * `setDt` + `setSubsteps` + `step` (n_sub for T0/T-lambda, the T-feedback
  * policy's `max(n_sub, ceil(Delta_tau / h_tau_max))` otherwise). A failed
  * advance marks the handle TERMINAL: the state may be half-updated, so it is
  * never silently reused.
@@ -338,7 +338,7 @@ int alouette_micro_set_macro_state(alouette_micro* h,
  *         example the FissionGas Q = 0 cell guard) arrives as
  *         AL_MICRO_ESTATE with the model's own message.
  */
-int alouette_micro_advance(alouette_micro* h);
+int alouetteMicroAdvance(alouette_micro* h);
 
 /**
  * \brief Read the micro clock: the solver's ACTUAL tau, never a commanded
@@ -346,8 +346,8 @@ int alouette_micro_advance(alouette_micro* h);
  *
  * AL_MICRO_PHASE_FIELD only, on every case (a T0 handle included: reading the
  * plain solver clock is not the effective clock and acquires nothing). The
- * value changes at alouette_micro_advance and alouette_micro_load and is reset
- * to 0 by alouette_micro_set_microstructure. Once r(T) varies, this readback
+ * value changes at alouetteMicroAdvance and alouetteMicroLoad and is reset
+ * to 0 by alouetteMicroSetMicrostructure. Once r(T) varies, this readback
  * is the authority: inferring tau from clock_scale times elapsed macro time is
  * then wrong.
  *
@@ -358,7 +358,7 @@ int alouette_micro_advance(alouette_micro* h);
  * \return AL_MICRO_OK, or a nonzero refusal code (AL_MICRO_ESTATE for the
  *         thermal kind, which is solved and has no micro clock).
  */
-int alouette_micro_tau(alouette_micro* h, double* tau);
+int alouetteMicroTau(alouette_micro* h, double* tau);
 
 /**
  * \brief Solve the steady cell problem (AL_MICRO_THERMAL only).
@@ -370,7 +370,7 @@ int alouette_micro_tau(alouette_micro* h, double* tau);
  * \param h The handle.
  * \return AL_MICRO_OK, or a nonzero refusal code.
  */
-int alouette_micro_solve(alouette_micro* h);
+int alouetteMicroSolve(alouette_micro* h);
 
 /**
  * \brief Copy the cached d*d effective conductivity, row major.
@@ -382,7 +382,7 @@ int alouette_micro_solve(alouette_micro* h);
  * \param lambda_star Output: `lambda_star[i*d + j]`, must not be NULL.
  * \return AL_MICRO_OK, or a nonzero refusal code.
  */
-int alouette_micro_effective(alouette_micro* h, double* lambda_star);
+int alouetteMicroEffective(alouette_micro* h, double* lambda_star);
 
 /**
  * \brief Compute and copy the mean current `<J> = lambda* . E`.
@@ -398,7 +398,7 @@ int alouette_micro_effective(alouette_micro* h, double* lambda_star);
  * \param flux Output: d values, must not be NULL.
  * \return AL_MICRO_OK, or a nonzero refusal code.
  */
-int alouette_micro_flux(alouette_micro* h, double* flux);
+int alouetteMicroFlux(alouette_micro* h, double* flux);
 
 /**
  * \brief Report the gas transfer OUT of the micro cell, per species.
@@ -417,7 +417,7 @@ int alouette_micro_flux(alouette_micro* h, double* flux);
  * \param exchange Output: 2 values, must not be NULL.
  * \return A nonzero refusal code (AL_MICRO_ESTATE).
  */
-int alouette_micro_exchange(alouette_micro* h, double* exchange);
+int alouetteMicroExchange(alouette_micro* h, double* exchange);
 
 /**
  * \brief Copy one field of the phase-field solver.
@@ -436,7 +436,7 @@ int alouette_micro_exchange(alouette_micro* h, double* exchange);
  * \param dims Output: three ints, filled with {nz, ny, nx}; must not be NULL.
  * \return AL_MICRO_OK, or a nonzero refusal code (including an unknown name).
  */
-int alouette_micro_field(alouette_micro* h, const char* name, double* data,
+int alouetteMicroField(alouette_micro* h, const char* name, double* data,
                          int* dims);
 
 /**
@@ -447,7 +447,7 @@ int alouette_micro_field(alouette_micro* h, const char* name, double* data,
  * T0 or Lane F handle REFUSES (its threshold map stays the caller's mechanism
  * and its fingerprint does not move). The phase conductivities are evaluated
  * from THIS handle's declared law at the temperature stored by
- * alouette_micro_set_macro_state -- the caller never supplies phase values, so
+ * alouetteMicroSetMacroState -- the caller never supplies phase values, so
  * the law has one implementation. The evolved conserved field is mapped
  * through `alouette::homogenization::composite::PhaseFieldMap` (the M6
  * coexistence-normalized map, never a raw [0, 1] reading of the field), and the
@@ -459,7 +459,7 @@ int alouette_micro_field(alouette_micro* h, const char* name, double* data,
  * contract; with the S0 serial handle that is MPI_COMM_SELF. A macro state
  * must have been accepted first: its temperature is the query's only input.
  *
- * Ownership and lifetime are alouette_micro_field's: `data` is caller-owned,
+ * Ownership and lifetime are alouetteMicroField's: `data` is caller-owned,
  * nz*ny*nx doubles in C order with x fastest, and a successful call writes
  * every value.
  *
@@ -472,7 +472,7 @@ int alouette_micro_field(alouette_micro* h, const char* name, double* data,
  *                        be NULL.
  * \return AL_MICRO_OK, or a nonzero refusal code.
  */
-int alouette_micro_property_field(alouette_micro* h, double* data, int* dims,
+int alouetteMicroPropertyField(alouette_micro* h, double* data, int* dims,
                                   long long* band_voxels,
                                   long long* fallback_voxels);
 
@@ -487,7 +487,7 @@ int alouette_micro_property_field(alouette_micro* h, double* data, int* dims,
  * \param path The HDF5 file; must not be NULL or empty.
  * \return AL_MICRO_OK, or a nonzero refusal code.
  */
-int alouette_micro_save(alouette_micro* h, const char* path);
+int alouetteMicroSave(alouette_micro* h, const char* path);
 
 /**
  * \brief Restore the handle's state from an HDF5 checkpoint.
@@ -497,10 +497,10 @@ int alouette_micro_save(alouette_micro* h, const char* path);
  * handle's communicator.
  *
  * \param h    The handle.
- * \param path The HDF5 file written by alouette_micro_save.
+ * \param path The HDF5 file written by alouetteMicroSave.
  * \return AL_MICRO_OK, or a nonzero refusal code.
  */
-int alouette_micro_load(alouette_micro* h, const char* path);
+int alouetteMicroLoad(alouette_micro* h, const char* path);
 
 /**
  * \brief Copy the last refusal message recorded on the handle.
@@ -514,18 +514,18 @@ int alouette_micro_load(alouette_micro* h, const char* path);
  * \param err_len Capacity of `err` in bytes.
  * \return AL_MICRO_OK, or AL_MICRO_EINVAL on a NULL handle.
  */
-int alouette_micro_last_error(alouette_micro* h, char* err, int err_len);
+int alouetteMicroLastError(alouette_micro* h, char* err, int err_len);
 
 /**
  * \brief Destroy a handle. NULL is a no-op.
  *
- * Must be called before alouette_micro_finalize; the handle owns its model,
+ * Must be called before alouetteMicroFinalize; the handle owns its model,
  * solver/cell and copied configuration. It HOLDS, but does not own, the
  * host's communicator (see the file header): nothing is freed for it.
  *
  * \param h The handle to destroy.
  */
-void alouette_micro_destroy(alouette_micro* h);
+void alouetteMicroDestroy(alouette_micro* h);
 
 /**
  * \brief The runtime ABI version string.
@@ -535,7 +535,7 @@ void alouette_micro_destroy(alouette_micro* h);
  *
  * \return A static NUL-terminated string; never NULL.
  */
-const char* alouette_micro_version(void);
+const char* alouetteMicroVersion(void);
 
 #ifdef __cplusplus
 }  /* extern "C" */

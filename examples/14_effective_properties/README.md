@@ -139,18 +139,18 @@ flag (`--map`, `--steps`, `--dt`, `--snapshot-every`, `--lambdas`, `--out`,
 `--help`):
 
 1. **grid & state**: `SpectralGrid2D(128, 128, 64, 64)` paired with
-   `alouette_examples::make_periodic_state(...)`, storing `"phi"` (with
+   `alouette_examples::makePeriodicState(...)`, storing `"phi"` (with
    history), `"lambda"`, and `"f2"` on the exact heFFTe pencil slab.
 2. **evolution**: `SpectralEvolutionProblem` wrapping
    `generated::FreeEnergy_spinodal_ch` with `StabilizedSemiImplicit` (`r2c`).
 3. **homogenization**: `HomogenizationProblem` (`HomogenizationKind::Thermal`)
-   configured with `set_phase_field("phi", -1, 1)`, `set_scalar_map(...)`, and
+   configured with `setPhaseField("phi", -1, 1)`, `setScalarMap(...)`, and
    `max_iter = 20000`, `eta_tol = 1e-8`.
 4. **initial state**: the M1 noise recipe, on this rank's slab, from the
    GLOBAL index (`examples/support.h`), uploaded to device when `--execution cuda`.
 5. **output**: `VtiPostProcessing` writes `phi`, `lambda`, and `f2` frames when
    `--out` is given (staging device fields automatically); `--checkpoint-every`
-   and `--from-checkpoint` use `save_field_state_h5` / `load_field_state_h5`
+   and `--from-checkpoint` use `saveFieldStateH5` / `loadFieldStateH5`
    (parallel HDF5, collective and transactional).
 6. **time loop**: `evolution.solve(state, t, dt)` + `state.update()`; at each
    snapshot step, `hom.solve(state, t, dt)` reports `lambda*(t)`, band voxels,
@@ -236,7 +236,7 @@ file and its restored clock).
   `1.8185333 / 1.8185486` differ by `1.81e-04`, second order in the 0.05 noise.
   The anchor restates the map formula inside the example on purpose; it is a
   *print*, not a second kernel. The kernel is
-  `PhaseFieldMap::scalar_property`, and its check is `m6.scalar_maps`.
+  `PhaseFieldMap::scalarProperty`, and its check is `m6.scalar_maps`.
 * **The lever fraction is the conserved invariant, at the composition.** The
   definition to check is
   $f_2 = (\langle\phi\rangle - c_1)/(c_2 - c_1)$: CH conserves
@@ -380,7 +380,7 @@ Three rules make the form safe:
 * **`--from-checkpoint` refuses flags that do not apply** rather than silently
   ignoring them: `--out`, `--checkpoint-every`, and an explicit `--steps` or
   `--snapshot-every`.
-* **The checkpoint is collective** (every rank calls `load_checkpoint`), and its
+* **The checkpoint is collective** (every rank calls `loadCheckpoint`), and its
   validation covers the model name, the extents, the field count and this
   rank's slab shape, a mismatched restart is an error, never a silently wrong
   run.
@@ -408,12 +408,12 @@ $ echo $?
 An unknown flag is refused with its own name and a pointer to `--help`; a
 missing value is refused at the flag; a malformed `--lambdas` or a
 non-positive/non-finite number names the flag and the token. The grammar is
-`print_usage()`'s, and `--help` exits 0.
+`printUsage()`'s, and `--help` exits 0.
 
 ## Parallel (`mpirun`)
 
 The driver is SPMD and branches on `np` nowhere. Every rank calls every
-collective; `step()`, `lyapunov()`, `save_checkpoint()`/`load_checkpoint()`,
+collective; `step()`, `lyapunov()`, `saveCheckpoint()`/`loadCheckpoint()`,
 the precompute, the two cell solves and the monitor, and only the printing is
 rank-0-guarded. The alignment check runs on every rank and compares that rank's
 own slab, so a decomposition drift is loud before any value is written.
@@ -432,8 +432,8 @@ carries.
   the envelopes and the table all follow. Non-positive or non-finite values are
   refused.
 * **The map**: `--map threshold|h|reuss|voigt`, and the header records it. If
-  you add a fifth rule, the enum and `PhaseFieldMap::scalar_property` change
-  (plus its `m6.scalar_maps` check); the example's `uniform_property` restatement
+  you add a fifth rule, the enum and `PhaseFieldMap::scalarProperty` change
+  (plus its `m6.scalar_maps` check); the example's `uniformProperty` restatement
   is only the $t = 0$ anchor print and must be kept in step.
 * **The schedule**: `--steps`, `--dt`, `--snapshot-every`. The default
   `1000 × 0.05` reaches $t = 50$; a shorter run under `--map voigt` is a quick
@@ -485,7 +485,7 @@ carries.
 `with alouette.session():`, `FieldState.periodic`, `SpectralEvolutionProblem`,
 `HomogenizationProblem(Thermal)`, and `StaggeredCoupling` to print
 $\lambda^\*(t)$, followed by `PhaseFieldMap`, `LaminateLaw`, and
-`MechanicsCell.effective_stiffness(...)` to print $C^\*$ on the final state.
+`MechanicsCell.effectiveStiffness(...)` to print $C^\*$ on the final state.
 
 ```bash
 source ./envAlouette.sh build

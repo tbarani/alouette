@@ -43,7 +43,7 @@ enum class FftKind { C2C, R2C };
  * is UNNORMALISED and the inverse carries the full 1/(Nx*Ny*Nz) normalisation
  * of the REAL box, so the round trip is exact and Parseval holds under that
  * convention. Sums over the spectrum must apply the Hermitian weights when
- * `half_axis() == 0` (weight 1 at `kx = 0` and `kx = Nx/2` for even `Nx`,
+ * `halfAxis() == 0` (weight 1 at `kx = 0` and `kx = Nx/2` for even `Nx`,
  * weight 2 elsewhere); see the file header.
  *
  * Both transforms are COLLECTIVE over the communicator the backend was built
@@ -61,7 +61,7 @@ class FftBackend {
    *         mode by 1), `0` when it is the r2c half along x (weight 1 at
    *         `kx = 0` and at `kx = Nx/2` for even `Nx`, 2 elsewhere).
    */
-  virtual int half_axis() const = 0;
+  virtual int halfAxis() const = 0;
 
   /**
    * \brief Low corner of the local box of the real-space input (this rank's
@@ -72,20 +72,20 @@ class FftBackend {
    * \return The (x, y, z) indices of this rank's first owned cell, expressed in
    *         the global grid rather than as a local offset.
    */
-  virtual std::array<int, 3> inbox_low() const = 0;
+  virtual std::array<int, 3> inboxLow() const = 0;
   /**
    * \brief High corner of the local box of the real-space input (this rank's
    *        owned cells), in GLOBAL index space.
    * \return The (x, y, z) indices of this rank's last owned cell (the box is
    *         inclusive on both ends), in the global grid.
    */
-  virtual std::array<int, 3> inbox_high() const = 0;
+  virtual std::array<int, 3> inboxHigh() const = 0;
   /**
    * \brief Number of real-space cells this rank owns.
    * \return The cell count of `inbox`, i.e. how many elements the inverse
    *         transform reads and writes on this rank.
    */
-  virtual int size_inbox() const = 0;
+  virtual int sizeInbox() const = 0;
 
   /**
    * \brief Low corner of the local box of the spectral output (this rank's
@@ -94,11 +94,11 @@ class FftBackend {
    * For a c2c transform the spectral box has the same shape as the real box.
    * For an r2c transform it is the same box with x shortened to
    * `[0, floor(Nx/2)]`; because x is never split, this still equals
-   * `inbox_low()` on every rank.
+   * `inboxLow()` on every rank.
    *
    * \return The (x, y, z) indices of this rank's first owned spectral cell.
    */
-  virtual std::array<int, 3> outbox_low() const = 0;
+  virtual std::array<int, 3> outboxLow() const = 0;
   /**
    * \brief High corner of the local box of the spectral output (this rank's
    *        owned cells), in GLOBAL index space.
@@ -108,23 +108,23 @@ class FftBackend {
    *
    * \return The (x, y, z) indices of this rank's last owned spectral cell.
    */
-  virtual std::array<int, 3> outbox_high() const = 0;
+  virtual std::array<int, 3> outboxHigh() const = 0;
   /**
    * \brief Number of spectral cells this rank owns.
    *
-   * For c2c this is `size_inbox()`; for r2c it is `(Nx/2+1)*Ny*Nz` in total
+   * For c2c this is `sizeInbox()`; for r2c it is `(Nx/2+1)*Ny*Nz` in total
    * over all ranks (per rank, its own outbox count).
    *
    * \return The cell count of `outbox`, i.e. how many `std::complex<double>`
    *         elements the forward transform writes and the inverse reads on this
    *         rank.
    */
-  virtual int size_outbox() const = 0;
+  virtual int sizeOutbox() const = 0;
 
   /**
    * \brief Forward (real -> spectral) transform, unnormalised.
    *
-   * `in` is a REAL buffer of `size_inbox()` doubles, read-only: backends stage
+   * `in` is a REAL buffer of `sizeInbox()` doubles, read-only: backends stage
    * it internally and never modify it (heFFTe's r2c forward can clobber its
    * input on line grids; `fft.r2c_input_preserved` pins the contract). The
    * transform is unnormalised: the inverse applies
@@ -132,8 +132,8 @@ class FftBackend {
    *
    * Collective over the communicator: every rank must call it.
    *
-   * \param in  Contiguous real-space input of `size_inbox()` doubles.
-   * \param out Contiguous spectral output of `size_outbox()` complex elements.
+   * \param in  Contiguous real-space input of `sizeInbox()` doubles.
+   * \param out Contiguous spectral output of `sizeOutbox()` complex elements.
    */
   virtual void forward(const double* in, std::complex<double>* out) = 0;
   /**
@@ -145,8 +145,8 @@ class FftBackend {
    * only the real part is kept (the spectrum of a real field is Hermitian);
    * for an r2c input the stored half is expanded by heFFTe's c2r.
    *
-   * \param in  Contiguous spectral input of `size_outbox()` complex elements.
-   * \param out Contiguous real-space output of `size_inbox()` `double`
+   * \param in  Contiguous spectral input of `sizeOutbox()` complex elements.
+   * \param out Contiguous real-space output of `sizeInbox()` `double`
    *            elements.
    */
   virtual void inverse(const std::complex<double>* in, double* out) = 0;
@@ -159,10 +159,10 @@ class FftBackend {
  * \param Ny       Global extent along axis 1.
  * \param Nz       Global extent along axis 2; pass 1 for a 2D problem.
  * \param mpi_comm Communicator to decompose over, as an opaque `void*`
- *                 (`Runtime::mpi_comm()`); reinterpreted to `MPI_Comm` inside
+ *                 (`Runtime::mpiComm()`); reinterpreted to `MPI_Comm` inside
  *                 the implementation so that `mpi.h` stays out of the public
  *                 headers.
- * \return A backend owning the plan for this rank's pencil. Its `half_axis()`
+ * \return A backend owning the plan for this rank's pencil. Its `halfAxis()`
  *         is -1 and its spectral box has the real box's shape.
  * \throws std::invalid_argument If the communicator has more ranks than the
  *         decomposition can span, or if an extent is not positive. heFFTe
@@ -170,11 +170,11 @@ class FftBackend {
  *         the rank ceiling is `min(Ny*Nz, Nx*Nz, Nx*Ny)` (measured: a larger np
  *         throws inside heFFTe's plan builder).
  */
-std::unique_ptr<FftBackend> make_heffte_backend_c2c(int Nx, int Ny, int Nz,
+std::unique_ptr<FftBackend> makeHeffteBackendC2c(int Nx, int Ny, int Nz,
                                                      void* mpi_comm);
 
 /**
- * \brief 2D convenience wrapper around make_heffte_backend_c2c (Nz = 1).
+ * \brief 2D convenience wrapper around makeHeffteBackendC2c (Nz = 1).
  * \param Nx       Global extent along axis 0 (the fast/contiguous axis).
  * \param Ny       Global extent along axis 1.
  * \param mpi_comm Communicator to decompose over, as an opaque `void*`.
@@ -183,7 +183,7 @@ std::unique_ptr<FftBackend> make_heffte_backend_c2c(int Nx, int Ny, int Nz,
  *         Nz = 1 collapses to `min(Nx, Ny)`: a single plane offers only `Ny`
  *         lines, so no layout beats the y-split.
  */
-std::unique_ptr<FftBackend> make_heffte_backend_2d_c2c(int Nx, int Ny,
+std::unique_ptr<FftBackend> makeHeffteBackend2dC2c(int Nx, int Ny,
                                                         void* mpi_comm);
 
 /**
@@ -192,14 +192,14 @@ std::unique_ptr<FftBackend> make_heffte_backend_2d_c2c(int Nx, int Ny,
  * The transform is real-to-complex along x only (`r2c_direction = 0`, the
  * contiguous axis). The spectral outbox is halved along x to `Nx/2+1` stored
  * modes; x is NEVER split between ranks, so every rank owns the full x line
- * and `outbox_low() == inbox_low()`.
+ * and `outboxLow() == inboxLow()`.
  *
  * \param Nx       Global extent along axis 0 (the fast/contiguous axis).
  * \param Ny       Global extent along axis 1.
  * \param Nz       Global extent along axis 2; pass 1 for a 2D problem.
  * \param mpi_comm Communicator to decompose over, as an opaque `void*`
- *                 (`Runtime::mpi_comm()`).
- * \return A backend owning the plan for this rank's pencil. Its `half_axis()`
+ *                 (`Runtime::mpiComm()`).
+ * \return A backend owning the plan for this rank's pencil. Its `halfAxis()`
  *         is 0 and `forward()`/`inverse()` take real and complex buffers
  *         respectively.
  * \throws std::invalid_argument If an extent is not positive, if the rank
@@ -209,11 +209,11 @@ std::unique_ptr<FftBackend> make_heffte_backend_2d_c2c(int Nx, int Ny,
  *         process grid would split x (it never does by construction; the
  *         check is structural).
  */
-std::unique_ptr<FftBackend> make_heffte_backend_r2c(int Nx, int Ny, int Nz,
+std::unique_ptr<FftBackend> makeHeffteBackendR2c(int Nx, int Ny, int Nz,
                                                      void* mpi_comm);
 
 /**
- * \brief 2D convenience wrapper around make_heffte_backend_r2c (Nz = 1).
+ * \brief 2D convenience wrapper around makeHeffteBackendR2c (Nz = 1).
  * \param Nx       Global extent along axis 0 (the fast/contiguous axis).
  * \param Ny       Global extent along axis 1.
  * \param mpi_comm Communicator to decompose over, as an opaque `void*`.
@@ -221,7 +221,7 @@ std::unique_ptr<FftBackend> make_heffte_backend_r2c(int Nx, int Ny, int Nz,
  * \throws std::invalid_argument Same ceiling as the 3D factory, which for
  *         Nz = 1 collapses to `min(Ny, Nx/2+1)`.
  */
-std::unique_ptr<FftBackend> make_heffte_backend_2d_r2c(int Nx, int Ny,
+std::unique_ptr<FftBackend> makeHeffteBackend2dR2c(int Nx, int Ny,
                                                         void* mpi_comm);
 
 /**
@@ -237,7 +237,7 @@ std::unique_ptr<FftBackend> make_heffte_backend_2d_r2c(int Nx, int Ny,
  * \throws std::invalid_argument As the matching dedicated factory, plus an
  *         invalid `kind` value.
  */
-std::unique_ptr<FftBackend> make_heffte_backend(FftKind kind, int Nx, int Ny,
+std::unique_ptr<FftBackend> makeHeffteBackend(FftKind kind, int Nx, int Ny,
                                                 int Nz, void* mpi_comm);
 
 }  // namespace alouette

@@ -44,7 +44,7 @@ double pdist(double x, double c) {
 }
 
 /// The periodic order parameter: SOLID (phi=1) on (kA0, kLx) U [0, kS0).
-double phi_profile(double x) {
+double phiProfile(double x) {
   const double dn = 0.5 * (1.0 - std::tanh(pdist(x, kS0) / kEps));
   const double up = 0.5 * (1.0 + std::tanh(pdist(x, kA0) / kEps));
   return dn * up;
@@ -55,7 +55,7 @@ double phi_profile(double x) {
 double F_of(double lam) {
   return std::sqrt(M_PI) * lam * std::erfc(lam) * std::exp(lam * lam);
 }
-double invert_F(double st) {
+double invertF(double st) {
   double lo = 1e-12, hi = 1.0;
   while (F_of(hi) < st) hi *= 2.0;
   for (int k = 0; k < 200; ++k) {
@@ -83,7 +83,7 @@ Kinetics kinetics(double Lphi) {
     const double v = k.lam_eff * std::sqrt(kAlphaL / k.t0);
     k.dT_kin = v * kTm / (3.0 * kEps * Lphi * kSL);
     k.dT_eff = (kTm - kT0) - k.dT_kin;
-    const double next = invert_F(k.dT_eff / kSL);
+    const double next = invertF(k.dT_eff / kSL);
     if (std::fabs(next - k.lam_eff) < 1e-14) {
       k.lam_eff = next;
       break;
@@ -100,7 +100,7 @@ Kinetics kinetics(double Lphi) {
 /// The similarity profile, capped at the interface temperature. `kin` selects
 /// the consistent (interface at T_m - dT_kin) or the original (interface at T_m)
 /// construction; both use the max of the two interfaces' fields.
-double t_target(double x, double tau, const Kinetics& k, bool kin) {
+double tTarget(double x, double tau, const Kinetics& k, bool kin) {
   const double lam = kin ? k.lam_eff : kLambda;
   const double off = kin ? k.dT_kin : 0.0;
   const double dTe = (kTm - kT0) - off;
@@ -138,10 +138,10 @@ class SplitModel : public alouette::ThermalPhaseField {
    */
   explicit SplitModel(alouette::ThermalPhaseFieldParams q)
       : alouette::ThermalPhaseField(q) {}
-  void explicit_rhs(const alouette::ConstFields& u,
+  void explicitRhs(const alouette::ConstFields& u,
                     const alouette::FieldDerivatives& d,
                     const alouette::Fields& N) const override {
-    alouette::ThermalPhaseField::explicit_rhs(u, d, N);
+    alouette::ThermalPhaseField::explicitRhs(u, d, N);
     alouette::Field<double>& f = N[0].get();
     for (int i = 0; i < f.extent(0); ++i) {
       for (int j = 0; j < f.extent(1); ++j) {
@@ -198,16 +198,16 @@ int main(int argc, char** argv) {
 
   const alouette::SpectralGrid grid(kNx, 1, kLx, 1.0);
   alouette::StabilizedSemiImplicit solver(grid, model, dt);
-  solver.set_dealiasing(dealias != 0);
+  solver.setDealiasing(dealias != 0);
   const double t_start = consistent ? kin.t0
                                     : (kS0 / (2.0 * kLambda)) * (kS0 / (2.0 * kLambda));
-  solver.set_time(t_start);
+  solver.setTime(t_start);
   for (int i = 0; i < kNx; ++i) {
     const double x = static_cast<double>(i) * kDx;
-    const double ph = phi_profile(x);
+    const double ph = phiProfile(x);
     solver.field(0).host(i, 0) = ph;
     solver.field(1).host(i, 0) =
-        model.enthalpy(ph, t_target(x, t_start, kin, consistent != 0));
+        model.enthalpy(ph, tTarget(x, t_start, kin, consistent != 0));
   }
 
   std::printf("[L=%-6.4g dt=%-7.3g S=%-5.3g SH=%-5.3g SL=%-4.3g fz=%d IC=%s deal=%d] "

@@ -65,7 +65,7 @@ constexpr double kDiskLam1 = m5ref::kWillotPhases[0].lambda;
 /// Phase 1 shear modulus (`lambda == mu` on this table).
 constexpr double kDiskMu1 = m5ref::kWillotPhases[0].mu;
 
-/// The contrast ladder of `m5.hs_bounds`: phase 2 = `kWillotPhases[1]`
+/// The contrast ladder of `m5.hsBounds`: phase 2 = `kWillotPhases[1]`
 /// scaled by the contrast (10 -> (4, 4), 100 -> (40, 40), 1e4 -> (400,
 /// 400)).
 constexpr int kContrastCount = 3;
@@ -73,7 +73,7 @@ constexpr double kContrasts[kContrastCount] = {10.0, 100.0, 1e4};
 /// The contrast ladder's fixture tags (the `hs` mode's labels).
 constexpr const char* kContrastTags[kContrastCount] = {"c10", "c100", "c1e4"};
 
-/// The opposite-sign pair of `m5.hs_bounds`: phase 2 = (4.0, 0.04), so
+/// The opposite-sign pair of `m5.hsBounds`: phase 2 = (4.0, 0.04), so
 /// kappa = lambda + mu rises 0.8 -> 4.04 while mu falls 0.4 -> 0.04. On an
 /// unordered pair the two role references CROSS (hs_bounds.h's ordering
 /// trap), which is why every comparison below uses the [min, max]
@@ -122,7 +122,7 @@ constexpr double kSymmetryC = 10.0;
 /// Measured: exactly 0.
 constexpr double kMinorFloor = 1e-15;
 
-/// The `m5.mean_strain` floor: `mean_strain(c) == E(c)` holds by
+/// The `m5.mean_strain` floor: `meanStrain(c) == E(c)` holds by
 /// construction after the k = 0 injection (one `MPI_Allreduce` of a field
 /// whose DC mode is pinned), so only the reduction's roundoff remains.
 /// Pinned at 1e-12; the measured worst is 2.77555756156e-15 (the xz
@@ -184,7 +184,7 @@ struct Envelope {
  * \param b The other role reference (the role swap).
  * \return The sorted pair.
  */
-static Envelope envelope_of(double a, double b) {
+static Envelope envelopeOf(double a, double b) {
   Envelope e;
   e.lo = std::min(a, b);
   e.hi = std::max(a, b);
@@ -206,7 +206,7 @@ static Envelope envelope_of(double a, double b) {
  * \param bound The bound it is compared against.
  * \return The signed relative margin (positive when `value > bound`).
  */
-static double relative_margin(double value, double bound) {
+static double relativeMargin(double value, double bound) {
   const double scale =
       std::max(std::max(std::abs(value), std::abs(bound)), 1e-300);
   return (value - bound) / scale;
@@ -220,7 +220,7 @@ static double relative_margin(double value, double bound) {
  * \param b The other value.
  * \return The relative spread (0 when both vanish).
  */
-static double rel_spread(double a, double b) {
+static double relSpread(double a, double b) {
   const double scale = std::max(std::abs(a), std::abs(b));
   return scale > 0.0 ? std::abs(a - b) / scale : 0.0;
 }
@@ -229,7 +229,7 @@ static double rel_spread(double a, double b) {
  * \brief Print one envelope check at full precision and return the
  *        smaller RELATIVE margin to the two ends.
  *
- * The margins are per side (`relative_margin`); the returned value is
+ * The margins are per side (`relativeMargin`); the returned value is
  * NEGATIVE when the value lies outside the envelope, so the caller checks
  * `margin >= kHsMarginFloor` and the printed numbers name the failure.
  *
@@ -238,10 +238,10 @@ static double rel_spread(double a, double b) {
  * \param env   The envelope.
  * \return The smaller relative margin (negative when outside).
  */
-static double print_envelope_margin(const char* name, double value,
+static double printEnvelopeMargin(const char* name, double value,
                                     const Envelope& env) {
-  const double margin_lo = relative_margin(value, env.lo);
-  const double margin_hi = relative_margin(env.hi, value);
+  const double margin_lo = relativeMargin(value, env.lo);
+  const double margin_hi = relativeMargin(env.hi, value);
   std::printf(
       "  ENV %-24s computed=%-19.12g lo=%-19.12g hi=%-19.12g  "
       "margin_lo=%-.4e margin_hi=%-.4e\n",
@@ -263,14 +263,14 @@ static double print_envelope_margin(const char* name, double value,
  * \param limit  The threshold above which the line is an anomaly.
  * \param note   A one-line explanation.
  */
-static void report_finding(const char* name, double value, double limit,
+static void reportFinding(const char* name, double value, double limit,
                            const char* note) {
   std::printf("  FINDING %-30s measured=%.6e threshold=%.1e %s -- %s\n", name,
               value, limit, value > limit ? "EXCEEDED" : "within", note);
 }
 
 /**
- * \brief The guarded sweep: `m5ref::sweep_stiffness` with the exceptions
+ * \brief The guarded sweep: `m5ref::sweepStiffness` with the exceptions
  *        caught and named.
  *
  * A thrown load (the LocalLaw seam refuses a non-finite strain loudly) must
@@ -292,11 +292,11 @@ struct GuardedSweep {
  * \param controls The pre-registered solve controls.
  * \return The sweep and the throw flag.
  */
-static GuardedSweep sweep_guarded(alouette::homogenization::mechanics::MechanicsCell& cell,
+static GuardedSweep sweepGuarded(alouette::homogenization::mechanics::MechanicsCell& cell,
                                   const m5ref::LoadControls& controls) {
   GuardedSweep out;
   try {
-    out.sweep = m5ref::sweep_stiffness(cell, controls);
+    out.sweep = m5ref::sweepStiffness(cell, controls);
   } catch (const std::exception& e) {
     out.threw = true;
     std::printf("   NOTE: the sweep threw: %s\n", e.what());
@@ -321,12 +321,12 @@ static GuardedSweep sweep_guarded(alouette::homogenization::mechanics::Mechanics
  *         evidence line that conflates them is wrong about which one the
  *         run exhibited.
  */
-static bool run_one_load_guarded(alouette::homogenization::mechanics::MechanicsCell& cell,
+static bool runOneLoadGuarded(alouette::homogenization::mechanics::MechanicsCell& cell,
                                  int component,
                                  const m5ref::LoadControls& controls,
                                  m5ref::LoadEvidence& evidence) {
   try {
-    evidence = m5ref::run_one_load(cell, component, controls);
+    evidence = m5ref::runOneLoad(cell, component, controls);
   } catch (const std::exception& e) {
     std::printf("   NOTE: the load threw: %s\n", e.what());
     return false;
@@ -343,7 +343,7 @@ static bool run_one_load_guarded(alouette::homogenization::mechanics::MechanicsC
  *        (the convention `m5.symmetry` checks on), `false` the raw stored
  *        matrix.
  */
-static void print_stiffness(const char* tag, const m5ref::Stiffness6& s,
+static void printStiffness(const char* tag, const m5ref::Stiffness6& s,
                             bool nu_corrected) {
   std::printf("   %s 6x6 %s:\n", tag,
               nu_corrected ? "(C_tensor = at/nu_B)" : "(stored at)");
@@ -402,33 +402,33 @@ constexpr const char* kP4mFamilyName[4] = {"{xx,yy}x{xy}", "{xx,yy}x{xz,yz}",
  *
  * \return 0 when both throw-free reports came back, non-zero otherwise.
  */
-static int run_hs_reference_math() {
+static int runHsReferenceMath() {
   int failures = 0;
   std::printf("-- reference math (the bounds' own self-checks, FIRST):\n");
   try {
-    const m5ref::HsCheckReport rep = m5ref::check_hs_reference_math();
+    const m5ref::HsCheckReport rep = m5ref::checkHsReferenceMath();
     std::printf(
-        "   REF m5ref::check_hs_reference_math: checks=%d worst_rel=%.3e "
+        "   REF m5ref::checkHsReferenceMath: checks=%d worst_rel=%.3e "
         "(algebra tol %.1e, FD tol %.1e)\n",
         rep.checks, rep.worst_rel, m5ref::kHsCheckRel, m5ref::kHsFdRel);
     gold::record("hs.ref.hs_checks", static_cast<double>(rep.checks));
     gold::record("hs.ref.hs_worst_rel", rep.worst_rel);
   } catch (const std::exception& e) {
-    std::fprintf(stderr, "FAIL: hs: check_hs_reference_math threw: %s\n",
+    std::fprintf(stderr, "FAIL: hs: checkHsReferenceMath threw: %s\n",
                  e.what());
     ++failures;
   }
   try {
-    const m5ref::EshelbyCheckReport rep = m5ref::check_eshelby_reference_math();
+    const m5ref::EshelbyCheckReport rep = m5ref::checkEshelbyReferenceMath();
     std::printf(
-        "   REF m5ref::check_eshelby_reference_math: checks=%d worst_rel=%.3e "
+        "   REF m5ref::checkEshelbyReferenceMath: checks=%d worst_rel=%.3e "
         "(in units of its own checking tolerance; 1.0 would be a violation)\n",
         rep.checks, rep.worst_rel);
     gold::record("hs.ref.eshelby_checks", static_cast<double>(rep.checks));
     gold::record("hs.ref.eshelby_worst_rel", rep.worst_rel);
   } catch (const std::exception& e) {
     std::fprintf(stderr,
-                 "FAIL: hs: check_eshelby_reference_math threw: %s\n",
+                 "FAIL: hs: checkEshelbyReferenceMath threw: %s\n",
                  e.what());
     ++failures;
   }
@@ -440,20 +440,20 @@ static int run_hs_reference_math() {
  *        response lies BELOW `mu_HS-`, proving the isotropic shear envelope
  *        cannot be a bound for an anisotropic fixture.
  *
- * No solve: the closed form `laminate_stiffness_x1` (pinned by
+ * No solve: the closed form `laminateStiffnessX1` (pinned by
  * `m5.laminate_exact`) at the pre-registered values `(0.4, 0.4) / (4, 4)`,
  * `f2 = 0.5`, contrast 10.
  *
  * \return 0 when the witness reproduces, non-zero otherwise.
  */
-static int run_hs_witness() {
+static int runHsWitness() {
   std::printf(
       "\n-- the anisotropy witness (closed form, no solve): the x1-laminate\n"
       "   C1212/2 at f2 = 0.5 must lie BELOW mu_HS- at the same data.\n");
   const m5ref::Stiffness6 lam =
-      m5ref::laminate_stiffness_x1(kDiskLam1, kDiskMu1, 4.0, 4.0, 0.5);
+      m5ref::laminateStiffnessX1(kDiskLam1, kDiskMu1, 4.0, 4.0, 0.5);
   const double mu_laminate = 0.5 * lam.at(3, 3);
-  const double mu_hs_lower = m5ref::mu_hs_lower_2d(
+  const double mu_hs_lower = m5ref::muHsLower2d(
       kDiskLam1 + kDiskMu1, kDiskMu1, 8.0, 4.0, 0.5);
   std::printf(
       "   laminate at(3,3)/2 = %.12g (the harmonic mean)  vs  mu_HS- = "
@@ -475,7 +475,7 @@ static int run_hs_witness() {
  * \param mu2  Phase 2 shear modulus.
  * \return The number of failed checks.
  */
-static int run_hs_fixture(const char* tag, double lam2, double mu2) {
+static int runHsFixture(const char* tag, double lam2, double mu2) {
   int failures = 0;
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
   const double radius =
@@ -484,7 +484,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
   alouette::Field<double> lambda("lambda_hs", kNx, kNy);
   alouette::Field<double> mu("mu_hs", kNx, kNy);
   const m5ref::VoxelFractions frac =
-      m5ref::fill_disk(lambda, mu, kDiskLam1, kDiskMu1, lam2, mu2, kDiskCentre,
+      m5ref::fillDisk(lambda, mu, kDiskLam1, kDiskMu1, lam2, mu2, kDiskCentre,
                        kDiskCentre, radius);
 
   std::printf(
@@ -492,7 +492,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
       " f2=%.17g (MEASURED)\n",
       tag, radius, kDiskCentre, kDiskCentre, lam2, mu2, frac.f2);
 
-  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpiComm(),
                                           lambda, mu);
   std::printf(
       "   reference medium: lambda0=%.17g mu0=%.17g (midpoint), "
@@ -500,7 +500,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
       cell.lambda0(), cell.mu0());
 
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
-  const GuardedSweep swept = sweep_guarded(cell, controls);
+  const GuardedSweep swept = sweepGuarded(cell, controls);
   failures += check(!swept.threw,
                     std::string("hs/") + tag + ": the sweep must not throw");
   if (swept.threw) {
@@ -533,8 +533,8 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
   }
 
   const m5ref::Stiffness6& s = sweep.stiffness;
-  print_stiffness(tag, s, true);
-  print_stiffness(tag, s, false);
+  printStiffness(tag, s, true);
+  printStiffness(tag, s, false);
 
   // ---- the p4m-allowed equalities (checked) --------------------------------
   for (int p = 0; p < 6; ++p) {
@@ -545,7 +545,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
     char lab[96];
     std::snprintf(lab, sizeof(lab), "hs.%s.p4m_eq_%d%d_%d%d", tag, i0, j0, i1,
                   j1);
-    failures += gold::check_abs(lab, s.at(i1, j1), s.at(i0, j0), kP4mEqFloor);
+    failures += gold::checkAbs(lab, s.at(i1, j1), s.at(i0, j0), kP4mEqFloor);
   }
 
   // ---- the p4m-forbidden entries (REPORTED, with numbers) -----------------
@@ -564,7 +564,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
     std::snprintf(lab, sizeof(lab), "hs.%s.forbid_family%d_max", tag, f);
     gold::record(lab, family_max);
     std::snprintf(lab, sizeof(lab), "hs.%s.forbid_family%d", tag, f);
-    report_finding(lab, family_max, kP4mForbiddenFloor,
+    reportFinding(lab, family_max, kP4mForbiddenFloor,
                    "p4m forces this block to zero; an exact mirror-covariant "
                    "scheme must show roundoff (open solver question, not "
                    "checked in the bounds mode)");
@@ -583,20 +583,20 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
   const double mu_in_b = 0.5 * (s.at(0, 0) - s.at(0, 1));
   const double mu_anti_a = 0.5 * s.at(4, 4);
   const double mu_anti_b = 0.5 * s.at(5, 5);
-  const double spread_kappa = rel_spread(kappa_a, kappa_b);
-  const double spread_mu_in = rel_spread(mu_in_a, mu_in_b);
-  const double spread_mu_anti = rel_spread(mu_anti_a, mu_anti_b);
+  const double spread_kappa = relSpread(kappa_a, kappa_b);
+  const double spread_mu_in = relSpread(mu_in_a, mu_in_b);
+  const double spread_mu_anti = relSpread(mu_anti_a, mu_anti_b);
   std::printf(
       "   isotropy identities (they coincide ONLY for an isotropic effective "
       "tensor):\n");
   std::printf(
-      "     kappa   (at00+at01)/2=%.12g  at01+at33/2=%.12g  rel_spread=%.3e\n",
+      "     kappa   (at00+at01)/2=%.12g  at01+at33/2=%.12g  relSpread=%.3e\n",
       kappa_a, kappa_b, spread_kappa);
   std::printf(
-      "     mu_in   at33/2=%.12g  (at00-at01)/2=%.12g  rel_spread=%.3e\n",
+      "     mu_in   at33/2=%.12g  (at00-at01)/2=%.12g  relSpread=%.3e\n",
       mu_in_a, mu_in_b, spread_mu_in);
   std::printf(
-      "     mu_anti at44/2=%.12g  at55/2=%.12g  rel_spread=%.3e\n", mu_anti_a,
+      "     mu_anti at44/2=%.12g  at55/2=%.12g  relSpread=%.3e\n", mu_anti_a,
       mu_anti_b, spread_mu_anti);
   {
     char lab[96];
@@ -613,15 +613,15 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
     std::snprintf(lab, sizeof(lab), "hs.%s.mu_anti_b", tag);
     gold::record(lab, mu_anti_b);
     std::snprintf(lab, sizeof(lab), "hs.%s.iso_spread_kappa", tag);
-    report_finding(lab, spread_kappa, kP4mForbiddenFloor,
+    reportFinding(lab, spread_kappa, kP4mForbiddenFloor,
                    "the two isotropic kappa identities; a nonzero spread IS "
                    "the measured anisotropy");
     std::snprintf(lab, sizeof(lab), "hs.%s.iso_spread_mu_in", tag);
-    report_finding(lab, spread_mu_in, kP4mForbiddenFloor,
+    reportFinding(lab, spread_mu_in, kP4mForbiddenFloor,
                    "the two isotropic in-plane shear identities; a nonzero "
                    "spread IS the measured anisotropy");
     std::snprintf(lab, sizeof(lab), "hs.%s.iso_spread_mu_anti", tag);
-    report_finding(lab, spread_mu_anti, kP4mForbiddenFloor,
+    reportFinding(lab, spread_mu_anti, kP4mForbiddenFloor,
                    "the two anti-plane identities (at44 vs at55); must be "
                    "roundoff on a p4m fixture");
   }
@@ -629,15 +629,15 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
   // ---- the envelopes at the MEASURED f2 (each mode's own extraction) ------
   const double kappa1 = kDiskLam1 + kDiskMu1;
   const double kappa2 = lam2 + mu2;
-  const Envelope env_kappa = envelope_of(
-      m5ref::kappa_hs_lower_2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2),
-      m5ref::kappa_hs_upper_2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2));
-  const Envelope env_mu_in = envelope_of(
-      m5ref::mu_hs_lower_2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2),
-      m5ref::mu_hs_upper_2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2));
-  const Envelope env_mu_anti = envelope_of(
-      m5ref::mu_anti_hs_lower_2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2),
-      m5ref::mu_anti_hs_upper_2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2));
+  const Envelope env_kappa = envelopeOf(
+      m5ref::kappaHsLower2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2),
+      m5ref::kappaHsUpper2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2));
+  const Envelope env_mu_in = envelopeOf(
+      m5ref::muHsLower2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2),
+      m5ref::muHsUpper2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2));
+  const Envelope env_mu_anti = envelopeOf(
+      m5ref::muAntiHsLower2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2),
+      m5ref::muAntiHsUpper2d(kappa1, kDiskMu1, kappa2, mu2, frac.f2));
   std::printf(
       "   envelopes at f2=%.17g (2D, kappa=lambda+mu): kappa [%.12g, %.12g] "
       "mu_in [%.12g, %.12g] mu_anti [%.12g, %.12g]\n",
@@ -649,7 +649,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
   {
     char lab[96];
     std::snprintf(lab, sizeof(lab), "hs.%s.kappa", tag);
-    const double margin = print_envelope_margin(lab, kappa_a, env_kappa);
+    const double margin = printEnvelopeMargin(lab, kappa_a, env_kappa);
     std::snprintf(lab, sizeof(lab), "hs.%s.kappa_margin", tag);
     gold::record(lab, margin);
     failures += check(margin >= kHsMarginFloor,
@@ -662,7 +662,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
   {
     char lab[96];
     std::snprintf(lab, sizeof(lab), "hs.%s.kappa_alt", tag);
-    const double margin = print_envelope_margin(lab, kappa_b, env_kappa);
+    const double margin = printEnvelopeMargin(lab, kappa_b, env_kappa);
     std::snprintf(lab, sizeof(lab), "hs.%s.kappa_alt_margin", tag);
     gold::record(lab, margin);
   }
@@ -672,7 +672,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
   {
     char lab[96];
     std::snprintf(lab, sizeof(lab), "hs.%s.mu_anti", tag);
-    const double margin = print_envelope_margin(lab, mu_anti_a, env_mu_anti);
+    const double margin = printEnvelopeMargin(lab, mu_anti_a, env_mu_anti);
     std::snprintf(lab, sizeof(lab), "hs.%s.mu_anti_margin", tag);
     gold::record(lab, margin);
     failures += check(margin >= kHsMarginFloor,
@@ -701,7 +701,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
             ": the mu_in candidate interval must intersect the envelope");
     char lab[96];
     std::snprintf(lab, sizeof(lab), "hs.%s.mu_in_mid", tag);
-    const double margin = print_envelope_margin(
+    const double margin = printEnvelopeMargin(
         lab, 0.5 * (mu_in_a + mu_in_b), env_mu_in);
     std::snprintf(lab, sizeof(lab), "hs.%s.mu_in_mid_margin", tag);
     gold::record(lab, margin);
@@ -711,9 +711,9 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
                           "envelope with margin >= the pinned floor");
     // Each candidate's own margin, RECORDED on one line each.
     std::snprintf(lab, sizeof(lab), "hs.%s.mu_in_a", tag);
-    gold::record(lab, relative_margin(mu_in_a, env_mu_in.lo));
+    gold::record(lab, relativeMargin(mu_in_a, env_mu_in.lo));
     std::snprintf(lab, sizeof(lab), "hs.%s.mu_in_b_margin", tag);
-    gold::record(lab, relative_margin(env_mu_in.hi, mu_in_b));
+    gold::record(lab, relativeMargin(env_mu_in.hi, mu_in_b));
   }
 
   return failures;
@@ -725,23 +725,23 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
  *
  * \return 0 on success, non-zero on any failed check.
  */
-static int run_hs() {
+static int runHs() {
   int failures = 0;
-  failures += run_hs_reference_math();
-  failures += run_hs_witness();
+  failures += runHsReferenceMath();
+  failures += runHsWitness();
 
   for (int c = 0; c < kContrastCount; ++c) {
-    failures += run_hs_fixture(kContrastTags[c], kContrasts[c] * kDiskLam1,
+    failures += runHsFixture(kContrastTags[c], kContrasts[c] * kDiskLam1,
                                kContrasts[c] * kDiskMu1);
   }
-  failures += run_hs_fixture("oppsign", kOppSignLam2, kOppSignMu2);
+  failures += runHsFixture("oppsign", kOppSignLam2, kOppSignMu2);
 
   if (failures != 0) {
-    std::fprintf(stderr, "FAIL: m5.hs_bounds: %d check(s) failed\n", failures);
+    std::fprintf(stderr, "FAIL: m5.hsBounds: %d check(s) failed\n", failures);
     return 1;
   }
   std::printf(
-      "\nPASS: m5.hs_bounds (sigma* inside the HS envelopes on the measured "
+      "\nPASS: m5.hsBounds (sigma* inside the HS envelopes on the measured "
       "f2; the isotropy spreads and the p4m-forbidden blocks are reported "
       "above)\n");
   return 0;
@@ -802,7 +802,7 @@ constexpr int kProbeIterCap = 10000;
  * \param eta_out    OUT: the load's final monitor.
  * \return true when the load ran and converged within its budget.
  */
-static bool contrast_count(const char* tag, double scale,
+static bool contrastCount(const char* tag, double scale,
                            const m5ref::LoadControls& controls,
                            int& iterations, double& eta_out) {
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
@@ -810,12 +810,12 @@ static bool contrast_count(const char* tag, double scale,
       static_cast<double>(kNx) * std::sqrt(kDiskAreaFraction / kPi);
   alouette::Field<double> lambda("lambda_contrast", kNx, kNy);
   alouette::Field<double> mu("mu_contrast", kNx, kNy);
-  m5ref::fill_disk(lambda, mu, kDiskLam1, kDiskMu1, scale * kDiskLam1,
+  m5ref::fillDisk(lambda, mu, kDiskLam1, kDiskMu1, scale * kDiskLam1,
                    scale * kDiskMu1, kDiskCentre, kDiskCentre, radius);
-  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpiComm(),
                                           lambda, mu);
   m5ref::LoadEvidence ev;
-  const bool ok = run_one_load_guarded(cell, m5ref::kCompXX, controls, ev);
+  const bool ok = runOneLoadGuarded(cell, m5ref::kCompXX, controls, ev);
   std::printf(
       "   %-12s load E=e_xx: iterations=%-5d eta_final=%.3e converged=%s\n",
       tag, ev.iterations, ev.eta, ev.converged ? "yes" : "no");
@@ -829,17 +829,17 @@ static bool contrast_count(const char* tag, double scale,
  *
  * The raster is phase-value independent (cell-centre distance test only), so
  * this is the one fraction every fixture in the file consumes; computing it
- * through the same `fill_disk` call the fixtures use keeps the printout tied
+ * through the same `fillDisk` call the fixtures use keeps the printout tied
  * to the measured reality rather than to the nominal 25 %.
  *
  * \return The measured f2.
  */
-static double measured_disk_fraction() {
+static double measuredDiskFraction() {
   alouette::Field<double> lambda("lambda_frac", kNx, kNy);
   alouette::Field<double> mu("mu_frac", kNx, kNy);
   const double radius =
       static_cast<double>(kNx) * std::sqrt(kDiskAreaFraction / kPi);
-  return m5ref::fill_disk(lambda, mu, kDiskLam1, kDiskMu1, kDiskLam1,
+  return m5ref::fillDisk(lambda, mu, kDiskLam1, kDiskMu1, kDiskLam1,
                           kDiskMu1, kDiskCentre, kDiskCentre, radius)
       .f2;
 }
@@ -861,23 +861,23 @@ static double measured_disk_fraction() {
  *
  * \return 0 on success, non-zero on any failed check.
  */
-static int run_contrast() {
+static int runContrast() {
   int failures = 0;
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
   std::printf(
       "\n-- contrast statistic: disk r=%.6g, one E=e_xx load per contrast, "
       "measured f2=%.17g, eta_tol=%.1e, noisy starts\n",
       static_cast<double>(kNx) * std::sqrt(kDiskAreaFraction / kPi),
-      measured_disk_fraction(), kEtaTol);
+      measuredDiskFraction(), kEtaTol);
 
   int n100 = 0;
   int n1e4 = 0;
   double eta100 = 0.0;
   double eta1e4 = 0.0;
   const bool ok100 =
-      contrast_count("c100", kContrasts[1], controls, n100, eta100);
+      contrastCount("c100", kContrasts[1], controls, n100, eta100);
   const bool ok1e4 =
-      contrast_count("c1e4", kContrasts[2], controls, n1e4, eta1e4);
+      contrastCount("c1e4", kContrasts[2], controls, n1e4, eta1e4);
   failures += check(ok100,
                     "contrast: the contrast-100 load must converge within the "
                     "budget");
@@ -903,7 +903,7 @@ static int run_contrast() {
         "   STATISTIC n(100)=%d n(1e4)=%d ratio=%.17g bound n(1e4) <= %g * "
         "n(100) = %g\n",
         n100, n1e4, ratio, kContrastRatioBound, limit);
-    failures += gold::check_le("m5.contrast.n1e4_le_repinned_n100",
+    failures += gold::checkLe("m5.contrast.n1e4_le_repinned_n100",
                                static_cast<double>(n1e4), limit);
     gold::record("m5.contrast.n_100", static_cast<double>(n100));
     gold::record("m5.contrast.n_1e4", static_cast<double>(n1e4));
@@ -918,10 +918,10 @@ static int run_contrast() {
     int n_probe[kProbeCount] = {0, 0};
     double eta_probe[kProbeCount] = {0.0, 0.0};
     bool ok_probe[kProbeCount] = {false, false};
-    ok_probe[0] = contrast_count(kProbeTags[0], kProbeContrasts[0],
+    ok_probe[0] = contrastCount(kProbeTags[0], kProbeContrasts[0],
                                  probe_controls, n_probe[0], eta_probe[0]);
     if (ok_probe[0]) {
-      ok_probe[1] = contrast_count(kProbeTags[1], kProbeContrasts[1],
+      ok_probe[1] = contrastCount(kProbeTags[1], kProbeContrasts[1],
                                    probe_controls, n_probe[1], eta_probe[1]);
     } else {
       std::printf(
@@ -986,7 +986,7 @@ static int run_contrast() {
  *        one noisy `E = e_xx` load.
  *
  * A throw from the constitutive seam on a non-finite iterate is caught by
- * `run_one_load_guarded` and reported as "did not converge": divergence IS
+ * `runOneLoadGuarded` and reported as "did not converge": divergence IS
  * the expected outcome for this operator, so a throw must not abort the
  * binary (the m4 control's own risk note).
  */
@@ -1011,7 +1011,7 @@ struct ContinuumRun {
  * recorded measured-inferior). Stated here because a negative control with
  * an undeclared convention is not a control.
  */
-static void print_continuum_convention() {
+static void printContinuumConvention() {
   std::printf(
       "\n-- the Continuum (Moulinec-Suquet) negative control: k_i = i q_i\n"
       "   (Willot eq. 8). DECLARED Nyquist convention (GreenOperator.h,\n"
@@ -1032,7 +1032,7 @@ static void print_continuum_convention() {
  * \param eta_tol      The convergence tolerance.
  * \return The run's evidence.
  */
-static ContinuumRun continuum_run(const char* tag, double scale,
+static ContinuumRun continuumRun(const char* tag, double scale,
                                   bool use_anderson, int max_iter,
                                   double eta_tol) {
   ContinuumRun out;
@@ -1041,16 +1041,16 @@ static ContinuumRun continuum_run(const char* tag, double scale,
       static_cast<double>(kNx) * std::sqrt(kDiskAreaFraction / kPi);
   alouette::Field<double> lambda("lambda_continuum", kNx, kNy);
   alouette::Field<double> mu("mu_continuum", kNx, kNy);
-  m5ref::fill_disk(lambda, mu, kDiskLam1, kDiskMu1, scale * kDiskLam1,
+  m5ref::fillDisk(lambda, mu, kDiskLam1, kDiskMu1, scale * kDiskLam1,
                    scale * kDiskMu1, kDiskCentre, kDiskCentre, radius);
   alouette::homogenization::mechanics::MechanicsCell cell(
-      grid, alouette::Runtime::mpi_comm(), lambda, mu,
+      grid, alouette::Runtime::mpiComm(), lambda, mu,
       alouette::homogenization::mechanics::GreenOperatorKind::Continuum,
       alouette::homogenization::mechanics::kAutoMidpoint, alouette::homogenization::mechanics::kAutoMidpoint,
       use_anderson);
   const m5ref::LoadControls controls{max_iter, eta_tol};
   m5ref::LoadEvidence ev;
-  out.ran = run_one_load_guarded(cell, m5ref::kCompXX, controls, ev);
+  out.ran = runOneLoadGuarded(cell, m5ref::kCompXX, controls, ev);
   out.converged = ev.converged;
   out.iterations = ev.iterations;
   out.eta = ev.eta;
@@ -1080,9 +1080,9 @@ static ContinuumRun continuum_run(const char* tag, double scale,
  *
  * \return 0 on success, non-zero on any failed check.
  */
-static int run_classical() {
+static int runClassical() {
   int failures = 0;
-  print_continuum_convention();
+  printContinuumConvention();
 
   std::printf(
       "   (1) the yardstick, re-measured in process: default HEX1 + AA(5) at "
@@ -1091,7 +1091,7 @@ static int run_classical() {
   int n_hex1 = 0;
   double eta_hex1 = 0.0;
   const bool yardstick_ok =
-      contrast_count("hex1/c1e4", kContrasts[2], controls, n_hex1, eta_hex1);
+      contrastCount("hex1/c1e4", kContrasts[2], controls, n_hex1, eta_hex1);
   failures += check(yardstick_ok,
                     "classical: the HEX1 yardstick load must converge within "
                     "its budget (no yardstick, no budget)");
@@ -1111,7 +1111,7 @@ static int run_classical() {
       "   (2) CHECKED: plain Continuum (use_anderson = false) at contrast 1e4, "
       "within the budget -- must NOT converge\n");
   const ContinuumRun checked =
-      continuum_run("continuum/plain/c1e4", kContrasts[2], false, budget,
+      continuumRun("continuum/plain/c1e4", kContrasts[2], false, budget,
                     kEtaTol);
   gold::record("m5.classical.gated_iters",
                static_cast<double>(checked.iterations));
@@ -1128,7 +1128,7 @@ static int run_classical() {
       "   (3) RECORDED (not checked): plain Continuum at contrast 100, "
       "max_iter=%d\n",
       kClassicalLowBudget);
-  const ContinuumRun low = continuum_run("continuum/plain/c100", kContrasts[1],
+  const ContinuumRun low = continuumRun("continuum/plain/c100", kContrasts[1],
                                          false, kClassicalLowBudget, kEtaTol);
   gold::record("m5.classical.c100_plain_iters",
                static_cast<double>(low.iterations));
@@ -1140,7 +1140,7 @@ static int run_classical() {
       "   (4) RECORDED (not checked): Continuum + AA(5) at contrast 1e4, same "
       "budget\n");
   const ContinuumRun accelerated =
-      continuum_run("continuum/aa/c1e4", kContrasts[2], true, budget, kEtaTol);
+      continuumRun("continuum/aa/c1e4", kContrasts[2], true, budget, kEtaTol);
   gold::record("m5.classical.c1e4_aa_iters",
                static_cast<double>(accelerated.iterations));
   gold::record("m5.classical.c1e4_aa_eta", accelerated.eta);
@@ -1192,7 +1192,7 @@ constexpr int kPairIndex[3][3] = {{0, 3, 4}, {3, 1, 5}, {4, 5, 2}};
  * \param s The stored 6x6.
  * \return The worst absolute residue over all `(i,j,k,l)`.
  */
-static double minor_residue(const m5ref::Stiffness6& s) {
+static double minorResidue(const m5ref::Stiffness6& s) {
   double worst = 0.0;
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
@@ -1226,21 +1226,21 @@ static double minor_residue(const m5ref::Stiffness6& s) {
  * RAW asymmetry is printed beside it and NOT checked: on a (normal, shear)
  * pair it reads exactly the convention factor 2 (measured: `at(0,3) =
  * 2 at(3,0)`), which is storage, not physics.
- * (ii) MINOR. The residue of `minor_residue()` is identically zero by
+ * (ii) MINOR. The residue of `minorResidue()` is identically zero by
  * construction; it is checked at `kMinorFloor` as a storage-convention PIN,
  * not because a nonzero value were a tolerance question -- a nonzero value
  * would mean the pair map or the storage changed.
  *
  * \return 0 on success, non-zero on any failed check.
  */
-static int run_symmetry() {
+static int runSymmetry() {
   int failures = 0;
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
   const double radius =
       static_cast<double>(kNx) * std::sqrt(kDiskAreaFraction / kPi);
   alouette::Field<double> lambda("lambda_symmetry", kNx, kNy);
   alouette::Field<double> mu("mu_symmetry", kNx, kNy);
-  const m5ref::VoxelFractions frac = m5ref::fill_disk(
+  const m5ref::VoxelFractions frac = m5ref::fillDisk(
       lambda, mu, kDiskLam1, kDiskMu1, kContrasts[1] * kDiskLam1,
       kContrasts[1] * kDiskMu1, kDiskCentre, kDiskCentre, radius);
   std::printf(
@@ -1248,10 +1248,10 @@ static int run_symmetry() {
       "loads, ALL converged\n",
       radius, kContrasts[1], frac.f2);
 
-  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpiComm(),
                                           lambda, mu);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
-  const GuardedSweep swept = sweep_guarded(cell, controls);
+  const GuardedSweep swept = sweepGuarded(cell, controls);
   failures += check(!swept.threw, "symmetry: the sweep must not throw");
   if (swept.threw) {
     return failures;
@@ -1339,7 +1339,7 @@ static int run_symmetry() {
       "     on this fixture -- so checking the raw form would check the storage "
       "convention.\n",
       worst_raw);
-  failures += gold::check_le("m5.symmetry.major_le_C_eta_scale",
+  failures += gold::checkLe("m5.symmetry.major_le_C_eta_scale",
                              worst_corrected, limit);
   gold::record("m5.symmetry.worst_corrected", worst_corrected);
   gold::record("m5.symmetry.worst_raw", worst_raw);
@@ -1355,12 +1355,12 @@ static int run_symmetry() {
                s.at(worst_j, worst_i) / nu[worst_i]);
 
   // ---- (ii) the minor symmetry (the storage pin) -------------------------
-  const double residue = minor_residue(s);
+  const double residue = minorResidue(s);
   std::printf(
       "   minor symmetry: worst residue of the 9x9 reconstruction = %.3e "
       "(identically zero by construction; the pair index is symmetric)\n",
       residue);
-  failures += gold::check_le("m5.symmetry.minor_residue", residue, kMinorFloor);
+  failures += gold::checkLe("m5.symmetry.minorResidue", residue, kMinorFloor);
   gold::record("m5.symmetry.minor_residue_recorded", residue);
 
   if (failures != 0) {
@@ -1380,13 +1380,13 @@ static int run_symmetry() {
 
 /**
  * \brief Mode `mean_strain`: five single-iteration loads, each checked
- *        against `mean_strain(a) == E_a` to roundoff.
+ *        against `meanStrain(a) == E_a` to roundoff.
  *
  * The identity holds BY CONSTRUCTION, not by convergence: the operator maps
  * the `q = 0` mode to zero and the driver INJECTS the applied mean strain
  * there AFTER each operator application (`GreenOperator.h`: "The k = 0 mode
  * maps to zero (the driver injects the applied mean strain there; `<eps> =
- * E` holds by construction, note section 2)"), and `compute_means()` reads
+ * E` holds by construction, note section 2)"), and `computeMeans()` reads
  * the result on BOTH exit paths (docs/DESIGN_M5_ELASTICITY.md section 2, the
  * injection-after-operator ordering). With `solve(1, 0.0)` the check
  * therefore exercises exactly one injection -- and it would pass VACUOUSLY
@@ -1396,30 +1396,30 @@ static int run_symmetry() {
  *
  * \return 0 on success, non-zero on any failed check.
  */
-static int run_mean_strain() {
+static int runMeanStrain() {
   int failures = 0;
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
   const double radius =
       static_cast<double>(kNx) * std::sqrt(kDiskAreaFraction / kPi);
   alouette::Field<double> lambda("lambda_mean_strain", kNx, kNy);
   alouette::Field<double> mu("mu_mean_strain", kNx, kNy);
-  const m5ref::VoxelFractions frac = m5ref::fill_disk(
+  const m5ref::VoxelFractions frac = m5ref::fillDisk(
       lambda, mu, kDiskLam1, kDiskMu1, kContrasts[0] * kDiskLam1,
       kContrasts[0] * kDiskMu1, kDiskCentre, kDiskCentre, radius);
   std::printf(
-      "\n-- mean_strain: the c%g disk (f2=%.17g), five loads, each "
+      "\n-- meanStrain: the c%g disk (f2=%.17g), five loads, each "
       "solve(1, 0.0) from a NOISY start\n",
       kContrasts[0], frac.f2);
 
-  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpiComm(),
                                           lambda, mu);
   std::array<double, alouette::homogenization::mechanics::kStrainComponents> worst_per_comp{};
   double worst_overall = 0.0;
   for (const int component : m5ref::kLoadComponents2d) {
     std::array<double, alouette::homogenization::mechanics::kStrainComponents> E{};
     E[static_cast<std::size_t>(component)] = 1.0;
-    cell.set_applied_strain(E);
-    m5ref::perturb_iterate(cell);
+    cell.setAppliedStrain(E);
+    m5ref::perturbIterate(cell);
     const bool converged = cell.solve(1, 0.0);
     const double eta_after_one = cell.residual();
     std::printf(
@@ -1428,24 +1428,24 @@ static int run_mean_strain() {
         converged ? "yes" : "no");
     failures += check(
         cell.iterations() == 1,
-        std::string("mean_strain: solve(1, 0.0) on E=e_") +
+        std::string("meanStrain: solve(1, 0.0) on E=e_") +
             kComponentNames[component] + " must run exactly ONE iteration");
     failures += check(
         !converged,
-        std::string("mean_strain: solve(1, 0.0) on E=e_") +
+        std::string("meanStrain: solve(1, 0.0) on E=e_") +
             kComponentNames[component] +
             " must not report convergence (eta_tol = 0.0 is unreachable "
             "after one noisy iteration)");
     failures += check(
         eta_after_one > 0.0,
-        std::string("mean_strain: the first-iteration monitor on E=e_") +
+        std::string("meanStrain: the first-iteration monitor on E=e_") +
             kComponentNames[component] +
             " must be > 0 -- a clean start would make the mean check vacuous");
 
     double worst_this_load = 0.0;
     for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
       const double deviation =
-          std::abs(cell.mean_strain(a) - E[static_cast<std::size_t>(a)]);
+          std::abs(cell.meanStrain(a) - E[static_cast<std::size_t>(a)]);
       worst_per_comp[static_cast<std::size_t>(a)] =
           std::max(worst_per_comp[static_cast<std::size_t>(a)], deviation);
       worst_this_load = std::max(worst_this_load, deviation);
@@ -1455,7 +1455,7 @@ static int run_mean_strain() {
                 kComponentNames[component], worst_this_load);
     failures += check(
         worst_this_load <= kMeanStrainFloor,
-        std::string("mean_strain: mean_strain(a) must equal E_a to roundoff "
+        std::string("meanStrain: meanStrain(a) must equal E_a to roundoff "
                     "on E=e_") +
             kComponentNames[component]);
     worst_overall = std::max(worst_overall, worst_this_load);
@@ -1466,23 +1466,23 @@ static int run_mean_strain() {
         "   component %-2s worst |<eps> - E| over the five loads = %.3e\n",
         kComponentNames[a], worst_per_comp[static_cast<std::size_t>(a)]);
     char lab[96];
-    std::snprintf(lab, sizeof(lab), "m5.mean_strain.worst_%s",
+    std::snprintf(lab, sizeof(lab), "m5.meanStrain.worst_%s",
                   kComponentNames[a]);
     gold::record(lab, worst_per_comp[static_cast<std::size_t>(a)]);
   }
-  std::printf("   SUMMARY mean_strain: worst deviation = %.3e (floor %.1e)\n",
+  std::printf("   SUMMARY meanStrain: worst deviation = %.3e (floor %.1e)\n",
               worst_overall, kMeanStrainFloor);
-  gold::record("m5.mean_strain.worst_overall", worst_overall);
-  failures += gold::check_le("m5.mean_strain.worst_le_floor", worst_overall,
+  gold::record("m5.meanStrain.worst_overall", worst_overall);
+  failures += gold::checkLe("m5.meanStrain.worst_le_floor", worst_overall,
                              kMeanStrainFloor);
 
   if (failures != 0) {
-    std::fprintf(stderr, "FAIL: m5.mean_strain: %d check(s) failed\n",
+    std::fprintf(stderr, "FAIL: m5.meanStrain: %d check(s) failed\n",
                  failures);
     return 1;
   }
   std::printf(
-      "PASS: m5.mean_strain (the k = 0 injection holds mean_strain == E to "
+      "PASS: m5.meanStrain (the k = 0 injection holds meanStrain == E to "
       "%.3e after one noisy iteration on every load)\n",
       worst_overall);
   return 0;
@@ -1501,18 +1501,18 @@ int main(int argc, char** argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   int rc = 2;
   if (mode == "hs") {
-    rc = run_hs();
+    rc = runHs();
   } else if (mode == "contrast") {
-    rc = run_contrast();
+    rc = runContrast();
   } else if (mode == "classical") {
-    rc = run_classical();
+    rc = runClassical();
   } else if (mode == "symmetry") {
-    rc = run_symmetry();
+    rc = runSymmetry();
   } else if (mode == "mean_strain") {
-    rc = run_mean_strain();
+    rc = runMeanStrain();
   } else {
     std::fprintf(stderr,
-                 "usage: %s [hs|contrast|classical|symmetry|mean_strain]\n",
+                 "usage: %s [hs|contrast|classical|symmetry|meanStrain]\n",
                  argv[0]);
   }
   alouette::Runtime::finalize();

@@ -118,7 +118,7 @@ reference was re-recorded to resolve that failure.
 The default build completed and **57/57 targeted CTest entries passed** with
 `OMP_NUM_THREADS=1` (104.11 s). This is the manifest slice's 51-entry regression
 matrix plus `cli.arguments`, `cli.contract`, `m8.readme_smoke` and the existing
-`cli.initial_condition`, `cli.phase_field_run`, `cli.fft_selection` gates.
+`cli.initialCondition`, `cli.phase_field_run`, `cli.fft_selection` gates.
 
 The shared-library build with Python bindings disabled also passes **5/5 selected
 entries** (44.15 s): `cli.arguments`, `cli.contract`, `t.abi` and `t.abi_v2`. In particular, the CLI contract test has no binding dependency.

@@ -107,7 +107,7 @@ def _eval_node(
     raise ValueError(f"Unsupported AST node '{type(node).__name__}' in expression")
 
 
-def safe_parse_expr(
+def safeParseExpr(
     expr_str: str,
     locals_map: dict[str, sp.Basic] | None = None,
     allowed_funcs: dict[str, object] | None = None,

@@ -34,7 +34,7 @@ LEGACY_NY = 16
 LEGACY_LABEL = "fmt"
 
 
-def run_checked(args, cwd):
+def runChecked(args, cwd):
     """Run a real frontend/decoder and include both output streams on failure."""
     command = [str(arg) for arg in args]
     result = subprocess.run(command, cwd=str(cwd), capture_output=True,
@@ -46,7 +46,7 @@ def run_checked(args, cwd):
     return result
 
 
-def expected_paths(directory, token, parallel=False):
+def expectedPaths(directory, token, parallel=False):
     frame_suffix = ".h5" if token == "hdf5" else (".pvti" if parallel else ".vti")
     collector_suffix = ".xmf" if token == "hdf5" else ".pvd"
     directory = Path(directory)
@@ -66,7 +66,7 @@ def extent(text, attribute, piece=False):
     return values
 
 
-def mosaic_pieces(path):
+def mosaicPieces(path):
     """Return (extent, source) for every piece in a PVTI mosaic."""
     text = Path(path).read_text(encoding="ascii")
     pieces = []
@@ -84,7 +84,7 @@ def mosaic_pieces(path):
     return pieces
 
 
-def decode_u0(path, token):
+def decodeU0(path, token):
     """Decode u0 independently; return values, shape, WholeExtent, Piece Extent.
 
     HDF5 returns shape from h5dump and no VTI extents. VTI shape is derived
@@ -94,10 +94,10 @@ def decode_u0(path, token):
     if token == "hdf5":
         with tempfile.TemporaryDirectory(prefix="alouette_h5_decode_") as scratch:
             raw_path = Path(scratch) / "u0.raw"
-            run_checked(["h5dump", "-d", "/u0", "-b", "LE", "-o",
+            runChecked(["h5dump", "-d", "/u0", "-b", "LE", "-o",
                          raw_path, path], path.parent)
             payload = raw_path.read_bytes()
-        header = run_checked(["h5dump", "-H", path], path.parent).stdout
+        header = runChecked(["h5dump", "-H", path], path.parent).stdout
         match = re.search(
             r'DATASET "u0".*?DATASPACE\s+SIMPLE\s*\{\s*'
             r'\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)', header, re.S)
@@ -148,7 +148,7 @@ def decode_u0(path, token):
     return values, shape, whole, piece
 
 
-def assert_same_values(got, expected, label):
+def assertSameValues(got, expected, label):
     """Compare shape and exact floating-point bytes, not a tolerance."""
     got = np.asarray(got, dtype=np.float64)
     expected = np.asarray(expected, dtype=np.float64)
@@ -157,8 +157,8 @@ def assert_same_values(got, expected, label):
                              f"(shapes {got.shape} and {expected.shape})")
 
 
-def check_serial_frame(path, token, nx, ny):
-    values, shape, whole, piece = decode_u0(path, token)
+def checkSerialFrame(path, token, nx, ny):
+    values, shape, whole, piece = decodeU0(path, token)
     if shape != (1, ny, nx):
         raise AssertionError(f"{path}: shape {shape}, expected {(1, ny, nx)}")
     if token != "hdf5":
@@ -168,7 +168,7 @@ def check_serial_frame(path, token, nx, ny):
     return values
 
 
-def prepare_parity(base, cli, anchor, repo_root):
+def prepareParity(base, cli, anchor, repo_root):
     """Run the C++ anchor and real CLI before Python runtime initialization."""
     cases = []
     declaration = json.loads((repo_root / "free_energies/mms_ch.json").read_text())
@@ -182,17 +182,17 @@ def prepare_parity(base, cli, anchor, repo_root):
             spec = dict(declaration)
             spec["grid"] = {"Nx": nx, "Ny": ny, "Nz": 1,
                             "Lx": LX, "Ly": LY, "Lz": 1.0}
-            spec["initial_condition"] = {
+            spec["initialCondition"] = {
                 "phi": {"kind": "uniform", "value": 0.3}}
             model_path = root / "model.json"
             model_path.write_text(json.dumps(spec))
-            run_checked([anchor, "write", anchor_dir, token, nx, ny], repo_root)
-            run_checked([cli, "phase_field_run", "--model", model_path,
+            runChecked([anchor, "write", anchor_dir, token, nx, ny], repo_root)
+            runChecked([cli, "phase_field_run", "--model", model_path,
                          "--steps", "1", "--dt", str(DT),
                          "--snapshot-every", "1", "--format", token,
                          "--out", cli_dir], repo_root)
-            anchor_frame, anchor_collector = expected_paths(anchor_dir, token)
-            cli_frame, cli_collector = expected_paths(cli_dir, token)
+            anchor_frame, anchor_collector = expectedPaths(anchor_dir, token)
+            cli_frame, cli_collector = expectedPaths(cli_dir, token)
             for path in (anchor_frame, anchor_collector,
                          cli_frame, cli_collector):
                 if not path.is_file():
@@ -203,7 +203,7 @@ def prepare_parity(base, cli, anchor, repo_root):
     return cases
 
 
-def write_python_parity_case(case):
+def writePythonParityCase(case):
     """Create the identical one-step Python mirror and release all bindings."""
     out = None
     solver = None
@@ -213,15 +213,15 @@ def write_python_parity_case(case):
         model = alouette.Model(PARITY_MODEL)
         grid = alouette.Grid(nx=case["nx"], ny=case["ny"], lx=LX, ly=LY)
         solver = alouette.Solver(grid, model, dt=DT)
-        solver.set_field(0, np.full((1, case["ny"], case["nx"]), 0.3))
+        solver.setField(0, np.full((1, case["ny"], case["nx"]), 0.3))
         solver.step()
         out = alouette.OutputSeries(str(case["python_dir"]), PARITY_LABEL,
                                     solver, format=case["token"])
         out.add("u0", 0)
         out.write(solver.time())
-        frame = Path(out.frame_path(0))
-        collector = Path(out.collector_path())
-        expected_frame, expected_collector = expected_paths(
+        frame = Path(out.framePath(0))
+        collector = Path(out.collectorPath())
+        expected_frame, expected_collector = expectedPaths(
             case["python_dir"], case["token"])
         if frame != expected_frame or collector != expected_collector:
             raise AssertionError(f"wrong Python paths: {frame} / {collector}")
@@ -235,7 +235,7 @@ def write_python_parity_case(case):
         grid = None
 
 
-def run_legacy_checks(base):
+def runLegacyChecks(base):
     """Retain the Task 3 default/format/refusal checks beside parity."""
     out = None
     solver = None
@@ -245,24 +245,24 @@ def run_legacy_checks(base):
         model = alouette.Model(LEGACY_MODEL)
         grid = alouette.Grid(nx=LEGACY_NX, ny=LEGACY_NY, lx=LX, ly=LY)
         solver = alouette.Solver(grid, model, dt=DT)
-        solver.set_field(0, np.full((1, LEGACY_NY, LEGACY_NX), 0.4))
-        solver.set_field(1, np.full((1, LEGACY_NY, LEGACY_NX), 0.6))
+        solver.setField(0, np.full((1, LEGACY_NY, LEGACY_NX), 0.4))
+        solver.setField(1, np.full((1, LEGACY_NY, LEGACY_NX), 0.6))
 
-        def write_one(name, token=None):
+        def writeOne(name, token=None):
             nonlocal out
             kwargs = {} if token is None else {"format": token}
             out = alouette.OutputSeries(str(base / "legacy" / name),
                                         LEGACY_LABEL, solver, **kwargs)
             out.add("u0", 0)
             out.write(0.0)
-            frame = Path(out.frame_path(0))
-            collector = Path(out.collector_path())
+            frame = Path(out.framePath(0))
+            collector = Path(out.collectorPath())
             out = None
             return frame, collector
 
-        default_frame, default_collector = write_one("default")
+        default_frame, default_collector = writeOne("default")
         for token in FORMATS:
-            frame, collector = write_one(token, token)
+            frame, collector = writeOne(token, token)
             expected_frame_suffix = ".h5" if token == "hdf5" else ".vti"
             expected_collector_suffix = ".xmf" if token == "hdf5" else ".pvd"
             assert frame.suffix == expected_frame_suffix, (token, frame)
@@ -306,7 +306,7 @@ def main():
     base.mkdir(parents=True)
 
     # These are real independent processes and deliberately precede init().
-    cases = prepare_parity(base, cli, anchor, repo_root)
+    cases = prepareParity(base, cli, anchor, repo_root)
     alouette.init()
     if alouette.size() != 1:
         alouette.finalize()
@@ -314,24 +314,24 @@ def main():
     try:
         for case in cases:
             case["python_frame"], case["python_collector"] = \
-                write_python_parity_case(case)
-        run_legacy_checks(base)
+                writePythonParityCase(case)
+        runLegacyChecks(base)
     finally:
         alouette.finalize()
 
     for case in cases:
-        reference = check_serial_frame(case["anchor_frame"], case["token"],
+        reference = checkSerialFrame(case["anchor_frame"], case["token"],
                                        case["nx"], case["ny"])
-        cli_values = check_serial_frame(case["cli_frame"], case["token"],
+        cli_values = checkSerialFrame(case["cli_frame"], case["token"],
                                         case["nx"], case["ny"])
-        python_values = check_serial_frame(case["python_frame"], case["token"],
+        python_values = checkSerialFrame(case["python_frame"], case["token"],
                                            case["nx"], case["ny"])
         if not np.any(reference != 0.3):
             raise AssertionError("mms_ch parity state did not leave its uniform IC")
         label = f"{case['nx']}x{case['ny']} {case['token']}"
-        assert_same_values(cli_values, reference, label + " CLI vs C++")
-        assert_same_values(python_values, reference, label + " Python vs C++")
-        assert_same_values(python_values, cli_values, label + " Python vs CLI")
+        assertSameValues(cli_values, reference, label + " CLI vs C++")
+        assertSameValues(python_values, reference, label + " Python vs C++")
+        assertSameValues(python_values, cli_values, label + " Python vs CLI")
     print("PASS: C++/CLI/Python output parity for ASCII, binary, and HDF5")
     print(f"PARITY_ASCII_DIR={cases[0]['python_dir']}")
     print(f"PARITY_BINARY_DIR={cases[1]['python_dir']}")

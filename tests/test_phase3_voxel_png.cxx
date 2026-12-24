@@ -34,17 +34,17 @@ void require(bool cond, const std::string& msg) {
 }
 
 template <typename UInt>
-void append_be(std::vector<unsigned char>& out, UInt v) {
+void appendBe(std::vector<unsigned char>& out, UInt v) {
   for (int b = static_cast<int>(sizeof(UInt)) - 1; b >= 0; --b) {
     out.push_back(static_cast<unsigned char>((v >> (8 * b)) & 0xFFu));
   }
 }
 
-void append_be_float64(std::vector<unsigned char>& out, double v) {
-  append_be<std::uint64_t>(out, std::bit_cast<std::uint64_t>(v));
+void appendBeFloat64(std::vector<unsigned char>& out, double v) {
+  appendBe<std::uint64_t>(out, std::bit_cast<std::uint64_t>(v));
 }
 
-std::uint32_t png_crc32(const unsigned char* data, std::size_t len) {
+std::uint32_t pngCrc32(const unsigned char* data, std::size_t len) {
   std::uint32_t crc = 0xFFFFFFFFu;
   for (std::size_t i = 0; i < len; ++i) {
     crc ^= static_cast<std::uint32_t>(data[i]);
@@ -55,20 +55,20 @@ std::uint32_t png_crc32(const unsigned char* data, std::size_t len) {
   return crc ^ 0xFFFFFFFFu;
 }
 
-void append_png_chunk(std::vector<unsigned char>& out, const char (&type)[5],
+void appendPngChunk(std::vector<unsigned char>& out, const char (&type)[5],
                       const std::vector<unsigned char>& data) {
-  append_be<std::uint32_t>(out, static_cast<std::uint32_t>(data.size()));
+  appendBe<std::uint32_t>(out, static_cast<std::uint32_t>(data.size()));
   const std::size_t crc_start = out.size();
   for (int i = 0; i < 4; ++i) {
     out.push_back(static_cast<unsigned char>(type[i]));
   }
   out.insert(out.end(), data.begin(), data.end());
   const std::uint32_t crc =
-      png_crc32(out.data() + crc_start, out.size() - crc_start);
-  append_be<std::uint32_t>(out, crc);
+      pngCrc32(out.data() + crc_start, out.size() - crc_start);
+  appendBe<std::uint32_t>(out, crc);
 }
 
-std::vector<unsigned char> zlib_store(const std::vector<unsigned char>& raw) {
+std::vector<unsigned char> zlibStore(const std::vector<unsigned char>& raw) {
   std::vector<unsigned char> out;
   out.push_back(0x78u);
   out.push_back(0x01u);
@@ -95,11 +95,11 @@ std::vector<unsigned char> zlib_store(const std::vector<unsigned char>& raw) {
     s1 = (s1 + b) % 65521u;
     s2 = (s2 + s1) % 65521u;
   }
-  append_be<std::uint32_t>(out, (s2 << 16) | s1);
+  appendBe<std::uint32_t>(out, (s2 << 16) | s1);
   return out;
 }
 
-std::vector<unsigned char> pack_scanline(const std::vector<std::uint16_t>& row,
+std::vector<unsigned char> packScanline(const std::vector<std::uint16_t>& row,
                                          int bit_depth, int color_type) {
   std::vector<unsigned char> line;
   line.push_back(0u);  // filter type 0
@@ -129,7 +129,7 @@ std::vector<unsigned char> pack_scanline(const std::vector<std::uint16_t>& row,
   }
   if (bit_depth == 16) {
     for (std::uint16_t v : row) {
-      append_be<std::uint16_t>(line, v);
+      appendBe<std::uint16_t>(line, v);
     }
     return line;
   }
@@ -159,20 +159,20 @@ std::vector<unsigned char> pack_scanline(const std::vector<std::uint16_t>& row,
   return line;
 }
 
-std::vector<unsigned char> build_png(
+std::vector<unsigned char> buildPng(
     int w, int h, int bit_depth, int color_type, bool interlaced,
     const std::vector<std::uint16_t>& pixels) {
   std::vector<unsigned char> png = {0x89u, 0x50u, 0x4Eu, 0x47u,
                                     0x0Du, 0x0Au, 0x1Au, 0x0Au};
   std::vector<unsigned char> ihdr;
-  append_be<std::uint32_t>(ihdr, static_cast<std::uint32_t>(w));
-  append_be<std::uint32_t>(ihdr, static_cast<std::uint32_t>(h));
+  appendBe<std::uint32_t>(ihdr, static_cast<std::uint32_t>(w));
+  appendBe<std::uint32_t>(ihdr, static_cast<std::uint32_t>(h));
   ihdr.push_back(static_cast<unsigned char>(bit_depth));
   ihdr.push_back(static_cast<unsigned char>(color_type));
   ihdr.push_back(0u);
   ihdr.push_back(0u);
   ihdr.push_back(interlaced ? 1u : 0u);
-  append_png_chunk(png, "IHDR", ihdr);
+  appendPngChunk(png, "IHDR", ihdr);
 
   if (color_type == 3) {
     const int n_entries = (bit_depth < 8) ? (1 << bit_depth) : 256;
@@ -184,7 +184,7 @@ std::vector<unsigned char> build_png(
       plte.push_back(static_cast<unsigned char>((i * 37) & 0xFF));
       plte.push_back(static_cast<unsigned char>((i * 73 + 11) & 0xFF));
     }
-    append_png_chunk(png, "PLTE", plte);
+    appendPngChunk(png, "PLTE", plte);
   }
 
   std::vector<unsigned char> raw;
@@ -193,7 +193,7 @@ std::vector<unsigned char> build_png(
       std::vector<std::uint16_t> row(
           pixels.begin() + static_cast<std::ptrdiff_t>(y) * w,
           pixels.begin() + static_cast<std::ptrdiff_t>(y + 1) * w);
-      auto line = pack_scanline(row, bit_depth, color_type);
+      auto line = packScanline(row, bit_depth, color_type);
       raw.insert(raw.end(), line.begin(), line.end());
     }
   } else {
@@ -208,18 +208,18 @@ std::vector<unsigned char> build_png(
         for (int x = x0[p]; x < w; x += dx[p]) {
           row.push_back(pixels[static_cast<std::size_t>(y) * w + x]);
         }
-        auto line = pack_scanline(row, bit_depth, color_type);
+        auto line = packScanline(row, bit_depth, color_type);
         raw.insert(raw.end(), line.begin(), line.end());
       }
     }
   }
 
-  append_png_chunk(png, "IDAT", zlib_store(raw));
-  append_png_chunk(png, "IEND", {});
+  appendPngChunk(png, "IDAT", zlibStore(raw));
+  appendPngChunk(png, "IEND", {});
   return png;
 }
 
-void write_bytes(const std::string& path,
+void writeBytes(const std::string& path,
                  const std::vector<unsigned char>& bytes) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   require(static_cast<bool>(out), "cannot write " + path);
@@ -228,7 +228,7 @@ void write_bytes(const std::string& path,
   require(static_cast<bool>(out), "write failed for " + path);
 }
 
-void test_png_variants(const std::string& work_dir) {
+void testPngVariants(const std::string& work_dir) {
   using namespace alouette::voxel;
   const int w = 13;
   const int h = 11;
@@ -250,8 +250,8 @@ void test_png_variants(const std::string& work_dir) {
       }
       const std::string p = work_dir + "/gray_" + std::to_string(bd) + "_" +
                             (interlace ? "adam7" : "seq") + ".png";
-      write_bytes(p, build_png(w, h, bd, 0, interlace, expected));
-      const VoxelStructure s = read_png_gray(p);
+      writeBytes(p, buildPng(w, h, bd, 0, interlace, expected));
+      const VoxelStructure s = readPngGray(p);
       require(s.nx == w && s.ny == h && s.nz == 1 && s.integral,
               "gray PNG dims/integral mismatch");
       require(s.ids == expected,
@@ -272,8 +272,8 @@ void test_png_variants(const std::string& work_dir) {
       }
       const std::string p = work_dir + "/palette_" + std::to_string(bd) + "_" +
                             (interlace ? "adam7" : "seq") + ".png";
-      write_bytes(p, build_png(w, h, bd, 3, interlace, expected));
-      const VoxelStructure s = read_png_gray(p);
+      writeBytes(p, buildPng(w, h, bd, 3, interlace, expected));
+      const VoxelStructure s = readPngGray(p);
       require(s.nx == w && s.ny == h && s.nz == 1 && s.integral,
               "palette PNG dims/integral mismatch");
       require(s.ids == expected,
@@ -286,10 +286,10 @@ void test_png_variants(const std::string& work_dir) {
   for (int bad_ct : {2, 4, 6}) {
     const std::string p =
         work_dir + "/bad_ct_" + std::to_string(bad_ct) + ".png";
-    write_bytes(p, build_png(4, 4, 8, bad_ct, false, dummy));
+    writeBytes(p, buildPng(4, 4, 8, bad_ct, false, dummy));
     bool threw = false;
     try {
-      (void)read_png_gray(p);
+      (void)readPngGray(p);
     } catch (const std::runtime_error& e) {
       threw = std::string(e.what()).find("color") != std::string::npos;
     }
@@ -298,13 +298,13 @@ void test_png_variants(const std::string& work_dir) {
 
   {
     const std::string p = work_dir + "/trailing.png";
-    auto bytes = build_png(4, 4, 8, 0, false, dummy);
+    auto bytes = buildPng(4, 4, 8, 0, false, dummy);
     bytes.push_back(0xAAu);
     bytes.push_back(0xBBu);
-    write_bytes(p, bytes);
+    writeBytes(p, bytes);
     bool threw = false;
     try {
-      (void)read_png_gray(p);
+      (void)readPngGray(p);
     } catch (const std::runtime_error& e) {
       threw = std::string(e.what()).find("trailing") != std::string::npos;
     }
@@ -312,7 +312,7 @@ void test_png_variants(const std::string& work_dir) {
   }
 }
 
-void write_vtk_u16(const std::string& path, int nx, int ny, int nz, bool binary,
+void writeVtkU16(const std::string& path, int nx, int ny, int nz, bool binary,
                    const std::vector<std::uint16_t>& ids) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out << "# vtk DataFile Version 3.0\n"
@@ -330,7 +330,7 @@ void write_vtk_u16(const std::string& path, int nx, int ny, int nz, bool binary,
     std::vector<unsigned char> raw;
     raw.reserve(ids.size() * 2);
     for (std::uint16_t v : ids) {
-      append_be<std::uint16_t>(raw, v);
+      appendBe<std::uint16_t>(raw, v);
     }
     out.write(reinterpret_cast<const char*>(raw.data()),
               static_cast<std::streamsize>(raw.size()));
@@ -342,7 +342,7 @@ void write_vtk_u16(const std::string& path, int nx, int ny, int nz, bool binary,
   require(static_cast<bool>(out), "failed writing vtk u16 fixture");
 }
 
-void write_vtk_double(const std::string& path, int nx, int ny, int nz,
+void writeVtkDouble(const std::string& path, int nx, int ny, int nz,
                       bool binary, const std::vector<double>& vals) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out << "# vtk DataFile Version 3.0\n"
@@ -360,7 +360,7 @@ void write_vtk_double(const std::string& path, int nx, int ny, int nz,
     std::vector<unsigned char> raw;
     raw.reserve(vals.size() * 8);
     for (double v : vals) {
-      append_be_float64(raw, v);
+      appendBeFloat64(raw, v);
     }
     out.write(reinterpret_cast<const char*>(raw.data()),
               static_cast<std::streamsize>(raw.size()));
@@ -372,7 +372,7 @@ void write_vtk_double(const std::string& path, int nx, int ny, int nz,
   require(static_cast<bool>(out), "failed writing vtk double fixture");
 }
 
-void test_parallel_voxel(const std::string& work_dir) {
+void testParallelVoxel(const std::string& work_dir) {
   using namespace alouette::voxel;
   int rank = 0;
   int np = 1;
@@ -401,10 +401,10 @@ void test_parallel_voxel(const std::string& work_dir) {
   const std::string bin_dbl = work_dir + "/vox_bin_dbl.vtk";
   const std::string asc_dbl = work_dir + "/vox_asc_dbl.vtk";
   if (rank == 0) {
-    write_vtk_u16(bin_u16, nx, ny, nz, true, ids);
-    write_vtk_u16(asc_u16, nx, ny, nz, false, ids);
-    write_vtk_double(bin_dbl, nx, ny, nz, true, vals);
-    write_vtk_double(asc_dbl, nx, ny, nz, false, vals);
+    writeVtkU16(bin_u16, nx, ny, nz, true, ids);
+    writeVtkU16(asc_u16, nx, ny, nz, false, ids);
+    writeVtkDouble(bin_dbl, nx, ny, nz, true, vals);
+    writeVtkDouble(asc_dbl, nx, ny, nz, false, vals);
   }
   MPI_Barrier(MPI_COMM_WORLD);
 
@@ -425,13 +425,13 @@ void test_parallel_voxel(const std::string& work_dir) {
   map.define(2, 7.75);
 
   for (const std::string& p : {bin_u16, asc_u16}) {
-    const VoxelStructure serial = read_structure(p);
-    const VoxelSlab slab = read_structure_parallel(
-        p, alouette::Runtime::mpi_comm(), origin, extents);
+    const VoxelStructure serial = readStructure(p);
+    const VoxelSlab slab = readStructureParallel(
+        p, alouette::Runtime::mpiComm(), origin, extents);
     alouette::Field<double> f_par("par", extents[0], extents[1], extents[2]);
     alouette::Field<double> f_ser("ser", extents[0], extents[1], extents[2]);
-    fill_local_slab(slab, map, f_par);
-    fill_local(serial, map, origin[0], origin[1], origin[2], f_ser);
+    fillLocalSlab(slab, map, f_par);
+    fillLocal(serial, map, origin[0], origin[1], origin[2], f_ser);
     for (int k = 0; k < extents[2]; ++k) {
       for (int j = 0; j < extents[1]; ++j) {
         for (int i = 0; i < extents[0]; ++i) {
@@ -443,13 +443,13 @@ void test_parallel_voxel(const std::string& work_dir) {
   }
 
   for (const std::string& p : {bin_dbl, asc_dbl}) {
-    const VoxelStructure serial = read_structure(p);
-    const VoxelSlab slab = read_structure_parallel(
-        p, alouette::Runtime::mpi_comm(), origin, extents);
+    const VoxelStructure serial = readStructure(p);
+    const VoxelSlab slab = readStructureParallel(
+        p, alouette::Runtime::mpiComm(), origin, extents);
     alouette::Field<double> f_par("par", extents[0], extents[1], extents[2]);
     alouette::Field<double> f_ser("ser", extents[0], extents[1], extents[2]);
-    fill_local_slab(slab, f_par);
-    fill_local(serial, origin[0], origin[1], origin[2], f_ser);
+    fillLocalSlab(slab, f_par);
+    fillLocal(serial, origin[0], origin[1], origin[2], f_ser);
     for (int k = 0; k < extents[2]; ++k) {
       for (int j = 0; j < extents[1]; ++j) {
         for (int i = 0; i < extents[0]; ++i) {
@@ -463,26 +463,26 @@ void test_parallel_voxel(const std::string& work_dir) {
   // Out-of-bounds box refusal (coordinated across ranks).
   bool oob_threw = false;
   try {
-    (void)read_structure_parallel(bin_u16, alouette::Runtime::mpi_comm(),
+    (void)readStructureParallel(bin_u16, alouette::Runtime::mpiComm(),
                                   {0, 0, 0}, {nx + 1, lny, lnz});
   } catch (const std::exception& e) {
     oob_threw = std::string(e.what()).find("local box") != std::string::npos;
   }
   require(oob_threw, "out-of-bounds parallel slab must throw");
 
-  // Unmapped phase id refusal in fill_local_slab.
+  // Unmapped phase id refusal in fillLocalSlab.
   PhaseMap incomplete;
   incomplete.define(0, 1.0);
-  const VoxelSlab slab = read_structure_parallel(
-      bin_u16, alouette::Runtime::mpi_comm(), origin, extents);
+  const VoxelSlab slab = readStructureParallel(
+      bin_u16, alouette::Runtime::mpiComm(), origin, extents);
   alouette::Field<double> out("out", extents[0], extents[1], extents[2]);
   bool unmapped_threw = false;
   try {
-    fill_local_slab(slab, incomplete, out);
+    fillLocalSlab(slab, incomplete, out);
   } catch (const std::out_of_range&) {
     unmapped_threw = true;
   }
-  require(unmapped_threw, "unmapped id in fill_local_slab must throw");
+  require(unmapped_threw, "unmapped id in fillLocalSlab must throw");
 }
 
 }  // namespace
@@ -507,10 +507,10 @@ int main(int argc, char** argv) {
 
   try {
     if (rank == 0) {
-      test_png_variants(work_dir);
+      testPngVariants(work_dir);
     }
     MPI_Barrier(MPI_COMM_WORLD);
-    test_parallel_voxel(work_dir);
+    testParallelVoxel(work_dir);
     if (rank == 0) {
       std::cout << "PASS phase3_voxel_png (parallel voxel + 1/2/4/8/16-bit/palette/Adam7 PNG)\n";
     }

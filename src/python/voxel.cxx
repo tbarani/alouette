@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file voxel.cxx
- * \brief The `alouette.read_structure` / `alouette.read_png_gray` /
+ * \brief The `alouette.readStructure` / `alouette.readPngGray` /
  *        `alouette.VoxelStructure` / `alouette.PhaseMap` bindings: the
  *        Merope voxel input and the grayscale-PNG label images on the Python
  *        surface.
@@ -38,7 +38,7 @@ namespace {
  * `ids`/`values` `memcpy` a payload sized from the payload vector into an
  * array shaped from nx/ny/nz, so a disagreement between the two would be an
  * out-of-bounds copy -- undefined behaviour, not a refusal. This is the same
- * guard fill_local applies for the same reason; read_structure never produces
+ * guard fillLocal applies for the same reason; readStructure never produces
  * a mismatched structure (it cross-checks CELL_DATA against DIMENSIONS), so
  * this only fires on a corrupt hand-built one.
  *
@@ -47,18 +47,18 @@ namespace {
  * \throws std::invalid_argument If the payload length disagrees with the
  *         declared voxel count.
  */
-std::size_t require_payload(const alouette::voxel::VoxelStructure& s) {
+std::size_t requirePayload(const alouette::voxel::VoxelStructure& s) {
   const std::size_t declared = static_cast<std::size_t>(s.nx) *
                                static_cast<std::size_t>(s.ny) *
                                static_cast<std::size_t>(s.nz);
-  if (s.voxel_count() != declared) {
+  if (s.voxelCount() != declared) {
     throw std::invalid_argument(
         "VoxelStructure: the payload length (" +
-        std::to_string(s.voxel_count()) +
+        std::to_string(s.voxelCount()) +
         ") does not match the declared voxel count (" +
         std::to_string(declared) + " = " + std::to_string(s.nx) + " x " +
         std::to_string(s.ny) + " x " + std::to_string(s.nz) +
-        ") -- a corrupt VoxelStructure (read_structure never produces one)");
+        ") -- a corrupt VoxelStructure (readStructure never produces one)");
   }
   return declared;
 }
@@ -76,14 +76,14 @@ std::size_t require_payload(const alouette::voxel::VoxelStructure& s) {
  *         id payload to return) or if its payload disagrees with its
  *         declared voxel count.
  */
-py::array_t<std::uint16_t> ids_array(const alouette::voxel::VoxelStructure& s) {
+py::array_t<std::uint16_t> idsArray(const alouette::voxel::VoxelStructure& s) {
   if (!s.integral) {
     throw std::invalid_argument(
         "VoxelStructure.ids: this structure is real-valued (float/double "
         "SCALARS); use .values. The dtype, not the SCALARS name, selects the "
         "payload (D5).");
   }
-  require_payload(s);
+  requirePayload(s);
   py::array_t<std::uint16_t> out({s.nz, s.ny, s.nx});
   std::memcpy(out.mutable_data(), s.ids.data(),
               s.ids.size() * sizeof(std::uint16_t));
@@ -93,7 +93,7 @@ py::array_t<std::uint16_t> ids_array(const alouette::voxel::VoxelStructure& s) {
 /**
  * \brief The owned (Nz, Ny, Nx) float64 payload of a real-valued structure.
  *
- * The mirror of ids_array for the `float`/`double` SCALARS path: the payload
+ * The mirror of idsArray for the `float`/`double` SCALARS path: the payload
  * is already the conductivity field (D4), returned as an owned copy.
  *
  * \param s The structure (must NOT be integral).
@@ -102,14 +102,14 @@ py::array_t<std::uint16_t> ids_array(const alouette::voxel::VoxelStructure& s) {
  *         real payload to return) or if its payload disagrees with its
  *         declared voxel count.
  */
-py::array_t<double> values_array(const alouette::voxel::VoxelStructure& s) {
+py::array_t<double> valuesArray(const alouette::voxel::VoxelStructure& s) {
   if (s.integral) {
     throw std::invalid_argument(
         "VoxelStructure.values: this structure is integral (unsigned_short "
         "SCALARS); use .ids. The dtype, not the SCALARS name, selects the "
         "payload (D5).");
   }
-  require_payload(s);
+  requirePayload(s);
   py::array_t<double> out({s.nz, s.ny, s.nx});
   std::memcpy(out.mutable_data(), s.values.data(),
               s.values.size() * sizeof(double));
@@ -119,16 +119,16 @@ py::array_t<double> values_array(const alouette::voxel::VoxelStructure& s) {
 /**
  * \brief Assemble the conductivity field through the C++ production path.
  *
- * The whole structure is filled in one fill_local call at box origin
- * (0, 0, 0) with the GLOBAL extents: `to_lambda` returns the global array,
+ * The whole structure is filled in one fillLocal call at box origin
+ * (0, 0, 0) with the GLOBAL extents: `toLambda` returns the global array,
  * replicated on every rank (D9), so there is nothing to slice here -- the
  * per-rank slicing happens in ThermalCell's constructor.
  *
- * The overload selection mirrors fill_local's own: an integral structure
+ * The overload selection mirrors fillLocal's own: an integral structure
  * needs a PhaseMap (an unmapped id has no conductivity, D2), a real-valued
  * one must not have one (the payload already is the field, D4). The refusals
  * that then fire -- the unmapped id, a non-finite/non-positive payload value
- * -- are fill_local's and map to Python as IndexError/ValueError.
+ * -- are fillLocal's and map to Python as IndexError/ValueError.
  *
  * \param s The structure to turn into a field.
  * \param m The phase map for an integral structure; std::nullopt for a
@@ -140,33 +140,33 @@ py::array_t<double> values_array(const alouette::voxel::VoxelStructure& s) {
  * \throws std::invalid_argument If the structure/map combination is wrong
  *         for either overload.
  */
-py::array_t<double> to_lambda(const alouette::voxel::VoxelStructure& s,
+py::array_t<double> toLambda(const alouette::voxel::VoxelStructure& s,
                               const std::optional<alouette::voxel::PhaseMap>& m) {
   // The only runtime-touching entry point on this surface: it allocates a
   // Kokkos-backed Field. VoxelStructure/PhaseMap themselves are runtime-free
   // data (D11) and need no init.
-  require_init("VoxelStructure.to_lambda");
+  requireInit("VoxelStructure.toLambda");
   if (s.integral && !m.has_value()) {
     throw std::invalid_argument(
-        "VoxelStructure.to_lambda: this structure is integral (unsigned_short "
+        "VoxelStructure.toLambda: this structure is integral (unsigned_short "
         "SCALARS) and no phase map was given. An unmapped id has no "
         "conductivity and there is no default (D2): pass one, "
-        "s.to_lambda(phase_map).");
+        "s.toLambda(phase_map).");
   }
   if (!s.integral && m.has_value()) {
     throw std::invalid_argument(
-        "VoxelStructure.to_lambda: this structure is real-valued (float/double "
+        "VoxelStructure.toLambda: this structure is real-valued (float/double "
         "SCALARS) and a phase map was given. The payload already is the "
-        "conductivity field (D4): call s.to_lambda() with no argument.");
+        "conductivity field (D4): call s.toLambda() with no argument.");
   }
   alouette::Field<double> field("lambda_voxels", s.nx, s.ny, s.nz);
   if (m.has_value()) {
-    alouette::voxel::fill_local(s, *m, 0, 0, 0, field);
+    alouette::voxel::fillLocal(s, *m, 0, 0, 0, field);
   } else {
-    alouette::voxel::fill_local(s, 0, 0, 0, field);
+    alouette::voxel::fillLocal(s, 0, 0, 0, field);
   }
   py::array_t<double> out({s.nz, s.ny, s.nx});
-  std::memcpy(out.mutable_data(), field.host_data(),
+  std::memcpy(out.mutable_data(), field.hostData(),
               field.size() * sizeof(double));
   return out;
 }
@@ -174,19 +174,19 @@ py::array_t<double> to_lambda(const alouette::voxel::VoxelStructure& s,
 }  // namespace
 
 /**
- * \brief Register `read_structure`, `VoxelStructure` and `PhaseMap` with
+ * \brief Register `readStructure`, `VoxelStructure` and `PhaseMap` with
  *        pybind11.
  * \param m The pybind11 module to register the class on.
  */
-void bind_voxel(py::module_& m) {
-  // PhaseMap first: VoxelStructure.to_lambda takes std::optional<PhaseMap>,
+void bindVoxel(py::module_& m) {
+  // PhaseMap first: VoxelStructure.toLambda takes std::optional<PhaseMap>,
   // so its type caster is in place before any call can reach it.
   py::class_<alouette::voxel::PhaseMap>(
       m, "PhaseMap",
       "The id -> conductivity (lambda) table of a voxelized structure.\n"
       "\n"
-      "from_coeffs(path): a Merope Coeffs.txt, one finite positive number per "
-      "line, line i (0-based) = phase i. from_json(path): "
+      "fromCoeffs(path): a Merope Coeffs.txt, one finite positive number per "
+      "line, line i (0-based) = phase i. fromJson(path): "
       "{'phases': [{'id': 0, 'lambda': 1.5}, ...]} with non-negative integer "
       "ids, finite positive lambdas and no duplicates. Any malformed file "
       "raises RuntimeError with the reason.\n"
@@ -196,14 +196,14 @@ void bind_voxel(py::module_& m) {
       "blocks alouette.finalize().")
       .def(py::init<>(),
            "An empty map, filled with define(id, lam) -- the inline form of "
-           "the table (the no-file counterpart of from_coeffs/from_json).")
-      .def_static("from_coeffs", &alouette::voxel::PhaseMap::from_coeffs,
+           "the table (the no-file counterpart of fromCoeffs/fromJson).")
+      .def_static("fromCoeffs", &alouette::voxel::PhaseMap::fromCoeffs,
                   py::arg("path"),
                   "Read a Merope Coeffs.txt: line i (0-based) is the "
                   "conductivity of phase i. Refuses (RuntimeError) an "
                   "unreadable file, an empty or multi-token line, or a "
                   "coefficient that is not finite and positive.")
-      .def_static("from_json", &alouette::voxel::PhaseMap::from_json,
+      .def_static("fromJson", &alouette::voxel::PhaseMap::fromJson,
                   py::arg("path"),
                   "Read a JSON phase map: {'phases': [{'id': ..., "
                   "'lambda': ...}, ...]}. Refuses (RuntimeError) a schema, "
@@ -223,7 +223,7 @@ void bind_voxel(py::module_& m) {
   py::class_<alouette::voxel::VoxelStructure>(
       m, "VoxelStructure",
       "A voxelized structure read from a VTK-legacy file (the Merope output "
-      "format), returned by alouette.read_structure: voxel counts "
+      "format), returned by alouette.readStructure: voxel counts "
       "(nx, ny, nz), spacing (dx, dy, dz), the SCALARS name, and exactly one "
       "payload. `integral` selects it: True -> ids (uint16), False -> values "
       "(float64); the dtype, not the SCALARS name, picks the path (D5). Both "
@@ -249,41 +249,41 @@ void bind_voxel(py::module_& m) {
       .def_readonly("integral", &alouette::voxel::VoxelStructure::integral,
                     "True: the uint16 ids payload; False: the float64 values "
                     "payload.")
-      .def_property_readonly("ids", &ids_array,
+      .def_property_readonly("ids", &idsArray,
                              "OWNED (Nz, Ny, Nx) uint16 array of the id "
                              "payload (mutating it does not change the "
                              "structure). Raises ValueError on a real-valued "
                              "structure: use .values.")
-      .def_property_readonly("values", &values_array,
+      .def_property_readonly("values", &valuesArray,
                              "OWNED (Nz, Ny, Nx) float64 array of the "
                              "real-valued payload. Raises ValueError on an "
                              "integral structure: use .ids.")
-      .def("to_lambda", &to_lambda, py::arg("phase_map") = py::none(),
+      .def("toLambda", &toLambda, py::arg("phase_map") = py::none(),
            "Assemble the conductivity field, OWNED and shaped (Nz, Ny, Nx): "
-           "an integral structure takes a PhaseMap (s.to_lambda(pm); every id "
+           "an integral structure takes a PhaseMap (s.toLambda(pm); every id "
            "in the structure must be mapped -- an unmapped id raises "
            "IndexError, D2), a real-valued one takes no argument "
-           "(s.to_lambda(); the payload is used 1:1). The result is the "
+           "(s.toLambda(); the payload is used 1:1). The result is the "
            "GLOBAL array, identical on every rank (D9). Requires "
            "alouette.init() (it allocates a Field).");
 
-  m.def("read_structure", &alouette::voxel::read_structure, py::arg("path"),
+  m.def("readStructure", &alouette::voxel::readStructure, py::arg("path"),
         "Read a VTK-legacy voxelized structure (the Merope output format; "
         "BINARY or ASCII, unsigned_short/float/double SCALARS). Serial and "
         "MPI-free: any rank may call it, and every rank gets the same "
         "structure. Any malformed file raises RuntimeError naming the "
         "reason. Runtime-free: callable after alouette.finalize().");
 
-  m.def("read_png_gray", &alouette::voxel::read_png_gray, py::arg("path"),
+  m.def("readPngGray", &alouette::voxel::readPngGray, py::arg("path"),
         "Read a grayscale or indexed-palette PNG via libpng as the same "
-        "VoxelStructure read_structure returns. Grayscale (1/2/4/8/16-bit) "
+        "VoxelStructure readStructure returns. Grayscale (1/2/4/8/16-bit) "
         "and indexed-palette (1/2/4/8-bit) images -- sequential or Adam7 "
         "interlaced -- are accepted; sub-byte samples are unpacked without "
         "scaling (0..1, 0..3, 0..15) and palette images keep raw palette "
         "indices (0..255). The pixel/index value IS the phase id directly "
         "(in the uint16 id space): a label image stays a label image -- "
         "nothing is renumbered, and an unmapped id refuses through the "
-        "ordinary D2 path (fill_local/to_lambda names the id), never a "
+        "ordinary D2 path (fillLocal/toLambda names the id), never a "
         "default. The result is integral (ids populated), (Nx, Ny, 1) voxels "
         "with spacing (1, 1, 1) -- pHYs is a display hint and is deliberately "
         "not inferred -- scalar_name 'Gray1'/'Gray2'/'Gray4'/'Gray8'/'Gray16' "

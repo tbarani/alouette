@@ -67,7 +67,7 @@ constexpr double kTwoPi = 6.283185307179586;
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every numeric check in this test goes through gold::check / check_le
+ * Every numeric check in this test goes through gold::check / checkLe
  * (computed AND reference printed); this helper carries only the conditions
  * that have no reference value, e.g. "the solve converged" and "the default
  * operator is the discrete one".
@@ -97,7 +97,7 @@ static int check(bool ok, const char* what) {
  * \param lam2 The inclusion conductivity.
  * \return The number of voxels assigned lam2.
  */
-static int fill_disk(alouette::Field<double>& f, double lam1, double lam2) {
+static int fillDisk(alouette::Field<double>& f, double lam1, double lam2) {
   const double radius =
       static_cast<double>(kNx) * std::sqrt(kContinuumFraction / kPi);
   const double r2 = radius * radius;
@@ -122,11 +122,11 @@ static int fill_disk(alouette::Field<double>& f, double lam1, double lam2) {
  * `gradient(a).host(i,j) += A sin(2 pi i / Nx) cos(2 pi j / Ny)` with
  * A = kNoiseAmplitude: zero mean and periodic, so it moves the iterate OFF
  * the initial guess without confounding the k = 0 bookkeeping. Call AFTER
- * set_applied_gradient, which resets the iterate to eps = E.
+ * setAppliedGradient, which resets the iterate to eps = E.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+static void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -164,10 +164,10 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * \return Number of failed checks (0 on a converged solve with the discrete
  *         operator).
  */
-static int run_case(const alouette::SpectralGrid& grid, double lam2,
+static int runCase(const alouette::SpectralGrid& grid, double lam2,
                     const char* label, int& iterations, double& lamxx) {
   alouette::Field<double> lambda("lambda_disk", kNx, kNy);
-  const int inside = fill_disk(lambda, kLam1, lam2);
+  const int inside = fillDisk(lambda, kLam1, lam2);
   const double fraction =
       static_cast<double>(inside) / static_cast<double>(kNx * kNy);
   std::printf("\n-- disk lam2=%g (contrast %g): %d of %d voxels inside "
@@ -175,7 +175,7 @@ static int run_case(const alouette::SpectralGrid& grid, double lam2,
               lam2, lam2 / kLam1, inside, kNx * kNy, fraction,
               kContinuumFraction);
 
-  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                       lambda);
   const bool is_fd =
       cell.kind() == alouette::homogenization::thermal::GreenOperatorKind::WillotFD;
@@ -183,8 +183,8 @@ static int run_case(const alouette::SpectralGrid& grid, double lam2,
               "AA(5))\n",
               is_fd ? "WillotFD" : "Classical", cell.lambda0());
 
-  cell.set_applied_gradient({1.0, 0.0, 0.0});
-  perturb_iterate(cell);
+  cell.setAppliedGradient({1.0, 0.0, 0.0});
+  perturbIterate(cell);
   const bool converged = cell.solve(kMaxIter, kEtaTol);
   iterations = cell.iterations();
   lamxx = cell.effective(0, 0);
@@ -225,7 +225,7 @@ static int run() {
   int n[kCaseCount] = {0, 0};
   double lamxx[kCaseCount] = {0.0, 0.0};
   for (int c = 0; c < kCaseCount; ++c) {
-    failures += run_case(grid, kCaseLam2[c], kCaseLabel[c], n[c], lamxx[c]);
+    failures += runCase(grid, kCaseLam2[c], kCaseLabel[c], n[c], lamxx[c]);
   }
 
   // The check's criterion: the contrast-10^4 count against 3x the
@@ -237,7 +237,7 @@ static int run() {
   gold::record("contrast_1e4.n1e4", static_cast<double>(n[1]));
   gold::record("disk_c100.lamxx", lamxx[0]);
   gold::record("disk_c1e4.lamxx", lamxx[1]);
-  failures += gold::check_le("contrast_1e4.iter_ratio", ratio, kRatioMargin);
+  failures += gold::checkLe("contrast_1e4.iter_ratio", ratio, kRatioMargin);
 
   std::printf("   n100=%d n1e4=%d ratio=%.6f (must be <= %g)\n", n[0], n[1],
               ratio, kRatioMargin);

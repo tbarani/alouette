@@ -30,7 +30,7 @@ STEPS=1000
 DT=0.05
 SNAP=1000000   # effectively off: this benchmark times compute, not I/O
 
-run_case() {
+runCase() {
   local label=$1 np=$2 fft=$3
   local out="$WORK/${label}_${np}_${fft}"
   local tfile="$WORK/${label}_${np}_${fft}.time"
@@ -51,7 +51,7 @@ run_case() {
 
 for fft in c2c r2c; do
   for np in 1 4; do
-    run_case 2d "$np" "$fft"
+    runCase 2d "$np" "$fft"
   done
 done
 

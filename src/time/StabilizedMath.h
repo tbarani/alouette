@@ -17,7 +17,7 @@ namespace alouette::detail {
  * \param n Global extent along the axis.
  * \return True if the mode is rejected.
  */
-inline bool filtered_mode(int index, int n) {
+inline bool filteredMode(int index, int n) {
   const int mode = index < n / 2 + n % 2 ? index : index - n;
   const int edge = n / 3;
   return mode < -edge || mode > edge;

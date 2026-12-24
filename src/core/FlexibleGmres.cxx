@@ -18,12 +18,12 @@ namespace {
 double dot(const KrylovVector& a, const KrylovVector& b, void* comm) {
   double sum=0, global=0;
   for (std::size_t c=0;c<a.size();++c) sum+=a[c]*b[c];
-  MPI_Allreduce(&sum,&global,1,MPI_DOUBLE,MPI_SUM,to_mpi_comm(comm));
+  MPI_Allreduce(&sum,&global,1,MPI_DOUBLE,MPI_SUM,toMpiComm(comm));
   if (!std::isfinite(global)) throw std::runtime_error("FGMRES: nonfinite dot product");
   return global;
 }
 /// Pack `count` projections of `w` against `basis` into one global reduction.
-void dot_pack(const KrylovVector& w, const std::vector<KrylovVector>& basis,
+void dotPack(const KrylovVector& w, const std::vector<KrylovVector>& basis,
               int count, double* out, void* comm) {
   for (int i = 0; i < count; ++i) {
     double s = 0.0;
@@ -32,12 +32,12 @@ void dot_pack(const KrylovVector& w, const std::vector<KrylovVector>& basis,
     out[i] = s;
   }
   MPI_Allreduce(MPI_IN_PLACE, out, count, MPI_DOUBLE, MPI_SUM,
-                to_mpi_comm(comm));
+                toMpiComm(comm));
   for (int i = 0; i < count; ++i)
     if (!std::isfinite(out[i])) throw std::runtime_error("FGMRES: nonfinite packed projection");
 }
 /// Size the reusable storage for restart `m` and local vector length `n`.
-void prepare_workspace(FlexibleGmresWorkspace& w, int m, std::size_t n) {
+void prepareWorkspace(FlexibleGmresWorkspace& w, int m, std::size_t n) {
   const std::size_t ms=static_cast<std::size_t>(m);
   w.v.resize(ms+1);
   for (auto& v:w.v) v.resize(n);
@@ -53,18 +53,18 @@ void prepare_workspace(FlexibleGmresWorkspace& w, int m, std::size_t n) {
   w.w.resize(n);
 }
 }
-int flexible_gmres(const KrylovAction& apply, const KrylovAction& precondition,
+int flexibleGmres(const KrylovAction& apply, const KrylovAction& precondition,
                    const KrylovVector& rhs, KrylovVector& x, void* comm,
                    FlexibleGmresParams p, FlexibleGmresStats* stats,
                    FlexibleGmresWorkspace* workspace) {
-  auto why=collective_failure(p.restart>0 && p.max_iter>0 && p.rtol>0 && p.rtol<1,
+  auto why=collectiveFailure(p.restart>0 && p.max_iter>0 && p.rtol>0 && p.rtol<1,
                               "FGMRES: invalid controls",comm);
   if (!why.empty()) throw std::invalid_argument(why);
   double controls[4]={static_cast<double>(p.restart),static_cast<double>(p.max_iter),p.rtol,
                      p.cgs2?1.0:0.0};
   double lo[4],hi[4];
-  MPI_Allreduce(controls,lo,4,MPI_DOUBLE,MPI_MIN,to_mpi_comm(comm));
-  MPI_Allreduce(controls,hi,4,MPI_DOUBLE,MPI_MAX,to_mpi_comm(comm));
+  MPI_Allreduce(controls,lo,4,MPI_DOUBLE,MPI_MIN,toMpiComm(comm));
+  MPI_Allreduce(controls,hi,4,MPI_DOUBLE,MPI_MAX,toMpiComm(comm));
   if (!std::equal(lo,lo+4,hi)) throw std::invalid_argument("FGMRES: rank-disagreeing controls");
   const auto n=rhs.size();
   const int m=std::min(p.restart,p.max_iter);
@@ -74,7 +74,7 @@ int flexible_gmres(const KrylovAction& apply, const KrylovAction& precondition,
   if (bnorm==0) return 0;
   FlexibleGmresWorkspace local_workspace;
   FlexibleGmresWorkspace& ws=workspace?*workspace:local_workspace;
-  prepare_workspace(ws,m,n);
+  prepareWorkspace(ws,m,n);
   if (p.cgs2) ws.dots.resize(static_cast<std::size_t>(m));
   const double stop=p.rtol*bnorm;
   KrylovVector& r=ws.r;
@@ -114,7 +114,7 @@ int flexible_gmres(const KrylovAction& apply, const KrylovAction& precondition,
         // one reduction, then updates w. This is NOT the dependent MGS
         // recurrence, so it is a separate orthogonalization policy.
         for (int pass=0;pass<2;++pass) {
-          dot_pack(w,v,j+1,ws.dots.data(),comm);
+          dotPack(w,v,j+1,ws.dots.data(),comm);
           if (stats) ++stats->arnoldi_reductions;
           for (int i=0;i<=j;++i) {
             const double t=ws.dots[static_cast<std::size_t>(i)];

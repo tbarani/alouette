@@ -26,8 +26,8 @@ div(alpha grad T)  =  alpha lap T  +  grad alpha . grad T
 pointwise, from spectrally computed derivatives of the band-limited state
 (`src/models/ThermalPhaseField.cxx`, `explicit_rhs`, the `alpha * lapT + dot`
 line), and the assembled density is dealiased **after** the real-space product
-(`src/time/StabilizedSemiImplicit.cxx`, `compute_nhat`: `fft_->forward` then
-`apply_dealias`).
+(`src/time/StabilizedSemiImplicit.cxx`, `computeNhat`: `fft_->forward` then
+`applyDealias`).
 
 Continuum, the two sides are the same operator. Discretely they are not.
 A pointwise product of sampled fields folds harmonics beyond Nyquist back onto
@@ -136,11 +136,11 @@ expanded form from the production model, the demonstration **cannot** simply
 - **D-DEMO-1 (the counterexample, in-repo and permanent).** The check carries
   the expanded form as an **in-test independent assembly**, built from the
   model's own **public** callables (`conductivity(phi)`,
-  `ThermalPhaseField::interpolation_prime(phi)`, `reference_diffusivity()`) and
+  `ThermalPhaseField::interpolationPrime(phi)`, `referenceDiffusivity()`) and
   the fixture's analytic derivatives, the m4 negative-control pattern (the
   Classical Green operator's role there). The fixture, precisely:
   periodic `L = 2 pi`; `phi = 0.5 + 0.2 cos 6x` with **`L_phi = 0`** (frozen
-  order parameter, as `test_thermal_phase_field` CASE 1 does, the drift must
+  order parameter, as `testThermalPhaseField` CASE 1 does, the drift must
   not be convolved with an evolving `phi`, or the pin against 0.288 is not
   clean); `H = cos 6 x`; `c_p = 1`; **`S_L = 0`**; `alpha_a = 2`, `alpha_b = 1`;
   mode 6 inside the configured cut; grids `Nx = 24, 48, 96` with `Ny = 1`,
@@ -196,21 +196,21 @@ existing thermal family re-validated per §6.
 
 The framework owns every spectral operator; models are FFT-free (`Model.h`).
 The flux form needs one new *optional* piece of the model interface, one new
-assembly line in `compute_nhat`, and three contract details that v1 left to the
+assembly line in `computeNhat`, and three contract details that v1 left to the
 implementer (the review's catch 5, each had a wrong-but-plausible default):
 
 ```cpp
 // in Model:
 /// Whether field a's explicit term carries a flux-divergence component.
-virtual bool has_flux(int field) const { return false; }
-/// Pointwise flux densities J_{a,c} for the fields with has_flux().
+virtual bool hasFlux(int field) const { return false; }
+/// Pointwise flux densities J_{a,c} for the fields with hasFlux().
 /// Non-pure, with a THROWING default (std::logic_error, the same refusal
 /// style as the derivative-free explicit_rhs): a model that says
-/// has_flux(a) == true without providing the flux is a loud construction
+/// hasFlux(a) == true without providing the flux is a loud construction
 /// error, and -- the load-bearing half -- every generated model that does
 /// NOT adopt the hook stays SOURCE-IDENTICAL (no override to emit), which is
 /// what makes the stage-2 containment claim checkable.
-virtual void flux_density(const ConstFields& u, const FieldDerivatives& d,
+virtual void fluxDensity(const ConstFields& u, const FieldDerivatives& d,
                           Fields& J) const;
 ```
 
@@ -225,7 +225,7 @@ for c in 0..dim-1:
 
 The three contract details, settled here:
 
-- **Layout.** The flux buffer is the full `n_fields() * dim` fields, indexed
+- **Layout.** The flux buffer is the full `nFields() * dim` fields, indexed
   `a * dim + c`, uniform indexing everywhere; the waste is bounded at `dim`
   slabs per non-opting field (v1's text and comment contradicted each other;
   this is the resolution).
@@ -243,8 +243,8 @@ extra slabs per opting field, `dim` extra forward transforms per opting field
 per stage, the price of structural conservation; the expanded form pays zero
 extra transforms and is not conservative).
 
-**No scheme interactions** (verified against `AdamsBashforthMoulton::apply_update`
-during the review): the flux joins `nhat_` inside `compute_nhat`, so the history
+**No scheme interactions** (verified against `AdamsBashforthMoulton::applyUpdate`
+during the review): the flux joins `nhat_` inside `computeNhat`, so the history
 push and the corrector re-evaluations see it consistently; substeps recompute it
 per advance; the manufactured source is a separate additive block and is
 unaffected.
@@ -285,7 +285,7 @@ flux:      J_H = alpha(phi) * grad T              (grad T from the chain rule,
 
 with `grad T = (grad H + S_L h'(phi) grad phi)/c_p`, `alpha(phi)` the Moelans
 interpolation, and `A = (alpha_a + alpha_b)/(2 c_p)` exactly as
-`reference_diffusivity()` defines it today. The stabilized split's stability
+`referenceDiffusivity()` defines it today. The stabilized split's stability
 argument (`A >= alpha_max/(2 c_p)` gives `|rho| <= 1` for every dt) is
 untouched: it constrains the implicit reference, and the implicit reference
 does not move (the explicit `-A lap H` and the implicit `-A k^2` still cancel
@@ -296,18 +296,18 @@ computes (post-refactor the model stops reading `lapPhi`/`gphi_sq` and reuses
 
 ### 4a. The CASE 2 rewrite (mandatory, same commit)
 
-`test_thermal_phase_field` CASE 2 calls `model.explicit_rhs(us, derivs, ns)`
-directly and checks `A * lapH + n1` against the analytic `div_alpha_grad_T`.
+`testThermalPhaseField` CASE 2 calls `model.explicitRhs(us, derivs, ns)`
+directly and checks `A * lapH + n1` against the analytic `divAlphaGradT`.
 After the conversion, the H density is `-A lapH` only, so that total collapses
 to zero against a nonzero analytic reference, a **guaranteed** failure that
 must be **rewritten, not investigated**. The rewrite:
 
 - pin `n_H == -A * lapH` pointwise (the reference split's density half);
-- call the new `flux_density` and pin `J_c == alpha(phi) * gT_c` per component
+- call the new `fluxDensity` and pin `J_c == alpha(phi) * gT_c` per component
   against the analytic gradients the case already transcribes (`gTx`, `gTy`);
-- keep `div_alpha_grad_T` as the analytic bridge: the divergence of the
+- keep `divAlphaGradT` as the analytic bridge: the divergence of the
   analytic flux **is** the expansion the case's closed form already expresses,
-  so the identity `d_x Jx + d_y Jy == div_alpha_grad_T` on the analytic side
+  so the identity `d_x Jx + d_y Jy == divAlphaGradT` on the analytic side
   keeps the chain-rule content (`h'' |grad phi|^2` lives in `gT_c` now)
   compared at the same `1e-13 * gs` tolerance the case uses today.
 
@@ -316,7 +316,7 @@ still gets pinned, now against the two pieces the new scheme actually computes.
 
 Notes:
 
-- `has_flux` for `H` requires the derivative view → `needs_gradients()` stays
+- `has_flux` for `H` requires the derivative view → `needsGradients()` stays
   true; the framework refuses `has_flux` on a model that does not request
   gradients (loud; D2).
 - The `- A * lap H` density term is dealiased exactly as every density is
@@ -346,9 +346,9 @@ computes for `grad M . grad mu`.)
 **The test restructures this forces** (the review's catch 6, without them
 stage 2 lands a vacuous check):
 
-- `test_m3_varmob` CASE 2's kernel-vs-`density_of` comparison **splits**:
+- `test_m3_varmob` CASE 2's kernel-vs-`densityOf` comparison **splits**:
   the density pins `-D_ref * lap c`; the flux components pin the analytic
-  `M(phi) * (mu_c d_c c + mu_phi d_c phi)` (all pieces already exist in `fx::`
+  `M(phi) * (muC d_c c + muPhi d_c phi)` (all pieces already exist in `fx::`
   and the `*_of` transcriptions).
 - CASE 4's conservation identity (`mean(c)^1 - mean(c)^0 == dt * mean(n_c)`)
   becomes **0 = 0 and vacuous** post-conversion, both sides are zero
@@ -373,11 +373,11 @@ its reason in the commit.
 
 | Check | What must hold | What may move (and how it is defended) |
 | --- | --- | --- |
-| `thermal.phase_field` CASE 2 | the density half (`n_H == -A lapH`), the flux components (`J_c == alpha gT_c`), the analytic bridge | **REWRITTEN in the same commit** (§4a); a failure here is a bug, not a finding, treating it as a "finding" is the failure mode this row exists to prevent |
-| `thermal.phase_field` CASE 1, 3, 4 | the algebraic relaxation identities (form-invariant) | nothing expected; movement is a finding |
-| `thermal.phase_field` CASE 5 | the trajectory-vs-`expm` ratios (scan state, `eps = 1e-8`) | roundoff only, justified by the `O(eps^2)` argument (§4), not by form equality; movement is a finding |
+| `thermal.phaseField` CASE 2 | the density half (`n_H == -A lapH`), the flux components (`J_c == alpha gT_c`), the analytic bridge | **REWRITTEN in the same commit** (§4a); a failure here is a bug, not a finding, treating it as a "finding" is the failure mode this row exists to prevent |
+| `thermal.phaseField` CASE 1, 3, 4 | the algebraic relaxation identities (form-invariant) | nothing expected; movement is a finding |
+| `thermal.phaseField` CASE 5 | the trajectory-vs-`expm` ratios (scan state, `eps = 1e-8`) | roundoff only, justified by the `O(eps^2)` argument (§4), not by form equality; movement is a finding |
 | `stefan.validation` | the machinery checks (D5 conservation audit, integrated latent bookkeeping, front tracking) | D1/D3/D4/D5 numbers re-derived with margins; **measured at stage 1: the D5 movement is +6.7e-8 rel (the D-DEMO-2 prediction is refuted on this resolved fixture, the DC was already negligible; see §10/§2)**; CASE 1 runs `alpha_a = alpha_b = 0`, the flux is identically zero there, form-invariant; wall-time watch (measured 91.25 s in-suite, 13x inside TIMEOUT 1200) |
-| `latent_stability` | the 2x2 criteria (continuum algebra, form-invariant) | the file is continuum-only plus **printed constants** ("MEASURED (test_stefan_probe.cxx)", the audit's own flagged pattern): the `L_phi = 3/10/30/100` outcomes are **re-measured with `test_stefan_probe`** and the recorded lines updated if anything moves. The probe's `SplitModel` subclasses `ThermalPhaseField` and calls the parent's `explicit_rhs`: post-conversion the parent density is `-A lapH` and the transport arrives via the inherited `flux_density`, its semantics survive, stated because it is the only external consumer of the model's `explicit_rhs` contract |
+| `latent_stability` | the 2x2 criteria (continuum algebra, form-invariant) | the file is continuum-only plus **printed constants** ("MEASURED (test_stefan_probe.cxx)", the audit's own flagged pattern): the `L_phi = 3/10/30/100` outcomes are **re-measured with `test_stefan_probe`** and the recorded lines updated if anything moves. The probe's `SplitModel` subclasses `ThermalPhaseField` and calls the parent's `explicitRhs`: post-conversion the parent density is `-A lapH` and the transport arrives via the inherited `fluxDensity`, its semantics survive, stated because it is the only external consumer of the model's `explicit_rhs` contract |
 | NEW `thermal.flux_conservation` | D-DEMO-1/1b/2/3 (§2) | new pins from measurement |
 | `examples/04_coupled_thermal` + its Python mirror | the only place outside `tests/` that *steps* the converted model | must still run; the mirror is rot-checked by `examples.python_smoke` |
 | `m8.binding_contract` (thermal case) | surface-only (`name`/`n_fields`, unaffected) | nothing; stated so the matrix is complete |
@@ -388,10 +388,10 @@ its reason in the commit.
 ## 7. Decisions (the review confirmed D1-D7 as amended; D8 added)
 
 - **D1** The flux hook is per-field opt-in (the per-field precedent is
-  `conserves_mass(int field)`; `has_source()` is per-model, v1 cited the wrong
+  `conservesMass(int field)`; `hasSource()` is per-model, v1 cited the wrong
   precedent); default false; the non-opting path is byte-identical (pinned by
   the existing bit-exact checks).
-- **D2** `has_flux(a) == true` on a model without `needs_gradients()` is a loud
+- **D2** `hasFlux(a) == true` on a model without `needsGradients()` is a loud
   construction refusal (the flux needs the derivative view).
 - **D3** The flux contract, three details settled: the buffer layout is the
   full `a * dim + c`; the flux is added **after** the `P_a` multiply and is
@@ -417,7 +417,7 @@ its reason in the commit.
   independent closed form, and converting it would move its pins for no check
   benefit. D7 says so explicitly so a consistency pass does not "complete" the
   conversion.
-- **D8** `flux_density` is a **non-pure** virtual with a throwing default, so
+- **D8** `fluxDensity` is a **non-pure** virtual with a throwing default, so
   non-adopting generated models stay source-identical (the stage-2 containment
   claim's mechanical basis).
 
@@ -435,7 +435,7 @@ its reason in the commit.
 
 ## 9. Open questions carried forward
 
-- **O2** `flux_density` naming; the `FieldDerivatives` view is reused as v1
+- **O2** `fluxDensity` naming; the `FieldDerivatives` view is reused as v1
   proposed (the review did not object).
 - **O3** The flux cannot be offered to non-derivative models (it needs at least
   first derivatives), recorded as a non-question for the record.
@@ -449,7 +449,7 @@ its reason in the commit.
 
 ## 10. Executed outcome: stage 1 (2026-10-18)
 
-Landed in one lane, test-first: `Model::has_flux`/`flux_density` (non-pure,
+Landed in one lane, test-first: `Model::hasFlux`/`fluxDensity` (non-pure,
 throwing default, the `a*dim+c` layout, post-`P_a`), the integrator's
 spectral-divergence assembly (opt-in buffers; per-component dealias then the
 global-index `i k_c`; additive into `nhat_`, ABM-safe), the `ThermalPhaseField`
@@ -485,7 +485,7 @@ refusals fire.
    F01 tooth itself is unchanged.
 3. **The latent probe's `L_phi = 10` diagnostic line moved** (0.72 -> 0.672);
    all four stability verdicts are unchanged.
-4. `test_thermal_phase_field` CASE 1/3/4/5 are pin-identical apart from print
+4. `testThermalPhaseField` CASE 1/3/4/5 are pin-identical apart from print
    noise, CASE 5's roundoff-only expectation (§4) held exactly. No tolerance
    was loosened anywhere. `examples/04_coupled_thermal` runs rc=0 with mean-H
    drift -1.0e-15. The flux costs are negligible (the check costs 0.21 s; the added
@@ -497,7 +497,7 @@ refusals fire.
 
 **Stage 2 executed outcome (2026-10-18).** The generator now emits the flux
 hook for declarations whose mobility mentions fields: `n_c = -Dref lap c` plus
-`J_c = M(phi)(mu_c grad c + mu_phi grad phi)` per axis; the constant-mobility
+`J_c = M(phi)(muC grad c + muPhi grad phi)` per axis; the constant-mobility
 path is BYTE-IDENTICAL (the baseline re-record moved exactly the two
 `free_energy_gp_varmob` hashes; the other 14 declarations' hashes unchanged),
 and the codegen re-triggered purely by the generator's mtime dependency.

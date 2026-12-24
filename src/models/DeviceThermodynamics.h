@@ -56,7 +56,7 @@ struct DeviceThermodynamics {
    * \param out   Output field, written only when the name is provided.
    * \return True when the companion provides `name`.
    */
-  bool derived_field(const std::string& name, const ConstFields& state,
+  bool derivedField(const std::string& name, const ConstFields& state,
                      Field<double>& out) const {
     if (derived == nullptr) return false;
     return derived(parameters.get(), name, state, out);
@@ -93,12 +93,12 @@ using CudaThermodynamicsFallback = DeviceThermodynamicsFallback;
  * \brief Register an optional fallback dispatcher for external/test model registries.
  * \param hook Dispatch callback returning hooks or `std::nullopt` when unmatched.
  */
-void register_device_thermodynamics_fallback(DeviceThermodynamicsFallback hook);
+void registerDeviceThermodynamicsFallback(DeviceThermodynamicsFallback hook);
 
-/// \brief Compatibility alias for register_device_thermodynamics_fallback().
+/// \brief Compatibility alias for registerDeviceThermodynamicsFallback().
 /// \param hook Dispatch callback returning hooks or `std::nullopt` when unmatched.
-inline void register_cuda_thermodynamics_fallback(CudaThermodynamicsFallback hook) {
-  register_device_thermodynamics_fallback(hook);
+inline void registerCudaThermodynamicsFallback(CudaThermodynamicsFallback hook) {
+  registerDeviceThermodynamicsFallback(hook);
 }
 
 /**
@@ -107,13 +107,13 @@ inline void register_cuda_thermodynamics_fallback(CudaThermodynamicsFallback hoo
  * \return Its device hooks.
  * \throws std::invalid_argument For an unsupported model.
  */
-DeviceThermodynamics device_thermodynamics(const Model& model);
+DeviceThermodynamics deviceThermodynamics(const Model& model);
 
-/// \brief Compatibility alias for device_thermodynamics().
+/// \brief Compatibility alias for deviceThermodynamics().
 /// \param model CPU model to match.
 /// \return Its device hooks.
-inline CudaThermodynamics cuda_thermodynamics(const Model& model) {
-  return device_thermodynamics(model);
+inline CudaThermodynamics cudaThermodynamics(const Model& model) {
+  return deviceThermodynamics(model);
 }
 
 /**
@@ -121,13 +121,13 @@ inline CudaThermodynamics cuda_thermodynamics(const Model& model) {
  * \param model CPU model to match.
  * \return Its device hooks, or an empty optional when unported.
  */
-std::optional<DeviceThermodynamics> device_handwritten(const Model& model);
+std::optional<DeviceThermodynamics> deviceHandwritten(const Model& model);
 
-/// \brief Compatibility alias for device_handwritten().
+/// \brief Compatibility alias for deviceHandwritten().
 /// \param model CPU model to match.
 /// \return Its device hooks, or an empty optional when unported.
-inline std::optional<CudaThermodynamics> cuda_handwritten(const Model& model) {
-  return device_handwritten(model);
+inline std::optional<CudaThermodynamics> cudaHandwritten(const Model& model) {
+  return deviceHandwritten(model);
 }
 
 /**
@@ -135,13 +135,13 @@ inline std::optional<CudaThermodynamics> cuda_handwritten(const Model& model) {
  * \param model CPU model to match.
  * \return Device hooks for ThermalPhaseField, or no match.
  */
-std::optional<DeviceThermodynamics> device_thermal_phase_field(const Model& model);
+std::optional<DeviceThermodynamics> deviceThermalPhaseField(const Model& model);
 
 /**
  * \brief Build the device hooks for FissionGas.
  * \param model CPU model to match.
  * \return Device hooks for the exact FissionGas type, or no match.
  */
-std::optional<DeviceThermodynamics> device_fission_gas(const Model& model);
+std::optional<DeviceThermodynamics> deviceFissionGas(const Model& model);
 
 }  // namespace alouette::detail

@@ -30,10 +30,10 @@ constexpr double kRelTol = 1e-12;
 using alouette::reference::ModelReference;
 
 template <class ModelT>
-int check_model(const ModelT& model, const ModelReference& ref) {
+int checkModel(const ModelT& model, const ModelReference& ref) {
   const int nf = ref.n_fields;
-  if (model.n_fields() != nf ||
-      model.n_nonconserved() != ref.n_nonconserved) {
+  if (model.nFields() != nf ||
+      model.nNonconserved() != ref.n_nonconserved) {
     std::fprintf(stderr, "FAIL[%s]: field layout mismatch\n", ref.name);
     return 1;
   }
@@ -64,7 +64,7 @@ int check_model(const ModelT& model, const ModelReference& ref) {
     u.emplace_back(std::cref(fields[static_cast<std::size_t>(a)]));
     nv.emplace_back(std::ref(out[static_cast<std::size_t>(a)]));
   }
-  model.explicit_rhs(u, nv);
+  model.explicitRhs(u, nv);
 
   double max_rel = 0.0;
   for (int j = 0; j < kGridH; ++j) {
@@ -80,7 +80,7 @@ int check_model(const ModelT& model, const ModelReference& ref) {
     }
   }
   if (max_rel > kRelTol) {
-    std::fprintf(stderr, "FAIL[%s]: explicit_rhs rel err %.3e > %.1e\n",
+    std::fprintf(stderr, "FAIL[%s]: explicitRhs rel err %.3e > %.1e\n",
                  ref.name, max_rel, kRelTol);
     return 1;
   }
@@ -104,7 +104,7 @@ int check_model(const ModelT& model, const ModelReference& ref) {
       us.emplace_back(std::cref(fields[static_cast<std::size_t>(a)]));
     }
     const double expected = ref.bulk_value[s];
-    model.bulk_density(us, fdens);
+    model.bulkDensity(us, fdens);
     double fsum = 0.0;
     for (int j = 0; j < kGridH; ++j) {
       for (int i = 0; i < kGridW; ++i) {
@@ -137,9 +137,9 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;
   int count = 0;
-  alouette::reference::for_each_model(
+  alouette::reference::forEachModel(
       [&](const auto& model, const ModelReference& ref) {
-        rc |= check_model(model, ref);
+        rc |= checkModel(model, ref);
         ++count;
       });
   alouette::Runtime::finalize();

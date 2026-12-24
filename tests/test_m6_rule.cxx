@@ -129,7 +129,7 @@ constexpr double kCircleRms = 1e-3;
 /// 32 band columns x 64 rows, and the pure well counts).
 constexpr long kRampBand = 2048;
 /// The ramp's fraction pin is BITWISE: the production lever rule and
-/// `m6ref::lever_fraction` are the same expression, so any mismatch is a
+/// `m6ref::leverFraction` are the same expression, so any mismatch is a
 /// defect, not a tolerance.
 constexpr long kScalarMapMismatches = 0;
 
@@ -163,7 +163,7 @@ int check(bool ok, const char* what) {
  *           floor, which is part of what the guards exercise).
  * \return The one-voxel geometry.
  */
-InterfaceGeometry one_voxel(double f2, const m6ref::Normal3& n) {
+InterfaceGeometry oneVoxel(double f2, const m6ref::Normal3& n) {
   InterfaceGeometry geometry{Field<double>("f2", 1, 1),
                              Field<double>("nx", 1, 1),
                              Field<double>("ny", 1, 1),
@@ -178,7 +178,7 @@ InterfaceGeometry one_voxel(double f2, const m6ref::Normal3& n) {
 /**
  * \brief Assemble one `C*` through the public seam and read it back.
  *
- * The route (file header): a fresh law, `stress_and_tangent` at the fixed
+ * The route (file header): a fresh law, `stressAndTangent` at the fixed
  * true-shear strain, the tangent entries in row-major order, plus the
  * `sigma == C* eps` residual of the SAME call accumulated into `sigma_worst`.
  *
@@ -188,10 +188,10 @@ InterfaceGeometry one_voxel(double f2, const m6ref::Normal3& n) {
  * \param out         OUT: the 36 tangent entries, `out[a*6 + b]`.
  * \param sigma_worst IN/OUT: the running worst `|sigma - C* eps|`.
  */
-void law_tangent(const m6ref::PhasePair& pair, double f2,
+void lawTangent(const m6ref::PhasePair& pair, double f2,
                  const m6ref::Normal3& n, double out[36],
                  double& sigma_worst) {
-  const InterfaceGeometry geometry = one_voxel(f2, n);
+  const InterfaceGeometry geometry = oneVoxel(f2, n);
   LaminateLaw law(geometry, pair.lambda1, pair.mu1, pair.lambda2, pair.mu2);
   std::vector<Field<double>> strain;
   std::vector<Field<double>> sigma;
@@ -204,7 +204,7 @@ void law_tangent(const m6ref::PhasePair& pair, double f2,
         kProbeStrain[static_cast<std::size_t>(a)];
     sigma.emplace_back("sig_" + std::to_string(a), 1, 1);
   }
-  law.stress_and_tangent(strain, sigma, tangent);
+  law.stressAndTangent(strain, sigma, tangent);
   for (int a = 0; a < 6; ++a) {
     for (int b = 0; b < 6; ++b) {
       out[a * 6 + b] =
@@ -233,7 +233,7 @@ void law_tangent(const m6ref::PhasePair& pair, double f2,
  * \param c The stored 6x6.
  * \return `max_a sum_b |c_ab|`.
  */
-double row_scale(const m6ref::Stiffness6& c) {
+double rowScale(const m6ref::Stiffness6& c) {
   double scale = 0.0;
   for (int a = 0; a < 6; ++a) {
     double row = 0.0;
@@ -258,7 +258,7 @@ double row_scale(const m6ref::Stiffness6& c) {
  * \return 0 if it threw `std::invalid_argument`, 1 otherwise.
  */
 template <typename Fn>
-int expect_invalid(const char* what, Fn&& body) {
+int expectInvalid(const char* what, Fn&& body) {
   try {
     body();
   } catch (const std::invalid_argument&) {
@@ -278,7 +278,7 @@ int expect_invalid(const char* what, Fn&& body) {
  * \param map The map.
  * \return Its stable label.
  */
-const char* map_name(ScalarMap map) {
+const char* mapName(ScalarMap map) {
   switch (map) {
     case ScalarMap::Threshold:
       return "threshold";
@@ -297,7 +297,7 @@ const char* map_name(ScalarMap map) {
  * \param rule The selection.
  * \return Its stable label.
  */
-const char* rule_name(m6ref::RuleSelection rule) {
+const char* ruleName(m6ref::RuleSelection rule) {
   switch (rule) {
     case m6ref::RuleSelection::Laminate:
       return "laminate";
@@ -324,7 +324,7 @@ const char* rule_name(m6ref::RuleSelection rule) {
  *
  * \return The number of failed checks.
  */
-int run_laminate_sweep() {
+int runLaminateSweep() {
   int failures = 0;
   double worst_direct = 0.0;
   double worst_lambda = 0.0;
@@ -333,22 +333,22 @@ int run_laminate_sweep() {
   long comparisons = 0;
   for (const m6ref::PhasePair& pair : kPairs) {
     const m6ref::Stiffness6 c1 =
-        m6ref::isotropic_stiffness(pair.lambda1, pair.mu1);
+        m6ref::isotropicStiffness(pair.lambda1, pair.mu1);
     const m6ref::Stiffness6 c2 =
-        m6ref::isotropic_stiffness(pair.lambda2, pair.mu2);
+        m6ref::isotropicStiffness(pair.lambda2, pair.mu2);
     const double lambda =
-        m6ref::lambda_reference(pair.lambda1, pair.mu1, pair.lambda2,
+        m6ref::lambdaReference(pair.lambda1, pair.mu1, pair.lambda2,
                                 pair.mu2);
     for (const double f2 : kFractions) {
       for (const m6ref::Normal3& raw : kNormals) {
-        const m6ref::Normal3 n = m6ref::unit_normal(raw);
+        const m6ref::Normal3 n = m6ref::unitNormal(raw);
         double tangent[36];
-        law_tangent(pair, f2, n, tangent, sigma_worst);
+        lawTangent(pair, f2, n, tangent, sigma_worst);
         const m6ref::Stiffness6 direct =
-            m6ref::laminate_direct(c1, c2, f2, n);
+            m6ref::laminateDirect(c1, c2, f2, n);
         const m6ref::Stiffness6 regularised =
-            m6ref::laminate_lambda(c1, c2, f2, n, lambda);
-        const double scale = row_scale(direct);
+            m6ref::laminateLambda(c1, c2, f2, n, lambda);
+        const double scale = rowScale(direct);
         for (int a = 0; a < 6; ++a) {
           for (int b = 0; b < 6; ++b) {
             const double value = tangent[a * 6 + b];
@@ -370,13 +370,13 @@ int run_laminate_sweep() {
               static_cast<int>(sizeof(kFractions) / sizeof(kFractions[0])),
               static_cast<int>(sizeof(kNormals) / sizeof(kNormals[0])),
               comparisons);
-  failures += gold::check_le("laminate.direct_worst_rel", worst_direct,
+  failures += gold::checkLe("laminate.direct_worst_rel", worst_direct,
                              kSweepRelTol);
-  failures += gold::check_le("laminate.lambda_worst_rel", worst_lambda,
+  failures += gold::checkLe("laminate.lambda_worst_rel", worst_lambda,
                              kSweepRelTol);
-  failures += gold::check_le("laminate.direct_worst_abs", worst_abs,
+  failures += gold::checkLe("laminate.direct_worst_abs", worst_abs,
                              1e-13);
-  failures += gold::check_le("laminate.sigma_minus_cstar_eps",
+  failures += gold::checkLe("laminate.sigma_minus_cstar_eps",
                              sigma_worst, kSigmaAbsTol);
   return failures;
 }
@@ -394,7 +394,7 @@ int run_laminate_sweep() {
  *
  * \return The number of failed checks.
  */
-int run_laminate_anchors() {
+int runLaminateAnchors() {
   int failures = 0;
   double sigma_unused = 0.0;
 
@@ -402,9 +402,9 @@ int run_laminate_anchors() {
   {
     const m6ref::Normal3 e1 = {1.0, 0.0, 0.0};
     double tangent[36];
-    law_tangent(kPairs[0], 0.25, e1, tangent, sigma_unused);
+    lawTangent(kPairs[0], 0.25, e1, tangent, sigma_unused);
     const m6ref::Stiffness6 backus =
-        m6ref::backus_x1(0.4, 0.6, 4.0, 6.0, 0.25);
+        m6ref::backusX1(0.4, 0.6, 4.0, 6.0, 0.25);
     double worst = 0.0;
     for (int a = 0; a < 6; ++a) {
       for (int b = 0; b < 6; ++b) {
@@ -413,7 +413,7 @@ int run_laminate_anchors() {
       }
     }
     failures +=
-        gold::check_le("laminate.backus_max_abs", worst, kBackusAbsTol);
+        gold::checkLe("laminate.backus_max_abs", worst, kBackusAbsTol);
   }
 
   // The identical phases: the jump vanishes, so C* must BE the isotropic
@@ -422,10 +422,10 @@ int run_laminate_anchors() {
     const m6ref::PhasePair same = {0.4, 0.6, 0.4, 0.6};
     const m6ref::Normal3 n = {0.2, 0.4, 0.9};
     double tangent[36];
-    law_tangent(same, 0.37, n, tangent, sigma_unused);
+    lawTangent(same, 0.37, n, tangent, sigma_unused);
     const m6ref::Stiffness6 isotropic =
-        m6ref::isotropic_stiffness(same.lambda1, same.mu1);
-    const double scale = row_scale(isotropic);
+        m6ref::isotropicStiffness(same.lambda1, same.mu1);
+    const double scale = rowScale(isotropic);
     double worst = 0.0;
     for (int a = 0; a < 6; ++a) {
       for (int b = 0; b < 6; ++b) {
@@ -435,7 +435,7 @@ int run_laminate_anchors() {
       }
     }
     failures +=
-        gold::check_le("laminate.identical_phases_rel", worst,
+        gold::checkLe("laminate.identical_phases_rel", worst,
                        kIdentityRelTol);
   }
 
@@ -444,16 +444,16 @@ int run_laminate_anchors() {
   {
     const m6ref::Normal3 n = {0.6, 0.8, 0.0};
     const m6ref::Stiffness6 c1 =
-        m6ref::isotropic_stiffness(kPairs[0].lambda1, kPairs[0].mu1);
+        m6ref::isotropicStiffness(kPairs[0].lambda1, kPairs[0].mu1);
     const m6ref::Stiffness6 c2 =
-        m6ref::isotropic_stiffness(kPairs[0].lambda2, kPairs[0].mu2);
+        m6ref::isotropicStiffness(kPairs[0].lambda2, kPairs[0].mu2);
     const m6ref::Stiffness6* const phases[2] = {&c1, &c2};
     const double fractions[2] = {0.0, 1.0};
     double worst = 0.0;
     for (int which = 0; which < 2; ++which) {
       double tangent[36];
-      law_tangent(kPairs[0], fractions[which], n, tangent, sigma_unused);
-      const double scale = row_scale(*phases[which]);
+      lawTangent(kPairs[0], fractions[which], n, tangent, sigma_unused);
+      const double scale = rowScale(*phases[which]);
       for (int a = 0; a < 6; ++a) {
         for (int b = 0; b < 6; ++b) {
           worst = std::max(worst, std::abs(tangent[a * 6 + b] -
@@ -463,27 +463,27 @@ int run_laminate_anchors() {
       }
     }
     failures +=
-        gold::check_le("laminate.pure_branch_rel", worst, kIdentityRelTol);
+        gold::checkLe("laminate.pure_branch_rel", worst, kIdentityRelTol);
   }
 
   // The sign trap.
   {
     const m6ref::PhasePair pair = kPairs[0];
     const m6ref::Stiffness6 c1 =
-        m6ref::isotropic_stiffness(pair.lambda1, pair.mu1);
+        m6ref::isotropicStiffness(pair.lambda1, pair.mu1);
     const m6ref::Stiffness6 c2 =
-        m6ref::isotropic_stiffness(pair.lambda2, pair.mu2);
+        m6ref::isotropicStiffness(pair.lambda2, pair.mu2);
     const double lambda =
-        m6ref::lambda_reference(pair.lambda1, pair.mu1, pair.lambda2,
+        m6ref::lambdaReference(pair.lambda1, pair.mu1, pair.lambda2,
                                 pair.mu2);
     double smallest = std::numeric_limits<double>::max();
     double worst_minus_idempotence = 0.0;
     double largest_plus_defect = 0.0;
     for (const m6ref::Normal3& raw : kNormals) {
-      const m6ref::Normal3 n = m6ref::unit_normal(raw);
+      const m6ref::Normal3 n = m6ref::unitNormal(raw);
       const m6ref::Stiffness6 right =
-          m6ref::laminate_direct(c1, c2, 0.25, n);
-      const m6ref::Stiffness6 wrong = m6ref::laminate_lambda(
+          m6ref::laminateDirect(c1, c2, 0.25, n);
+      const m6ref::Stiffness6 wrong = m6ref::laminateLambda(
           c1, c2, 0.25, n, lambda, m6ref::LaminateForm::Plus);
       double gap = 0.0;
       for (int a = 0; a < 6; ++a) {
@@ -494,15 +494,15 @@ int run_laminate_anchors() {
       std::printf("  sign trap n=(%.4f, %.4f, %.4f): gap %.9g\n", n[0], n[1],
                   n[2], gap);
       smallest = std::min(smallest, gap);
-      const m6ref::Matrix6 minus = m6ref::detail::projector_mandel(n, -1.0);
-      const m6ref::Matrix6 plus = m6ref::detail::projector_mandel(n, 1.0);
+      const m6ref::Matrix6 minus = m6ref::detail::projectorMandel(n, -1.0);
+      const m6ref::Matrix6 plus = m6ref::detail::projectorMandel(n, 1.0);
       worst_minus_idempotence =
           std::max(worst_minus_idempotence,
-                   m6ref::detail::max_abs_diff(
+                   m6ref::detail::maxAbsDiff(
                        m6ref::detail::matmul(minus, minus), minus));
       largest_plus_defect =
           std::max(largest_plus_defect,
-                   m6ref::detail::max_abs_diff(
+                   m6ref::detail::maxAbsDiff(
                        m6ref::detail::matmul(plus, plus), plus));
     }
     std::printf("  sign trap: smallest gap %.9g (floor %.1e), "
@@ -512,7 +512,7 @@ int run_laminate_anchors() {
     failures += check(smallest > kSignTrapFloor,
                       "the plus-sign trap does not disagree with the direct "
                       "rule on every normal");
-    failures += gold::check_le("laminate.projector_minus_idempotence",
+    failures += gold::checkLe("laminate.projector_minus_idempotence",
                                worst_minus_idempotence, kProjectorTol);
     gold::record("laminate.projector_plus_defect", largest_plus_defect);
   }
@@ -531,22 +531,22 @@ int run_laminate_anchors() {
  *
  * \return The number of failed checks.
  */
-int run_contrast_and_guards() {
+int runContrastAndGuards() {
   int failures = 0;
   const auto show = [](const char* what, const m6ref::ContrastRecord& r) {
     std::printf("  contrast %-24s ratio=%-12.6g class=%-9s rule=%s\n", what,
-                r.ratio, r.label, rule_name(r.rule));
+                r.ratio, r.label, ruleName(r.rule));
   };
   const m6ref::ContrastRecord elastic =
-      m6ref::classify_phase_pair(0.4, 0.6, 4.0, 6.0);
-  const m6ref::ContrastRecord finite = m6ref::classify_scalar_pair(2.0, 4.0);
+      m6ref::classifyPhasePair(0.4, 0.6, 4.0, 6.0);
+  const m6ref::ContrastRecord finite = m6ref::classifyScalarPair(2.0, 4.0);
   const m6ref::ContrastRecord edge_high =
-      m6ref::classify_scalar_pair(1.0, 1e4);
+      m6ref::classifyScalarPair(1.0, 1e4);
   const m6ref::ContrastRecord edge_low =
-      m6ref::classify_scalar_pair(1.0, 1e-4);
+      m6ref::classifyScalarPair(1.0, 1e-4);
   const m6ref::ContrastRecord void_like =
-      m6ref::classify_scalar_pair(1.0, 1e-6);
-  const m6ref::ContrastRecord rigid = m6ref::classify_scalar_pair(1.0, 1e6);
+      m6ref::classifyScalarPair(1.0, 1e-6);
+  const m6ref::ContrastRecord rigid = m6ref::classifyScalarPair(1.0, 1e6);
   show("elastic (0.4,0.6)/(4,6)", elastic);
   show("scalar (2,4)", finite);
   show("scalar edge (1,1e4)", edge_high);
@@ -570,40 +570,40 @@ int run_contrast_and_guards() {
   // its stiffness ratio is the reference ratio (16/1.6 = 10).
   {
     const m6ref::Normal3 e1 = {1.0, 0.0, 0.0};
-    const InterfaceGeometry geometry = one_voxel(0.5, e1);
+    const InterfaceGeometry geometry = oneVoxel(0.5, e1);
     const LaminateLaw law(geometry, 0.4, 0.6, 4.0, 6.0);
-    failures += gold::check("laminate.stiffness_ratio", law.stiffness_ratio(),
+    failures += gold::check("laminate.stiffnessRatio", law.stiffnessRatio(),
                             10.0, 1e-12);
-    failures += check(law.band_voxels() == 1,
-                      "the one-voxel law does not report band_voxels == 1");
+    failures += check(law.bandVoxels() == 1,
+                      "the one-voxel law does not report bandVoxels == 1");
   }
 
   const m6ref::Normal3 e1 = {1.0, 0.0, 0.0};
-  failures += expect_invalid("non-elliptic phase 1 (3 lam + 2 mu < 0)", [&] {
-    const LaminateLaw law(one_voxel(0.5, e1), -10.0, 1.0, 4.0, 6.0);
+  failures += expectInvalid("non-elliptic phase 1 (3 lam + 2 mu < 0)", [&] {
+    const LaminateLaw law(oneVoxel(0.5, e1), -10.0, 1.0, 4.0, 6.0);
     static_cast<void>(law);
   });
-  failures += expect_invalid("zero shear modulus", [&] {
-    const LaminateLaw law(one_voxel(0.5, e1), 0.4, 0.0, 4.0, 6.0);
+  failures += expectInvalid("zero shear modulus", [&] {
+    const LaminateLaw law(oneVoxel(0.5, e1), 0.4, 0.0, 4.0, 6.0);
     static_cast<void>(law);
   });
-  failures += expect_invalid("non-finite Lame coefficient", [&] {
-    const LaminateLaw law(one_voxel(0.5, e1), 0.4, 0.6, 4.0,
+  failures += expectInvalid("non-finite Lame coefficient", [&] {
+    const LaminateLaw law(oneVoxel(0.5, e1), 0.4, 0.6, 4.0,
                           std::numeric_limits<double>::quiet_NaN());
     static_cast<void>(law);
   });
-  failures += expect_invalid("fraction outside [0, 1]", [&] {
-    const LaminateLaw law(one_voxel(1.5, e1), 0.4, 0.6, 4.0, 6.0);
+  failures += expectInvalid("fraction outside [0, 1]", [&] {
+    const LaminateLaw law(oneVoxel(1.5, e1), 0.4, 0.6, 4.0, 6.0);
     static_cast<void>(law);
   });
-  failures += expect_invalid("zero normal at a band voxel", [&] {
-    const LaminateLaw law(one_voxel(0.5, m6ref::Normal3{0.0, 0.0, 0.0}), 0.4,
+  failures += expectInvalid("zero normal at a band voxel", [&] {
+    const LaminateLaw law(oneVoxel(0.5, m6ref::Normal3{0.0, 0.0, 0.0}), 0.4,
                           0.6, 4.0, 6.0);
     static_cast<void>(law);
   });
-  failures += expect_invalid("non-finite normal component", [&] {
+  failures += expectInvalid("non-finite normal component", [&] {
     const LaminateLaw law(
-        one_voxel(0.5, m6ref::Normal3{
+        oneVoxel(0.5, m6ref::Normal3{
                           std::numeric_limits<double>::infinity(), 0.0, 0.0}),
         0.4, 0.6, 4.0, 6.0);
     static_cast<void>(law);
@@ -612,7 +612,7 @@ int run_contrast_and_guards() {
 }
 
 /**
- * \brief The four scalar maps against `m6ref::scalar_rule_value` on the ramp.
+ * \brief The four scalar maps against `m6ref::scalarRuleValue` on the ramp.
  *
  * The maps are the composite's scalar face (D3). Their reference is the
  * builder's own evaluation of the SAME rule at the SAME lever fraction, and
@@ -626,11 +626,11 @@ int run_contrast_and_guards() {
  * \param comm The MPI communicator.
  * \return The number of failed checks.
  */
-int run_scalar_maps(const SpectralGrid& grid, void* comm) {
+int runScalarMaps(const SpectralGrid& grid, void* comm) {
   int failures = 0;
-  const m6ref::RampFixture ramp = m6ref::make_known_wells_ramp();
+  const m6ref::RampFixture ramp = m6ref::makeKnownWellsRamp();
   Field<double> phi("phi", grid.Nx, grid.Ny);
-  m6ref::fill_phi(phi, ramp.field);
+  m6ref::fillPhi(phi, ramp.field);
   PhaseFieldMap map(grid, comm, ramp.wells.c1, ramp.wells.c2);
   const InterfaceGeometry geometry = map.compute(phi);
   const double lambda1 = 1.0;
@@ -643,14 +643,14 @@ int run_scalar_maps(const SpectralGrid& grid, void* comm) {
   std::printf("\n-- the four scalar maps vs m6ref on the known-wells ramp\n");
   for (int m = 0; m < 4; ++m) {
     const Field<double> values =
-        map.scalar_property(geometry, maps[m], lambda1, lambda2);
+        map.scalarProperty(geometry, maps[m], lambda1, lambda2);
     double worst = 0.0;
     long mismatches = 0;
     for (int j = 0; j < values.extent(1); ++j) {
       for (int i = 0; i < values.extent(0); ++i) {
         const double fraction = geometry.f2.host(i, j);
         const double reference =
-            m6ref::scalar_rule_value(rules[m], fraction, lambda1, lambda2);
+            m6ref::scalarRuleValue(rules[m], fraction, lambda1, lambda2);
         if (values.host(i, j) != reference) {
           ++mismatches;
           worst = std::max(worst, std::abs(values.host(i, j) - reference));
@@ -658,10 +658,10 @@ int run_scalar_maps(const SpectralGrid& grid, void* comm) {
       }
     }
     const std::string name =
-        std::string("scalar.") + map_name(maps[m]) + "_mismatches";
+        std::string("scalar.") + mapName(maps[m]) + "_mismatches";
     std::printf("  map %-10s bitwise mismatches %ld (worst abs %.3e)\n",
-                map_name(maps[m]), mismatches, worst);
-    failures += gold::check_abs(name.c_str(), static_cast<double>(mismatches),
+                mapName(maps[m]), mismatches, worst);
+    failures += gold::checkAbs(name.c_str(), static_cast<double>(mismatches),
                                 static_cast<double>(kScalarMapMismatches),
                                 0.5);
   }
@@ -674,20 +674,20 @@ int run_scalar_maps(const SpectralGrid& grid, void* comm) {
  * \param comm The MPI communicator.
  * \return The number of failed checks.
  */
-int run_laminate(const SpectralGrid& grid, void* comm) {
+int runLaminate(const SpectralGrid& grid, void* comm) {
   int failures = 0;
-  const m6ref::M6CheckReport report = m6ref::check_m6_reference_math();
+  const m6ref::M6CheckReport report = m6ref::checkM6ReferenceMath();
   std::printf("m6ref self-check: %d comparisons, worst relative deviation "
               "%.3e\n",
               report.checks, report.worst_rel);
   failures += check(report.checks > 0,
                     "the reference self-check ran no comparisons");
-  failures += gold::check_le("m6ref.self_worst_rel", report.worst_rel,
+  failures += gold::checkLe("m6ref.self_worst_rel", report.worst_rel,
                              m6ref::kRoundoffRel);
-  failures += run_laminate_sweep();
-  failures += run_laminate_anchors();
-  failures += run_contrast_and_guards();
-  failures += run_scalar_maps(grid, comm);
+  failures += runLaminateSweep();
+  failures += runLaminateAnchors();
+  failures += runContrastAndGuards();
+  failures += runScalarMaps(grid, comm);
   return failures;
 }
 
@@ -700,7 +700,7 @@ int run_laminate(const SpectralGrid& grid, void* comm) {
  *
  * The band is the STRICT `(0.3, 0.7)` voxel set, the fraction is the lever
  * rule, and both are pinned against the reference builder's own count and
- * `lever_fraction` -- the latter BITWISE. The ramp is not periodic along x
+ * `leverFraction` -- the latter BITWISE. The ramp is not periodic along x
  * (the reference header says so), so it carries no normal reference: this leg
  * is band and fraction only.
  *
@@ -709,7 +709,7 @@ int run_laminate(const SpectralGrid& grid, void* comm) {
  * \param phi  The ramp's field.
  * \return The number of failed checks.
  */
-int run_ramp(PhaseFieldMap& map, const m6ref::RampFixture& ramp,
+int runRamp(PhaseFieldMap& map, const m6ref::RampFixture& ramp,
              const Field<double>& phi) {
   int failures = 0;
   const InterfaceGeometry geometry = map.compute(phi);
@@ -718,7 +718,7 @@ int run_ramp(PhaseFieldMap& map, const m6ref::RampFixture& ramp,
               "fallback=%ld\n",
               ramp.band_count, ramp.count1, ramp.count2,
               geometry.band_voxels, geometry.fallback_voxels);
-  failures += gold::check_abs(
+  failures += gold::checkAbs(
       "normal.ramp_band", static_cast<double>(geometry.band_voxels),
       static_cast<double>(kRampBand), 0.5);
   failures += check(geometry.band_voxels == ramp.band_count,
@@ -732,13 +732,13 @@ int run_ramp(PhaseFieldMap& map, const m6ref::RampFixture& ramp,
   for (int j = 0; j < phi.extent(1); ++j) {
     for (int i = 0; i < phi.extent(0); ++i) {
       const double value = phi.host(i, j);
-      const bool in_band = m6ref::is_band(value, ramp.wells);
+      const bool in_band = m6ref::isBand(value, ramp.wells);
       const double fraction = geometry.f2.host(i, j);
       if (in_band != (fraction > 0.0 && fraction < 1.0)) {
         ++band_mismatch;
       }
       if (in_band) {
-        if (fraction != m6ref::lever_fraction(value, ramp.wells)) {
+        if (fraction != m6ref::leverFraction(value, ramp.wells)) {
           ++fraction_mismatch;
         }
         // The design note's literal `(phi - 0.3)/0.4`: the span `0.7 - 0.3`
@@ -755,9 +755,9 @@ int run_ramp(PhaseFieldMap& map, const m6ref::RampFixture& ramp,
   std::printf("  band mismatches %ld, fraction mismatches %ld; the literal "
               "`/0.4` form differs on %ld band voxels (finding, recorded)\n",
               band_mismatch, fraction_mismatch, literal_0p4_mismatch);
-  failures += gold::check_abs("normal.ramp_band_mismatches",
+  failures += gold::checkAbs("normal.ramp_band_mismatches",
                               static_cast<double>(band_mismatch), 0.0, 0.5);
-  failures += gold::check_abs("normal.ramp_fraction_mismatches",
+  failures += gold::checkAbs("normal.ramp_fraction_mismatches",
                               static_cast<double>(fraction_mismatch), 0.0,
                               0.5);
   gold::record("normal.ramp_literal_0p4_mismatches",
@@ -770,9 +770,9 @@ int run_ramp(PhaseFieldMap& map, const m6ref::RampFixture& ramp,
   for (const int i : {16, 20, 24, 32, 40, 44, 47}) {
     const double value = phi.host(i, 0);
     std::printf(" (%d, %.17g, %.17g)", i, value, geometry.f2.host(i, 0));
-    if (!m6ref::is_band(value, ramp.wells) ||
+    if (!m6ref::isBand(value, ramp.wells) ||
         geometry.f2.host(i, 0) !=
-            m6ref::lever_fraction(value, ramp.wells)) {
+            m6ref::leverFraction(value, ramp.wells)) {
       ++swept_mismatch;
     }
   }
@@ -799,7 +799,7 @@ int run_ramp(PhaseFieldMap& map, const m6ref::RampFixture& ramp,
  * \param wells The coexistence pair (the tie rule's midpoint).
  * \return The number of failed checks.
  */
-int run_analytic_modes(PhaseFieldMap& map, const SpectralGrid& grid,
+int runAnalyticModes(PhaseFieldMap& map, const SpectralGrid& grid,
                        const m6ref::KnownWells& wells) {
   int failures = 0;
   const double h = grid.Lx / grid.Nx;
@@ -868,7 +868,7 @@ int run_analytic_modes(PhaseFieldMap& map, const SpectralGrid& grid,
     std::printf("  single mode (kx=3, ky=1, A=0.15): worst %.3e over %ld; "
                 "stationary %ld, fallbacks %ld\n",
                 worst, compared, stationary, geometry.fallback_voxels);
-    failures += gold::check_le("normal.single_mode_worst", worst,
+    failures += gold::checkLe("normal.single_mode_worst", worst,
                                kModeWorstTol);
     failures += check(geometry.fallback_voxels == stationary,
                       "the single mode's fallback set is not its stationary "
@@ -930,7 +930,7 @@ int run_analytic_modes(PhaseFieldMap& map, const SpectralGrid& grid,
                 "fallbacks %ld\n",
                 worst, grid.Nx * grid.Ny, stationary,
                 geometry.fallback_voxels);
-    failures += gold::check_le("normal.two_modes_worst", worst,
+    failures += gold::checkLe("normal.two_modes_worst", worst,
                                kModeWorstTol);
     failures += check(stationary == 0,
                       "the two-mode field has a sub-floor voxel (the fixture "
@@ -961,7 +961,7 @@ int run_analytic_modes(PhaseFieldMap& map, const SpectralGrid& grid,
  * \param phi  The fixture's field.
  * \return The number of failed checks.
  */
-int run_dft_cross_check(PhaseFieldMap& map, const SpectralGrid& grid,
+int runDftCrossCheck(PhaseFieldMap& map, const SpectralGrid& grid,
                         const m6ref::TanhFixture& tanh,
                         const Field<double>& phi) {
   int failures = 0;
@@ -1035,7 +1035,7 @@ int run_dft_cross_check(PhaseFieldMap& map, const SpectralGrid& grid,
   const double inverse = 1.0 / (static_cast<double>(n) * n);
   for (int j = 0; j < n; ++j) {
     for (int i = 0; i < n; ++i) {
-      if (!m6ref::is_band(phi.host(i, j), tanh.wells)) continue;
+      if (!m6ref::isBand(phi.host(i, j), tanh.wells)) continue;
       complex gx(0.0, 0.0);
       complex gy(0.0, 0.0);
       for (int q = 0; q < n; ++q) {
@@ -1059,7 +1059,7 @@ int run_dft_cross_check(PhaseFieldMap& map, const SpectralGrid& grid,
   }
   std::printf("\n-- the independent naive-DFT transform (default tanh)\n");
   std::printf("  compared %ld band voxels; worst %.3e\n", compared, worst);
-  failures += gold::check_le("normal.dft_worst", worst, kDftRelTol);
+  failures += gold::checkLe("normal.dft_worst", worst, kDftRelTol);
   return failures;
 }
 
@@ -1089,7 +1089,7 @@ int run_dft_cross_check(PhaseFieldMap& map, const SpectralGrid& grid,
  * \param grid The spectral grid.
  * \return The number of failed checks.
  */
-int run_closed_form_fixtures(PhaseFieldMap& map,
+int runClosedFormFixtures(PhaseFieldMap& map,
                              const SpectralGrid& grid) {
   int failures = 0;
   std::printf("\n-- the m6ref tanh and circle fixtures vs the analytic "
@@ -1102,9 +1102,9 @@ int run_closed_form_fixtures(PhaseFieldMap& map,
       spec.p = tilt[0];
       spec.q = tilt[1];
       spec.width = width;
-      const m6ref::TanhFixture tanh = m6ref::make_tilted_tanh(spec);
+      const m6ref::TanhFixture tanh = m6ref::makeTiltedTanh(spec);
       Field<double> phi("phi", grid.Nx, grid.Ny);
-      m6ref::fill_phi(phi, tanh.field);
+      m6ref::fillPhi(phi, tanh.field);
       const InterfaceGeometry geometry = map.compute(phi);
       double worst = 0.0;
       double rms = 0.0;
@@ -1119,10 +1119,10 @@ int run_closed_form_fixtures(PhaseFieldMap& map,
           if (geometry.nz.host(i, j) != 0.0) {
             ++nz_nonzero;
           }
-          const m6ref::Normal3 normal = tanh.analytic_normal(i, j);
+          const m6ref::Normal3 normal = tanh.analyticNormal(i, j);
           const bool defined = normal[0] != 0.0 || normal[1] != 0.0;
           if (defined &&
-              m6ref::is_band(phi.host(i, j), tanh.wells)) {
+              m6ref::isBand(phi.host(i, j), tanh.wells)) {
             const double bx =
                 std::abs(geometry.nx.host(i, j) - normal[0]);
             const double by =
@@ -1136,7 +1136,7 @@ int run_closed_form_fixtures(PhaseFieldMap& map,
               ++active_compared;
             }
           }
-          const double t = m6ref::tilt_coordinate(tilt[0], tilt[1], i, j,
+          const double t = m6ref::tiltCoordinate(tilt[0], tilt[1], i, j,
                                                   tanh.n);
           const double argument = std::sin(kTwoPi * t) / width;
           const double sech2 =
@@ -1175,17 +1175,17 @@ int run_closed_form_fixtures(PhaseFieldMap& map,
         // A 1.9-voxel interface: recorded, not checked (finding 1).
         gold::record((label + "_core").c_str(), static_cast<double>(core));
       } else if (width == 0.5) {
-        failures += gold::check_le((label + "_worst").c_str(), worst,
+        failures += gold::checkLe((label + "_worst").c_str(), worst,
                                    kTanhHalfWorst);
-        failures += gold::check_le(
+        failures += gold::checkLe(
             (label + "_rms").c_str(),
             core > 0 ? std::sqrt(rms / static_cast<double>(core)) : 0.0,
             kTanhHalfRms);
         failures += check(core > 0, "the tanh half-width core is empty");
       } else {
-        failures += gold::check_le((label + "_worst").c_str(), worst,
+        failures += gold::checkLe((label + "_worst").c_str(), worst,
                                    kTanhFullWorst);
-        failures += gold::check_le(
+        failures += gold::checkLe(
             (label + "_rms").c_str(),
             core > 0 ? std::sqrt(rms / static_cast<double>(core)) : 0.0,
             kTanhFullRms);
@@ -1198,9 +1198,9 @@ int run_closed_form_fixtures(PhaseFieldMap& map,
     m6ref::CircleSpec spec;
     spec.n = grid.Nx;
     spec.width = width;
-    const m6ref::CircleFixture circle = m6ref::make_circle(spec);
+    const m6ref::CircleFixture circle = m6ref::makeCircle(spec);
     Field<double> phi("phi", grid.Nx, grid.Ny);
-    m6ref::fill_phi(phi, circle.field);
+    m6ref::fillPhi(phi, circle.field);
     const InterfaceGeometry geometry = map.compute(phi);
     double worst = 0.0;
     double rms = 0.0;
@@ -1216,9 +1216,9 @@ int run_closed_form_fixtures(PhaseFieldMap& map,
         if (geometry.nz.host(i, j) != 0.0) {
           ++nz_nonzero;
         }
-        const m6ref::Normal3 normal = circle.analytic_normal(i, j);
+        const m6ref::Normal3 normal = circle.analyticNormal(i, j);
         const bool defined = normal[0] != 0.0 || normal[1] != 0.0;
-        if (defined && m6ref::is_band(phi.host(i, j), circle.wells)) {
+        if (defined && m6ref::isBand(phi.host(i, j), circle.wells)) {
           const double bx = std::abs(geometry.nx.host(i, j) - normal[0]);
           const double by = std::abs(geometry.ny.host(i, j) - normal[1]);
           const double deviation = std::max(bx, by);
@@ -1270,9 +1270,9 @@ int run_closed_form_fixtures(PhaseFieldMap& map,
     gold::record((label + "_band_worst").c_str(), band_worst);
     gold::record((label + "_band_active_worst").c_str(), active_worst);
     if (width == 2.0) {
-      failures += gold::check_le((label + "_worst").c_str(), worst,
+      failures += gold::checkLe((label + "_worst").c_str(), worst,
                                  kCircleWorst);
-      failures += gold::check_le(
+      failures += gold::checkLe(
           (label + "_rms").c_str(),
           core > 0 ? std::sqrt(rms / static_cast<double>(core)) : 0.0,
           kCircleRms);
@@ -1312,7 +1312,7 @@ int run_closed_form_fixtures(PhaseFieldMap& map,
  * \param grid The spectral grid.
  * \return The number of failed checks.
  */
-int run_fallback_teeth(PhaseFieldMap& map, const SpectralGrid& grid) {
+int runFallbackTeeth(PhaseFieldMap& map, const SpectralGrid& grid) {
   int failures = 0;
   std::printf("\n-- the sub-floor fallback teeth\n");
   const m6ref::KnownWells wells{};
@@ -1347,7 +1347,7 @@ int run_fallback_teeth(PhaseFieldMap& map, const SpectralGrid& grid) {
                 peak, geometry.band_voxels, geometry.fallback_voxels, crest,
                 geometry.f2.host(i0, j0), geometry.nx.host(i0, j0),
                 geometry.ny.host(i0, j0));
-    failures += gold::check_abs("normal.cosine_fallbacks",
+    failures += gold::checkAbs("normal.cosine_fallbacks",
                                 static_cast<double>(geometry.fallback_voxels),
                                 1.0, 0.5);
     failures += check(geometry.f2.host(i0, j0) == expected,
@@ -1366,9 +1366,9 @@ int run_fallback_teeth(PhaseFieldMap& map, const SpectralGrid& grid) {
     spec.i0 = 32;
     spec.j0 = 32;
     spec.amplitude = amplitude;
-    const m6ref::FlatBandPlant plant = m6ref::make_flat_band_plant(spec);
+    const m6ref::FlatBandPlant plant = m6ref::makeFlatBandPlant(spec);
     Field<double> phi("phi", grid.Nx, grid.Ny);
-    m6ref::fill_phi(phi, plant.field);
+    m6ref::fillPhi(phi, plant.field);
     const InterfaceGeometry geometry = map.compute(phi);
     const double crest_f2 = geometry.f2.host(32, 32);
     const double crest_nx = geometry.nx.host(32, 32);
@@ -1437,9 +1437,9 @@ int run_fallback_teeth(PhaseFieldMap& map, const SpectralGrid& grid) {
 
   // The clean default tanh: no fallback at all.
   {
-    const m6ref::TanhFixture tanh = m6ref::make_tilted_tanh();
+    const m6ref::TanhFixture tanh = m6ref::makeTiltedTanh();
     Field<double> phi("phi", grid.Nx, grid.Ny);
-    m6ref::fill_phi(phi, tanh.field);
+    m6ref::fillPhi(phi, tanh.field);
     const InterfaceGeometry geometry = map.compute(phi);
     std::printf("  clean default tanh: fallback %ld\n",
                 geometry.fallback_voxels);
@@ -1455,29 +1455,29 @@ int run_fallback_teeth(PhaseFieldMap& map, const SpectralGrid& grid) {
  * \param comm The MPI communicator.
  * \return The number of failed checks.
  */
-int run_normal(const SpectralGrid& grid, void* comm) {
+int runNormal(const SpectralGrid& grid, void* comm) {
   int failures = 0;
-  const m6ref::M6CheckReport report = m6ref::check_m6_reference_math();
+  const m6ref::M6CheckReport report = m6ref::checkM6ReferenceMath();
   std::printf("m6ref self-check: %d comparisons, worst relative deviation "
               "%.3e\n",
               report.checks, report.worst_rel);
   failures += check(report.checks > 0,
                     "the reference self-check ran no comparisons");
-  failures += gold::check_le("m6ref.self_worst_rel", report.worst_rel,
+  failures += gold::checkLe("m6ref.self_worst_rel", report.worst_rel,
                              m6ref::kRoundoffRel);
   const m6ref::KnownWells wells{};
   PhaseFieldMap map(grid, comm, wells.c1, wells.c2);
-  const m6ref::RampFixture ramp = m6ref::make_known_wells_ramp();
+  const m6ref::RampFixture ramp = m6ref::makeKnownWellsRamp();
   Field<double> ramp_phi("ramp_phi", grid.Nx, grid.Ny);
-  m6ref::fill_phi(ramp_phi, ramp.field);
-  failures += run_ramp(map, ramp, ramp_phi);
-  failures += run_analytic_modes(map, grid, wells);
-  const m6ref::TanhFixture tanh = m6ref::make_tilted_tanh();
+  m6ref::fillPhi(ramp_phi, ramp.field);
+  failures += runRamp(map, ramp, ramp_phi);
+  failures += runAnalyticModes(map, grid, wells);
+  const m6ref::TanhFixture tanh = m6ref::makeTiltedTanh();
   Field<double> tanh_phi("tanh_phi", grid.Nx, grid.Ny);
-  m6ref::fill_phi(tanh_phi, tanh.field);
-  failures += run_dft_cross_check(map, grid, tanh, tanh_phi);
-  failures += run_closed_form_fixtures(map, grid);
-  failures += run_fallback_teeth(map, grid);
+  m6ref::fillPhi(tanh_phi, tanh.field);
+  failures += runDftCrossCheck(map, grid, tanh, tanh_phi);
+  failures += runClosedFormFixtures(map, grid);
+  failures += runFallbackTeeth(map, grid);
   return failures;
 }
 
@@ -1488,13 +1488,13 @@ int run_normal(const SpectralGrid& grid, void* comm) {
  * \param comm The MPI communicator.
  * \return The number of failed checks, or 2 on an unknown mode.
  */
-int run_mode(const std::string& mode, const SpectralGrid& grid, void* comm) {
+int runMode(const std::string& mode, const SpectralGrid& grid, void* comm) {
   try {
     if (mode == "laminate") {
-      return run_laminate(grid, comm);
+      return runLaminate(grid, comm);
     }
     if (mode == "normal") {
-      return run_normal(grid, comm);
+      return runNormal(grid, comm);
     }
   } catch (const std::exception& error) {
     std::fprintf(stderr, "FAIL: after the reference self-check: %s\n",
@@ -1522,7 +1522,7 @@ int main(int argc, char** argv) {
   }
   const std::string mode = argv[1];
   const SpectralGrid grid(kN, kN, kL, kL);
-  const int failures = run_mode(mode, grid, alouette::Runtime::mpi_comm());
+  const int failures = runMode(mode, grid, alouette::Runtime::mpiComm());
   if (failures == 2) {
     std::fprintf(stderr, "unknown mode '%s' (expected laminate|normal)\n",
                  mode.c_str());

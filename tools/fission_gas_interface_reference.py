@@ -43,7 +43,7 @@ def _barrier(eta_1, eta_2, gamma):
             + gamma * eta_1**2 * eta_2**2 + 0.25)
 
 
-def solve_bvp_interface(gamma, domain=DOMAIN, nodes=NODES,
+def solveBvpInterface(gamma, domain=DOMAIN, nodes=NODES,
                         tolerance=TOLERANCE):
     """Solve the two coupled Euler-Lagrange equations for one gamma.
 
@@ -94,7 +94,7 @@ def solve_bvp_interface(gamma, domain=DOMAIN, nodes=NODES,
     return energy, abs(energy - first_integral), residual, x, eta_1, eta_2
 
 
-def relax_interface(gamma, nodes=801, domain=DOMAIN, dt=1e-4, steps=60000):
+def relaxInterface(gamma, nodes=801, domain=DOMAIN, dt=1e-4, steps=60000):
     """Relax the functional directly, as a second, independent route.
 
     A first-order explicit gradient flow, eta_i' = lap eta_i - db/deta_i,
@@ -132,7 +132,7 @@ def relax_interface(gamma, nodes=801, domain=DOMAIN, dt=1e-4, steps=60000):
     return np.trapz(integrand, x)
 
 
-def semi_dihedral_angle(ratio):
+def semiDihedralAngle(ratio):
     """Young's semi-dihedral angle from sigma_mb / sigma_mm.
 
     :param ratio sigma_mb / sigma_mm.
@@ -149,7 +149,7 @@ def main():
     exact = np.sqrt(2.0) / 3.0
     print('gamma = 1.5 exact anchor: sqrt(2)/3 = %.15f' % exact)
     energy, integral_gap, residual, x, eta_1, eta_2 = \
-        solve_bvp_interface(1.5)
+        solveBvpInterface(1.5)
     print('  BVP energy            = %.15f   (difference %.2e)'
           % (energy, energy - exact))
     print('  BVP first-integral gap= %.2e' % integral_gap)
@@ -161,11 +161,11 @@ def main():
     print(' gamma        g(gamma)        sigma/sigma_mm   semi-dihedral (deg)'
           '   relax check')
     for gamma in (0.922, 1.5, 11.2):
-        energy, _, _, _, _, _ = solve_bvp_interface(gamma)
-        relaxed = relax_interface(gamma) if gamma != 1.5 else energy
+        energy, _, _, _, _, _ = solveBvpInterface(gamma)
+        relaxed = relaxInterface(gamma) if gamma != 1.5 else energy
         ratio = energy / exact
         print('  %6.3f      %.12f      %.9f      %8.4f          %.9f'
-              % (gamma, energy, ratio, semi_dihedral_angle(ratio), relaxed))
+              % (gamma, energy, ratio, semiDihedralAngle(ratio), relaxed))
     print()
     print('The check embeds the g(gamma) column; the angle column is Young\'s '
           'relation, and it reproduces the 2019 Table 1 (50, 60, 70) to 0.1 '

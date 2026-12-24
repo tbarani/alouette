@@ -51,7 +51,7 @@ def main():
     size = sub.Get_size()
     require(size == 2, "split color must contain two ranks")
 
-    placement = alouette.configure_cuda(allow_shared=True)
+    placement = alouette.configureCuda(allow_shared=True)
     require(placement["ordinal"] >= 0, "no CUDA placement")
     alouette.init()
 
@@ -66,8 +66,8 @@ def main():
                               comm=sub)
     require(host.execution() == "host" and device.execution() == "cuda",
             "execution selection wrong on a subcommunicator")
-    host.set_field(0, u)
-    device.set_field(0, u)
+    host.setField(0, u)
+    device.setField(0, u)
 
     g_host = host.gather(0)
     g_dev = device.gather(0)
@@ -87,16 +87,16 @@ def main():
     out_dir = work / ("color%d" % color)
     out = alouette.OutputSeries(str(out_dir), "g10sub", device)
     out.add("phi", 0)
-    out.add_derived("tau", lambda a: (a.__setitem__(Ellipsis, 2.0 * a), True)[1])
+    out.addDerived("tau", lambda a: (a.__setitem__(Ellipsis, 2.0 * a), True)[1])
     out.write(device.time())
     if rank == 0:
         subprocess.run([str(ROOT / "scripts" / "verify_vti.sh"), str(out_dir)],
                        check=True, timeout=60)
 
     ckpt = work / ("sub_%d.h5" % color)
-    device.save_checkpoint(str(ckpt))
+    device.saveCheckpoint(str(ckpt))
     loaded = alouette.Solver(grid, model, dt=DT, fft="r2c", comm=sub)
-    loaded.load_checkpoint(str(ckpt))
+    loaded.loadCheckpoint(str(ckpt))
     require(loaded.snapshot(0).tobytes() == device.snapshot(0).tobytes(),
             "subcommunicator checkpoint changed bytes")
 

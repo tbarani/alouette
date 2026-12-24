@@ -163,7 +163,7 @@ struct ConstComplexSpan<Exec, false> {
 };
 /// \endcond
 
-/// \brief Tag passed to generic lambdas in dispatch_exec().
+/// \brief Tag passed to generic lambdas in dispatchExec().
 template <class Exec>
 struct ExecTag {
   /// Execution space represented by this tag.
@@ -178,7 +178,7 @@ struct ExecTag {
  * \return Whatever fn returns.
  */
 template <class Fn>
-decltype(auto) dispatch_exec(ExecutionKind kind, Fn&& fn) {
+decltype(auto) dispatchExec(ExecutionKind kind, Fn&& fn) {
   if (kind == ExecutionKind::Host) {
     return std::forward<Fn>(fn)(ExecTag<HostExec>{});
   }

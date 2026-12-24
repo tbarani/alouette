@@ -237,7 +237,7 @@ if(NOT ALOUETTE_FREE_ENERGIES)
   message(FATAL_ERROR "No free-energy JSONs found in free_energies/.")
 endif()
 foreach(fe_json IN LISTS ALOUETTE_FREE_ENERGIES)
-  alouette_codegen_free_energy(alouette_core "${fe_json}")
+  alouetteCodegenFreeEnergy(alouette_core "${fe_json}")
 endforeach()
 
 # The model registry, generated from the same declarations. The CLI used to

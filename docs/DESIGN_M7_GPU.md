@@ -111,7 +111,7 @@ below.
 
 This table is a navigation map, not an exhaustive list of pointer escapes.
 An implementation audit must classify each actual use of `.data()`, `.host()`,
-`host_data()`, `memcpy`, standard algorithms and MPI buffer arguments.
+`hostData()`, `memcpy`, standard algorithms and MPI buffer arguments.
 
 ### 1.3 Important layout observation
 
@@ -211,12 +211,12 @@ Keep public `Field`, `Model`, solver and FFT interfaces backend-free.
 
 Use explicit execution and memory types in alouette-owned kernels/storage.
 Do not depend on whichever `Kokkos::DefaultExecutionSpace` the package chooses.
-Keep `Runtime::for_each_3d` a host convenience for initialization/tests/legacy
+Keep `Runtime::forEach3d` a host convenience for initialization/tests/legacy
 paths. Device loops use typed, inlined functors or `KOKKOS_LAMBDA` with
 value-captured views/scalars. Do not expose a general host `std::function` as a
 GPU kernel API.
 
-The host virtual call `model->explicit_rhs(...)` remains legal: it dispatches to
+The host virtual call `model->explicitRhs(...)` remains legal: it dispatches to
 a method that prepares and launches a kernel. The model vtable, `this`, vectors,
 reference wrappers, exceptions and strings must not be dereferenced on device.
 
@@ -247,7 +247,7 @@ Storage design:
   when a host read/write is actually requested.
 - A named owner holds each allocation and any pending operation's lifetime.
 - Use Kokkos copies, not `std::copy_n`, for device data. Copy assignment retains
-  documented deep-copy behaviour; add `copy_from` for existing same-shape storage
+  documented deep-copy behaviour; add `copyFrom` for existing same-shape storage
   so histories/workspaces do not allocate every iteration.
 - Deep-copy construction preserves source residency. Cross-residency copy is an
   explicit operation, including synchronized conversion for complex values.
@@ -258,7 +258,7 @@ Proposed access categories, with names finalized at G1:
 
 | Access | Meaning |
 |---|---|
-| Legacy `host()` / `host_data()` | Legal only for primary Host fields; continue to refuse CUDA fields |
+| Legacy `host()` / `hostData()` | Legal only for primary Host fields; continue to refuse CUDA fields |
 | Scoped host read | Ensure completed current contents in staging; return a const host span |
 | Scoped host write, read-modify-write | Ensure current staging; exclusive mutable access; mark HostNewer on successful commit |
 | Scoped host overwrite | No initial D2H; full-buffer initialization; commit makes staging authoritative |
@@ -293,7 +293,7 @@ old CPU factory. Do not leave “sometimes device pointer” as a public footgun
 The existing allocation counter counts logical backing stores, not every
 mirror/workspace byte. Keep that meaning stable and add separate byte/copy
 counters for host/device/mirrors and transfer directions. Update workload-report
-schema deliberately rather than silently redefining `total_bytes()`.
+schema deliberately rather than silently redefining `totalBytes()`.
 
 ### 3.3 Complex numbers: make the boundary a gate
 
@@ -393,10 +393,10 @@ helpers without comparing the assembly is insufficient.
 
 Recoverable validation protocol:
 
-1. Host preflight under `core::collective_guard` on the service communicator.
+1. Host preflight under `core::collectiveGuard` on the service communicator.
 2. Launch non-throwing kernels.
 3. Complete the relevant stream and inspect local status/compact diagnostics.
-4. Use `core::collective_failure` to select/broadcast a useful failure message.
+4. Use `core::collectiveFailure` to select/broadcast a useful failure message.
 5. Only then enter FFT exchanges, halo traffic or MPI reductions.
 
 Distinguish invalid physics from a fatal CUDA context error. After illegal
@@ -449,7 +449,7 @@ Python:
 - CPU `field()` stays a live zero-copy writable view with its keep-alive rules.
 - CUDA `field()` refuses that contract with an actionable error.
 - Add explicit owned local snapshots (proposed `field_copy`) and explicit
-  `set_field_local`/global setters with synchronization and coordinated errors.
+  `setFieldLocal`/global setters with synchronization and coordinated errors.
 - `gather()` stages each local slab and remains collective on the solver comm.
 - GPU setters may not claim to be live aliases. Test a snapshot retained across
   a step: it must remain a snapshot, while a fresh snapshot sees the new state.
@@ -600,15 +600,15 @@ Tasks in implementation order:
 
 1. Upload wavenumber metadata and symbols once.
 2. Device initialization and existing-storage state copies.
-3. `forward_state`.
-4. Band-limit copy, `apply_dealias`, inverse to `ubl`.
+3. `forwardState`.
+4. Band-limit copy, `applyDealias`, inverse to `ubl`.
 5. Model density launch, forward density and `P` multiplication.
-6. `apply_update`, preserving the exact stabilized formula.
-7. `inverse_state`.
+6. `applyUpdate`, preserving the exact stabilized formula.
+7. `inverseState`.
 8. Device finite-state and mass diagnostics.
 9. Device Lyapunov bulk/gradient local reductions; compact host MPI reduction.
 
-Keep the host orchestration and protected `apply_update` extension seam.
+Keep the host orchestration and protected `applyUpdate` extension seam.
 Do not create a second physics integrator with diverging equations. Device ops
 can be dispatched internally by execution kind; all captured values are views,
 scalar coefficients and validated grid data.
@@ -702,7 +702,7 @@ Compare complete reassembled fields, not rank-independent means alone.
 GPUDirect RDMA, multi-GPU weak/strong scaling.
 
 **Implementation and evidence:** described in this section; the historical G7 exit record is archived outside this repository.
-`Runtime::configure_cuda` maps node-local rank to a visible device ordinal/UUID
+`Runtime::configureCuda` maps node-local rank to a visible device ordinal/UUID
 before Kokkos init. Distributed `CudaFft` plans reuse the Host external pencil
 boxes, so 2D uneven slabs, 3D one-z-plane/rank and the two-axis 3D split have the
 same boxes and ceilings as Host; staged and CUDA-aware transports were both run on
@@ -779,10 +779,10 @@ high-order full stiff integration: the current scheme remains first order.
 
 **Closed for the periodic CUDA Solver/OutputSeries surface.** See the G10
 exit record (archived outside this repository). Python gains
-`cuda_available()`, `cuda_capabilities()`, `configure_cuda()`, and
+`cuda_available()`, `cuda_capabilities()`, `configureCuda()`, and
 `Solver(..., device="host"|"cuda", transport="staged"|"aware")`; Host remains
 the default and keeps its zero-copy `field()` view. CUDA refuses live views and
-uses owned `snapshot()`, staged `set_field`/`set_field_local`/`gather`, staged
+uses owned `snapshot()`, staged `setField`/`setFieldLocal`/`gather`, staged
 model-derived output and checkpoint transfer. `comm=` accepts an mpi4py
 subcommunicator, transfer exceptions are coordinated, and the surface imports
 no CuPy.

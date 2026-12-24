@@ -40,7 +40,7 @@ namespace core {
  * \return `""` when every rank passed; otherwise the first failing rank's
  *         message, prefixed `"rank <N>: "`, IDENTICAL on every rank.
  */
-std::string collective_failure(bool local_ok, const std::string& message,
+std::string collectiveFailure(bool local_ok, const std::string& message,
                                void* mpi_comm);
 
 /**
@@ -51,7 +51,7 @@ std::string collective_failure(bool local_ok, const std::string& message,
  * validation or constitutive call that can fail on ONE rank must not unwind
  * that rank while its peers walk into the next FFT or `MPI_Allreduce`. The
  * wrapper catches `std::exception`, reduces the verdict through
- * `collective_failure`, and throws a `std::runtime_error` carrying the first
+ * `collectiveFailure`, and throws a `std::runtime_error` carrying the first
  * failing rank's message on EVERY rank.
  *
  * A caller whose own message can name the failing rank must not catch the
@@ -73,7 +73,7 @@ std::string collective_failure(bool local_ok, const std::string& message,
  *         IDENTICAL on every rank.
  */
 template <class Fn>
-void collective_guard(void* mpi_comm, const char* where, Fn&& fn) {
+void collectiveGuard(void* mpi_comm, const char* where, Fn&& fn) {
   bool local_ok = true;
   std::string local_message;
   try {
@@ -86,7 +86,7 @@ void collective_guard(void* mpi_comm, const char* where, Fn&& fn) {
                         : std::string(where) + ": " + reason;
   }
   const std::string failure =
-      collective_failure(local_ok, local_message, mpi_comm);
+      collectiveFailure(local_ok, local_message, mpi_comm);
   if (!failure.empty()) {
     throw std::runtime_error(failure);
   }

@@ -52,26 +52,26 @@ class SteadyConductionProblem final : public Problem {
    * \param coeff Non-null conductivity coefficient.
    * \throws std::invalid_argument If `coeff` is null.
    */
-  void set_conductivity(std::shared_ptr<const Coefficient> coeff);
+  void setConductivity(std::shared_ptr<const Coefficient> coeff);
 
   /**
    * \brief Read thermal conductivity directly from a named `FieldState` field.
    * \param field_name Non-empty field name providing positive conductivity values.
    * \throws std::invalid_argument If `field_name` is empty.
    */
-  void set_conductivity_field(const std::string& field_name);
+  void setConductivityField(const std::string& field_name);
 
   /**
    * \brief Read a state field and map its values through a `Coefficient` law.
    *
-   * Evaluates `law->eval_point(v, 0.0, 0.0, Lx, Ly, 1.0, t)` for each cell
+   * Evaluates `law->evalPoint(v, 0.0, 0.0, Lx, Ly, 1.0, t)` for each cell
    * value `v` when `law` is non-null, or uses `v` directly when `law` is null.
    *
    * \param field_name Non-empty field name read from `FieldState`.
    * \param law        Optional coefficient law mapping field value `v` (as `x`) to `k`.
    * \throws std::invalid_argument If `field_name` is empty.
    */
-  void set_conductivity_field(const std::string& field_name,
+  void setConductivityField(const std::string& field_name,
                               std::shared_ptr<const Coefficient> law);
 
   /**
@@ -80,7 +80,7 @@ class SteadyConductionProblem final : public Problem {
    * \param map_fn     Non-empty callable mapping scalar field value to conductivity.
    * \throws std::invalid_argument If `field_name` is empty or `map_fn` is empty.
    */
-  void set_conductivity_field(const std::string& field_name,
+  void setConductivityField(const std::string& field_name,
                               std::function<double(double)> map_fn);
 
   /**
@@ -88,20 +88,20 @@ class SteadyConductionProblem final : public Problem {
    * \param coeff Non-null source coefficient.
    * \throws std::invalid_argument If `coeff` is null.
    */
-  void set_source(std::shared_ptr<const Coefficient> coeff);
+  void setSource(std::shared_ptr<const Coefficient> coeff);
 
   /**
    * \brief Read volumetric heat source directly from a named `FieldState` field.
    * \param field_name Non-empty field name providing volumetric source values.
    * \throws std::invalid_argument If `field_name` is empty.
    */
-  void set_source_field(const std::string& field_name);
+  void setSourceField(const std::string& field_name);
 
   /**
    * \brief Add or override a boundary condition specification.
    * \param bc Boundary side, kind, and value/coefficient specification.
    */
-  void add_boundary_condition(const BoundaryCondition& bc);
+  void addBoundaryCondition(const BoundaryCondition& bc);
 
   /// \copydoc Problem::name
   std::string name() const override;
@@ -125,7 +125,7 @@ class SteadyConductionProblem final : public Problem {
    *
    * Optional `solver_params_` overrides: `"max_iter"` (default 500),
    * `"rtol"` (default 1e-10), `"atol"` (default 1e-12).
-   * Records `"iterations"`, `"residual"`, `"rhs_norm"`, `"source_integral"`,
+   * Records `"iterations"`, `"residual"`, `"rhs_norm"`, `"sourceIntegral"`,
    * `"heat_out_bottom"`, `"heat_out_top"`, `"heat_out_left"`,
    * `"heat_out_right"`, and `"balance_error"` in `SolveReport::metrics`.
    *
@@ -143,9 +143,9 @@ class SteadyConductionProblem final : public Problem {
   enum class ConductivityMode { Unset, Coefficient, Field };
   enum class SourceMode { Zero, Coefficient, Field };
 
-  thermal::BoundaryData build_boundary_data(double t) const;
-  void ensure_solver(const thermal::BoundaryData& bdata);
-  void validate_slab(const Field<double>& field, const std::string& label) const;
+  thermal::BoundaryData buildBoundaryData(double t) const;
+  void ensureSolver(const thermal::BoundaryData& bdata);
+  void validateSlab(const Field<double>& field, const std::string& label) const;
 
   std::string name_;
   core::BoundaryGrid grid_;

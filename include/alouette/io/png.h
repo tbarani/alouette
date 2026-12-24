@@ -34,7 +34,7 @@ namespace voxel {
  *         stream, invalid filter byte, zero extents, or trailing bytes after
  *         `IEND`.
  */
-VoxelStructure read_png_gray(const std::string& path);
+VoxelStructure readPngGray(const std::string& path);
 
 }  // namespace voxel
 }  // namespace alouette

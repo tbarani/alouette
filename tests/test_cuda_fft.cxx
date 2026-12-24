@@ -34,14 +34,14 @@ void require(bool condition, const char* what) {
 }
 
 std::atomic<int> allocations{0};
-void count_allocation(Kokkos::Tools::SpaceHandle, const char*, const void*, std::uint64_t) {
+void countAllocation(Kokkos::Tools::SpaceHandle, const char*, const void*, std::uint64_t) {
   allocations.fetch_add(1, std::memory_order_relaxed);
 }
 
 struct AllocationProbe {
   AllocationProbe() {
     allocations.store(0, std::memory_order_relaxed);
-    Kokkos::Tools::Experimental::set_allocate_data_callback(count_allocation);
+    Kokkos::Tools::Experimental::set_allocate_data_callback(countAllocation);
   }
   ~AllocationProbe() { Kokkos::Tools::Experimental::set_allocate_data_callback(nullptr); }
   AllocationProbe(const AllocationProbe&) = delete;
@@ -49,25 +49,25 @@ struct AllocationProbe {
 };
 
 template <class T>
-Field<T> make_field(const char* name, const Shape& shape, FieldResidency residency) {
+Field<T> makeField(const char* name, const Shape& shape, FieldResidency residency) {
   return {name, shape[0], shape[1], shape[2], residency};
 }
 
-void check_transforms(FftKind kind, const Shape& shape) {
+void checkTransforms(FftKind kind, const Shape& shape) {
   constexpr auto host = FieldResidency::Host;
   constexpr auto cuda = FieldResidency::Cuda;
-  CudaFft fft(kind, shape, alouette::Runtime::mpi_comm());
+  CudaFft fft(kind, shape, alouette::Runtime::mpiComm());
   const auto [nx, ny, nz] = shape;
   const int width = kind == FftKind::R2C ? nx / 2 + 1 : nx;
   const Shape spec{width, ny, nz};
-  require(fft.real_shape() == shape && fft.spectral_shape() == spec, "incorrect FFT shapes");
-  auto expected = make_field<double>("expected", shape, host);
-  auto scratch = make_field<double>("host_real", shape, host);
-  auto before_inverse = make_field<Complex>("host_spectrum", spec, host);
-  auto after_inverse = make_field<Complex>("host_spectrum_after", spec, host);
-  auto real = make_field<double>("input", shape, cuda);
-  auto spectrum = make_field<Complex>("spectrum", spec, cuda);
-  auto inverse = make_field<double>("inverse", shape, cuda);
+  require(fft.realShape() == shape && fft.spectralShape() == spec, "incorrect FFT shapes");
+  auto expected = makeField<double>("expected", shape, host);
+  auto scratch = makeField<double>("host_real", shape, host);
+  auto before_inverse = makeField<Complex>("host_spectrum", spec, host);
+  auto after_inverse = makeField<Complex>("host_spectrum_after", spec, host);
+  auto real = makeField<double>("input", shape, cuda);
+  auto spectrum = makeField<Complex>("spectrum", spec, cuda);
+  auto inverse = makeField<double>("inverse", shape, cuda);
   Field<double> wrong_shape("wrong_shape", nx + 1, ny, nz, cuda);
   double real_energy = 0.0;
   for (int z = 0; z < nz; ++z) {
@@ -81,7 +81,7 @@ void check_transforms(FftKind kind, const Shape& shape) {
       }
     }
   }
-  real.copy_from(expected);
+  real.copyFrom(expected);
   try {
     fft.forward(expected, spectrum);
     throw std::runtime_error("Host input was accepted by CUDA transform");
@@ -93,13 +93,13 @@ void check_transforms(FftKind kind, const Shape& shape) {
   } catch (const std::invalid_argument&) {
   }
   fft.forward(real, spectrum);
-  scratch.copy_from(real);
+  scratch.copyFrom(real);
   require(std::equal(expected.data(), expected.data() + expected.size(), scratch.data()),
           "CUDA forward mutated the input");
-  before_inverse.copy_from(spectrum);  // Snapshot without populating the input mirror.
+  before_inverse.copyFrom(spectrum);  // Snapshot without populating the input mirror.
   fft.inverse(spectrum, inverse);
-  const auto alloc = Field<double>::total_allocations();
-  const auto transfers = alouette::field_transfers();
+  const auto alloc = Field<double>::totalAllocations();
+  const auto transfers = alouette::fieldTransfers();
   {
     AllocationProbe probe;
     for (int i = 0; i < 3; ++i) {
@@ -109,12 +109,12 @@ void check_transforms(FftKind kind, const Shape& shape) {
   }
   require(allocations.load(std::memory_order_relaxed) == 0,
           "warm CUDA FFT allocated through Kokkos");
-  const auto after = alouette::field_transfers();
+  const auto after = alouette::fieldTransfers();
   require(after.host_to_device_calls == transfers.host_to_device_calls &&
               after.device_to_host_calls == transfers.device_to_host_calls &&
-              Field<double>::total_allocations() == alloc,
+              Field<double>::totalAllocations() == alloc,
           "warmed transform performed bulk Field transfers or allocated Fields");
-  after_inverse.copy_from(spectrum);
+  after_inverse.copyFrom(spectrum);
   require(std::equal(before_inverse.data(), before_inverse.data() + before_inverse.size(),
                      after_inverse.data()), "CUDA inverse mutated the spectrum");
   double spectral_energy = 0.0;
@@ -143,7 +143,7 @@ void check_transforms(FftKind kind, const Shape& shape) {
   }
   require(std::abs(spectral_energy / expected.size() / real_energy - 1.0) < kRoundtripTolerance,
           "CUDA spectrum violates Parseval");
-  scratch.copy_from(inverse);
+  scratch.copyFrom(inverse);
   double err = 0.0;
   for (std::size_t i = 0; i < scratch.size(); ++i) {
     const double diff = scratch.data()[i] - expected.data()[i];
@@ -165,7 +165,7 @@ int main(int argc, char** argv) {
   try {
     for (const auto kind : {FftKind::R2C, FftKind::C2C}) {
       for (const Shape shape : {Shape{8, 1, 1}, Shape{7, 5, 1}, Shape{8, 5, 3}}) {
-        check_transforms(kind, shape);
+        checkTransforms(kind, shape);
       }
     }
     std::cout << "PASS CUDA FFT Field contract\n";

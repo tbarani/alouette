@@ -23,7 +23,7 @@
  * transcribed reference" discipline). The numeric anchors of the file header
  * of the M5 reference-math report (the (0.6, 0.6) -> (6, 6), f = 0.02
  * fixture) are reproduced here to <= 1e-12 and are checked in
- * `check_eshelby_reference_math()`.
+ * `checkEshelbyReferenceMath()`.
  *
  * CONVENTIONS, fixed and load-bearing:
  *
@@ -71,7 +71,7 @@
  * `[[lam+2mu, lam, 0], [lam, lam+2mu, 0], [0, 0, 2 mu]]` (true components)
  * plus the SCALAR anti-plane block (stored `S = 1/2`, the property `2 mu`);
  * 3D: the full 6x6 with the same storage. The 2D and 3D S tensors are built
- * by `eshelby_s_2d` / `eshelby_s_3d` (their one-sided limits are asserted).
+ * by `eshelbyS2d` / `eshelbyS3d` (their one-sided limits are asserted).
  *
  * THE STORED 2D FIVE-COLUMN SET: `C_1111 = C_2222 = kappa* + mu*`,
  * `C_1122 = C_2211 = kappa* - mu*` (the in-plane `lambda*_dil`),
@@ -106,7 +106,7 @@
  * corrected value is 0.768173076923077 against the pinned 0.767025303643725,
  * their difference `f (mu_i - mu_m)(A_m - A_k)` exactly (rel 1.49e-3). The
  * corrected column is stored, the off-lam==mu anchor is ASSERTED in
- * `check_eshelby_reference_math()`, and the machinery path now assembles the
+ * `checkEshelbyReferenceMath()`, and the machinery path now assembles the
  * reaction column from its OWN concentration tensor
  * (`A_k = (A_xx,xx + A_xx,yy + A_yy,xx + A_yy,yy)/2`, the trace response of
  * its in-plane A to the load `E = (1, 1, 0)`), so the mutual assert covers
@@ -122,7 +122,7 @@
  * fixture -- the relation that FAILS for the 2D stored set and is exactly
  * the trap the 2D slip fell into.
  *
- * Self-asserts: `check_eshelby_reference_math()` runs both paths over a grid
+ * Self-asserts: `checkEshelbyReferenceMath()` runs both paths over a grid
  * of (nu, contrast, f), asserts rel <= `kEshelbySelfCheckRel`, and carries
  * the collapses, the limits (rigid, void, incompressible, Einstein), the
  * stored isotropy relations (the 2D in-plane one and the 3D load-row one)
@@ -247,7 +247,7 @@ struct EshelbyDilute3d {
 };
 
 /**
- * \brief The report of `check_eshelby_reference_math()`.
+ * \brief The report of `checkEshelbyReferenceMath()`.
  *
  * The function throws on the first violation, so a returned report always
  * describes a clean run; `checks` and `worst_rel` are the evidence a check
@@ -277,10 +277,10 @@ struct EshelbyCheckReport {
  * \return The 3D Poisson ratio.
  * \throws std::invalid_argument On non-finite input or `lambda + mu <= 0`.
  */
-inline double poisson_ratio(double lambda, double mu) {
+inline double poissonRatio(double lambda, double mu) {
   if (!std::isfinite(lambda) || !std::isfinite(mu) || lambda + mu <= 0.0) {
     throw std::invalid_argument(
-        "m5ref::poisson_ratio: requires finite (lambda, mu) with "
+        "m5ref::poissonRatio: requires finite (lambda, mu) with "
         "lambda + mu > 0");
   }
   return lambda / (2.0 * (lambda + mu));
@@ -306,7 +306,7 @@ inline void require(bool ok, const std::string& msg) {
  * \param f   The fraction.
  * \param who The caller's name, for the message.
  */
-inline void check_fraction(double f, const char* who) {
+inline void checkFraction(double f, const char* who) {
   require(std::isfinite(f) && f >= 0.0 && f <= 1.0,
           std::string(who) + ": f must be finite and in [0, 1]");
 }
@@ -323,7 +323,7 @@ inline void check_fraction(double f, const char* who) {
  * \param is_matrix Whether this is the matrix (strict positivity).
  * \param who       The caller's name, for the message.
  */
-inline void check_phase(double kappa, double mu, bool is_matrix,
+inline void checkPhase(double kappa, double mu, bool is_matrix,
                         const char* who) {
   require(std::isfinite(kappa) && std::isfinite(mu),
           std::string(who) + ": phase moduli must be finite");
@@ -430,7 +430,7 @@ inline std::array<double, 36> multiply(const std::array<double, 36>& a,
  * \param n The order (2..6).
  * \return The maximum absolute row sum.
  */
-inline double norm_inf(const std::array<double, 36>& a, int n) {
+inline double normInf(const std::array<double, 36>& a, int n) {
   double worst = 0.0;
   for (int i = 0; i < n; ++i) {
     double row = 0.0;
@@ -459,8 +459,8 @@ inline double norm_inf(const std::array<double, 36>& a, int n) {
  * \param n  The order (2..6).
  * \return `||C_m||_inf ||C_m^{-1}||_inf`.
  */
-inline double condition_inf(const std::array<double, 36>& cm, int n) {
-  return norm_inf(cm, n) * norm_inf(invert(cm, n), n);
+inline double conditionInf(const std::array<double, 36>& cm, int n) {
+  return normInf(cm, n) * normInf(invert(cm, n), n);
 }
 
 /**
@@ -471,7 +471,7 @@ inline double condition_inf(const std::array<double, 36>& cm, int n) {
  * \param mu  The shear modulus.
  * \return The 3x3 block, row-major.
  */
-inline std::array<double, 36> plane_strain_block(double lam, double mu) {
+inline std::array<double, 36> planeStrainBlock(double lam, double mu) {
   std::array<double, 36> c{};
   c[0] = lam + 2.0 * mu;
   c[1] = lam;
@@ -488,7 +488,7 @@ inline std::array<double, 36> plane_strain_block(double lam, double mu) {
  * \param mu  The shear modulus.
  * \return The 6x6 stiffness, row-major (TFEL order, shears `2 mu`).
  */
-inline std::array<double, 36> isotropic_6x6(double lam, double mu) {
+inline std::array<double, 36> isotropic6x6(double lam, double mu) {
   std::array<double, 36> c{};
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
@@ -507,7 +507,7 @@ inline std::array<double, 36> isotropic_6x6(double lam, double mu) {
  * \param s The Eshelby components.
  * \return The 3x3 stored block, row-major.
  */
-inline std::array<double, 36> stored_s_2d(const EshelbyS2d& s) {
+inline std::array<double, 36> storedS2d(const EshelbyS2d& s) {
   std::array<double, 36> out{};
   out[0] = s.s1111;
   out[1] = s.s1122;
@@ -523,7 +523,7 @@ inline std::array<double, 36> stored_s_2d(const EshelbyS2d& s) {
  * \param s The Eshelby components.
  * \return The 6x6 stored tensor, row-major.
  */
-inline std::array<double, 36> stored_s_3d(const EshelbyS3d& s) {
+inline std::array<double, 36> storedS3d(const EshelbyS3d& s) {
   std::array<double, 36> out{};
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
@@ -539,8 +539,8 @@ inline std::array<double, 36> stored_s_3d(const EshelbyS3d& s) {
 /**
  * \brief The 2D circular-cylinder Eshelby components at a Poisson ratio.
  *
- * Plane strain; `nu` must be the 3D ratio (see `poisson_ratio`). The
- * one-sided limits are checked in `check_eshelby_reference_math()`:
+ * Plane strain; `nu` must be the 3D ratio (see `poissonRatio`). The
+ * one-sided limits are checked in `checkEshelbyReferenceMath()`:
  * `nu -> 0` gives `(S_1111, S_1122, S_1212) = (5/8, -1/8, 3/8)` and
  * `nu -> 1/2` gives `(3/4, 1/4, 1/4)`.
  *
@@ -548,10 +548,10 @@ inline std::array<double, 36> stored_s_3d(const EshelbyS3d& s) {
  * \return The four components plus the stored forms.
  * \throws std::invalid_argument On a ratio outside `[0, 1/2)`.
  */
-inline EshelbyS2d eshelby_s_2d(double nu) {
+inline EshelbyS2d eshelbyS2d(double nu) {
   if (!(std::isfinite(nu) && nu >= 0.0 && nu < 0.5)) {
     throw std::invalid_argument(
-        "m5ref::eshelby_s_2d: nu must be in [0, 1/2)");
+        "m5ref::eshelbyS2d: nu must be in [0, 1/2)");
   }
   const double d = 1.0 / (8.0 * (1.0 - nu));
   EshelbyS2d s;
@@ -573,10 +573,10 @@ inline EshelbyS2d eshelby_s_2d(double nu) {
  * \return alpha, beta and the stored forms.
  * \throws std::invalid_argument On a ratio outside `[0, 1/2)`.
  */
-inline EshelbyS3d eshelby_s_3d(double nu) {
+inline EshelbyS3d eshelbyS3d(double nu) {
   if (!(std::isfinite(nu) && nu >= 0.0 && nu < 0.5)) {
     throw std::invalid_argument(
-        "m5ref::eshelby_s_3d: nu must be in [0, 1/2)");
+        "m5ref::eshelbyS3d: nu must be in [0, 1/2)");
   }
   const double d = 1.0 / (15.0 * (1.0 - nu));
   EshelbyS3d s;
@@ -603,16 +603,16 @@ inline EshelbyS3d eshelby_s_3d(double nu) {
  * \return The three concentration factors and the effective pair.
  * \throws std::invalid_argument On non-physical phases or `f` outside `[0, 1]`.
  */
-inline EshelbyDilute2d eshelby_dilute_coefficients_2d(double lam_m, double mu_m,
+inline EshelbyDilute2d eshelbyDiluteCoefficients2d(double lam_m, double mu_m,
                                                       double lam_i, double mu_i,
                                                       double f) {
-  eshelby_detail::check_fraction(f, "eshelby_dilute_coefficients_2d");
+  eshelby_detail::checkFraction(f, "eshelbyDiluteCoefficients2d");
   const double kappa_m = lam_m + mu_m;
   const double kappa_i = lam_i + mu_i;
-  eshelby_detail::check_phase(kappa_m, mu_m, true,
-                              "eshelby_dilute_coefficients_2d");
-  eshelby_detail::check_phase(kappa_i, mu_i, false,
-                              "eshelby_dilute_coefficients_2d");
+  eshelby_detail::checkPhase(kappa_m, mu_m, true,
+                              "eshelbyDiluteCoefficients2d");
+  eshelby_detail::checkPhase(kappa_i, mu_i, false,
+                              "eshelbyDiluteCoefficients2d");
   EshelbyDilute2d d;
   d.A_k = (kappa_m + mu_m) / (kappa_i + mu_m);
   d.A_m = 2.0 * mu_m * (kappa_m + mu_m) /
@@ -639,13 +639,13 @@ inline EshelbyDilute2d eshelby_dilute_coefficients_2d(double lam_m, double mu_m,
  * \param mu_i  Phase 2 (inclusion) shear modulus.
  * \param f     The MEASURED inclusion area fraction.
  * \return The stored 6x6 (see the file header on the five-column set).
- * \throws std::invalid_argument As `eshelby_dilute_coefficients_2d`.
+ * \throws std::invalid_argument As `eshelbyDiluteCoefficients2d`.
  */
-inline Stiffness6 eshelby_dilute_stiffness_2d(double lam_m, double mu_m,
+inline Stiffness6 eshelbyDiluteStiffness2d(double lam_m, double mu_m,
                                               double lam_i, double mu_i,
                                               double f) {
   const EshelbyDilute2d d =
-      eshelby_dilute_coefficients_2d(lam_m, mu_m, lam_i, mu_i, f);
+      eshelbyDiluteCoefficients2d(lam_m, mu_m, lam_i, mu_i, f);
   Stiffness6 c;
   c.at(kCompXX, kCompXX) = d.kappa + d.mu;
   c.at(kCompYY, kCompYY) = d.kappa + d.mu;
@@ -678,24 +678,24 @@ inline Stiffness6 eshelby_dilute_stiffness_2d(double lam_m, double mu_m,
  * \param mu_i  Phase 2 (inclusion) shear modulus.
  * \param f     The MEASURED inclusion area fraction.
  * \return The stored 6x6.
- * \throws std::invalid_argument As `eshelby_dilute_coefficients_2d`.
+ * \throws std::invalid_argument As `eshelbyDiluteCoefficients2d`.
  */
-inline Stiffness6 eshelby_machinery_stiffness_2d(double lam_m, double mu_m,
+inline Stiffness6 eshelbyMachineryStiffness2d(double lam_m, double mu_m,
                                                  double lam_i, double mu_i,
                                                  double f) {
-  eshelby_detail::check_fraction(f, "eshelby_machinery_stiffness_2d");
+  eshelby_detail::checkFraction(f, "eshelbyMachineryStiffness2d");
   const double kappa_m = lam_m + mu_m;
   const double kappa_i = lam_i + mu_i;
-  eshelby_detail::check_phase(kappa_m, mu_m, true,
-                              "eshelby_machinery_stiffness_2d");
-  eshelby_detail::check_phase(kappa_i, mu_i, false,
-                              "eshelby_machinery_stiffness_2d");
-  const EshelbyS2d s = eshelby_s_2d(poisson_ratio(lam_m, mu_m));
+  eshelby_detail::checkPhase(kappa_m, mu_m, true,
+                              "eshelbyMachineryStiffness2d");
+  eshelby_detail::checkPhase(kappa_i, mu_i, false,
+                              "eshelbyMachineryStiffness2d");
+  const EshelbyS2d s = eshelbyS2d(poissonRatio(lam_m, mu_m));
 
   const std::array<double, 36> cm =
-      eshelby_detail::plane_strain_block(lam_m, mu_m);
+      eshelby_detail::planeStrainBlock(lam_m, mu_m);
   const std::array<double, 36> ci =
-      eshelby_detail::plane_strain_block(lam_i, mu_i);
+      eshelby_detail::planeStrainBlock(lam_i, mu_i);
   std::array<double, 36> dc{};
   for (int i = 0; i < 9; ++i) {
     dc[static_cast<std::size_t>(i)] =
@@ -703,7 +703,7 @@ inline Stiffness6 eshelby_machinery_stiffness_2d(double lam_m, double mu_m,
   }
   // A = [I + S C_m^{-1} (C_i - C_m)]^{-1}.
   std::array<double, 36> m =
-      eshelby_detail::multiply(eshelby_detail::stored_s_2d(s),
+      eshelby_detail::multiply(eshelby_detail::storedS2d(s),
                                eshelby_detail::invert(cm, 3), 3);
   m = eshelby_detail::multiply(m, dc, 3);
   for (int i = 0; i < 3; ++i) {
@@ -756,16 +756,16 @@ inline Stiffness6 eshelby_machinery_stiffness_2d(double lam_m, double mu_m,
  * \return The two concentration factors and the effective pair.
  * \throws std::invalid_argument On non-physical phases or `f` outside `[0, 1]`.
  */
-inline EshelbyDilute3d eshelby_dilute_coefficients_3d(double lam_m, double mu_m,
+inline EshelbyDilute3d eshelbyDiluteCoefficients3d(double lam_m, double mu_m,
                                                       double lam_i, double mu_i,
                                                       double f) {
-  eshelby_detail::check_fraction(f, "eshelby_dilute_coefficients_3d");
+  eshelby_detail::checkFraction(f, "eshelbyDiluteCoefficients3d");
   const double kappa_m = lam_m + 2.0 * mu_m / 3.0;
   const double kappa_i = lam_i + 2.0 * mu_i / 3.0;
-  eshelby_detail::check_phase(kappa_m, mu_m, true,
-                              "eshelby_dilute_coefficients_3d");
-  eshelby_detail::check_phase(kappa_i, mu_i, false,
-                              "eshelby_dilute_coefficients_3d");
+  eshelby_detail::checkPhase(kappa_m, mu_m, true,
+                              "eshelbyDiluteCoefficients3d");
+  eshelby_detail::checkPhase(kappa_i, mu_i, false,
+                              "eshelbyDiluteCoefficients3d");
   EshelbyDilute3d d;
   d.A_k = (3.0 * kappa_m + 4.0 * mu_m) / (3.0 * kappa_i + 4.0 * mu_m);
   d.A_mu = 5.0 * mu_m * (3.0 * kappa_m + 4.0 * mu_m) /
@@ -786,13 +786,13 @@ inline EshelbyDilute3d eshelby_dilute_coefficients_3d(double lam_m, double mu_m,
  * \param mu_i  Phase 2 (inclusion) shear modulus.
  * \param f     The MEASURED inclusion volume fraction.
  * \return The stored isotropic 6x6.
- * \throws std::invalid_argument As `eshelby_dilute_coefficients_3d`.
+ * \throws std::invalid_argument As `eshelbyDiluteCoefficients3d`.
  */
-inline Stiffness6 eshelby_dilute_stiffness_3d(double lam_m, double mu_m,
+inline Stiffness6 eshelbyDiluteStiffness3d(double lam_m, double mu_m,
                                               double lam_i, double mu_i,
                                               double f) {
   const EshelbyDilute3d d =
-      eshelby_dilute_coefficients_3d(lam_m, mu_m, lam_i, mu_i, f);
+      eshelbyDiluteCoefficients3d(lam_m, mu_m, lam_i, mu_i, f);
   Stiffness6 c;
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
@@ -817,29 +817,29 @@ inline Stiffness6 eshelby_dilute_stiffness_3d(double lam_m, double mu_m,
  * \param mu_i  Phase 2 (inclusion) shear modulus.
  * \param f     The MEASURED inclusion volume fraction.
  * \return The stored 6x6.
- * \throws std::invalid_argument As `eshelby_dilute_coefficients_3d`.
+ * \throws std::invalid_argument As `eshelbyDiluteCoefficients3d`.
  */
-inline Stiffness6 eshelby_machinery_stiffness_3d(double lam_m, double mu_m,
+inline Stiffness6 eshelbyMachineryStiffness3d(double lam_m, double mu_m,
                                                  double lam_i, double mu_i,
                                                  double f) {
-  eshelby_detail::check_fraction(f, "eshelby_machinery_stiffness_3d");
+  eshelby_detail::checkFraction(f, "eshelbyMachineryStiffness3d");
   const double kappa_m = lam_m + 2.0 * mu_m / 3.0;
   const double kappa_i = lam_i + 2.0 * mu_i / 3.0;
-  eshelby_detail::check_phase(kappa_m, mu_m, true,
-                              "eshelby_machinery_stiffness_3d");
-  eshelby_detail::check_phase(kappa_i, mu_i, false,
-                              "eshelby_machinery_stiffness_3d");
-  const EshelbyS3d s = eshelby_s_3d(poisson_ratio(lam_m, mu_m));
+  eshelby_detail::checkPhase(kappa_m, mu_m, true,
+                              "eshelbyMachineryStiffness3d");
+  eshelby_detail::checkPhase(kappa_i, mu_i, false,
+                              "eshelbyMachineryStiffness3d");
+  const EshelbyS3d s = eshelbyS3d(poissonRatio(lam_m, mu_m));
 
-  const std::array<double, 36> cm = eshelby_detail::isotropic_6x6(lam_m, mu_m);
-  const std::array<double, 36> ci = eshelby_detail::isotropic_6x6(lam_i, mu_i);
+  const std::array<double, 36> cm = eshelby_detail::isotropic6x6(lam_m, mu_m);
+  const std::array<double, 36> ci = eshelby_detail::isotropic6x6(lam_i, mu_i);
   std::array<double, 36> dc{};
   for (int i = 0; i < 36; ++i) {
     dc[static_cast<std::size_t>(i)] =
         ci[static_cast<std::size_t>(i)] - cm[static_cast<std::size_t>(i)];
   }
   std::array<double, 36> m =
-      eshelby_detail::multiply(eshelby_detail::stored_s_3d(s),
+      eshelby_detail::multiply(eshelby_detail::storedS3d(s),
                                eshelby_detail::invert(cm, 6), 6);
   m = eshelby_detail::multiply(m, dc, 6);
   for (int i = 0; i < 6; ++i) {
@@ -889,7 +889,7 @@ inline Stiffness6 eshelby_machinery_stiffness_3d(double lam_m, double mu_m,
  * \return The number of comparisons and the worst relative deviation seen.
  * \throws std::runtime_error On the first violated check, naming it.
  */
-inline EshelbyCheckReport check_eshelby_reference_math() {
+inline EshelbyCheckReport checkEshelbyReferenceMath() {
   EshelbyCheckReport rep;
   auto compare = [&rep](double a, double b, double tol,
                         const std::string& what) {
@@ -902,7 +902,7 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     ++rep.checks;
     if (!(rel <= tol)) {
       throw std::runtime_error(
-          "m5ref::check_eshelby_reference_math: " + what + ": computed " +
+          "m5ref::checkEshelbyReferenceMath: " + what + ": computed " +
           std::to_string(a) + " vs reference " + std::to_string(b) +
           " (rel " + std::to_string(rel) + " > " + std::to_string(tol) + ")");
     }
@@ -921,7 +921,7 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
       return worst;
     };
     // The comparison scale is the MATRIX scale amplified by the machinery's
-    // backward-error factor (see kEshelbySelfCheckRel and `condition_inf`).
+    // backward-error factor (see kEshelbySelfCheckRel and `conditionInf`).
     const double scale =
         std::max(amp * std::max(row_norm(a), row_norm(b)), kEshelbyFloor);
     for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
@@ -933,7 +933,7 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
         ++rep.checks;
         if (!(rel <= kEshelbySelfCheckRel)) {
           throw std::runtime_error(
-              "m5ref::check_eshelby_reference_math: " + what + " entry (" +
+              "m5ref::checkEshelbyReferenceMath: " + what + " entry (" +
               std::to_string(ij) + "," + std::to_string(kl) + "): computed " +
               std::to_string(a.at(ij, kl)) + " vs reference " +
               std::to_string(b.at(ij, kl)) + " (norm-scaled rel " +
@@ -958,18 +958,18 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     for (double cf : contrasts) {
       const double lam_i = cf * lam_m;
       const double mu_i = cf * mu_m;
-      const double amp_2d = eshelby_detail::condition_inf(
-          eshelby_detail::plane_strain_block(lam_m, mu_m), 3);
-      const double amp_3d = eshelby_detail::condition_inf(
-          eshelby_detail::isotropic_6x6(lam_m, mu_m), 6);
+      const double amp_2d = eshelby_detail::conditionInf(
+          eshelby_detail::planeStrainBlock(lam_m, mu_m), 3);
+      const double amp_3d = eshelby_detail::conditionInf(
+          eshelby_detail::isotropic6x6(lam_m, mu_m), 6);
       for (double f : fractions) {
-        compare_stiffness(eshelby_dilute_stiffness_2d(lam_m, mu_m, lam_i, mu_i, f),
-                          eshelby_machinery_stiffness_2d(lam_m, mu_m, lam_i, mu_i, f),
+        compare_stiffness(eshelbyDiluteStiffness2d(lam_m, mu_m, lam_i, mu_i, f),
+                          eshelbyMachineryStiffness2d(lam_m, mu_m, lam_i, mu_i, f),
                           amp_2d,
                           "2D mutual (nu=" + std::to_string(nu) + ", contrast=" +
                               std::to_string(cf) + ", f=" + std::to_string(f) + ")");
-        compare_stiffness(eshelby_dilute_stiffness_3d(lam_m, mu_m, lam_i, mu_i, f),
-                          eshelby_machinery_stiffness_3d(lam_m, mu_m, lam_i, mu_i, f),
+        compare_stiffness(eshelbyDiluteStiffness3d(lam_m, mu_m, lam_i, mu_i, f),
+                          eshelbyMachineryStiffness3d(lam_m, mu_m, lam_i, mu_i, f),
                           amp_3d,
                           "3D mutual (nu=" + std::to_string(nu) + ", contrast=" +
                               std::to_string(cf) + ", f=" + std::to_string(f) + ")");
@@ -979,11 +979,11 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
 
   // ---- (2) the in-plane isotropy relation, stored form --------------------
   {
-    const Stiffness6 c = eshelby_dilute_stiffness_2d(0.75, 0.5, 7.5, 5.0, 0.2);
+    const Stiffness6 c = eshelbyDiluteStiffness2d(0.75, 0.5, 7.5, 5.0, 0.2);
     compare(c.at(kCompXY, kCompXY),
             c.at(kCompXX, kCompXX) - c.at(kCompXX, kCompYY),
             kEshelbySelfCheckRel, "2D stored C_1212 == C_1111 - C_1122");
-    const Stiffness6 c3 = eshelby_dilute_stiffness_3d(0.75, 0.5, 7.5, 5.0, 0.2);
+    const Stiffness6 c3 = eshelbyDiluteStiffness3d(0.75, 0.5, 7.5, 5.0, 0.2);
     compare(c3.at(kCompXY, kCompXY),
             c3.at(kCompXX, kCompXX) - c3.at(kCompXX, kCompYY),
             kEshelbySelfCheckRel, "3D stored C_1212 == C_1111 - C_1122");
@@ -993,13 +993,13 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     // header), so asserting it in 3D records the verified conclusion that no
     // reaction specialization is needed there.
     const EshelbyDilute3d d3 =
-        eshelby_dilute_coefficients_3d(0.75, 0.5, 7.5, 5.0, 0.2);
+        eshelbyDiluteCoefficients3d(0.75, 0.5, 7.5, 5.0, 0.2);
     compare(c3.at(kCompZZ, kCompXX), c3.at(kCompXX, kCompYY),
             kEshelbySelfCheckRel, "3D stored C_33,11 == C_1122");
     compare(c3.at(kCompZZ, kCompXX), d3.lambda, kEshelbySelfCheckRel,
             "3D stored C_33,11 == kappa* - 2 mu*/3");
     const Stiffness6 m3 =
-        eshelby_machinery_stiffness_3d(0.75, 0.5, 7.5, 5.0, 0.2);
+        eshelbyMachineryStiffness3d(0.75, 0.5, 7.5, 5.0, 0.2);
     compare(m3.at(kCompZZ, kCompXX), m3.at(kCompXX, kCompYY),
             kEshelbySelfCheckRel, "3D machinery C_33,11 == C_1122");
     compare(m3.at(kCompZZ, kCompXX), d3.lambda, kEshelbySelfCheckRel,
@@ -1032,8 +1032,8 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
       }
       return (ij == kl && ij >= 3) ? 2.0 * mu : 0.0;
     };
-    const Stiffness6 c2 = eshelby_dilute_stiffness_2d(lam, mu, lam, mu, 0.3);
-    const Stiffness6 m2 = eshelby_machinery_stiffness_2d(lam, mu, lam, mu, 0.3);
+    const Stiffness6 c2 = eshelbyDiluteStiffness2d(lam, mu, lam, mu, 0.3);
+    const Stiffness6 m2 = eshelbyMachineryStiffness2d(lam, mu, lam, mu, 0.3);
     for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
       for (int kl = 0; kl < alouette::homogenization::mechanics::kStrainComponents; ++kl) {
         compare(c2.at(ij, kl), expect_2d(ij, kl), kEshelbySelfCheckRel,
@@ -1044,8 +1044,8 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
                     std::to_string(kl) + ")");
       }
     }
-    const Stiffness6 c3 = eshelby_dilute_stiffness_3d(lam, mu, lam, mu, 0.3);
-    const Stiffness6 m3 = eshelby_machinery_stiffness_3d(lam, mu, lam, mu, 0.3);
+    const Stiffness6 c3 = eshelbyDiluteStiffness3d(lam, mu, lam, mu, 0.3);
+    const Stiffness6 m3 = eshelbyMachineryStiffness3d(lam, mu, lam, mu, 0.3);
     for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
       for (int kl = 0; kl < alouette::homogenization::mechanics::kStrainComponents; ++kl) {
         compare(c3.at(ij, kl), expect_3d(ij, kl), kEshelbySelfCheckRel,
@@ -1075,7 +1075,7 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     const double mu_i = R / 2.0;
     const double kappa_i = lam_i + mu_i;  // = R in 2D.
     const EshelbyDilute2d d =
-        eshelby_dilute_coefficients_2d(lam_m, mu_m, lam_i, mu_i, 0.1);
+        eshelbyDiluteCoefficients2d(lam_m, mu_m, lam_i, mu_i, 0.1);
     compare((kappa_i - kappa_m) * d.A_k, kappa_m + mu_m, kEshelbyLimitRel,
             "2D rigid (kappa_i - kappa_m) A_k");
     compare((mu_i - mu_m) * d.A_m,
@@ -1086,7 +1086,7 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     const double kappa_m3 = lam_m + 2.0 * mu_m / 3.0;
     const double kappa_i3 = lam_i + 2.0 * mu_i / 3.0;
     const EshelbyDilute3d d3 =
-        eshelby_dilute_coefficients_3d(lam_m, mu_m, lam_i, mu_i, 0.1);
+        eshelbyDiluteCoefficients3d(lam_m, mu_m, lam_i, mu_i, 0.1);
     compare((kappa_i3 - kappa_m3) * d3.A_k, (3.0 * kappa_m3 + 4.0 * mu_m) / 3.0,
             kEshelbyLimitRel, "3D rigid (kappa_i - kappa_m) A_k");
     compare((mu_i - mu_m) * d3.A_mu,
@@ -1101,7 +1101,7 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     const double mu_m = 0.5;
     const double kappa_m = lam_m + mu_m;
     const EshelbyDilute2d d =
-        eshelby_dilute_coefficients_2d(lam_m, mu_m, 0.0, 0.0, 0.2);
+        eshelbyDiluteCoefficients2d(lam_m, mu_m, 0.0, 0.0, 0.2);
     compare(d.A_k, (kappa_m + mu_m) / mu_m, kEshelbySelfCheckRel,
             "2D void A_k");
     compare(d.A_m, 2.0 * (kappa_m + mu_m) / kappa_m, kEshelbySelfCheckRel,
@@ -1109,13 +1109,13 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     compare(d.A_a, 2.0, kEshelbySelfCheckRel, "2D void A_a");
     if (!(d.kappa < kappa_m && d.mu < mu_m && d.mu_anti < mu_m)) {
       throw std::runtime_error(
-          "m5ref::check_eshelby_reference_math: a 2D void must soften every "
+          "m5ref::checkEshelbyReferenceMath: a 2D void must soften every "
           "modulus");
     }
     ++rep.checks;
     const double kappa_m3 = lam_m + 2.0 * mu_m / 3.0;
     const EshelbyDilute3d d3 =
-        eshelby_dilute_coefficients_3d(lam_m, mu_m, 0.0, 0.0, 0.2);
+        eshelbyDiluteCoefficients3d(lam_m, mu_m, 0.0, 0.0, 0.2);
     compare(d3.A_k, (3.0 * kappa_m3 + 4.0 * mu_m) / (4.0 * mu_m),
             kEshelbySelfCheckRel, "3D void A_k");
     compare(d3.A_mu, 5.0 * (3.0 * kappa_m3 + 4.0 * mu_m) /
@@ -1123,7 +1123,7 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
             kEshelbySelfCheckRel, "3D void A_mu");
     if (!(d3.kappa < kappa_m3 && d3.mu < mu_m)) {
       throw std::runtime_error(
-          "m5ref::check_eshelby_reference_math: a 3D void must soften every "
+          "m5ref::checkEshelbyReferenceMath: a 3D void must soften every "
           "modulus");
     }
     ++rep.checks;
@@ -1136,13 +1136,13 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     const double lam_i = 3.0;
     const double mu_i = 2.0;
     const EshelbyDilute2d d =
-        eshelby_dilute_coefficients_2d(lam_m, mu_m, lam_i, mu_i, 0.2);
+        eshelbyDiluteCoefficients2d(lam_m, mu_m, lam_i, mu_i, 0.2);
     compare(d.A_m, 2.0 * mu_m / (mu_i + mu_m), kEshelbyLimitRel,
             "2D incompressible A_m (in-plane)");
     compare(d.A_a, 2.0 * mu_m / (mu_i + mu_m), kEshelbyLimitRel,
             "2D incompressible A_a (anti-plane)");
     const EshelbyDilute3d d3 =
-        eshelby_dilute_coefficients_3d(lam_m, mu_m, lam_i, mu_i, 0.2);
+        eshelbyDiluteCoefficients3d(lam_m, mu_m, lam_i, mu_i, 0.2);
     compare(d3.A_mu, 5.0 * mu_m / (3.0 * mu_m + 2.0 * mu_i), kEshelbyLimitRel,
             "3D incompressible A_mu");
   }
@@ -1153,18 +1153,18 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     const double mu_m = 1.0;
     const double lam_m = R - mu_m;  // kappa_m = R, incompressible-scale.
     const EshelbyDilute2d d =
-        eshelby_dilute_coefficients_2d(lam_m, mu_m, 0.5 * R, R, 0.1);
+        eshelbyDiluteCoefficients2d(lam_m, mu_m, 0.5 * R, R, 0.1);
     compare((R - mu_m) * d.A_m, 2.0 * mu_m, kEshelbyLimitRel,
             "2D Einstein (mu_i - mu_m) A_m -> 2 mu_m");
     const EshelbyDilute3d d3 =
-        eshelby_dilute_coefficients_3d(lam_m, mu_m, 0.5 * R, R, 0.1);
+        eshelbyDiluteCoefficients3d(lam_m, mu_m, 0.5 * R, R, 0.1);
     compare((R - mu_m) * d3.A_mu, 2.5 * mu_m, kEshelbyLimitRel,
             "3D Einstein (mu_i - mu_m) A_mu -> 5 mu_m/2");
   }
 
   // ---- (8) the Eshelby one-sided limits -----------------------------------
   {
-    const EshelbyS2d z = eshelby_s_2d(0.0);
+    const EshelbyS2d z = eshelbyS2d(0.0);
     compare(z.s1111, 5.0 / 8.0, kEshelbySelfCheckRel, "2D S nu->0 S_1111");
     compare(z.s1122, -1.0 / 8.0, kEshelbySelfCheckRel, "2D S nu->0 S_1122");
     compare(z.s1212, 3.0 / 8.0, kEshelbySelfCheckRel, "2D S nu->0 S_1212");
@@ -1193,7 +1193,7 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
   {
     const double f = 0.02;
     const EshelbyDilute2d d =
-        eshelby_dilute_coefficients_2d(0.6, 0.6, 6.0, 6.0, f);
+        eshelbyDiluteCoefficients2d(0.6, 0.6, 6.0, 6.0, f);
     compare(d.A_k, 0.142857142857143, kEshelbySelfCheckRel, "2D anchor A_k");
     compare(d.A_m, 0.142857142857143, kEshelbySelfCheckRel, "2D anchor A_m");
     compare(d.A_a, 0.181818181818182, kEshelbySelfCheckRel, "2D anchor A_a");
@@ -1203,7 +1203,7 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
             "2D anchor lambda*");
     compare(d.mu_anti, 0.619636363636364, kEshelbySelfCheckRel,
             "2D anchor mu*_anti");
-    const Stiffness6 c = eshelby_dilute_stiffness_2d(0.6, 0.6, 6.0, 6.0, f);
+    const Stiffness6 c = eshelbyDiluteStiffness2d(0.6, 0.6, 6.0, 6.0, f);
     compare(c.at(kCompXX, kCompXX), 1.84628571428571, kEshelbySelfCheckRel,
             "2D anchor C_1111");
     compare(c.at(kCompXX, kCompYY), 0.615428571428571, kEshelbySelfCheckRel,
@@ -1220,13 +1220,13 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     // 0.767025303643725 is asserted next to it as the negative control.
     {
       const EshelbyDilute2d doff =
-          eshelby_dilute_coefficients_2d(0.75, 0.5, 7.5, 5.0, f);
+          eshelbyDiluteCoefficients2d(0.75, 0.5, 7.5, 5.0, f);
       compare(doff.lambda, 0.768173076923077, kEshelbySelfCheckRel,
               "2D off-nu reaction lambda*");
       compare(doff.kappa - doff.mu, 0.767025303643725, kEshelbySelfCheckRel,
               "2D off-nu in-plane lambda* = kappa* - mu*");
       const Stiffness6 coff =
-          eshelby_dilute_stiffness_2d(0.75, 0.5, 7.5, 5.0, f);
+          eshelbyDiluteStiffness2d(0.75, 0.5, 7.5, 5.0, f);
       compare(coff.at(kCompZZ, kCompXX), 0.768173076923077,
               kEshelbySelfCheckRel, "2D off-nu stored C_33,11");
       compare(coff.at(kCompZZ, kCompYY), 0.768173076923077,
@@ -1234,14 +1234,14 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
       compare(coff.at(kCompXX, kCompYY), 0.767025303643725,
               kEshelbySelfCheckRel, "2D off-nu stored C_1122");
       const Stiffness6 moff =
-          eshelby_machinery_stiffness_2d(0.75, 0.5, 7.5, 5.0, f);
+          eshelbyMachineryStiffness2d(0.75, 0.5, 7.5, 5.0, f);
       compare(moff.at(kCompZZ, kCompXX), 0.768173076923077,
               kEshelbySelfCheckRel, "2D off-nu machinery C_33,11 (assembled)");
       compare(moff.at(kCompZZ, kCompYY), 0.768173076923077,
               kEshelbySelfCheckRel, "2D off-nu machinery C_33,22 (assembled)");
     }
     const EshelbyDilute3d d3 =
-        eshelby_dilute_coefficients_3d(0.6, 0.6, 6.0, 6.0, f);
+        eshelbyDiluteCoefficients3d(0.6, 0.6, 6.0, 6.0, f);
     compare(d3.A_k, 0.166666666666667, kEshelbySelfCheckRel, "3D anchor A_k");
     compare(d3.A_mu, 0.185185185185185, kEshelbySelfCheckRel, "3D anchor A_mu");
     compare(d3.kappa, 1.03, kEshelbySelfCheckRel, "3D anchor kappa*");

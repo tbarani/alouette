@@ -27,12 +27,12 @@ fail=0
 notconf=0
 declare -a ROWS=()
 
-# record_ctest <test_id> <ctest-name>
+# recordCtest <test_id> <ctest-name>
 # Runs one wired ctest entry and records its status. The wiring owns the
 # argv (the mode words, the behaviour-library paths), the mpirun form and
 # the working directory -- the report runs the check exactly as the suite
 # does. The tree must be BUILT (this script does not build).
-record_ctest() {
+recordCtest() {
   local id="$1" name="$2" rc=0 st
   if OMP_NUM_THREADS=1 ctest --test-dir "$BUILD" -R "^${name}$" \
        --output-on-failure >/dev/null 2>&1; then
@@ -45,8 +45,8 @@ record_ctest() {
     "$id" "$st" "$name" >>"$RAW"
 }
 
-# record_static <test_id> <status> <note>
-record_static() {
+# recordStatic <test_id> <status> <note>
+recordStatic() {
   local id="$1" st="$2" note="$3"
   ROWS+=("$id|$st|-")
   [ "$st" = "not_configured" ] && notconf=$((notconf + 1))
@@ -67,7 +67,7 @@ for name in \
     m5.hs_bounds m5.contrast_1e4 m5.classical_negative_control \
     m5.symmetry m5.mean_strain \
     m5.three_d m5.three_d_2; do
-  record_ctest "$name" "$name"
+  recordCtest "$name" "$name"
 done
 
 # --- the MGIS entries (only under ALOUETTE_WITH_MGIS=ON, D10) ---------------
@@ -76,39 +76,39 @@ if [ "$WITH_MGIS" = "ON" ]; then
       mgis.adapter_contract \
       m5.mgis_elastic m5.mgis_conductivity \
       m5.nonlinear_laminate m5.newton_quadratic m5.j2_uniaxial; do
-    record_ctest "$name" "$name"
+    recordCtest "$name" "$name"
   done
 else
   for name in \
       mgis.adapter_contract \
       m5.mgis_elastic m5.mgis_conductivity \
       m5.nonlinear_laminate m5.newton_quadratic m5.j2_uniaxial; do
-    record_static "$name" "not_configured" \
+    recordStatic "$name" "not_configured" \
       "the ALOUETTE_WITH_MGIS=OFF build compiles no materials/, no behaviours and no MGIS-dependent ctest entry (design note D10: OFF means NOTHING); reconfigure with -DALOUETTE_WITH_MGIS=ON for this check"
   done
 fi
 
 # --- the not-implemented surface: stated, never silently omitted -----------
 # docs/DESIGN_M5_ELASTICITY.md sec 6 (the results paragraph) and sec 9.
-record_static m5.tetra2 untested \
+recordStatic m5.tetra2 untested \
   "the TETRA2 scheme: a deferred operator kind (note D2, sec 9) -- a kind is a symbol table, not a code path; not implemented in v1"
-record_static m5.centred_rotated untested \
+recordStatic m5.centred_rotated untested \
   "the Centred and Rotated schemes: deferred kinds (note D2, sec 9); the plan's 'Willot HEX1 rotated staggered' reads as HEX1 = the staggered W scheme with rotated = the deferred G^R (note D1)"
-record_static m5.pfhub_bm4 untested \
+recordStatic m5.pfhub_bm4 untested \
   "PFHub BM4: deferred to M6 -- a coupled phase-field/mechanics benchmark (note sec 9)"
-record_static m5.mgis_composite_newton untested \
+recordStatic m5.mgis_composite_newton untested \
   "the MGIS nonlinear composite Newton--Krylov driver beyond D13: a spatially-varying consistent tangent makes J a field product -- the sec 3(b) convolution limit (measured 0.79 spread vs the 1e-12 floor, note D13's v1 implementability record); the v2 driver, sec 9"
-record_static m5.mixed_behaviour_managers untested \
+recordStatic m5.mixed_behaviour_managers untested \
   "the mixed-behaviour per-phase managers (needed only when phases run different behaviour libraries): the recorded v2 extension with its compaction copy measured when it comes (note sec 3(g)-ii)"
-record_static m5.cross_validation untested \
+recordStatic m5.cross_validation untested \
   "MFEM-MGIS / uSpectre / Cast3M cross-validation: no external code is run here (note sec 9); the in-repo cross-checks are the analytic references and the M4 continuation"
-record_static m5.pa03_gpu untested \
+recordStatic m5.pa03_gpu untested \
   "GPU (the plan's PA-03): there is no GPU in this environment and the device backend (milestone M7) is not implemented. Reported untested, NOT passed"
-record_static m5.weak_scaling_1024 untested \
+recordStatic m5.weak_scaling_1024 untested \
   "the >=1024-rank weak-scaling check: this box has 4 physical cores and the decomposition is capped by heFFTe's reshape (docs/HEFFTE_LIMITATION.md). Reported untested, NOT passed"
-record_static m5.anisotropic_phases untested \
+recordStatic m5.anisotropic_phases untested \
   "anisotropic phases: the v1 built-in law is isotropic; anisotropic C(x) rides the LocalLaw seam (the antiplane check's test-local law proves the path) but no anisotropic MGIS behaviour is checked (note sec 9)"
-record_static m5.nonlinear_thermal_coupling untested \
+recordStatic m5.nonlinear_thermal_coupling untested \
   "the nonlinear lambda(theta) outer iteration (the M4 note sec 11 amendment / note D12): needs the mechanics Newton machinery; the recorded follow-up, not smuggled into M4's closed surface"
 
 # --- the report --------------------------------------------------------------

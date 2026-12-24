@@ -76,33 +76,33 @@ constexpr double kDtRatioTol = 0.1;
 
 /// The per-voxel Young's modulus of the adapter fixture (varies in i, j, k;
 /// the repack order has teeth).
-double young_of(int i, int j, int k) {
+double youngOf(int i, int j, int k) {
   return 150e9 + 1.0e9 * static_cast<double>(i) +
          1.0e8 * static_cast<double>(j) + 1.0e7 * static_cast<double>(k);
 }
 
 /// The per-voxel Poisson's ratio of the adapter fixture (0.25 .. 0.3142:
 /// physical for an isotropic phase).
-double nu_of(int i, int j, int k) {
+double nuOf(int i, int j, int k) {
   return 0.25 + 0.02 * static_cast<double>(i) +
          0.002 * static_cast<double>(j) + 0.0002 * static_cast<double>(k);
 }
 
 /// The first Lame coefficient from (E, nu) -- the closed form the adapter's
 /// round trip is compared against.
-double lame_lambda(double young, double nu) {
+double lameLambda(double young, double nu) {
   return young * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
 }
 
 /// The shear modulus from (E, nu).
-double lame_mu(double young, double nu) {
+double lameMu(double young, double nu) {
   return young / (2.0 * (1.0 + nu));
 }
 
 /// The strain component c at voxel (i, j, k): a uniform base (eps_xx =
 /// 1e-3, eps_xy = 5e-4) plus a small per-voxel ramp varying in ALL THREE
 /// indices, so a permuted point-major repack lands on a different value.
-double strain_of(int c, int i, int j, int k) {
+double strainOf(int c, int i, int j, int k) {
   const double base = (c == 0) ? 1.0e-3 : ((c == 3) ? 5.0e-4 : 0.0);
   const double ramp = static_cast<double>(i) + 10.0 * static_cast<double>(j) +
                       100.0 * static_cast<double>(k);
@@ -114,7 +114,7 @@ double strain_of(int c, int i, int j, int k) {
 /// \param fill   A functor `double(int c, int i, int j, int k)`.
 /// \return The six fields (x-fastest storage, the Field contract).
 template <typename F>
-std::vector<alouette::Field<double>> make_components(const std::string& prefix,
+std::vector<alouette::Field<double>> makeComponents(const std::string& prefix,
                                                      F&& fill) {
   std::vector<alouette::Field<double>> components;
   components.reserve(kComponents);
@@ -134,14 +134,14 @@ std::vector<alouette::Field<double>> make_components(const std::string& prefix,
 
 /// The per-voxel material property map of the adapter fixture.
 /// \return The map keyed by the MGIS names of the Elasticity behaviour.
-std::map<std::string, alouette::Field<double>> varying_elastic_properties() {
+std::map<std::string, alouette::Field<double>> varyingElasticProperties() {
   alouette::Field<double> young("YoungModulus", kNx, kNy, kNz);
   alouette::Field<double> nu("PoissonRatio", kNx, kNy, kNz);
   for (int k = 0; k < kNz; ++k) {
     for (int j = 0; j < kNy; ++j) {
       for (int i = 0; i < kNx; ++i) {
-        young.host(i, j, k) = young_of(i, j, k);
-        nu.host(i, j, k) = nu_of(i, j, k);
+        young.host(i, j, k) = youngOf(i, j, k);
+        nu.host(i, j, k) = nuOf(i, j, k);
       }
     }
   }
@@ -153,7 +153,7 @@ std::map<std::string, alouette::Field<double>> varying_elastic_properties() {
 
 /// The uniform property map of the PlaneStrain/hypothesis fixtures.
 /// \return The map with E = 150 GPa, nu = 0.3 on every voxel.
-std::map<std::string, alouette::Field<double>> uniform_elastic_properties() {
+std::map<std::string, alouette::Field<double>> uniformElasticProperties() {
   alouette::Field<double> young("YoungModulus", kNx, kNy, kNz);
   alouette::Field<double> nu("PoissonRatio", kNx, kNy, kNz);
   for (int k = 0; k < kNz; ++k) {
@@ -176,7 +176,7 @@ std::map<std::string, alouette::Field<double>> uniform_elastic_properties() {
 /// \param name  The ISV's MGIS name.
 /// \param point The integration point (voxel, x-fastest order).
 /// \return The scalar value.
-double scalar_isv(const alouette::materials::MgisLaw& law,
+double scalarIsv(const alouette::materials::MgisLaw& law,
                   const std::string& name, std::size_t point) {
   const auto& s1 = law.manager().s1;
   const auto offset = mgis::behaviour::getVariableOffset(
@@ -191,7 +191,7 @@ double scalar_isv(const alouette::materials::MgisLaw& law,
 /// FieldHolder -- the variant's scalar alternative, measured).
 /// \param law The adapter (its manager is read).
 /// \return The temperature value stored on the manager's s1 state.
-double temperature_esv(const alouette::materials::MgisLaw& law) {
+double temperatureEsv(const alouette::materials::MgisLaw& law) {
   using State = mgis::behaviour::MaterialStateManager;
   const auto& holder =
       law.manager().s1.external_state_variables.at("Temperature");
@@ -220,7 +220,7 @@ double temperature_esv(const alouette::materials::MgisLaw& law) {
 
 /// A single boolean check: print on failure, count it in the caller.
 ///
-/// Every numeric check goes through gold::check / gold::check_abs (computed
+/// Every numeric check goes through gold::check / gold::checkAbs (computed
 /// AND reference printed); this helper carries only the conditions that have
 /// no reference value, e.g. "the pointer is stable".
 ///
@@ -244,7 +244,7 @@ int check(bool ok, const std::string& what) {
 /// \return 0 if the body threw a std::exception whose what() carries
 ///         `needle`; 1 otherwise.
 template <typename F>
-int expect_refusal(const std::string& what, const std::string& needle,
+int expectRefusal(const std::string& what, const std::string& needle,
                    F&& body) {
   try {
     body();
@@ -276,13 +276,13 @@ int expect_refusal(const std::string& what, const std::string& needle,
  * \param elasticity_lib The Elasticity behaviour library path (argv).
  * \return Number of failed checks (0 when the section is green).
  */
-int run_manager_and_conventions(const std::string& elasticity_lib) {
+int runManagerAndConventions(const std::string& elasticity_lib) {
   int failures = 0;
   std::printf("\n=== (a) the 1:1 manager, the repack, the conventions ===\n");
 
   alouette::materials::MgisLaw law(kNx, kNy, kNz, elasticity_lib, "Elasticity",
                                    alouette::materials::MgisHypothesis::Tridimensional,
-                                   1.0, varying_elastic_properties(),
+                                   1.0, varyingElasticProperties(),
                                    kTemperature);
   const auto& manager = law.manager();
   failures += check(manager.n == kPoints,
@@ -292,13 +292,13 @@ int run_manager_and_conventions(const std::string& elasticity_lib) {
   failures += check(manager.s1.thermodynamic_forces_stride == 6,
                     "(a) thermodynamic_forces_stride == 6");
   failures += check(manager.K_stride == 36, "(a) K_stride == 36");
-  failures += check(law.supports_tangent(),
-                    "(a) supports_tangent() == true (MGIS provides K)");
-  failures += gold::check_abs("adapter.temperature_esv", temperature_esv(law),
+  failures += check(law.supportsTangent(),
+                    "(a) supportsTangent() == true (MGIS provides K)");
+  failures += gold::checkAbs("adapter.temperatureEsv", temperatureEsv(law),
                               kTemperature, kTemperatureFloor);
 
-  auto strain = make_components("strain", strain_of);
-  auto sigma = make_components(
+  auto strain = makeComponents("strain", strainOf);
+  auto sigma = makeComponents(
       "sigma", [](int, int, int, int) { return 0.0; });
   law.stress(strain, sigma);
 
@@ -329,8 +329,8 @@ int run_manager_and_conventions(const std::string& elasticity_lib) {
   for (int k = 0; k < kNz; ++k) {
     for (int j = 0; j < kNy; ++j) {
       for (int i = 0; i < kNx; ++i) {
-        const double lam = lame_lambda(young_of(i, j, k), nu_of(i, j, k));
-        const double mu = lame_mu(young_of(i, j, k), nu_of(i, j, k));
+        const double lam = lameLambda(youngOf(i, j, k), nuOf(i, j, k));
+        const double mu = lameMu(youngOf(i, j, k), nuOf(i, j, k));
         double trace = 0.0;
         for (std::size_t c = 0; c < 3; ++c) {
           trace += strain[c].host(i, j, k);
@@ -359,11 +359,11 @@ int run_manager_and_conventions(const std::string& elasticity_lib) {
   // the same bookkeeping (lam/mu of the same voxel, the field's own eps_xy).
   failures += gold::check(
       "adapter.sigma_xy_v000", sigma[3].host(0, 0, 0),
-      2.0 * lame_mu(young_of(0, 0, 0), nu_of(0, 0, 0)) * strain[3].host(0, 0, 0),
+      2.0 * lameMu(youngOf(0, 0, 0), nuOf(0, 0, 0)) * strain[3].host(0, 0, 0),
       kRoundTripTol);
   failures += gold::check(
       "adapter.sigma_xy_v321", sigma[3].host(3, 2, 1),
-      2.0 * lame_mu(young_of(3, 2, 1), nu_of(3, 2, 1)) * strain[3].host(3, 2, 1),
+      2.0 * lameMu(youngOf(3, 2, 1), nuOf(3, 2, 1)) * strain[3].host(3, 2, 1),
       kRoundTripTol);
   std::printf("      sigma_xy = 2 mu eps_xy (TRUE tensor shear): "
               "voxel(0,0,0) %.12e, voxel(3,2,1) %.12e\n",
@@ -385,8 +385,8 @@ int run_manager_and_conventions(const std::string& elasticity_lib) {
   // The pointer-identity borrow proof: the spans are stable storage.
   const double* const gradients_after = manager.s1.gradients.data();
   const double* const forces_after = manager.s1.thermodynamic_forces.data();
-  auto strain2 = make_components("strain2", strain_of);
-  auto sigma2 = make_components(
+  auto strain2 = makeComponents("strain2", strainOf);
+  auto sigma2 = makeComponents(
       "sigma2", [](int, int, int, int) { return 0.0; });
   law.stress(strain2, sigma2);
   failures += check(manager.s1.gradients.data() == gradients_after,
@@ -394,16 +394,16 @@ int run_manager_and_conventions(const std::string& elasticity_lib) {
   failures += check(manager.s1.thermodynamic_forces.data() == forces_after,
                     "(b) thermodynamic_forces.data() stable across calls");
 
-  auto sigma_t = make_components(
+  auto sigma_t = makeComponents(
       "sigma_t", [](int, int, int, int) { return 0.0; });
   std::vector<alouette::Field<double>> tangent;  // EMPTY: the callee rebuilds
-  law.stress_and_tangent(strain, sigma_t, tangent);
+  law.stressAndTangent(strain, sigma_t, tangent);
   failures += check(tangent.size() == kTangentComponents,
                     "(b) tangent rebuilt from empty to 36 fields");
   failures += check(manager.K.size() == kPoints * kTangentComponents,
                     "(b) K span covers n * 36 after the tangent call");
   const double* const k_after_first = manager.K.data();
-  law.stress_and_tangent(strain, sigma_t, tangent);
+  law.stressAndTangent(strain, sigma_t, tangent);
   failures += check(manager.K.data() == k_after_first,
                     "(b) K.data() stable across tangent calls");
 
@@ -428,8 +428,8 @@ int run_manager_and_conventions(const std::string& elasticity_lib) {
   for (int k = 0; k < kNz; ++k) {
     for (int j = 0; j < kNy; ++j) {
       for (int i = 0; i < kNx; ++i) {
-        const double lam = lame_lambda(young_of(i, j, k), nu_of(i, j, k));
-        const double mu = lame_mu(young_of(i, j, k), nu_of(i, j, k));
+        const double lam = lameLambda(youngOf(i, j, k), nuOf(i, j, k));
+        const double mu = lameMu(youngOf(i, j, k), nuOf(i, j, k));
         const double expected[3] = {lam + 2.0 * mu, lam, 2.0 * mu};
         const double value[3] = {tangent[0].host(i, j, k),
                                  tangent[1].host(i, j, k),
@@ -446,15 +446,15 @@ int run_manager_and_conventions(const std::string& elasticity_lib) {
       "(b) K[0]=lam+2mu, K[1]=lam, K[21]=2mu on ALL 24 voxels");
   std::printf("      worst K relative deviation = %.3e\n", worst_k);
   failures += gold::check("adapter.K0_v000", tangent[0].host(0, 0, 0),
-                          lame_lambda(young_of(0, 0, 0), nu_of(0, 0, 0)) +
-                              2.0 * lame_mu(young_of(0, 0, 0), nu_of(0, 0, 0)),
+                          lameLambda(youngOf(0, 0, 0), nuOf(0, 0, 0)) +
+                              2.0 * lameMu(youngOf(0, 0, 0), nuOf(0, 0, 0)),
                           kRoundTripTol);
   failures += gold::check("adapter.K21_v321", tangent[21].host(3, 2, 1),
-                          2.0 * lame_mu(young_of(3, 2, 1), nu_of(3, 2, 1)),
+                          2.0 * lameMu(youngOf(3, 2, 1), nuOf(3, 2, 1)),
                           kRoundTripTol);
 
   // The pre-sized tangent vector is accepted and refilled.
-  law.stress_and_tangent(strain, sigma_t, tangent);
+  law.stressAndTangent(strain, sigma_t, tangent);
   failures += check(tangent.size() == kTangentComponents,
                     "(b) pre-sized 36-field tangent accepted");
   return failures;
@@ -471,7 +471,7 @@ int run_manager_and_conventions(const std::string& elasticity_lib) {
  * \param norton_lib The Norton behaviour library path (argv).
  * \return Number of failed checks (0 when the section is green).
  */
-int run_s0_discipline(const std::string& norton_lib) {
+int runS0Discipline(const std::string& norton_lib) {
   int failures = 0;
   std::printf("\n=== (c) s0/s1 discipline (Norton) ===\n");
   const double eps_a = 6.7e-5;
@@ -484,16 +484,16 @@ int run_s0_discipline(const std::string& norton_lib) {
       return (c == 0) ? value : 0.0;
     };
   };
-  auto strain_a = make_components("strain_a", uniform_xx(eps_a));
-  auto strain_b = make_components("strain_b", uniform_xx(eps_b));
-  auto s_a1 = make_components("s_a1", [](int, int, int, int) { return 0.0; });
+  auto strain_a = makeComponents("strain_a", uniform_xx(eps_a));
+  auto strain_b = makeComponents("strain_b", uniform_xx(eps_b));
+  auto s_a1 = makeComponents("s_a1", [](int, int, int, int) { return 0.0; });
   law.stress(strain_a, s_a1);
-  const double p_a1 = scalar_isv(law, "EquivalentViscoplasticStrain", 0);
-  auto s_b = make_components("s_b", [](int, int, int, int) { return 0.0; });
+  const double p_a1 = scalarIsv(law, "EquivalentViscoplasticStrain", 0);
+  auto s_b = makeComponents("s_b", [](int, int, int, int) { return 0.0; });
   law.stress(strain_b, s_b);
-  auto s_a2 = make_components("s_a2", [](int, int, int, int) { return 0.0; });
+  auto s_a2 = makeComponents("s_a2", [](int, int, int, int) { return 0.0; });
   law.stress(strain_a, s_a2);
-  const double p_a2 = scalar_isv(law, "EquivalentViscoplasticStrain", 0);
+  const double p_a2 = scalarIsv(law, "EquivalentViscoplasticStrain", 0);
   std::printf("      A1: sigma_xx=%.12e p=%.12e | B: sigma_xx=%.12e | "
               "A2: sigma_xx=%.12e p=%.12e\n",
               s_a1[0].host(0, 0, 0), p_a1, s_b[0].host(0, 0, 0),
@@ -515,32 +515,32 @@ int run_s0_discipline(const std::string& norton_lib) {
  * \param norton_lib The Norton behaviour library path (argv).
  * \return Number of failed checks (0 when the section is green).
  */
-int run_commit(const std::string& norton_lib) {
+int runCommit(const std::string& norton_lib) {
   int failures = 0;
   std::printf("\n=== (d) commit() advances the state (Norton, dt=1e3) ===\n");
   const double eps = 6.7e-5;
   alouette::materials::MgisLaw law(kNx, kNy, kNz, norton_lib, "Norton",
                                    alouette::materials::MgisHypothesis::Tridimensional,
                                    1.0e3, {}, kTemperature);
-  auto strain = make_components("strain", [eps](int c, int, int, int) {
+  auto strain = makeComponents("strain", [eps](int c, int, int, int) {
     return (c == 0) ? eps : 0.0;
   });
-  auto sigma1 = make_components("sigma1",
+  auto sigma1 = makeComponents("sigma1",
                                 [](int, int, int, int) { return 0.0; });
   law.stress(strain, sigma1);
-  const double p1 = scalar_isv(law, "EquivalentViscoplasticStrain", 0);
-  auto sigma2 = make_components("sigma2",
+  const double p1 = scalarIsv(law, "EquivalentViscoplasticStrain", 0);
+  auto sigma2 = makeComponents("sigma2",
                                 [](int, int, int, int) { return 0.0; });
   law.stress(strain, sigma2);
-  const double p2 = scalar_isv(law, "EquivalentViscoplasticStrain", 0);
+  const double p2 = scalarIsv(law, "EquivalentViscoplasticStrain", 0);
   failures += check(sigma1[0].host(0, 0, 0) == sigma2[0].host(0, 0, 0) &&
                         p1 == p2,
                     "(d) two calls WITHOUT commit() are bitwise identical");
   law.commit();
-  auto sigma3 = make_components("sigma3",
+  auto sigma3 = makeComponents("sigma3",
                                 [](int, int, int, int) { return 0.0; });
   law.stress(strain, sigma3);
-  const double p3 = scalar_isv(law, "EquivalentViscoplasticStrain", 0);
+  const double p3 = scalarIsv(law, "EquivalentViscoplasticStrain", 0);
   std::printf("      before commit: sigma_xx=%.12e p=%.12e | after commit: "
               "sigma_xx=%.12e p=%.12e\n",
               sigma2[0].host(0, 0, 0), p2, sigma3[0].host(0, 0, 0), p3);
@@ -558,7 +558,7 @@ int run_commit(const std::string& norton_lib) {
  * \param norton_lib The Norton behaviour library path (argv).
  * \return Number of failed checks (0 when the section is green).
  */
-int run_dt_scaling(const std::string& norton_lib) {
+int runDtScaling(const std::string& norton_lib) {
   int failures = 0;
   std::printf("\n=== (e) Norton creep scaling with dt ===\n");
   const double eps = 6.7e-5;
@@ -567,14 +567,14 @@ int run_dt_scaling(const std::string& norton_lib) {
         kNx, kNy, kNz, norton_lib, "Norton",
         alouette::materials::MgisHypothesis::Tridimensional, dt, {},
         kTemperature);
-    auto strain = make_components("strain", [eps](int c, int, int, int) {
+    auto strain = makeComponents("strain", [eps](int c, int, int, int) {
       return (c == 0) ? eps : 0.0;
     });
-    auto sigma = make_components("sigma",
+    auto sigma = makeComponents("sigma",
                                  [](int, int, int, int) { return 0.0; });
     law.stress(strain, sigma);
     return std::pair<double, double>(
-        scalar_isv(law, "EquivalentViscoplasticStrain", 0),
+        scalarIsv(law, "EquivalentViscoplasticStrain", 0),
         sigma[0].host(0, 0, 0));
   };
   const auto [p1, s1] = creep(1.0e3);
@@ -583,7 +583,7 @@ int run_dt_scaling(const std::string& norton_lib) {
   std::printf("      dt=1e3: p=%.12e sigma_xx=%.12e | dt=2e3: p=%.12e "
               "sigma_xx=%.12e | ratio=%.9f\n",
               p1, s1, p2, s2, ratio);
-  failures += gold::check_le("adapter.dt_ratio_offby", std::abs(ratio - 2.0),
+  failures += gold::checkLe("adapter.dt_ratio_offby", std::abs(ratio - 2.0),
                              kDtRatioTol);
   failures += check(s2 < s1, "(e) larger dt relaxes the stress further");
   return failures;
@@ -603,7 +603,7 @@ int run_dt_scaling(const std::string& norton_lib) {
  * \param j2_lib         The J2 behaviour library path (argv).
  * \return Number of failed checks (0 when the section is green).
  */
-int run_hypothesis_map(const std::string& elasticity_lib,
+int runHypothesisMap(const std::string& elasticity_lib,
                        const std::string& j2_lib) {
   int failures = 0;
   std::printf("\n=== (f) the hypothesis map ===\n");
@@ -615,7 +615,7 @@ int run_hypothesis_map(const std::string& elasticity_lib,
   alouette::materials::MgisLaw plane_strain_elastic(
       kNx, kNy, kNz, elasticity_lib, "Elasticity",
       alouette::materials::MgisHypothesis::PlaneStrain, 1.0,
-      uniform_elastic_properties(), kTemperature);
+      uniformElasticProperties(), kTemperature);
   failures += check(plane_strain_elastic.manager().n == kPoints,
                     "(f) Elasticity loads under PlaneStrain (4-component "
                     "world; strides pinned in (i))");
@@ -630,8 +630,8 @@ int run_hypothesis_map(const std::string& elasticity_lib,
   // The hypothesis-specific MGIS failure, demonstrated directly: J2's
   // library exports no `J2_PlaneStress` symbol (nm-verified), so a
   // PlaneStress load fails in MGIS with its own message -- the class
-  // `load_behaviour_or_throw` wraps with both paths named.
-  const int probe = expect_refusal(
+  // `loadBehaviourOrThrow` wraps with both paths named.
+  const int probe = expectRefusal(
       "mgis::behaviour::load(J2, PlaneStress)", "for hypothesis 'PlaneStress'",
       [&]() {
         static_cast<void>(mgis::behaviour::load(
@@ -661,7 +661,7 @@ int run_hypothesis_map(const std::string& elasticity_lib,
  * \param conductivity_lib   The ThermalConductivity library path (argv).
  * \return Number of failed checks (0 when the section is green).
  */
-int run_refusals(const std::string& elasticity_lib,
+int runRefusals(const std::string& elasticity_lib,
                  const std::string& norton_lib,
                  const std::string& conductivity_lib) {
   int failures = 0;
@@ -672,21 +672,21 @@ int run_refusals(const std::string& elasticity_lib,
   // path would rot the moment the scratch directory is cleaned.)
   const std::string missing_lib = elasticity_lib + ".no_such_library";
 
-  failures += expect_refusal(
+  failures += expectRefusal(
       "missing library", "could not be loaded", [&]() {
         alouette::materials::MgisLaw law(
             kNx, kNy, kNz, missing_lib, "Elasticity",
             alouette::materials::MgisHypothesis::Tridimensional, 1.0, {},
             kTemperature);
       });
-  failures += expect_refusal(
+  failures += expectRefusal(
       "missing behaviour name", "NoSuchBehaviour", [&]() {
         alouette::materials::MgisLaw law(
             kNx, kNy, kNz, elasticity_lib, "NoSuchBehaviour",
             alouette::materials::MgisHypothesis::Tridimensional, 1.0, {},
             kTemperature);
       });
-  failures += expect_refusal(
+  failures += expectRefusal(
       "MaterialLaw library passed as a behaviour",
       "Alouette_ThermalConductivity", [&]() {
         alouette::materials::MgisLaw law(
@@ -694,7 +694,7 @@ int run_refusals(const std::string& elasticity_lib,
             alouette::materials::MgisHypothesis::Tridimensional, 1.0, {},
             kTemperature);
       });
-  failures += expect_refusal(
+  failures += expectRefusal(
       "unknown material-property name", "declares no material property 'Bogus'",
       [&]() {
         alouette::Field<double> bogus("Bogus", kNx, kNy, kNz);
@@ -705,7 +705,7 @@ int run_refusals(const std::string& elasticity_lib,
             alouette::materials::MgisHypothesis::Tridimensional, 1.0, properties,
             kTemperature);
       });
-  failures += expect_refusal(
+  failures += expectRefusal(
       "property extent mismatch", "has extents (5, 3, 2), expected (4, 3, 2)",
       [&]() {
         alouette::Field<double> young("YoungModulus", kNx + 1, kNy, kNz);
@@ -716,7 +716,7 @@ int run_refusals(const std::string& elasticity_lib,
             alouette::materials::MgisHypothesis::Tridimensional, 1.0, properties,
             kTemperature);
       });
-  failures += expect_refusal(
+  failures += expectRefusal(
       "non-positive time step (constructor, dt = 0)",
       "non-physical time step", [&]() {
         alouette::materials::MgisLaw law(
@@ -724,7 +724,7 @@ int run_refusals(const std::string& elasticity_lib,
             alouette::materials::MgisHypothesis::Tridimensional, 0.0, {},
             kTemperature);
       });
-  failures += expect_refusal(
+  failures += expectRefusal(
       "non-finite time step (constructor, dt = NaN)",
       "non-physical time step", [&]() {
         alouette::materials::MgisLaw law(
@@ -732,24 +732,24 @@ int run_refusals(const std::string& elasticity_lib,
             alouette::materials::MgisHypothesis::Tridimensional,
             std::numeric_limits<double>::quiet_NaN(), {}, kTemperature);
       });
-  failures += expect_refusal(
-      "non-positive time step (set_time_step)",
-      "MgisLaw::set_time_step: non-physical time step", [&]() {
+  failures += expectRefusal(
+      "non-positive time step (setTimeStep)",
+      "MgisLaw::setTimeStep: non-physical time step", [&]() {
         alouette::materials::MgisLaw law(
             kNx, kNy, kNz, norton_lib, "Norton",
             alouette::materials::MgisHypothesis::Tridimensional, 1.0, {},
             kTemperature);
-        law.set_time_step(0.0);
+        law.setTimeStep(0.0);
       });
-  failures += expect_refusal(
+  failures += expectRefusal(
       "non-finite strain", "non-finite strain component 3", [&]() {
         alouette::materials::MgisLaw law(
             kNx, kNy, kNz, elasticity_lib, "Elasticity",
             alouette::materials::MgisHypothesis::Tridimensional, 1.0,
-            uniform_elastic_properties(), kTemperature);
-        auto strain = make_components(
+            uniformElasticProperties(), kTemperature);
+        auto strain = makeComponents(
             "strain", [](int, int, int, int) { return 0.0; });
-        auto sigma = make_components(
+        auto sigma = makeComponents(
             "sigma", [](int, int, int, int) { return 0.0; });
         strain[3].host(2, 1, 1) = std::numeric_limits<double>::quiet_NaN();
         law.stress(strain, sigma);
@@ -791,7 +791,7 @@ int run_refusals(const std::string& elasticity_lib,
  * \param conductivity_lib The ThermalConductivity library path (argv).
  * \return Number of failed checks (0 when the section is green).
  */
-int run_property_policy(const std::string& conductivity_lib) {
+int runPropertyPolicy(const std::string& conductivity_lib) {
   int failures = 0;
   std::printf("\n=== (h) MgisProperty: STRICT policy + status ===\n");
   alouette::Field<double> temperature("Temperature", kNx, kNy, kNz);
@@ -804,25 +804,25 @@ int run_property_policy(const std::string& conductivity_lib) {
   }
   std::map<std::string, alouette::Field<double>> args;
   args.emplace("Temperature", temperature);
-  failures += expect_refusal(
+  failures += expectRefusal(
       "out-of-bounds argument (STRICT, status -1)",
       "upper bound", [&]() {
-        static_cast<void>(alouette::materials::evaluate_property(
+        static_cast<void>(alouette::materials::evaluateProperty(
             conductivity_lib, "Alouette_ThermalConductivity", args));
       });
 
   alouette::Field<double> bogus("Bogus", kNx, kNy, kNz);
   std::map<std::string, alouette::Field<double>> unknown;
   unknown.emplace("Bogus", bogus);
-  failures += expect_refusal(
+  failures += expectRefusal(
       "undeclared input key", "declares no input named 'Bogus'", [&]() {
-        static_cast<void>(alouette::materials::evaluate_property(
+        static_cast<void>(alouette::materials::evaluateProperty(
             conductivity_lib, "Alouette_ThermalConductivity", unknown));
       });
   const std::map<std::string, alouette::Field<double>> empty;
-  failures += expect_refusal(
+  failures += expectRefusal(
       "empty argument map", "no argument fields were given", [&]() {
-        static_cast<void>(alouette::materials::evaluate_property(
+        static_cast<void>(alouette::materials::evaluateProperty(
             conductivity_lib, "Alouette_ThermalConductivity", empty));
       });
   return failures;
@@ -843,18 +843,18 @@ int run_property_policy(const std::string& conductivity_lib) {
  * \param elasticity_lib The Elasticity behaviour library path (argv).
  * \return Number of failed checks (0 when the section is green).
  */
-int run_plane_strain(const std::string& elasticity_lib) {
+int runPlaneStrain(const std::string& elasticity_lib) {
   int failures = 0;
   std::printf("\n=== (i) PlaneStrain: the 4-component world ===\n");
   const double young = 150e9;
   const double nu = 0.3;
-  const double lam = lame_lambda(young, nu);
-  const double mu = lame_mu(young, nu);
+  const double lam = lameLambda(young, nu);
+  const double mu = lameMu(young, nu);
 
   alouette::materials::MgisLaw law(
       kNx, kNy, kNz, elasticity_lib, "Elasticity",
       alouette::materials::MgisHypothesis::PlaneStrain, 1.0,
-      uniform_elastic_properties(), kTemperature);
+      uniformElasticProperties(), kTemperature);
   const auto& manager = law.manager();
   failures += check(manager.s1.gradients_stride == 4,
                     "(i) PlaneStrain gradients_stride == 4");
@@ -885,8 +885,8 @@ int run_plane_strain(const std::string& elasticity_lib) {
         100.0 * static_cast<double>(k);
     return base + 1.0e-6 * ramp * static_cast<double>(c + 1);
   };
-  auto strain = make_components("strain", ps_strain);
-  auto sigma = make_components("sigma", [](int, int, int, int) { return 0.0; });
+  auto strain = makeComponents("strain", ps_strain);
+  auto sigma = makeComponents("sigma", [](int, int, int, int) { return 0.0; });
   law.stress(strain, sigma);
   failures += check(manager.K.size() == 0,
                     "(i) K stays LAZY under PlaneStrain (empty span after the "
@@ -961,10 +961,10 @@ int run_plane_strain(const std::string& elasticity_lib) {
   // anti-plane rows/columns EXACTLY zero, K[0] = K[14] = lam + 2 mu,
   // K[1] = lam, K[21] = 2 mu (indices in the 6x6 output world; K[14] is
   // (a=2, b=2) = (zz, zz)).
-  auto sigma_t = make_components("sigma_t",
+  auto sigma_t = makeComponents("sigma_t",
                                  [](int, int, int, int) { return 0.0; });
   std::vector<alouette::Field<double>> tangent;  // EMPTY: the callee rebuilds
-  law.stress_and_tangent(strain, sigma_t, tangent);
+  law.stressAndTangent(strain, sigma_t, tangent);
   failures += check(tangent.size() == kTangentComponents,
                     "(i) PlaneStrain tangent rebuilt from empty to 36 fields");
   failures += check(manager.K.size() == kPoints * 16,
@@ -1011,21 +1011,21 @@ int run_plane_strain(const std::string& elasticity_lib) {
   // The loud anti-plane refusals: xz and yz, each at its own voxel, each
   // caught and its message pinned. MGIS's PlaneStrain hypothesis has no slot
   // for them (permanent limitation, design note section 9).
-  failures += expect_refusal(
+  failures += expectRefusal(
       "non-zero anti-plane xz", "cannot express the anti-plane components",
       [&]() {
-        auto bad = make_components("bad", ps_strain);
+        auto bad = makeComponents("bad", ps_strain);
         bad[4].host(1, 2, 1) = 1.0e-6;
-        auto out = make_components("out", [](int, int, int, int) {
+        auto out = makeComponents("out", [](int, int, int, int) {
           return 0.0;
         });
         law.stress(bad, out);
       });
-  failures += expect_refusal(
+  failures += expectRefusal(
       "non-zero anti-plane yz", "non-zero anti-plane strain", [&]() {
-        auto bad = make_components("bad", ps_strain);
+        auto bad = makeComponents("bad", ps_strain);
         bad[5].host(2, 0, 0) = 1.0e-6;
-        auto out = make_components("out", [](int, int, int, int) {
+        auto out = makeComponents("out", [](int, int, int, int) {
           return 0.0;
         });
         law.stress(bad, out);
@@ -1059,14 +1059,14 @@ int main(int argc, char** argv) {
   std::printf("sizeof(mgis::real) = %zu\n", sizeof(mgis::real));
 
   int failures = 0;
-  failures += run_manager_and_conventions(elasticity_lib);
-  failures += run_s0_discipline(norton_lib);
-  failures += run_commit(norton_lib);
-  failures += run_dt_scaling(norton_lib);
-  failures += run_hypothesis_map(elasticity_lib, j2_lib);
-  failures += run_refusals(elasticity_lib, norton_lib, conductivity_lib);
-  failures += run_property_policy(conductivity_lib);
-  failures += run_plane_strain(elasticity_lib);
+  failures += runManagerAndConventions(elasticity_lib);
+  failures += runS0Discipline(norton_lib);
+  failures += runCommit(norton_lib);
+  failures += runDtScaling(norton_lib);
+  failures += runHypothesisMap(elasticity_lib, j2_lib);
+  failures += runRefusals(elasticity_lib, norton_lib, conductivity_lib);
+  failures += runPropertyPolicy(conductivity_lib);
+  failures += runPlaneStrain(elasticity_lib);
 
   if (failures != 0) {
     std::fprintf(stderr, "FAIL: mgis.adapter_contract: %d check(s) failed\n",

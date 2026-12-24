@@ -45,7 +45,7 @@ void check(const char* what, double got, double want, double tol) {
   }
 }
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   std::printf("  %-66s %s\n", what, ok ? "ok" : "FAIL");
   if (!ok) {
     ++failures;
@@ -53,18 +53,18 @@ void check_true(const char* what, bool ok) {
 }
 
 // ---- the manufactured state, transcribed from its definition ---------------
-double phi_of(double x, double y) {
+double phiOf(double x, double y) {
   return 0.5 + 0.2 * std::cos(x) + 0.1 * std::sin(y);
 }
 double H_of(double x, double y) {
   return 0.4 + 0.1 * std::cos(2.0 * x) * std::sin(y) + 0.05 * std::cos(y);
 }
-double h_of(double p) { return p * p * (3.0 - 2.0 * p); }
-double hp_of(double p) { return 6.0 * p * (1.0 - p); }
-double hpp_of(double p) { return 6.0 - 12.0 * p; }
+double hOf(double p) { return p * p * (3.0 - 2.0 * p); }
+double hpOf(double p) { return 6.0 * p * (1.0 - p); }
+double hppOf(double p) { return 6.0 - 12.0 * p; }
 
-double alpha_of(double p) {
-  return h_of(p) * kAlphaA + (1.0 - h_of(p)) * kAlphaB;
+double alphaOf(double p) {
+  return hOf(p) * kAlphaA + (1.0 - hOf(p)) * kAlphaB;
 }
 double lapPhi(double x, double y) {
   return -0.2 * std::cos(x) - 0.1 * std::sin(y);
@@ -83,9 +83,9 @@ double gradPhiSq(double x, double y) {
   return gx * gx + gy * gy;
 }
 double lapT(double x, double y) {
-  const double p = phi_of(x, y);
-  return (lapH(x, y) + kLatent * (hpp_of(p) * gradPhiSq(x, y) +
-                                  hp_of(p) * lapPhi(x, y))) /
+  const double p = phiOf(x, y);
+  return (lapH(x, y) + kLatent * (hppOf(p) * gradPhiSq(x, y) +
+                                  hpOf(p) * lapPhi(x, y))) /
          kCp;
 }
 
@@ -93,13 +93,13 @@ double lapT(double x, double y) {
 /// Extracted so the flux pin (J_c == alpha gT_c) and the analytic bridge share
 /// ONE transcription of the chain rule, exactly as the model shares one gT
 /// construction between its flux components.
-double gTx_of(double x, double y) {
-  const double hp = hp_of(phi_of(x, y));
+double gTxOf(double x, double y) {
+  const double hp = hpOf(phiOf(x, y));
   const double gpx = -0.2 * std::sin(x);
   return (-0.2 * std::sin(2.0 * x) * std::sin(y) + kLatent * hp * gpx) / kCp;
 }
-double gTy_of(double x, double y) {
-  const double hp = hp_of(phi_of(x, y));
+double gTyOf(double x, double y) {
+  const double hp = hpOf(phiOf(x, y));
   const double gpy = 0.1 * std::cos(y);
   return (0.1 * std::cos(2.0 * x) * std::cos(y) - 0.05 * std::sin(y) +
           kLatent * hp * gpy) /
@@ -107,10 +107,10 @@ double gTy_of(double x, double y) {
 }
 /// The analytic flux J = alpha(phi) grad T.
 double Jx_of(double x, double y) {
-  return alpha_of(phi_of(x, y)) * gTx_of(x, y);
+  return alphaOf(phiOf(x, y)) * gTxOf(x, y);
 }
 double Jy_of(double x, double y) {
-  return alpha_of(phi_of(x, y)) * gTy_of(x, y);
+  return alphaOf(phiOf(x, y)) * gTyOf(x, y);
 }
 /// d_x J_x and d_y J_y with the FULL product rule, including the phi-dependence
 /// of h'(phi): d_x gT_x carries h'' phi_x gT-part and h' phi_xx. Their sum is
@@ -118,41 +118,41 @@ double Jy_of(double x, double y) {
 /// the chain-rule content compared after the F02 conversion -- the
 /// h''|grad phi|^2 term now lives inside gT, and there is no separately
 /// assembled lap T for it to hide in.
-double dxJx_of(double x, double y) {
-  const double p = phi_of(x, y);
-  const double dap = hp_of(p) * (kAlphaA - kAlphaB);
+double dxJxOf(double x, double y) {
+  const double p = phiOf(x, y);
+  const double dap = hpOf(p) * (kAlphaA - kAlphaB);
   const double gpx = -0.2 * std::sin(x);
   const double dgTx = (-0.4 * std::cos(2.0 * x) * std::sin(y) +
-                       kLatent * (hpp_of(p) * gpx * gpx +
-                                  hp_of(p) * (-0.2 * std::cos(x)))) /
+                       kLatent * (hppOf(p) * gpx * gpx +
+                                  hpOf(p) * (-0.2 * std::cos(x)))) /
                       kCp;
-  return dap * gpx * gTx_of(x, y) + alpha_of(p) * dgTx;
+  return dap * gpx * gTxOf(x, y) + alphaOf(p) * dgTx;
 }
-double dyJy_of(double x, double y) {
-  const double p = phi_of(x, y);
-  const double dap = hp_of(p) * (kAlphaA - kAlphaB);
+double dyJyOf(double x, double y) {
+  const double p = phiOf(x, y);
+  const double dap = hpOf(p) * (kAlphaA - kAlphaB);
   const double gpy = 0.1 * std::cos(y);
   const double dgTy = (-0.1 * std::cos(2.0 * x) * std::sin(y) -
                        0.05 * std::cos(y) +
-                       kLatent * (hpp_of(p) * gpy * gpy +
-                                  hp_of(p) * (-0.1 * std::sin(y)))) /
+                       kLatent * (hppOf(p) * gpy * gpy +
+                                  hpOf(p) * (-0.1 * std::sin(y)))) /
                       kCp;
-  return dap * gpy * gTy_of(x, y) + alpha_of(p) * dgTy;
+  return dap * gpy * gTyOf(x, y) + alphaOf(p) * dgTy;
 }
 
 /// div( alpha(phi) grad T ), in closed form -- the EXPANSION. Kept as the
 /// analytic bridge (d_x Jx + d_y Jy == this); the model itself carries the two
 /// flux-form pieces, which CASE 2 pins separately.
-double div_alpha_grad_T(double x, double y) {
-  const double p = phi_of(x, y);
-  const double dap = hp_of(p) * (kAlphaA - kAlphaB);
+double divAlphaGradT(double x, double y) {
+  const double p = phiOf(x, y);
+  const double dap = hpOf(p) * (kAlphaA - kAlphaB);
   const double gpx = -0.2 * std::sin(x);
   const double gpy = 0.1 * std::cos(y);
-  return alpha_of(p) * lapT(x, y) + (dap * gpx) * gTx_of(x, y) +
-         (dap * gpy) * gTy_of(x, y);
+  return alphaOf(p) * lapT(x, y) + (dap * gpx) * gTxOf(x, y) +
+         (dap * gpy) * gTyOf(x, y);
 }
 
-double global_sum(const alouette::Field<double>& f) {
+double globalSum(const alouette::Field<double>& f) {
   double local = 0.0;
   const int nx = f.extent(0);
   const int ny = f.extent(1);
@@ -195,7 +195,7 @@ static int run() {
     const alouette::SpectralGrid grid(16, 16, kTwoPi, kTwoPi);
     alouette::StabilizedSemiImplicit solver(grid, model, dt);
 
-    const int x0 = solver.local_x0();
+    const int x0 = solver.localX0();
     const int nx = solver.field(0).extent(0);
     const int ny = solver.field(0).extent(1);
     for (int j = 0; j < ny; ++j) {
@@ -238,35 +238,35 @@ static int run() {
     p.melting = kTm;
     p.cp = kCp;
     alouette::ThermalPhaseField model(p);
-    check("needs_gradients() is true", model.needs_gradients() ? 1.0 : 0.0, 1.0,
+    check("needsGradients() is true", model.needsGradients() ? 1.0 : 0.0, 1.0,
           0.0);
 
-    const double A = model.reference_diffusivity();
+    const double A = model.referenceDiffusivity();
     check("A = (max alpha + min alpha)/(2 c_p)", A,
           0.5 * (kAlphaA + kAlphaB) / kCp, 1e-15);
     // The reviewer's margin condition: A >= alpha_max/(2 c_p) makes the
     // diffusion amplification |rho| <= 1 for EVERY dt.
-    check_true("A satisfies the unconditional-stability margin",
+    checkTrue("A satisfies the unconditional-stability margin",
                A >= 0.5 * kAlphaA / kCp - 1e-15);
 
     const alouette::SpectralGrid grid(kN, kN, kTwoPi, kTwoPi);
     alouette::StabilizedSemiImplicit solver(grid, model, 1e-3);
-    const int x0 = solver.local_x0();
-    const int y0 = solver.local_y0();
+    const int x0 = solver.localX0();
+    const int y0 = solver.localY0();
     const int nx = solver.field(0).extent(0);
     const int ny = solver.field(0).extent(1);
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
         const double x = static_cast<double>(x0 + i) * grid.dx;
         const double y = static_cast<double>(y0 + j) * grid.dy;
-        solver.field(0).host(i, j) = phi_of(x, y);
+        solver.field(0).host(i, j) = phiOf(x, y);
         solver.field(1).host(i, j) = H_of(x, y);
       }
     }
 
     // Evaluate the model's pieces directly -- the two halves of the flux form,
     // exactly as the solver consumes them (`explicit_rhs` for the density,
-    // `flux_density` for the flux). The composition with the spectral divergence
+    // `fluxDensity` for the flux). The composition with the spectral divergence
     // is checked separately (`thermal.flux_conservation`); what is under test here
     // is the MODEL's algebra on one frozen state.
     alouette::Field<double> n0("n0", nx, ny, 1);
@@ -302,7 +302,7 @@ static int run() {
     alouette::ConstFields us{std::cref(solver.field(0)),
                              std::cref(solver.field(1))};
     alouette::Fields ns{std::ref(n0), std::ref(n1)};
-    model.explicit_rhs(us, derivs, ns);
+    model.explicitRhs(us, derivs, ns);
 
     // ---- the density half: n_H == -A lap H, pointwise ---------------------
     double worst_n = 0.0;
@@ -337,22 +337,22 @@ static int run() {
     MPI_Allreduce(&split_gap, &gsplit, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
     std::printf("  max |A lap H - A lap T| = %.6g (the latent discrimination)\n",
                 gsplit);
-    check_true("the latent heat makes -A lap T measurably different from "
+    checkTrue("the latent heat makes -A lap T measurably different from "
                "-A lap H",
                gsplit > 1e-3);
 
     // ---- the flux: J_{1,c} == alpha(phi) gT_c, per component --------------
-    check_true("has_flux(0) is false (the order parameter carries no flux)",
-               !model.has_flux(0));
-    check_true("has_flux(1) is true (the enthalpy's transport is a flux)",
-               model.has_flux(1));
+    checkTrue("hasFlux(0) is false (the order parameter carries no flux)",
+               !model.hasFlux(0));
+    checkTrue("hasFlux(1) is true (the enthalpy's transport is a flux)",
+               model.hasFlux(1));
     std::vector<alouette::Field<double>> Jf(4, alouette::Field<double>(
                                                    "J", nx, ny, 1));
     alouette::Fields Js;
     for (alouette::Field<double>& f : Jf) {
       Js.push_back(std::ref(f));
     }
-    model.flux_density(us, derivs, Js);
+    model.fluxDensity(us, derivs, Js);
     // The layout is the full n_fields * dim set, field 1 at index 1 * dim + c.
     double worst_j[2] = {0.0, 0.0};
     double scale_j[2] = {0.0, 0.0};
@@ -386,12 +386,12 @@ static int run() {
         const double y = static_cast<double>(y0 + j) * grid.dy;
         lat_scale = std::max(
             lat_scale,
-            std::abs(kLatent * hp_of(phi_of(x, y)) * (-0.2 * std::sin(x)) / kCp));
+            std::abs(kLatent * hpOf(phiOf(x, y)) * (-0.2 * std::sin(x)) / kCp));
       }
     }
     double glat = 0.0;
     MPI_Allreduce(&lat_scale, &glat, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-    check_true("the latent contribution to gT_x is non-trivial (S_L h' phi_x)",
+    checkTrue("the latent contribution to gT_x is non-trivial (S_L h' phi_x)",
                glat > 1e-3);
 
     // ---- the analytic bridge: d_x Jx + d_y Jy == div(alpha grad T) --------
@@ -406,9 +406,9 @@ static int run() {
       for (int i = 0; i < nx; ++i) {
         const double x = static_cast<double>(x0 + i) * grid.dx;
         const double y = static_cast<double>(y0 + j) * grid.dy;
-        const double bridge = dxJx_of(x, y) + dyJy_of(x, y);
-        worst_b = std::max(worst_b, std::abs(bridge - div_alpha_grad_T(x, y)));
-        scale_b = std::max(scale_b, std::abs(div_alpha_grad_T(x, y)));
+        const double bridge = dxJxOf(x, y) + dyJyOf(x, y);
+        worst_b = std::max(worst_b, std::abs(bridge - divAlphaGradT(x, y)));
+        scale_b = std::max(scale_b, std::abs(divAlphaGradT(x, y)));
       }
     }
     double gwb = 0.0;
@@ -419,7 +419,7 @@ static int run() {
                 gsb, gwb);
     check("d_x Jx + d_y Jy vs analytic div(alpha grad T)", gwb, 0.0,
           1e-13 * gsb);
-    check_true("the bridge is non-vacuous (the expansion is non-trivial)",
+    checkTrue("the bridge is non-vacuous (the expansion is non-trivial)",
                gsb > 1e-3);
 
     // ---- 3. the isothermal derivative ------------------------------------
@@ -433,7 +433,7 @@ static int run() {
         // f(phi, T) = W g(phi) + S_L (T - T_m)/T_m h(phi)
         auto f = [&](double ph, double TT) {
           const double g = ph * ph * (1.0 - ph) * (1.0 - ph);
-          return 1.0 * g + kLatent * (TT - kTm) / kTm * h_of(ph);
+          return 1.0 * g + kLatent * (TT - kTm) / kTm * hOf(ph);
         };
         const double fd_T = (f(phi + h, T) - f(phi - h, T)) / (2.0 * h);
         worst_iso = std::max(worst_iso, std::abs(model.dfdphi(phi, T) - fd_T));
@@ -441,7 +441,7 @@ static int run() {
         // the evolved fields would give.
         const double H = H_of(0.0, 0.0);
         auto f_of_H = [&](double ph) {
-          return f(ph, (H + kLatent * h_of(ph)) / kCp);
+          return f(ph, (H + kLatent * hOf(ph)) / kCp);
         };
         const double fd_H =
             (f_of_H(phi + h) - f_of_H(phi - h)) / (2.0 * h);
@@ -452,7 +452,7 @@ static int run() {
           1e-8);
     std::printf("  the adiabatic derivative differs by up to %.6g\n",
                 worst_diff);
-    check_true("fixed-T and fixed-H derivatives are measurably different",
+    checkTrue("fixed-T and fixed-H derivatives are measurably different",
                worst_diff > 1e-3);
     std::printf("\n");
   }
@@ -472,23 +472,23 @@ static int run() {
     const double dt = 5e-3;
     const alouette::SpectralGrid grid(kN, kN, kTwoPi, kTwoPi);
     alouette::StabilizedSemiImplicit solver(grid, model, dt);
-    const int x0 = solver.local_x0();
-    const int y0 = solver.local_y0();
+    const int x0 = solver.localX0();
+    const int y0 = solver.localY0();
     const int nx = solver.field(0).extent(0);
     const int ny = solver.field(0).extent(1);
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
         const double x = static_cast<double>(x0 + i) * grid.dx;
         const double y = static_cast<double>(y0 + j) * grid.dy;
-        solver.field(0).host(i, j) = phi_of(x, y);
+        solver.field(0).host(i, j) = phiOf(x, y);
         solver.field(1).host(i, j) = H_of(x, y);
       }
     }
-    const double H0 = global_sum(solver.field(1));
+    const double H0 = globalSum(solver.field(1));
     for (int n = 0; n < 40; ++n) {
       solver.step();
     }
-    const double H1 = global_sum(solver.field(1));
+    const double H1 = globalSum(solver.field(1));
     check("enthalpy is conserved (its equation is a divergence)",
           std::abs(H1 - H0) / std::abs(H0), 0.0, 1e-14);
 
@@ -497,20 +497,20 @@ static int run() {
     alouette::Field<double> al("alpha", nx, ny, 1);
     alouette::ConstFields us{std::cref(solver.field(0)),
                              std::cref(solver.field(1))};
-    check_true("derived_field(\"T\") is provided", model.derived_field("T", us, T));
-    check_true("derived_field(\"alpha\") is provided",
-               model.derived_field("alpha", us, al));
+    checkTrue("derivedField(\"T\") is provided", model.derivedField("T", us, T));
+    checkTrue("derivedField(\"alpha\") is provided",
+               model.derivedField("alpha", us, al));
     // T = (H + S_L h(phi))/c_p, so the identity is on h(phi), not phi.
     double local_h = 0.0;
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        local_h += h_of(solver.field(0).host(i, j));
+        local_h += hOf(solver.field(0).host(i, j));
       }
     }
     double gh = 0.0;
     MPI_Allreduce(&local_h, &gh, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
     check("mean T vs (mean H + S_L mean h(phi))/c_p",
-          global_sum(T) / (static_cast<double>(kN) * kN),
+          globalSum(T) / (static_cast<double>(kN) * kN),
           (H1 + kLatent * gh) / (static_cast<double>(kN) * kN) / kCp, 1e-14);
 
     // The conductivity really is the interpolated one, and it really varies.
@@ -528,13 +528,13 @@ static int run() {
     MPI_Allreduce(&hi, &ghi, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
     std::printf("  alpha ranges over [%.4f, %.4f] (phases are %.1f and %.1f)\n",
                 glo, ghi, kAlphaA, kAlphaB);
-    check_true("alpha varies between the phase values", ghi - glo > 1e-3);
-    check_true("alpha stays within the phase values",
+    checkTrue("alpha varies between the phase values", ghi - glo > 1e-3);
+    checkTrue("alpha stays within the phase values",
                glo >= kAlphaB - 1e-12 && ghi <= kAlphaA + 1e-12);
 
     // And it reaches ParaView through the same mechanism as mu.
     if (rank == 0) {
-      std::printf("  (T and alpha are writable with OutputSeries::add_derived)\n");
+      std::printf("  (T and alpha are writable with OutputSeries::addDerived)\n");
     }
     std::printf("\n");
   }
@@ -557,8 +557,8 @@ static int run() {
       const double phi = static_cast<double>(a) / 20.0;
       for (int b = 1; b <= 18; ++b) {
         const double T = kTm + 0.5 * (static_cast<double>(b) / 18.0);
-        const double de = (model.internal_energy(phi, T + h) -
-                           model.internal_energy(phi, T - h)) /
+        const double de = (model.internalEnergy(phi, T + h) -
+                           model.internalEnergy(phi, T - h)) /
                           (2.0 * h);
         worst = std::max(worst, std::abs(de - kCp * T / kTm));
       }
@@ -577,20 +577,20 @@ static int run() {
     // The latent part of the enthalpy is h(phi), not phi. With the linear form
     // the enthalpy would move wherever phi moves; with h it is flat at both
     // equilibria, which is the whole point of h.
-    check("dH/dphi is zero at both equilibria", model.interpolation_prime(0.0),
+    check("dH/dphi is zero at both equilibria", model.interpolationPrime(0.0),
           0.0, 1e-15);
-    check("dH/dphi is zero at phi = 1", model.interpolation_prime(1.0), 0.0,
+    check("dH/dphi is zero at phi = 1", model.interpolationPrime(1.0), 0.0,
           1e-15);
     check("max |h'| = 1.5 at phi = 1/2 (recalibrates S_L)",
-          model.interpolation_prime(0.5), 1.5, 1e-15);
+          model.interpolationPrime(0.5), 1.5, 1e-15);
 
     // Phase identity: for T < T_m the driving force must favour phi = 1.
     const double T_cold = kTm - 0.2;
     const double drive = model.dfdphi(0.5, T_cold);
     std::printf("  df/dphi at (0.5, T_m - 0.2) = %.6f (must be negative)\n",
                 drive);
-    check_true("T < T_m favours phi = 1 (the solid)", drive < 0.0);
-    check_true("T > T_m favours phi = 0 (the melt)",
+    checkTrue("T < T_m favours phi = 1 (the solid)", drive < 0.0);
+    checkTrue("T > T_m favours phi = 0 (the melt)",
                model.dfdphi(0.5, kTm + 0.2) > 0.0);
     std::printf("\n");
   }
@@ -643,8 +643,8 @@ static int run() {
     const alouette::SpectralGrid grid(npts, npts, kTwoPi, kTwoPi);
     const double k = 1.0;
     const double eps = 1e-8;
-    const double A = model.reference_diffusivity();
-    const double hp = model.interpolation_prime(0.5);
+    const double A = model.referenceDiffusivity();
+    const double hp = model.interpolationPrime(0.5);
     const double a0 = 2.0;
     const double tmax = 0.4;  // a fixed final TIME, so dt's are comparable
 
@@ -716,10 +716,10 @@ static int run() {
                   lam2);
     }
     // The margin is thin, so say so: an error of 0.35 in A11 flips the sign.
-    check_true("the stability margin is thin (|Re lambda| < 0.05), so A11's "
+    checkTrue("the stability margin is thin (|Re lambda| < 0.05), so A11's "
                "sign is load-bearing",
                std::abs(jre) < 0.05);
-    check_true("the continuum base state is STABLE (Re lambda < 0)", jre < 0.0);
+    checkTrue("the continuum base state is STABLE (Re lambda < 0)", jre < 0.0);
     std::printf("  (marginally: Re lambda = %.6f, so a small error in A11 "
                 "flips the sign -- which is what happened twice)\n", jre);
 
@@ -779,7 +779,7 @@ static int run() {
     double worst_meas_gap = 0.0;
     for (double dt : {1e-3, 4e-3, 1.6e-2, 6.4e-2}) {
       alouette::StabilizedSemiImplicit solver(grid, model, dt);
-      const int x0 = solver.local_x0();
+      const int x0 = solver.localX0();
       const int nx = solver.field(0).extent(0);
       const int ny = solver.field(0).extent(1);
       for (int j = 0; j < ny; ++j) {
@@ -902,7 +902,7 @@ static int run() {
         if (dt == 6.4e-2) {
           std::printf("      amplitude halved: growth %.8f (vs %.8f) -- a "
                       "quadratic effect would halve\n", m2, measured);
-          check_true("the growth is amplitude-independent (not a finite-eps "
+          checkTrue("the growth is amplitude-independent (not a finite-eps "
                      "effect)",
                      std::abs(m2 - measured) < 1e-4);
         }
@@ -923,14 +923,14 @@ static int run() {
     // grow" as `max(ratios) - ratio(1e-3) < 1e-5`, which is identically zero
     // once the ratios fall, so it could only ever catch a rise and never
     // fired -- caught by the 2026-10-18 council review.)
-    check_true("no dt in the scan anti-damps the trajectory (ratio < 1.001 "
+    checkTrue("no dt in the scan anti-damps the trajectory (ratio < 1.001 "
                "at every dt)", worst_tot < 1.001);
     // The lower side: the departure from the continuum stays BOUNDED at every
     // dt. Measured worst 5.887e-3 at dt=6.4e-2 (the expected backward-Euler
     // gap against the continuum), pinned at 1e-2.
     std::printf("  worst departure from the continuum: %.3e\n",
                 1.0 - best_tot);
-    check_true("the departure stays within 1e-2 at every dt (damping, "
+    checkTrue("the departure stays within 1e-2 at every dt (damping, "
                "bounded)", (1.0 - best_tot) < 1e-2);
     // Honest: the measured growth is NOT explained by R(dt) at this parameter
     // set. Reported rather than hidden.

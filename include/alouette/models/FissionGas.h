@@ -162,29 +162,29 @@ class FissionGas : public Model {
    * \brief The number of non-conserved fields.
    * \return The number of order parameters: the bubble and the grains.
    */
-  int n_nonconserved() const override;
+  int nNonconserved() const override;
   /**
    * \brief The number of conserved fields.
    * \return 2: the gas and the vacancy site fractions.
    */
-  int n_conserved() const override;
+  int nConserved() const override;
   /**
    * \brief Whether this model wants the fields' gradients.
    * \return Always true: the flux `J_s` is built from the first derivatives
    *         of the inventory fields and of the order parameters.
    */
-  bool needs_gradients() const override;
+  bool needsGradients() const override;
 
-  void linear_symbol(int field, const SpectralGrid2D& grid,
+  void linearSymbol(int field, const SpectralGrid2D& grid,
                      Field<std::complex<double>>& L) const override;
-  void nonlinear_symbol(int field, const SpectralGrid2D& grid,
+  void nonlinearSymbol(int field, const SpectralGrid2D& grid,
                         Field<std::complex<double>>& P) const override;
   double stabilization(int field) const override;
-  void bulk_density(const ConstFields& u, Field<double>& out) const override;
-  double gradient_coeff(int field) const override;
-  bool conserves_mass(int field) const override;
-  void explicit_rhs(const ConstFields& u, const Fields& N) const override;
-  void explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
+  void bulkDensity(const ConstFields& u, Field<double>& out) const override;
+  double gradientCoeff(int field) const override;
+  bool conservesMass(int field) const override;
+  void explicitRhs(const ConstFields& u, const Fields& N) const override;
+  void explicitRhs(const ConstFields& u, const FieldDerivatives& d,
                     const Fields& N) const override;
 
   /**
@@ -198,7 +198,7 @@ class FissionGas : public Model {
    * \param field Index of the field in the fixed field layout.
    * \return True for the inventory fields, false for the order parameters.
    */
-  bool has_flux(int field) const override;
+  bool hasFlux(int field) const override;
   /**
    * \brief The inventory flux `J_{a,c}`, per axis.
    *
@@ -213,7 +213,7 @@ class FissionGas : public Model {
    * \param J Output: the flux densities, in the `a * dim + c` layout.
    * \throws std::logic_error Never: this model always provides its flux.
    */
-  void flux_density(const ConstFields& u, const FieldDerivatives& d,
+  void fluxDensity(const ConstFields& u, const FieldDerivatives& d,
                     Fields& J) const override;
   /**
    * \brief A physical field derived from the order parameters, by name.
@@ -227,13 +227,13 @@ class FissionGas : public Model {
    * \param out Output: the derived field at every cell of this rank's slab.
    * \return True if this model provides `name`; false otherwise.
    */
-  bool derived_field(const std::string& name, const ConstFields& u,
+  bool derivedField(const std::string& name, const ConstFields& u,
                      Field<double>& out) const override;
   /**
    * \brief Whether this model carries a manufactured (MMS) source.
    * \return True when the parameters carry a manufactured source.
    */
-  bool has_source() const override;
+  bool hasSource() const override;
   /**
    * \brief The manufactured source, evaluated at every cell.
    *
@@ -257,7 +257,7 @@ class FissionGas : public Model {
    * \return Canonical physics identity JSON.
    * \throws std::logic_error If an arbitrary manufactured-source callback is present.
    */
-  std::string physics_definition() const override;
+  std::string physicsDefinition() const override;
 
   /**
    * \brief Set the communicator the collective cell-loop guards reduce over.
@@ -265,14 +265,14 @@ class FissionGas : public Model {
    * FissionGas is one of the models whose kernels perform collective refusals
    * (the `guarded_cells` wrapper), so it overrides the `Model` no-op hook. A
    * serial micro handle passes MPI_COMM_SELF; `nullptr` restores the default,
-   * which is `Runtime::mpi_comm()` resolved AT CALL TIME and therefore exactly
+   * which is `Runtime::mpiComm()` resolved AT CALL TIME and therefore exactly
    * the historical behaviour for a model that was never set
    * (docs/DESIGN_SLOTH_COUPLING.md 2.2, 3.9).
    *
    * \param mpi_comm The communicator, as the house's opaque `void*`;
-   *                 `nullptr` means Runtime::mpi_comm().
+   *                 `nullptr` means Runtime::mpiComm().
    */
-  void set_mpi_comm(void* mpi_comm) override;
+  void setMpiComm(void* mpi_comm) override;
 
   /**
    * \brief Kim et al.'s (2022) coefficients, for a given number of grains.
@@ -298,7 +298,7 @@ class FissionGas : public Model {
    * \return The parameter set.
    * \throws std::invalid_argument If `grains` is zero.
    */
-  static FissionGasParams kim_parameters(std::size_t grains);
+  static FissionGasParams kimParameters(std::size_t grains);
 
   /**
    * \brief The parameters this model was built with.
@@ -309,22 +309,22 @@ class FissionGas : public Model {
  private:
   /**
    * \brief The communicator the cell-loop guards reduce over: the set one, or
-   *        Runtime::mpi_comm() when none was set.
+   *        Runtime::mpiComm() when none was set.
    *
    * Resolved AT CALL TIME, not at construction, so an un-set model uses the
-   * same Runtime::mpi_comm() value at the same points as before the hook
+   * same Runtime::mpiComm() value at the same points as before the hook
    * existed (byte-identical default path).
    *
    * \return The communicator as an opaque `void*`.
    */
-  void* guard_comm() const;
+  void* guardComm() const;
 
   /// Model parameters.
   FissionGasParams p_;
   /// The number of order parameters, the bubble included.
   std::size_t phases_{0};
   /// Communicator for the collective refusal reductions; `nullptr` means
-  /// Runtime::mpi_comm(), resolved at call time (see guard_comm()).
+  /// Runtime::mpiComm(), resolved at call time (see guardComm()).
   void* mpi_comm_{nullptr};
 };
 

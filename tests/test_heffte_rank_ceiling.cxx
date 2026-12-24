@@ -50,7 +50,7 @@ bool constructs(int Nx, int Ny, int Nz) {
   }
 }
 
-std::string refusal_message(int Nx, int Ny, int Nz) {
+std::string refusalMessage(int Nx, int Ny, int Nz) {
   try {
     alouette::generated::FreeEnergy_double_well_ch model;
     alouette::SpectralGrid grid(Nx, Ny, Nz, 1.0, 1.0, 1.0);
@@ -65,10 +65,10 @@ std::string refusal_message(int Nx, int Ny, int Nz) {
 
 // The r2c factory is checked directly: its own ceiling is the subject here,
 // not the solver's backend choice.
-bool r2c_constructs(int Nx, int Ny, int Nz) {
+bool r2cConstructs(int Nx, int Ny, int Nz) {
   try {
-    auto backend = alouette::make_heffte_backend_r2c(
-        Nx, Ny, Nz, alouette::Runtime::mpi_comm());
+    auto backend = alouette::makeHeffteBackendR2c(
+        Nx, Ny, Nz, alouette::Runtime::mpiComm());
     (void)backend;
     return true;
   } catch (const std::exception&) {
@@ -76,10 +76,10 @@ bool r2c_constructs(int Nx, int Ny, int Nz) {
   }
 }
 
-std::string r2c_refusal_message(int Nx, int Ny, int Nz) {
+std::string r2cRefusalMessage(int Nx, int Ny, int Nz) {
   try {
-    auto backend = alouette::make_heffte_backend_r2c(
-        Nx, Ny, Nz, alouette::Runtime::mpi_comm());
+    auto backend = alouette::makeHeffteBackendR2c(
+        Nx, Ny, Nz, alouette::Runtime::mpiComm());
     (void)backend;
   } catch (const std::exception& e) {
     return e.what();
@@ -129,7 +129,7 @@ int main(int argc, char** argv) {
     check(!narrow_ok,
           "2x2x16 over np=8 is refused (line-count bound is 4, no empty box)");
     if (!narrow_ok) {
-      const std::string msg = refusal_message(kNarrow, kNarrow, kNarrowZ);
+      const std::string msg = refusalMessage(kNarrow, kNarrow, kNarrowZ);
       check(msg.find("heFFTe") != std::string::npos ||
                 msg.find("Heffte") != std::string::npos,
             "the refusal names heFFTe as the cause");
@@ -154,8 +154,8 @@ int main(int argc, char** argv) {
   if (np == 4) {
     // 2D 64x2: both refuse (c2c min(2,64,128)=2, r2c min(2,33,66)=2), and the
     // r2c message must name its own bound.
-    check(!r2c_constructs(64, 2, 1), "2D 64x2 over np=4 is refused by r2c");
-    const std::string msg = r2c_refusal_message(64, 2, 1);
+    check(!r2cConstructs(64, 2, 1), "2D 64x2 over np=4 is refused by r2c");
+    const std::string msg = r2cRefusalMessage(64, 2, 1);
     check(msg.find("min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)") !=
               std::string::npos,
           "the r2c refusal names the halved-axis bound");
@@ -170,9 +170,9 @@ int main(int argc, char** argv) {
     // min(64,33)=33 and refuses. This is D5's tightened 2D ceiling, measured.
     check(constructs(64, 64, 1),
           "2D 64x64 over np=40 IS accepted by c2c (ceiling 64)");
-    check(!r2c_constructs(64, 64, 1),
+    check(!r2cConstructs(64, 64, 1),
           "the same 2D 64x64 is refused by r2c (ceiling min(64,33)=33)");
-    const std::string msg = r2c_refusal_message(64, 64, 1);
+    const std::string msg = r2cRefusalMessage(64, 64, 1);
     check(msg.find("min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)") !=
               std::string::npos,
           "the r2c refusal names the halved-axis bound");
@@ -181,17 +181,17 @@ int main(int argc, char** argv) {
   if (np == 8) {
     // The same narrow/wide pair as the c2c case, through the r2c factory:
     // 2x2x16 has r2c bound min(32, 32, 4) = 4, 4x4x16 has min(64, 48, 48) = 48.
-    const bool narrow_r2c = r2c_constructs(kNarrow, kNarrow, kNarrowZ);
+    const bool narrow_r2c = r2cConstructs(kNarrow, kNarrow, kNarrowZ);
     check(!narrow_r2c,
           "2x2x16 over np=8 is refused by r2c (halved-bound 4)");
     if (!narrow_r2c) {
       const std::string msg =
-          r2c_refusal_message(kNarrow, kNarrow, kNarrowZ);
+          r2cRefusalMessage(kNarrow, kNarrow, kNarrowZ);
       check(msg.find("min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)") !=
                 std::string::npos,
             "the r2c refusal names the halved-axis bound");
     }
-    check(r2c_constructs(kWide, kWide, kWideZ),
+    check(r2cConstructs(kWide, kWide, kWideZ),
           "4x4x16 over the same np=8 IS accepted by r2c (bound is 48)");
   }
 

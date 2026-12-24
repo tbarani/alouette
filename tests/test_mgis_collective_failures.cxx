@@ -111,7 +111,7 @@ constexpr std::array<double, mech::kStrainComponents> kExpectedStress = {
  * \brief This process' rank in `MPI_COMM_WORLD`.
  * \return The rank.
  */
-int world_rank() {
+int worldRank() {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   return rank;
@@ -121,7 +121,7 @@ int world_rank() {
  * \brief The number of ranks in `MPI_COMM_WORLD`.
  * \return The rank count.
  */
-int world_size() {
+int worldSize() {
   int size = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &size);
   return size;
@@ -179,11 +179,11 @@ struct Slab {
  * \param nz Global extent along the slow axis (1 for a 2D cell).
  * \return The local slab extents.
  */
-Slab probe_slab(int nx, int ny, int nz) {
-  std::unique_ptr<alouette::FftBackend> probe = alouette::make_heffte_backend(
-      alouette::FftKind::R2C, nx, ny, nz, alouette::Runtime::mpi_comm());
-  const std::array<int, 3> low = probe->inbox_low();
-  const std::array<int, 3> high = probe->inbox_high();
+Slab probeSlab(int nx, int ny, int nz) {
+  std::unique_ptr<alouette::FftBackend> probe = alouette::makeHeffteBackend(
+      alouette::FftKind::R2C, nx, ny, nz, alouette::Runtime::mpiComm());
+  const std::array<int, 3> low = probe->inboxLow();
+  const std::array<int, 3> high = probe->inboxHigh();
   Slab slab;
   slab.nx = high[0] - low[0] + 1;
   slab.ny = high[1] - low[1] + 1;
@@ -197,7 +197,7 @@ Slab probe_slab(int nx, int ny, int nz) {
  * \param slab The local slab extents.
  * \return The property map (YoungModulus, PoissonRatio).
  */
-std::map<std::string, alouette::Field<double>> uniform_properties(
+std::map<std::string, alouette::Field<double>> uniformProperties(
     const Slab& slab) {
   alouette::Field<double> young("YoungModulus", slab.nx, slab.ny, slab.nz);
   alouette::Field<double> poisson("PoissonRatio", slab.nx, slab.ny, slab.nz);
@@ -225,15 +225,15 @@ std::map<std::string, alouette::Field<double>> uniform_properties(
  * \param rank The reporting rank.
  * \return Number of failed checks.
  */
-int check_elastic_response(const mech::MechanicsCell& cell,
+int checkElasticResponse(const mech::MechanicsCell& cell,
                            const std::array<double, mech::kStrainComponents>& E,
                            const std::string& tag, int rank) {
   int failures = 0;
   for (int a = 0; a < mech::kStrainComponents; ++a) {
     const std::string name =
         "mgis_collective." + tag + ".mean_strain_" + std::to_string(a);
-    failures += gold::check_abs(name.c_str(),
-                                cell.mean_strain(a), E[static_cast<std::size_t>(a)],
+    failures += gold::checkAbs(name.c_str(),
+                                cell.meanStrain(a), E[static_cast<std::size_t>(a)],
                                 kMeanStrainFloor);
   }
   for (int a = 0; a < mech::kStrainComponents; ++a) {
@@ -241,10 +241,10 @@ int check_elastic_response(const mech::MechanicsCell& cell,
         "mgis_collective." + tag + ".mean_stress_" + std::to_string(a);
     const double expected = kExpectedStress[static_cast<std::size_t>(a)];
     if (expected == 0.0) {
-      failures += gold::check_abs(name.c_str(), cell.mean_stress(a), 0.0,
+      failures += gold::checkAbs(name.c_str(), cell.meanStress(a), 0.0,
                                   kZeroFloor);
     } else {
-      failures += gold::check(name.c_str(), cell.mean_stress(a), expected,
+      failures += gold::check(name.c_str(), cell.meanStress(a), expected,
                               kRelTol);
     }
   }
@@ -271,7 +271,7 @@ int check_elastic_response(const mech::MechanicsCell& cell,
  * \param np             The world size (must be 1).
  * \return Number of failed checks.
  */
-int run_direct(const std::string& elasticity_lib, int rank, int np) {
+int runDirect(const std::string& elasticity_lib, int rank, int np) {
   if (np != 1) {
     if (rank == 0) {
       std::fprintf(stderr,
@@ -282,23 +282,23 @@ int run_direct(const std::string& elasticity_lib, int rank, int np) {
     return 1;
   }
   int failures = 0;
-  const Slab slab = probe_slab(kNx, kNy, 1);
+  const Slab slab = probeSlab(kNx, kNy, 1);
   std::map<std::string, alouette::Field<double>> properties =
-      uniform_properties(slab);
+      uniformProperties(slab);
 
   alouette::materials::MgisLaw law(
       slab.nx, slab.ny, slab.nz, elasticity_lib, "Elasticity",
       alouette::materials::MgisHypothesis::Tridimensional, kTimeStep,
       properties, kTemperature);
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
-  mech::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(), law,
+  mech::MechanicsCell cell(grid, alouette::Runtime::mpiComm(), law,
                            mech::GreenOperatorKind::WillotHEX1, kLambda, kMu,
                            false);
 
   const std::array<double, mech::kStrainComponents> E = {1.0, 0.0, 0.0,
                                                          0.0, 0.0, 0.0};
-  cell.set_applied_strain(E);
-  m5ref::perturb_iterate(cell, m5ref::kNoiseAmplitude);
+  cell.setAppliedStrain(E);
+  m5ref::perturbIterate(cell, m5ref::kNoiseAmplitude);
 
   bool converged = false;
   std::string error;
@@ -320,7 +320,7 @@ int run_direct(const std::string& elasticity_lib, int rank, int np) {
                 " iterations=" + std::to_string(cell.iterations()) +
                 " eta=" + std::to_string(cell.residual()));
   if (error.empty() && converged) {
-    failures += check_elastic_response(cell, E, "direct", rank);
+    failures += checkElasticResponse(cell, E, "direct", rank);
   }
   return failures;
 }
@@ -341,7 +341,7 @@ int run_direct(const std::string& elasticity_lib, int rank, int np) {
  * \param np             The world size (must be 1).
  * \return Number of failed checks.
  */
-int run_newton(const std::string& elasticity_lib, int rank, int np) {
+int runNewton(const std::string& elasticity_lib, int rank, int np) {
   if (np != 1) {
     if (rank == 0) {
       std::fprintf(stderr,
@@ -352,32 +352,32 @@ int run_newton(const std::string& elasticity_lib, int rank, int np) {
     return 1;
   }
   int failures = 0;
-  const Slab slab = probe_slab(kNx, kNy, 1);
+  const Slab slab = probeSlab(kNx, kNy, 1);
   std::map<std::string, alouette::Field<double>> properties =
-      uniform_properties(slab);
+      uniformProperties(slab);
 
   alouette::materials::MgisLaw law(
       slab.nx, slab.ny, slab.nz, elasticity_lib, "Elasticity",
       alouette::materials::MgisHypothesis::Tridimensional, kTimeStep,
       properties, kTemperature);
-  failures += check(law.supports_tangent(),
+  failures += check(law.supportsTangent(),
                     "newton: the MGIS adapter must expose a consistent "
                     "tangent",
                     rank);
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
-  mech::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(), law,
+  mech::MechanicsCell cell(grid, alouette::Runtime::mpiComm(), law,
                            mech::GreenOperatorKind::WillotHEX1, kLambda, kMu,
                            false);
 
   const std::array<double, mech::kStrainComponents> E = {1.0, 0.0, 0.0,
                                                          0.0, 0.0, 0.0};
-  cell.set_applied_strain(E);
-  m5ref::perturb_iterate(cell, m5ref::kNoiseAmplitude);
+  cell.setAppliedStrain(E);
+  m5ref::perturbIterate(cell, m5ref::kNoiseAmplitude);
 
   bool converged = false;
   std::string error;
   try {
-    converged = cell.solve_newton(kNewtonMaxIter, kEtaTol);
+    converged = cell.solveNewton(kNewtonMaxIter, kEtaTol);
   } catch (const std::exception& caught) {
     error = caught.what();
   }
@@ -395,7 +395,7 @@ int run_newton(const std::string& elasticity_lib, int rank, int np) {
                 " iterations=" + std::to_string(cell.iterations()) +
                 " eta=" + std::to_string(cell.residual()));
   if (error.empty() && converged) {
-    failures += check_elastic_response(cell, E, "newton", rank);
+    failures += checkElasticResponse(cell, E, "newton", rank);
   }
   return failures;
 }
@@ -408,7 +408,7 @@ int run_newton(const std::string& elasticity_lib, int rank, int np) {
  * \brief The coordinated-refusal modes: the same fixture, with rank 1's local
  *        strain component 0 poisoned by a NaN before the solve.
  *
- * Both drivers call the law through `core::collective_guard`, so every rank
+ * Both drivers call the law through `core::collectiveGuard`, so every rank
  * must catch the first failing rank's message BEFORE the next FFT. The test
  * counts the caught exceptions globally, compares the full diagnostic
  * byte-for-byte across ranks, requires it to name rank 1 and the adapter
@@ -418,14 +418,14 @@ int run_newton(const std::string& elasticity_lib, int rank, int np) {
  * \param elasticity_lib The Elasticity behaviour library path (argv).
  * \param rank           The reporting rank.
  * \param np             The world size (must be 2).
- * \param newton         true for `solve_newton` (M4), false for `solve` (M2).
+ * \param newton         true for `solveNewton` (M4), false for `solve` (M2).
  * \param three_d        true for the small 3D fixture (8x8x4), false for the
  *                       16x16 2D one. The 3D case exercises the local-slab
  *                       indexing of the refusal; the shipped Elasticity
  *                       tangent is constant, so the Newton scope also holds.
  * \return Number of failed checks.
  */
-int run_asymmetric_refusal(const std::string& elasticity_lib, int rank, int np,
+int runAsymmetricRefusal(const std::string& elasticity_lib, int rank, int np,
                            bool newton, bool three_d) {
   const std::string tag =
       three_d ? (newton ? "newton_3d_np2" : "direct_3d_np2")
@@ -443,12 +443,12 @@ int run_asymmetric_refusal(const std::string& elasticity_lib, int rank, int np,
   const int nx = three_d ? kNx3 : kNx;
   const int ny = three_d ? kNy3 : kNy;
   const int nz = three_d ? kNz3 : 1;
-  const Slab slab = probe_slab(nx, ny, nz);
+  const Slab slab = probeSlab(nx, ny, nz);
   // Poison a nonzero local z-plane in 3D, so a first-z-plane-only scan cannot
   // miss it; the 2D cell keeps k=0.
   const int poison_k = three_d ? slab.nz - 1 : 0;
   std::map<std::string, alouette::Field<double>> properties =
-      uniform_properties(slab);
+      uniformProperties(slab);
 
   alouette::materials::MgisLaw law(
       slab.nx, slab.ny, slab.nz, elasticity_lib, "Elasticity",
@@ -460,7 +460,7 @@ int run_asymmetric_refusal(const std::string& elasticity_lib, int rank, int np,
                                        static_cast<double>(nz))
               : alouette::SpectralGrid(nx, ny, static_cast<double>(nx),
                                        static_cast<double>(ny));
-  mech::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(), law,
+  mech::MechanicsCell cell(grid, alouette::Runtime::mpiComm(), law,
                            mech::GreenOperatorKind::WillotHEX1, kLambda, kMu,
                            false);
   if (three_d) {
@@ -483,7 +483,7 @@ int run_asymmetric_refusal(const std::string& elasticity_lib, int rank, int np,
 
   const std::array<double, mech::kStrainComponents> E = {1.0, 0.0, 0.0,
                                                          0.0, 0.0, 0.0};
-  cell.set_applied_strain(E);
+  cell.setAppliedStrain(E);
 
   // The asymmetric datum: one voxel of ONE rank's own slab, at a nonzero local
   // z index in 3D. The value is unphysical on purpose: the adapter's
@@ -498,7 +498,7 @@ int run_asymmetric_refusal(const std::string& elasticity_lib, int rank, int np,
   std::string message;
   try {
     if (newton) {
-      cell.solve_newton(kNewtonMaxIter, kEtaTol);
+      cell.solveNewton(kNewtonMaxIter, kEtaTol);
     } else {
       cell.solve(kDirectMaxIter, kEtaTol);
     }
@@ -513,7 +513,7 @@ int run_asymmetric_refusal(const std::string& elasticity_lib, int rank, int np,
   int caught_total = 0;
   MPI_Allreduce(&caught_here, &caught_total, 1, MPI_INT, MPI_SUM,
                 MPI_COMM_WORLD);
-  failures += gold::check_abs((tag + ".caught_ranks").c_str(),
+  failures += gold::checkAbs((tag + ".caught_ranks").c_str(),
                               static_cast<double>(caught_total),
                               static_cast<double>(np), 0.0);
 
@@ -550,12 +550,12 @@ int run_asymmetric_refusal(const std::string& elasticity_lib, int rank, int np,
   const std::string first_rank_needle =
       "rank " + std::to_string(kPoisonedRank) + ": ";
   const std::string adapter_base =
-      newton ? "MgisLaw::stress_and_tangent: non-finite strain component 0"
+      newton ? "MgisLaw::stressAndTangent: non-finite strain component 0"
              : "MgisLaw::stress: non-finite strain component 0";
   const std::string adapter_needle =
       adapter_base + " at voxel (i=0, j=0, k=" + std::to_string(poison_k) + ")";
   const std::string cell_needle =
-      newton ? "MechanicsCell::solve_newton:" : "MechanicsCell::assemble_"
+      newton ? "MechanicsCell::solveNewton:" : "MechanicsCell::assemble_"
                                                "polarisation:";
   failures += check(message.find(first_rank_needle) != std::string::npos,
                     tag + ": the diagnostic does not identify the failing "
@@ -592,8 +592,8 @@ int run_asymmetric_refusal(const std::string& elasticity_lib, int rank, int np,
  */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
-  const int rank = world_rank();
-  const int np = world_size();
+  const int rank = worldRank();
+  const int np = worldSize();
   if (argc < 3) {
     if (rank == 0) {
       std::fprintf(stderr,
@@ -610,17 +610,17 @@ int main(int argc, char** argv) {
 
   int failures = 0;
   if (mode == "direct") {
-    failures = run_direct(elasticity_lib, rank, np);
+    failures = runDirect(elasticity_lib, rank, np);
   } else if (mode == "direct_np2") {
-    failures = run_asymmetric_refusal(elasticity_lib, rank, np, false, false);
+    failures = runAsymmetricRefusal(elasticity_lib, rank, np, false, false);
   } else if (mode == "newton") {
-    failures = run_newton(elasticity_lib, rank, np);
+    failures = runNewton(elasticity_lib, rank, np);
   } else if (mode == "newton_np2") {
-    failures = run_asymmetric_refusal(elasticity_lib, rank, np, true, false);
+    failures = runAsymmetricRefusal(elasticity_lib, rank, np, true, false);
   } else if (mode == "direct_3d_np2") {
-    failures = run_asymmetric_refusal(elasticity_lib, rank, np, false, true);
+    failures = runAsymmetricRefusal(elasticity_lib, rank, np, false, true);
   } else if (mode == "newton_3d_np2") {
-    failures = run_asymmetric_refusal(elasticity_lib, rank, np, true, true);
+    failures = runAsymmetricRefusal(elasticity_lib, rank, np, true, true);
   } else {
     if (rank == 0) {
       std::fprintf(stderr,

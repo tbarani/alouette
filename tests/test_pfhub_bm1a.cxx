@@ -75,7 +75,7 @@ double ic(double x, double y) {
                            std::cos(0.07 * x - 0.02 * y));
 }
 
-int bulk_check() {
+int bulkCheck() {
   alouette::generated::FreeEnergy_pfhub_bm1_nograd model;
   alouette::SpectralGrid2D grid(kBulkN, kBulkN, kL, kL);
   alouette::Field<double> c("c", kBulkN, kBulkN);
@@ -89,7 +89,7 @@ int bulk_check() {
   // The generated model now supplies the bulk density f(u); the gradient term
   // is assembled by the integrator with a spectral operator.
   alouette::Field<double> fdens("f", kBulkN, kBulkN);
-  model.bulk_density(u, fdens);
+  model.bulkDensity(u, fdens);
   double fsum = 0.0;
   for (int j = 0; j < kBulkN; ++j) {
     for (int i = 0; i < kBulkN; ++i) {
@@ -111,7 +111,7 @@ int bulk_check() {
 
 // Run the BM1(a) dynamics for `model`, returning F(t=5) (or -1 on failure).
 // F0 and monotonicity checks are common to both mobility cases.
-double run_dynamics(const alouette::Model& model, double M_label) {
+double runDynamics(const alouette::Model& model, double M_label) {
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
   auto& c = solver.field(0);
@@ -169,12 +169,12 @@ double run_dynamics(const alouette::Model& model, double M_label) {
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;
-  rc |= bulk_check();
+  rc |= bulkCheck();
 
   // Case A: effective M=1 -- the genuine PFHub BM1 reproduction.
   {
     alouette::generated::FreeEnergy_pfhub_bm1_m1 model;
-    const double F5 = run_dynamics(model, 1.0);
+    const double F5 = runDynamics(model, 1.0);
     if (F5 < 0.0) {
       rc |= 1;
     } else {
@@ -197,7 +197,7 @@ int main(int argc, char** argv) {
   // cluster, not against the t=1 value.
   {
     alouette::generated::FreeEnergy_pfhub_bm1 model;
-    const double F5 = run_dynamics(model, 5.0);
+    const double F5 = runDynamics(model, 5.0);
     if (F5 < 0.0) {
       rc |= 1;
     } else {

@@ -123,7 +123,7 @@ constexpr double kEnvelopeMarginFloor = 0.15;
 /// A bracket narrower than this is a POINT (the t = 0 thresholded medium is
 /// pure phase 2, so `[HS-(1), HS+(1)]` collapses onto lambda2): its membership
 /// test would compare two differently-rounded expressions of one number, so
-/// such brackets are counted, not floored. See check_envelopes().
+/// such brackets are counted, not floored. See checkEnvelopes().
 constexpr double kEnvelopeDegenerateWidth = 1.0e-9;
 /// The plateau window's lower edge in physical time.
 constexpr double kPlateauStart = 150.0;
@@ -165,7 +165,7 @@ const ScalarMap kMaps[kMapCount] = {ScalarMap::Threshold,
 /**
  * \brief One boolean check: print on failure, count it in the caller.
  *
- * Numeric checks go through `gold::check` / `gold::check_abs` / `gold::check_le`
+ * Numeric checks go through `gold::check` / `gold::checkAbs` / `gold::checkLe`
  * (computed AND reference printed); this helper carries only the conditions
  * that have no reference value (a convergence flag, a strict inequality, a
  * bit-exact equality).
@@ -189,7 +189,7 @@ int check(bool ok, const char* what) {
  * \param b The other.
  * \return 0 if `a == b`, 1 otherwise.
  */
-int check_bit_equal(const char* what, double a, double b) {
+int checkBitEqual(const char* what, double a, double b) {
   if (a == b) {
     return 0;
   }
@@ -202,7 +202,7 @@ int check_bit_equal(const char* what, double a, double b) {
  * \param map The map.
  * \return Its stable label.
  */
-const char* map_name(ScalarMap map) {
+const char* mapName(ScalarMap map) {
   switch (map) {
     case ScalarMap::Threshold:
       return "thr";
@@ -222,7 +222,7 @@ const char* map_name(ScalarMap map) {
  * \param local This rank's contribution.
  * \return The sum over the communicator.
  */
-double mpi_sum(double local) {
+double mpiSum(double local) {
   double total = 0.0;
   MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
   return total;
@@ -233,7 +233,7 @@ double mpi_sum(double local) {
  * \param local This rank's contribution.
  * \return The sum over the communicator.
  */
-long mpi_sum_long(long local) {
+long mpiSumLong(long local) {
   long total = 0;
   MPI_Allreduce(&local, &total, 1, MPI_LONG, MPI_SUM, MPI_COMM_WORLD);
   return total;
@@ -245,7 +245,7 @@ long mpi_sum_long(long local) {
  * \param reference The reference value.
  * \return The relative difference.
  */
-double relative_error(double computed, double reference) {
+double relativeError(double computed, double reference) {
   return std::abs(computed - reference) /
          std::max(std::abs(reference), 1e-300);
 }
@@ -261,7 +261,7 @@ double relative_error(double computed, double reference) {
  * \param f2   The phase-2 volume fraction in `[0, 1]`.
  * \return The lower bound.
  */
-double hs_minus(double lam1, double lam2, double f2) {
+double hsMinus(double lam1, double lam2, double f2) {
   const double f1 = 1.0 - f2;
   return lam1 + f2 / (1.0 / (lam2 - lam1) + f1 / (2.0 * lam1));
 }
@@ -276,7 +276,7 @@ double hs_minus(double lam1, double lam2, double f2) {
  * \param f2   The phase-2 volume fraction in `[0, 1]`.
  * \return The upper bound.
  */
-double hs_plus(double lam1, double lam2, double f2) {
+double hsPlus(double lam1, double lam2, double f2) {
   const double f1 = 1.0 - f2;
   return lam2 + f1 / (1.0 / (lam1 - lam2) + f2 / (2.0 * lam2));
 }
@@ -287,7 +287,7 @@ double hs_plus(double lam1, double lam2, double f2) {
  * The t = 0 anchor uses this: a near-uniform state makes `lambda*` the map's
  * value at the measured lever fraction. The formulas are restated here
  * exactly as the design note defines them; the KERNEL is
- * `PhaseFieldMap::scalar_property` and its check is `m6.scalar_maps`.
+ * `PhaseFieldMap::scalarProperty` and its check is `m6.scalar_maps`.
  *
  * \param map The rule.
  * \param f   The phase-2 fraction.
@@ -295,7 +295,7 @@ double hs_plus(double lam1, double lam2, double f2) {
  * \param lam2 The phase-2 property.
  * \return The rule's value at that fraction.
  */
-double uniform_map_value(ScalarMap map, double f, double lam1, double lam2) {
+double uniformMapValue(ScalarMap map, double f, double lam1, double lam2) {
   if (f <= 0.0) {
     return lam1;
   }
@@ -369,12 +369,12 @@ struct SlabBox {
  * \param nz Global extent along z (1 for this 2D pipeline).
  * \return The probe backend's inbox.
  */
-SlabBox probe_slab(int nx, int ny, int nz) {
-  auto probe = alouette::make_heffte_backend_c2c(nx, ny, nz,
-                                                 alouette::Runtime::mpi_comm());
+SlabBox probeSlab(int nx, int ny, int nz) {
+  auto probe = alouette::makeHeffteBackendC2c(nx, ny, nz,
+                                                 alouette::Runtime::mpiComm());
   SlabBox box;
-  box.low = probe->inbox_low();
-  box.high = probe->inbox_high();
+  box.low = probe->inboxLow();
+  box.high = probe->inboxHigh();
   return box;
 }
 
@@ -390,15 +390,15 @@ SlabBox probe_slab(int nx, int ny, int nz) {
  * \param slab   The probe's inbox for the same `(extents, communicator)`.
  * \throws std::runtime_error On any offset or extent mismatch.
  */
-void check_slab_alignment(const StabilizedSemiImplicit& solver,
+void checkSlabAlignment(const StabilizedSemiImplicit& solver,
                           const SlabBox& slab) {
   const Field<double>& phi = solver.field(0);
   const int probe_nx = slab.high[0] - slab.low[0] + 1;
   const int probe_ny = slab.high[1] - slab.low[1] + 1;
   const int probe_nz = slab.high[2] - slab.low[2] + 1;
-  const bool offsets_ok = solver.local_x0() == slab.low[0] &&
-                          solver.local_y0() == slab.low[1] &&
-                          solver.local_z0() == slab.low[2];
+  const bool offsets_ok = solver.localX0() == slab.low[0] &&
+                          solver.localY0() == slab.low[1] &&
+                          solver.localZ0() == slab.low[2];
   const bool extents_ok = phi.extent(0) == probe_nx &&
                           phi.extent(1) == probe_ny &&
                           phi.extent(2) == probe_nz;
@@ -409,7 +409,7 @@ void check_slab_alignment(const StabilizedSemiImplicit& solver,
   char probe_text[160];
   std::snprintf(solver_text, sizeof solver_text,
                 "origin (%d, %d, %d), local shape (%d, %d, %d)",
-                solver.local_x0(), solver.local_y0(), solver.local_z0(),
+                solver.localX0(), solver.localY0(), solver.localZ0(),
                 phi.extent(0), phi.extent(1), phi.extent(2));
   std::snprintf(probe_text, sizeof probe_text,
                 "origin (%d, %d, %d), local shape (%d, %d, %d)", slab.low[0],
@@ -437,7 +437,7 @@ void check_slab_alignment(const StabilizedSemiImplicit& solver,
  * \param n      The global box side (the physical coordinate scale).
  * \param amplitude The rms amplitude of the perturbation.
  */
-void fill_ring_ic(StabilizedSemiImplicit& solver, int n, double amplitude) {
+void fillRingIc(StabilizedSemiImplicit& solver, int n, double amplitude) {
   std::uint32_t state = kIcSeed;
   const auto rnd = [&state]() {
     state = 1664525u * state + 1013904223u;
@@ -456,10 +456,10 @@ void fill_ring_ic(StabilizedSemiImplicit& solver, int n, double amplitude) {
   for (int j = 0; j < phi.extent(1); ++j) {
     for (int i = 0; i < phi.extent(0); ++i) {
       const double x =
-          (static_cast<double>(solver.local_x0() + i) + 0.5) * kL /
+          (static_cast<double>(solver.localX0() + i) + 0.5) * kL /
           static_cast<double>(n);
       const double y =
-          (static_cast<double>(solver.local_y0() + j) + 0.5) * kL /
+          (static_cast<double>(solver.localY0() + j) + 0.5) * kL /
           static_cast<double>(n);
       double value = 0.0;
       for (int m = 0; m < kIcModes; ++m) {
@@ -479,7 +479,7 @@ void fill_ring_ic(StabilizedSemiImplicit& solver, int n, double amplitude) {
  * `eps.host(i,j) += A sin(2 pi (gx0+i)/n) cos(2 pi (gy0+j)/n)` with
  * `A = kCellNoise`, zero mean and periodic. A function of the GLOBAL index:
  * a local-index formula would give every rank the same wave and the run would
- * silently change with np. Call AFTER `set_applied_gradient`, which resets
+ * silently change with np. Call AFTER `setAppliedGradient`, which resets
  * the iterate to `eps = E` and clears the Anderson history.
  *
  * \param cell The cell; its non-const `gradient(axis)` views are perturbed.
@@ -487,7 +487,7 @@ void fill_ring_ic(StabilizedSemiImplicit& solver, int n, double amplitude) {
  * \param gy0  Global y index of this rank's local j = 0.
  * \param n    Global x/y extent (the wave's period).
  */
-void perturb_iterate(ThermalCell& cell, int gx0, int gy0, int n) {
+void perturbIterate(ThermalCell& cell, int gx0, int gy0, int n) {
   for (int a = 0; a < cell.d(); ++a) {
     Field<double>& eps = cell.gradient(a);
     const int lnx = eps.extent(0);
@@ -560,7 +560,7 @@ struct Frame {
  * \brief One snapshot's whole M6 work: precompute, map, rebuild, two solves.
  *
  * The cell is constructed FROM the freshly mapped property field (R14c's
- * rebuild), then both unit loads are swept. `set_applied_gradient()` resets
+ * rebuild), then both unit loads are swept. `setAppliedGradient()` resets
  * the iterate to `eps = E` and clears the Anderson history, so the
  * deterministic perturbation must follow it and precede `solve()`.
  *
@@ -570,7 +570,7 @@ struct Frame {
  * \param step   The CH step index for the row.
  * \return The snapshot's measured row and monitors.
  */
-Frame analyse_snapshot(PhaseFieldMap& map, const StabilizedSemiImplicit& solver,
+Frame analyseSnapshot(PhaseFieldMap& map, const StabilizedSemiImplicit& solver,
                        int n, long step) {
   using Clock = std::chrono::steady_clock;
   const auto seconds = [](Clock::time_point a, Clock::time_point b) {
@@ -608,9 +608,9 @@ Frame analyse_snapshot(PhaseFieldMap& map, const StabilizedSemiImplicit& solver,
       }
     }
   }
-  frame.pure1 = mpi_sum_long(pure1);
-  frame.pure2 = mpi_sum_long(pure2);
-  frame.mid = mpi_sum_long(mid);
+  frame.pure1 = mpiSumLong(pure1);
+  frame.pure2 = mpiSumLong(pure2);
+  frame.mid = mpiSumLong(mid);
   frame.band_voxels = geometry.band_voxels;
   frame.fallback_voxels = geometry.fallback_voxels;
 
@@ -631,11 +631,11 @@ Frame analyse_snapshot(PhaseFieldMap& map, const StabilizedSemiImplicit& solver,
   }
   const double cells = static_cast<double>(n) * static_cast<double>(n);
   frame.f2_lever =
-      (mpi_sum(phi_sum) / cells - kC1) / (kC2 - kC1);
+      (mpiSum(phi_sum) / cells - kC1) / (kC2 - kC1);
 
   for (int m = 0; m < kMapCount; ++m) {
     Field<double> property =
-        map.scalar_property(geometry, kMaps[m], kLambda1, kLambda2);
+        map.scalarProperty(geometry, kMaps[m], kLambda1, kLambda2);
     if (m == kThreshold) {
       long count2 = 0;
       for (int k = 0; k < lnz; ++k) {
@@ -647,12 +647,12 @@ Frame analyse_snapshot(PhaseFieldMap& map, const StabilizedSemiImplicit& solver,
           }
         }
       }
-      frame.thr2 = mpi_sum_long(count2);
+      frame.thr2 = mpiSumLong(count2);
     }
 
     // R14c: the cell is REBUILT from the property field every snapshot.
     const auto c0 = Clock::now();
-    ThermalCell cell(solver.grid(), alouette::Runtime::mpi_comm(), property);
+    ThermalCell cell(solver.grid(), alouette::Runtime::mpiComm(), property);
     const auto c1 = Clock::now();
     frame.rebuild_seconds += seconds(c0, c1);
 
@@ -660,8 +660,8 @@ Frame analyse_snapshot(PhaseFieldMap& map, const StabilizedSemiImplicit& solver,
     for (int jj = 0; jj < 2; ++jj) {
       std::array<double, 3> E{0.0, 0.0, 0.0};
       E[static_cast<std::size_t>(jj)] = 1.0;
-      cell.set_applied_gradient(E);
-      perturb_iterate(cell, solver.local_x0(), solver.local_y0(), n);
+      cell.setAppliedGradient(E);
+      perturbIterate(cell, solver.localX0(), solver.localY0(), n);
       row.converged[jj] = cell.solve(kCellMaxIter, kCellEtaTol);
       row.iters[jj] = cell.iterations();
       for (int ii = 0; ii < 2; ++ii) {
@@ -689,24 +689,24 @@ Frame analyse_snapshot(PhaseFieldMap& map, const StabilizedSemiImplicit& solver,
  * \param every The snapshot cadence in steps (0 means the t = 0 frame only).
  * \return One frame per snapshot, in time order (the t = 0 frame included).
  */
-std::vector<Frame> run_series(int n, long steps, long every) {
+std::vector<Frame> runSeries(int n, long steps, long every) {
   alouette::generated::FreeEnergy_spinodal_ch model;
   const SpectralGrid2D grid(n, n, kL, kL);
   StabilizedSemiImplicit solver(grid, model, kDt);
-  fill_ring_ic(solver, n, kIcAmplitude);
+  fillRingIc(solver, n, kIcAmplitude);
 
   // The D6/R14b check on THIS solver (the check's authority is the solver's
   // own offsets, so it must run per constructed solver).
-  const SlabBox slab = probe_slab(n, n, 1);
-  check_slab_alignment(solver, slab);
+  const SlabBox slab = probeSlab(n, n, 1);
+  checkSlabAlignment(solver, slab);
 
-  PhaseFieldMap map(grid, alouette::Runtime::mpi_comm(), kC1, kC2);
+  PhaseFieldMap map(grid, alouette::Runtime::mpiComm(), kC1, kC2);
   std::vector<Frame> frames;
-  frames.push_back(analyse_snapshot(map, solver, n, 0));
+  frames.push_back(analyseSnapshot(map, solver, n, 0));
   for (long s = 1; s <= steps; ++s) {
     solver.step();
     if (every > 0 && s % every == 0) {
-      frames.push_back(analyse_snapshot(map, solver, n, s));
+      frames.push_back(analyseSnapshot(map, solver, n, s));
     }
   }
   return frames;
@@ -720,7 +720,7 @@ std::vector<Frame> run_series(int n, long steps, long every) {
  * \param main_frames The main series (for the frame count).
  * \param cross_frames The cross-resolution series (for the frame count).
  */
-void print_characteristics(int n, const std::vector<Frame>& main_frames,
+void printCharacteristics(int n, const std::vector<Frame>& main_frames,
                            const std::vector<Frame>& cross_frames) {
   int np = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &np);
@@ -751,7 +751,7 @@ void print_characteristics(int n, const std::vector<Frame>& main_frames,
  * \brief The lambda*(t) table's header.
  * \param n The box side.
  */
-void print_series_header(int n) {
+void printSeriesHeader(int n) {
   std::printf(
       "\n-- lambda*(t): %d^2, two unit loads per snapshot and per map "
       "(iters = e_x/e_y)\n",
@@ -767,7 +767,7 @@ void print_series_header(int n) {
  * \param frame The snapshot.
  * \param n     The box side (for the fractions).
  */
-void print_frame(const Frame& frame, int n) {
+void printFrame(const Frame& frame, int n) {
   const double cells = static_cast<double>(n) * static_cast<double>(n);
   const double band_fraction = static_cast<double>(frame.band_voxels) / cells;
   const double fb = static_cast<double>(frame.mid) / cells;
@@ -779,7 +779,7 @@ void print_frame(const Frame& frame, int n) {
         "   %6ld %9.4f %12.9f %9.6f %9.6f %7ld %7ld %-6s %10s %13.8g %13.8g "
         "%13.8g %13.8g\n",
         frame.step, frame.time, frame.f2_lever, band_fraction, fb,
-        frame.band_voxels, frame.fallback_voxels, map_name(kMaps[m]), iters,
+        frame.band_voxels, frame.fallback_voxels, mapName(kMaps[m]), iters,
         row.lambda[0][0], row.lambda[1][1],
         0.5 * (row.lambda[0][1] + row.lambda[1][0]), row.diag_mean);
   }
@@ -795,8 +795,8 @@ void print_frame(const Frame& frame, int n) {
  * \brief The reference self-check (the m6ref authority runs first).
  * \return The number of failed checks.
  */
-int check_reference_selfcheck() {
-  const m6ref::M6CheckReport report = m6ref::check_m6_reference_math();
+int checkReferenceSelfcheck() {
+  const m6ref::M6CheckReport report = m6ref::checkM6ReferenceMath();
   std::printf("m6ref self-check: %d comparisons, worst relative deviation "
               "%.3e\n",
               report.checks, report.worst_rel);
@@ -818,7 +818,7 @@ int check_reference_selfcheck() {
  * \param leg    The leg's name, for the messages.
  * \return The number of failed checks.
  */
-int check_frame_health(const std::vector<Frame>& frames, const char* leg) {
+int checkFrameHealth(const std::vector<Frame>& frames, const char* leg) {
   int failures = 0;
   for (const Frame& frame : frames) {
     for (int m = 0; m < kMapCount; ++m) {
@@ -826,7 +826,7 @@ int check_frame_health(const std::vector<Frame>& frames, const char* leg) {
         char label[160];
         std::snprintf(label, sizeof label,
                       "%s: %s step %ld load %d must converge and iterate",
-                      leg, map_name(kMaps[m]), frame.step, jj);
+                      leg, mapName(kMaps[m]), frame.step, jj);
         failures += check(frame.maps[m].converged[jj], label);
         failures += check(frame.maps[m].iters[jj] >= 1, label);
       }
@@ -845,20 +845,20 @@ int check_frame_health(const std::vector<Frame>& frames, const char* leg) {
  * \param frame The t = 0 frame.
  * \return The number of failed checks.
  */
-int check_anchor(const Frame& frame) {
+int checkAnchor(const Frame& frame) {
   int failures = 0;
   std::printf("\n-- t = 0 anchor (design note m6.pipeline_endtoend (d)): "
               "measured f2_lever = %.9f\n",
               frame.f2_lever);
   for (int m = 0; m < kMapCount; ++m) {
     const double anchor =
-        uniform_map_value(kMaps[m], frame.f2_lever, kLambda1, kLambda2);
+        uniformMapValue(kMaps[m], frame.f2_lever, kLambda1, kLambda2);
     char label[160];
-    std::snprintf(label, sizeof label, "anchor.%s.l11", map_name(kMaps[m]));
-    failures += gold::check_abs(label, frame.maps[m].lambda[0][0], anchor,
+    std::snprintf(label, sizeof label, "anchor.%s.l11", mapName(kMaps[m]));
+    failures += gold::checkAbs(label, frame.maps[m].lambda[0][0], anchor,
                                 kT0AnchorTol);
-    std::snprintf(label, sizeof label, "anchor.%s.l22", map_name(kMaps[m]));
-    failures += gold::check_abs(label, frame.maps[m].lambda[1][1], anchor,
+    std::snprintf(label, sizeof label, "anchor.%s.l22", mapName(kMaps[m]));
+    failures += gold::checkAbs(label, frame.maps[m].lambda[1][1], anchor,
                                 kT0AnchorTol);
   }
   return failures;
@@ -875,7 +875,7 @@ int check_anchor(const Frame& frame) {
  * \param leg    The leg's name.
  * \return The number of failed checks; the measured drift is printed.
  */
-int check_lever_invariant(const std::vector<Frame>& frames, const char* leg) {
+int checkLeverInvariant(const std::vector<Frame>& frames, const char* leg) {
   double worst = 0.0;
   for (const Frame& frame : frames) {
     worst = std::max(worst, std::abs(frame.f2_lever - frames.front().f2_lever));
@@ -885,7 +885,7 @@ int check_lever_invariant(const std::vector<Frame>& frames, const char* leg) {
               leg, worst);
   char label[160];
   std::snprintf(label, sizeof label, "lever_drift.%s", leg);
-  return gold::check_le(label, worst, kLeverDriftTol);
+  return gold::checkLe(label, worst, kLeverDriftTol);
 }
 
 /**
@@ -911,7 +911,7 @@ int check_lever_invariant(const std::vector<Frame>& frames, const char* leg) {
  * \param leg    The leg's name.
  * \return The number of failed checks.
  */
-int check_envelopes(const std::vector<Frame>& frames, int n, const char* leg) {
+int checkEnvelopes(const std::vector<Frame>& frames, int n, const char* leg) {
   int failures = 0;
   double min_lo = 1e30;
   double min_hi = 1e30;
@@ -925,11 +925,11 @@ int check_envelopes(const std::vector<Frame>& frames, int n, const char* leg) {
       double hi = 0.0;
       if (m == kThreshold) {
         const double f2_thr = static_cast<double>(frame.thr2) / cells;
-        lo = hs_minus(kLambda1, kLambda2, f2_thr);
-        hi = hs_plus(kLambda1, kLambda2, f2_thr);
+        lo = hsMinus(kLambda1, kLambda2, f2_thr);
+        hi = hsPlus(kLambda1, kLambda2, f2_thr);
       } else {
-        lo = hs_minus(kLambda1, kLambda2, f2_pure);
-        hi = hs_plus(kLambda1, kLambda2, std::min(1.0, f2_pure + fb));
+        lo = hsMinus(kLambda1, kLambda2, f2_pure);
+        hi = hsPlus(kLambda1, kLambda2, std::min(1.0, f2_pure + fb));
       }
       const bool point = (hi - lo) <= kEnvelopeDegenerateWidth;
       for (int d = 0; d < 2; ++d) {
@@ -944,7 +944,7 @@ int check_envelopes(const std::vector<Frame>& frames, int n, const char* leg) {
           std::fprintf(stderr,
                        "FAIL: envelope %s: %s step %ld t %.2f l*_%d%d = "
                        "%.9g outside [%.9g, %.9g]\n",
-                       leg, map_name(kMaps[m]), frame.step, frame.time, d + 1,
+                       leg, mapName(kMaps[m]), frame.step, frame.time, d + 1,
                        d + 1, value, lo, hi);
           ++failures;
         }
@@ -964,9 +964,9 @@ int check_envelopes(const std::vector<Frame>& frames, int n, const char* leg) {
   }
   char label[160];
   std::snprintf(label, sizeof label, "envelope.%s.lo_margin", leg);
-  failures += gold::check_le(label, -min_lo, -kEnvelopeMarginFloor);
+  failures += gold::checkLe(label, -min_lo, -kEnvelopeMarginFloor);
   std::snprintf(label, sizeof label, "envelope.%s.hi_margin", leg);
-  failures += gold::check_le(label, -min_hi, -kEnvelopeMarginFloor);
+  failures += gold::checkLe(label, -min_hi, -kEnvelopeMarginFloor);
   return failures;
 }
 
@@ -982,7 +982,7 @@ int check_envelopes(const std::vector<Frame>& frames, int n, const char* leg) {
  * \param plateau  OUT: the window's mean diagonal value per map.
  * \return The number of failed checks.
  */
-int check_plateau(const std::vector<Frame>& frames, double plateau[kMapCount]) {
+int checkPlateau(const std::vector<Frame>& frames, double plateau[kMapCount]) {
   int failures = 0;
   std::vector<const Frame*> window;
   for (const Frame& frame : frames) {
@@ -1009,10 +1009,10 @@ int check_plateau(const std::vector<Frame>& frames, double plateau[kMapCount]) {
             window.front()->maps[m].diag_mean -
         1.0;
     char label[160];
-    std::snprintf(label, sizeof label, "plateau.drift.%s", map_name(kMaps[m]));
-    failures += gold::check_le(label, std::abs(drift), kPlateauDriftTol);
+    std::snprintf(label, sizeof label, "plateau.drift.%s", mapName(kMaps[m]));
+    failures += gold::checkLe(label, std::abs(drift), kPlateauDriftTol);
     std::printf("   %-6s window mean %.9f, drift %+.4f %%\n",
-                map_name(kMaps[m]), plateau[m], 100.0 * drift);
+                mapName(kMaps[m]), plateau[m], 100.0 * drift);
   }
 
   // The window tooth: the aggregate window displacement against the
@@ -1062,10 +1062,10 @@ int check_plateau(const std::vector<Frame>& frames, double plateau[kMapCount]) {
  *
  * \param frames  The main series.
  * \param n       The box side.
- * \param plateau The plateau values from check_plateau().
+ * \param plateau The plateau values from checkPlateau().
  * \return The number of failed checks.
  */
-int check_correlate(const std::vector<Frame>& frames, int n,
+int checkCorrelate(const std::vector<Frame>& frames, int n,
                     const double plateau[kMapCount]) {
   const double cells = static_cast<double>(n) * static_cast<double>(n);
   std::vector<double> fb;
@@ -1087,16 +1087,16 @@ int check_correlate(const std::vector<Frame>& frames, int n,
     }
     const double r = pearson(deviation, fb);
     char label[160];
-    std::snprintf(label, sizeof label, "correlate.%s", map_name(kMaps[m]));
+    std::snprintf(label, sizeof label, "correlate.%s", mapName(kMaps[m]));
     if (m == kThreshold) {
       std::printf("   %-6s r = %+.4f (recorded, not asserted: the threshold's "
                   "property field is constant inside the band)\n",
-                  map_name(kMaps[m]), r);
+                  mapName(kMaps[m]), r);
       gold::record(label, r);
     } else {
-      failures += gold::check_le(label, -std::abs(r), -kCorrelateFloor);
+      failures += gold::checkLe(label, -std::abs(r), -kCorrelateFloor);
       std::printf("   %-6s r = %+.4f (sign free, R13)\n",
-                  map_name(kMaps[m]), r);
+                  mapName(kMaps[m]), r);
     }
   }
   return failures;
@@ -1112,20 +1112,20 @@ int check_correlate(const std::vector<Frame>& frames, int n,
  * \param plateau64  The 64^2 plateau means.
  * \return The number of failed checks.
  */
-int check_cross_resolution(const double plateau128[kMapCount],
+int checkCrossResolution(const double plateau128[kMapCount],
                            const double plateau64[kMapCount]) {
   std::printf("\n-- cross-resolution plateau (window means, 64^2 vs 128^2)\n");
   int failures = 0;
   for (int m = 0; m < kMapCount; ++m) {
     const double rel =
-        relative_error(plateau64[m], plateau128[m]);
+        relativeError(plateau64[m], plateau128[m]);
     char label[160];
     std::snprintf(label, sizeof label, "crossres.%s.plateau_rel",
-                  map_name(kMaps[m]));
+                  mapName(kMaps[m]));
     std::printf("   %-6s 64^2 %.9f vs 128^2 %.9f: rel %.4f %%\n",
-                map_name(kMaps[m]), plateau64[m], plateau128[m], 100.0 * rel);
+                mapName(kMaps[m]), plateau64[m], plateau128[m], 100.0 * rel);
     if (m == kThreshold || m == kH) {
-      failures += gold::check_le(label, rel, kCrossResTol);
+      failures += gold::checkLe(label, rel, kCrossResTol);
     } else {
       gold::record(label, rel);
     }
@@ -1142,11 +1142,11 @@ int check_cross_resolution(const double plateau128[kMapCount],
  *
  * \return The number of failed checks.
  */
-int check_interval_halving() {
+int checkIntervalHalving() {
   const std::vector<Frame> fine =
-      run_series(kCrossN, kHalfSteps, kHalfEveryFine);
+      runSeries(kCrossN, kHalfSteps, kHalfEveryFine);
   const std::vector<Frame> coarse =
-      run_series(kCrossN, kHalfSteps, kHalfEveryCoarse);
+      runSeries(kCrossN, kHalfSteps, kHalfEveryCoarse);
   int failures = 0;
   int comparisons = 0;
   for (const Frame& coarse_frame : coarse) {
@@ -1167,20 +1167,20 @@ int check_interval_halving() {
     }
     std::snprintf(label, sizeof label, "interval_halving.step%ld.time",
                   coarse_frame.step);
-    failures += check_bit_equal(label, fine_frame->time, coarse_frame.time);
+    failures += checkBitEqual(label, fine_frame->time, coarse_frame.time);
     ++comparisons;
     std::snprintf(label, sizeof label, "interval_halving.step%ld.lever",
                   coarse_frame.step);
     failures +=
-        check_bit_equal(label, fine_frame->f2_lever, coarse_frame.f2_lever);
+        checkBitEqual(label, fine_frame->f2_lever, coarse_frame.f2_lever);
     ++comparisons;
     for (int m = 0; m < kMapCount; ++m) {
       for (int ii = 0; ii < 2; ++ii) {
         for (int jj = 0; jj < 2; ++jj) {
           std::snprintf(label, sizeof label,
                         "interval_halving.step%ld.%s.l%d%d",
-                        coarse_frame.step, map_name(kMaps[m]), ii + 1, jj + 1);
-          failures += check_bit_equal(label, fine_frame->maps[m].lambda[ii][jj],
+                        coarse_frame.step, mapName(kMaps[m]), ii + 1, jj + 1);
+          failures += checkBitEqual(label, fine_frame->maps[m].lambda[ii][jj],
                                       coarse_frame.maps[m].lambda[ii][jj]);
           ++comparisons;
         }
@@ -1210,30 +1210,30 @@ int check_interval_halving() {
  * \param pass2 OUT: the post-restart frame.
  * \return The number of failed checks.
  */
-int run_checkpoint_leg(const std::vector<Frame>& main_frames, Frame& pass1,
+int runCheckpointLeg(const std::vector<Frame>& main_frames, Frame& pass1,
                        Frame& pass2) {
   int failures = 0;
   {
     alouette::generated::FreeEnergy_spinodal_ch model;
     const SpectralGrid2D grid(kMainN, kMainN, kL, kL);
     StabilizedSemiImplicit solver(grid, model, kDt);
-    fill_ring_ic(solver, kMainN, kIcAmplitude);
-    const SlabBox slab = probe_slab(kMainN, kMainN, 1);
-    check_slab_alignment(solver, slab);
-    PhaseFieldMap map(grid, alouette::Runtime::mpi_comm(), kC1, kC2);
+    fillRingIc(solver, kMainN, kIcAmplitude);
+    const SlabBox slab = probeSlab(kMainN, kMainN, 1);
+    checkSlabAlignment(solver, slab);
+    PhaseFieldMap map(grid, alouette::Runtime::mpiComm(), kC1, kC2);
     for (long s = 1; s <= kCheckpointSteps; ++s) {
       solver.step();
     }
-    pass1 = analyse_snapshot(map, solver, kMainN, kCheckpointSteps);
-    solver.save_checkpoint(kCheckpointPath);
+    pass1 = analyseSnapshot(map, solver, kMainN, kCheckpointSteps);
+    solver.saveCheckpoint(kCheckpointPath);
   }
   {
     alouette::generated::FreeEnergy_spinodal_ch model;
     const SpectralGrid2D grid(kMainN, kMainN, kL, kL);
     StabilizedSemiImplicit solver(grid, model, kDt);
-    solver.load_checkpoint(kCheckpointPath);
-    PhaseFieldMap map(grid, alouette::Runtime::mpi_comm(), kC1, kC2);
-    pass2 = analyse_snapshot(map, solver, kMainN, kCheckpointSteps);
+    solver.loadCheckpoint(kCheckpointPath);
+    PhaseFieldMap map(grid, alouette::Runtime::mpiComm(), kC1, kC2);
+    pass2 = analyseSnapshot(map, solver, kMainN, kCheckpointSteps);
   }
 
   int comparisons = 0;
@@ -1242,15 +1242,15 @@ int run_checkpoint_leg(const std::vector<Frame>& main_frames, Frame& pass1,
     for (int ii = 0; ii < 2; ++ii) {
       for (int jj = 0; jj < 2; ++jj) {
         std::snprintf(label, sizeof label, "checkpoint.%s.l%d%d",
-                      map_name(kMaps[m]), ii + 1, jj + 1);
-        failures += check_bit_equal(label, pass1.maps[m].lambda[ii][jj],
+                      mapName(kMaps[m]), ii + 1, jj + 1);
+        failures += checkBitEqual(label, pass1.maps[m].lambda[ii][jj],
                                     pass2.maps[m].lambda[ii][jj]);
         ++comparisons;
       }
     }
   }
-  failures += check_bit_equal("checkpoint.time", pass1.time, pass2.time);
-  failures += check_bit_equal("checkpoint.lever", pass1.f2_lever,
+  failures += checkBitEqual("checkpoint.time", pass1.time, pass2.time);
+  failures += checkBitEqual("checkpoint.lever", pass1.f2_lever,
                               pass2.f2_lever);
   failures += check(pass1.band_voxels == pass2.band_voxels,
                     "checkpoint: the band count moved across the round trip");
@@ -1269,9 +1269,9 @@ int run_checkpoint_leg(const std::vector<Frame>& main_frames, Frame& pass1,
       for (int ii = 0; ii < 2; ++ii) {
         for (int jj = 0; jj < 2; ++jj) {
           std::snprintf(label, sizeof label, "replay.%s.l%d%d",
-                        map_name(kMaps[m]), ii + 1, jj + 1);
+                        mapName(kMaps[m]), ii + 1, jj + 1);
           replay_mismatches +=
-              check_bit_equal(label, frame.maps[m].lambda[ii][jj],
+              checkBitEqual(label, frame.maps[m].lambda[ii][jj],
                               pass1.maps[m].lambda[ii][jj]);
         }
       }
@@ -1299,7 +1299,7 @@ int run_checkpoint_leg(const std::vector<Frame>& main_frames, Frame& pass1,
  * \param cross_frames The cross-resolution series.
  * \return The number of failed checks.
  */
-int check_fallbacks(const Frame& pass1, const Frame& pass2,
+int checkFallbacks(const Frame& pass1, const Frame& pass2,
                     const std::vector<Frame>& main_frames,
                     const std::vector<Frame>& cross_frames) {
   long total = pass1.fallback_voxels + pass2.fallback_voxels;
@@ -1323,27 +1323,27 @@ int run() {
   const auto test_start = std::chrono::steady_clock::now();
   int failures = 0;
 
-  failures += check_reference_selfcheck();
+  failures += checkReferenceSelfcheck();
 
   const std::vector<Frame> main_frames =
-      run_series(kMainN, kMainSteps, kMainEvery);
+      runSeries(kMainN, kMainSteps, kMainEvery);
   const std::vector<Frame> cross_frames =
-      run_series(kCrossN, kMainSteps, kMainEvery);
-  print_characteristics(kMainN, main_frames, cross_frames);
+      runSeries(kCrossN, kMainSteps, kMainEvery);
+  printCharacteristics(kMainN, main_frames, cross_frames);
 
-  print_series_header(kMainN);
+  printSeriesHeader(kMainN);
   for (const Frame& frame : main_frames) {
-    print_frame(frame, kMainN);
+    printFrame(frame, kMainN);
   }
 
-  failures += check_frame_health(main_frames, "main");
-  failures += check_frame_health(cross_frames, "cross");
-  failures += check_anchor(main_frames.front());
-  failures += check_lever_invariant(main_frames, "main128");
-  failures += check_lever_invariant(cross_frames, "cross64");
+  failures += checkFrameHealth(main_frames, "main");
+  failures += checkFrameHealth(cross_frames, "cross");
+  failures += checkAnchor(main_frames.front());
+  failures += checkLeverInvariant(main_frames, "main128");
+  failures += checkLeverInvariant(cross_frames, "cross64");
 
-  failures += check_envelopes(main_frames, kMainN, "main128");
-  failures += check_envelopes(cross_frames, kCrossN, "cross64");
+  failures += checkEnvelopes(main_frames, kMainN, "main128");
+  failures += checkEnvelopes(cross_frames, kCrossN, "cross64");
 
   // The symmetry of the 2x2 block (recorded, checked at the measured pin).
   double max_asymmetry = 0.0;
@@ -1357,22 +1357,22 @@ int run() {
   }
   std::printf("   self-adjointness: max |l*_xy - l*_yx| over the run = %.3e\n",
               max_asymmetry);
-  failures += gold::check_abs("main128.symmetry", max_asymmetry, 0.0,
+  failures += gold::checkAbs("main128.symmetry", max_asymmetry, 0.0,
                               kSymmetryTol);
 
   double plateau128[kMapCount] = {0.0, 0.0, 0.0, 0.0};
   double plateau64[kMapCount] = {0.0, 0.0, 0.0, 0.0};
-  failures += check_plateau(main_frames, plateau128);
-  failures += check_plateau(cross_frames, plateau64);
-  failures += check_correlate(main_frames, kMainN, plateau128);
-  failures += check_cross_resolution(plateau128, plateau64);
+  failures += checkPlateau(main_frames, plateau128);
+  failures += checkPlateau(cross_frames, plateau64);
+  failures += checkCorrelate(main_frames, kMainN, plateau128);
+  failures += checkCrossResolution(plateau128, plateau64);
 
-  failures += check_interval_halving();
+  failures += checkIntervalHalving();
   Frame checkpoint_pass1;
   Frame checkpoint_pass2;
-  failures += run_checkpoint_leg(main_frames, checkpoint_pass1,
+  failures += runCheckpointLeg(main_frames, checkpoint_pass1,
                                  checkpoint_pass2);
-  failures += check_fallbacks(checkpoint_pass1, checkpoint_pass2, main_frames,
+  failures += checkFallbacks(checkpoint_pass1, checkpoint_pass2, main_frames,
                               cross_frames);
 
   const auto elapsed = std::chrono::duration<double>(

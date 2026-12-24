@@ -28,9 +28,9 @@ namespace materials {
 
 namespace {
 
-std::vector<int> extract_phase_ids_from_field(const Field<double>& phase_ids,
+std::vector<int> extractPhaseIdsFromField(const Field<double>& phase_ids,
                                               int nx, int ny, int nz) {
-  detail::require_host_slab_shape(phase_ids, nx, ny, nz, "phase_ids",
+  detail::requireHostSlabShape(phase_ids, nx, ny, nz, "phase_ids",
                                   "MultiMaterialMgisLaw");
   const std::size_t npoints = static_cast<std::size_t>(nx) *
                               static_cast<std::size_t>(ny) *
@@ -54,19 +54,19 @@ std::vector<int> extract_phase_ids_from_field(const Field<double>& phase_ids,
   return ids;
 }
 
-void validate_material_properties_empty_phase(
+void validateMaterialPropertiesEmptyPhase(
     const mgis::behaviour::Behaviour& behaviour, int nx, int ny, int nz,
     const std::map<std::string, Field<double>>& properties) {
   for (const auto& entry : properties) {
     const std::string& name = entry.first;
-    detail::require_host_slab_shape(entry.second, nx, ny, nz,
+    detail::requireHostSlabShape(entry.second, nx, ny, nz,
                                     "material property '" + name + "'",
                                     "MultiMaterialMgisLaw");
     if (!mgis::behaviour::contains(behaviour.mps, name)) {
       throw std::runtime_error(
           "MultiMaterialMgisLaw: behaviour '" + behaviour.behaviour +
           "' declares no material property '" + name + "'; declared: " +
-          detail::declared_names(behaviour.mps));
+          detail::declaredNames(behaviour.mps));
     }
     if (mgis::behaviour::getVariable(behaviour.mps, name).type !=
         mgis::behaviour::Variable::SCALAR) {
@@ -89,11 +89,11 @@ void validate_material_properties_empty_phase(
 MultiMaterialMgisLaw::MultiMaterialMgisLaw(
     int nx, int ny, int nz, const std::vector<int>& phase_ids,
     const std::vector<MgisPhaseSpec>& specs, double time_step)
-    : nx_(detail::checked_extent(nx, "nx", "MultiMaterialMgisLaw")),
-      ny_(detail::checked_extent(ny, "ny", "MultiMaterialMgisLaw")),
-      nz_(detail::checked_extent(nz, "nz", "MultiMaterialMgisLaw")),
+    : nx_(detail::checkedExtent(nx, "nx", "MultiMaterialMgisLaw")),
+      ny_(detail::checkedExtent(ny, "ny", "MultiMaterialMgisLaw")),
+      nz_(detail::checkedExtent(nz, "nz", "MultiMaterialMgisLaw")),
       dt_(time_step) {
-  if (!detail::is_physical_time_step(dt_)) {
+  if (!detail::isPhysicalTimeStep(dt_)) {
     throw std::invalid_argument("MultiMaterialMgisLaw: non-physical time step " +
                                 std::to_string(dt_) +
                                 " (must be finite and > 0)");
@@ -104,16 +104,16 @@ MultiMaterialMgisLaw::MultiMaterialMgisLaw(
 MultiMaterialMgisLaw::MultiMaterialMgisLaw(
     int nx, int ny, int nz, const Field<double>& phase_ids,
     const std::vector<MgisPhaseSpec>& specs, double time_step)
-    : nx_(detail::checked_extent(nx, "nx", "MultiMaterialMgisLaw")),
-      ny_(detail::checked_extent(ny, "ny", "MultiMaterialMgisLaw")),
-      nz_(detail::checked_extent(nz, "nz", "MultiMaterialMgisLaw")),
+    : nx_(detail::checkedExtent(nx, "nx", "MultiMaterialMgisLaw")),
+      ny_(detail::checkedExtent(ny, "ny", "MultiMaterialMgisLaw")),
+      nz_(detail::checkedExtent(nz, "nz", "MultiMaterialMgisLaw")),
       dt_(time_step) {
-  if (!detail::is_physical_time_step(dt_)) {
+  if (!detail::isPhysicalTimeStep(dt_)) {
     throw std::invalid_argument("MultiMaterialMgisLaw: non-physical time step " +
                                 std::to_string(dt_) +
                                 " (must be finite and > 0)");
   }
-  const auto ids = extract_phase_ids_from_field(phase_ids, nx_, ny_, nz_);
+  const auto ids = extractPhaseIdsFromField(phase_ids, nx_, ny_, nz_);
   initialize(ids, specs);
 }
 
@@ -154,9 +154,9 @@ void MultiMaterialMgisLaw::initialize(const std::vector<int>& phase_ids,
 
     PhaseState ps;
     ps.phase_id = spec.phase_id;
-    ps.ng = detail::mgis_component_count(spec.hypothesis);
-    ps.hypothesis = detail::to_mgis_hypothesis(spec.hypothesis);
-    ps.behaviour = detail::load_behaviour_or_throw(
+    ps.ng = detail::mgisComponentCount(spec.hypothesis);
+    ps.hypothesis = detail::toMgisHypothesis(spec.hypothesis);
+    ps.behaviour = detail::loadBehaviourOrThrow(
         spec.library_path, spec.behaviour_name, ps.hypothesis,
         MgisFiniteStrainStress::Cauchy, "MultiMaterialMgisLaw");
     if (ps.behaviour.btype !=
@@ -180,9 +180,9 @@ void MultiMaterialMgisLaw::initialize(const std::vector<int>& phase_ids,
     const bool plane_strain =
         ps.hypothesis == mgis::behaviour::Hypothesis::PLANESTRAIN;
     if (spec.rotation.has_value()) {
-      detail::validate_rotation_matrix(*spec.rotation, "MultiMaterialMgisLaw");
+      detail::validateRotationMatrix(*spec.rotation, "MultiMaterialMgisLaw");
       if (plane_strain) {
-        detail::check_plane_strain_rotation(*spec.rotation,
+        detail::checkPlaneStrainRotation(*spec.rotation,
                                             "MultiMaterialMgisLaw");
       }
       ps.has_rotation = true;
@@ -212,7 +212,7 @@ void MultiMaterialMgisLaw::initialize(const std::vector<int>& phase_ids,
         ps.hypothesis == mgis::behaviour::Hypothesis::PLANESTRAIN;
 
     if (!spec.rotation_fields.empty()) {
-      auto all_rot = detail::validate_and_pack_rotation_fields(
+      auto all_rot = detail::validateAndPackRotationFields(
           spec.rotation_fields, nx_, ny_, nz_, plane_strain,
           "MultiMaterialMgisLaw");
       ps.has_rotation = true;
@@ -223,18 +223,18 @@ void MultiMaterialMgisLaw::initialize(const std::vector<int>& phase_ids,
       }
     }
 
-    detail::validate_scalar_esv(ps.behaviour, "Temperature",
+    detail::validateScalarEsv(ps.behaviour, "Temperature",
                                 "MultiMaterialMgisLaw");
 
     if (ps.voxel_indices.empty()) {
-      validate_material_properties_empty_phase(ps.behaviour, nx_, ny_, nz_,
+      validateMaterialPropertiesEmptyPhase(ps.behaviour, nx_, ny_, nz_,
                                                spec.material_properties);
       continue;
     }
 
     ps.manager = std::make_unique<mgis::behaviour::MaterialDataManager>(
         ps.behaviour, static_cast<mgis::size_type>(ps.voxel_indices.size()));
-    detail::write_material_properties(
+    detail::writeMaterialProperties(
         ps.manager->s1, ps.behaviour, nx_, ny_, nz_, spec.material_properties,
         &ps.voxel_indices, "MultiMaterialMgisLaw");
     mgis::behaviour::setExternalStateVariable(
@@ -245,7 +245,7 @@ void MultiMaterialMgisLaw::initialize(const std::vector<int>& phase_ids,
   }
 }
 
-const MultiMaterialMgisLaw::PhaseState& MultiMaterialMgisLaw::find_phase(
+const MultiMaterialMgisLaw::PhaseState& MultiMaterialMgisLaw::findPhase(
     int phase_id) const {
   const auto it = phase_index_.find(phase_id);
   if (it == phase_index_.end()) {
@@ -255,10 +255,10 @@ const MultiMaterialMgisLaw::PhaseState& MultiMaterialMgisLaw::find_phase(
   return phases_[it->second];
 }
 
-void MultiMaterialMgisLaw::set_time_step(double dt) {
-  if (!detail::is_physical_time_step(dt)) {
+void MultiMaterialMgisLaw::setTimeStep(double dt) {
+  if (!detail::isPhysicalTimeStep(dt)) {
     throw std::invalid_argument(
-        "MultiMaterialMgisLaw::set_time_step: non-physical time step " +
+        "MultiMaterialMgisLaw::setTimeStep: non-physical time step " +
         std::to_string(dt) + " (must be finite and > 0)");
   }
   dt_ = dt;
@@ -272,33 +272,33 @@ void MultiMaterialMgisLaw::commit() {
   }
 }
 
-void MultiMaterialMgisLaw::set_temperature(double temperature, bool update_s0) {
+void MultiMaterialMgisLaw::setTemperature(double temperature, bool update_s0) {
   if (!std::isfinite(temperature)) {
     throw std::invalid_argument(
-        "MultiMaterialMgisLaw::set_temperature: non-finite value " +
+        "MultiMaterialMgisLaw::setTemperature: non-finite value " +
         std::to_string(temperature));
   }
-  set_external_state_variable("Temperature", temperature, update_s0);
+  setExternalStateVariable("Temperature", temperature, update_s0);
 }
 
-void MultiMaterialMgisLaw::set_temperature(const Field<double>& temperature,
+void MultiMaterialMgisLaw::setTemperature(const Field<double>& temperature,
                                            bool update_s0) {
-  set_external_state_variable("Temperature", temperature, update_s0);
+  setExternalStateVariable("Temperature", temperature, update_s0);
 }
 
-void MultiMaterialMgisLaw::set_external_state_variable(const std::string& name,
+void MultiMaterialMgisLaw::setExternalStateVariable(const std::string& name,
                                                        double value,
                                                        bool update_s0) {
   if (!std::isfinite(value)) {
     throw std::invalid_argument(
-        "MultiMaterialMgisLaw::set_external_state_variable: non-finite value "
+        "MultiMaterialMgisLaw::setExternalStateVariable: non-finite value "
         "for '" +
         name + "'");
   }
   for (const auto& ps : phases_) {
-    detail::validate_scalar_esv(
+    detail::validateScalarEsv(
         ps.behaviour, name,
-        "MultiMaterialMgisLaw::set_external_state_variable");
+        "MultiMaterialMgisLaw::setExternalStateVariable");
   }
   const auto val = static_cast<mgis::real>(value);
   for (auto& ps : phases_) {
@@ -314,22 +314,22 @@ void MultiMaterialMgisLaw::set_external_state_variable(const std::string& name,
   }
 }
 
-void MultiMaterialMgisLaw::set_external_state_variable(
+void MultiMaterialMgisLaw::setExternalStateVariable(
     const std::string& name, const Field<double>& field, bool update_s0) {
-  detail::require_host_slab_shape(
+  detail::requireHostSlabShape(
       field, nx_, ny_, nz_, "external state variable '" + name + "'",
-      "MultiMaterialMgisLaw::set_external_state_variable");
+      "MultiMaterialMgisLaw::setExternalStateVariable");
   for (const auto& ps : phases_) {
-    detail::validate_scalar_esv(
+    detail::validateScalarEsv(
         ps.behaviour, name,
-        "MultiMaterialMgisLaw::set_external_state_variable");
+        "MultiMaterialMgisLaw::setExternalStateVariable");
   }
-  const double* const raw = field.host_data();
+  const double* const raw = field.hostData();
   const std::size_t npoints = field.size();
   for (std::size_t idx = 0; idx != npoints; ++idx) {
     if (!std::isfinite(raw[idx])) {
       throw std::invalid_argument(
-          "MultiMaterialMgisLaw::set_external_state_variable: non-finite "
+          "MultiMaterialMgisLaw::setExternalStateVariable: non-finite "
           "value for '" +
           name + "' at linear index " + std::to_string(idx));
     }
@@ -353,16 +353,16 @@ void MultiMaterialMgisLaw::set_external_state_variable(
   }
 }
 
-Field<double> MultiMaterialMgisLaw::internal_state_variable(
+Field<double> MultiMaterialMgisLaw::internalStateVariable(
     int phase_id, const std::string& name, int component,
     bool committed) const {
-  const PhaseState& ps = find_phase(phase_id);
-  const auto [offset, ncomp] = detail::resolve_isv(
+  const PhaseState& ps = findPhase(phase_id);
+  const auto [offset, ncomp] = detail::resolveIsv(
       ps.behaviour, ps.hypothesis, name, component,
-      "MultiMaterialMgisLaw::internal_state_variable");
+      "MultiMaterialMgisLaw::internalStateVariable");
   (void)ncomp;
   Field<double> out(name, nx_, ny_, nz_);
-  double* const dst = out.host_data();
+  double* const dst = out.hostData();
   std::fill_n(dst, out.size(), 0.0);
   if (ps.manager == nullptr) {
     return out;
@@ -378,43 +378,43 @@ Field<double> MultiMaterialMgisLaw::internal_state_variable(
   return out;
 }
 
-std::size_t MultiMaterialMgisLaw::phase_voxel_count(int phase_id) const {
-  return find_phase(phase_id).voxel_indices.size();
+std::size_t MultiMaterialMgisLaw::phaseVoxelCount(int phase_id) const {
+  return findPhase(phase_id).voxel_indices.size();
 }
 
-const mgis::behaviour::MaterialDataManager* MultiMaterialMgisLaw::phase_manager(
+const mgis::behaviour::MaterialDataManager* MultiMaterialMgisLaw::phaseManager(
     int phase_id) const {
-  return find_phase(phase_id).manager.get();
+  return findPhase(phase_id).manager.get();
 }
 
 void MultiMaterialMgisLaw::stress(const std::vector<Field<double>>& strain,
                                   std::vector<Field<double>>& sigma) {
-  detail::require_component_buffers(
+  detail::requireComponentBuffers(
       strain, sigma, detail::kStrainComponentCount,
       detail::kStrainComponentCount, "strain", "stress", nx_, ny_, nz_,
       "MultiMaterialMgisLaw::stress");
-  detail::require_finite_components(strain, nx_, ny_, nz_, "strain",
+  detail::requireFiniteComponents(strain, nx_, ny_, nz_, "strain",
                                     "MultiMaterialMgisLaw::stress");
   for (auto& ps : phases_) {
     if (ps.manager == nullptr) continue;
-    pack_phase_gradients(ps, strain);
-    detail::integrate_from_s0(
+    packPhaseGradients(ps, strain);
+    detail::integrateFromS0(
         *ps.manager, ps.behaviour,
         mgis::behaviour::IntegrationType::INTEGRATION_NO_TANGENT_OPERATOR, dt_,
         "MultiMaterialMgisLaw::stress");
-    unpack_phase_forces(ps, sigma);
+    unpackPhaseForces(ps, sigma);
   }
 }
 
-void MultiMaterialMgisLaw::stress_and_tangent(
+void MultiMaterialMgisLaw::stressAndTangent(
     const std::vector<Field<double>>& strain, std::vector<Field<double>>& sigma,
     std::vector<Field<double>>& tangent) {
-  detail::require_component_buffers(
+  detail::requireComponentBuffers(
       strain, sigma, detail::kStrainComponentCount,
       detail::kStrainComponentCount, "strain", "stress", nx_, ny_, nz_,
-      "MultiMaterialMgisLaw::stress_and_tangent");
-  detail::require_finite_components(strain, nx_, ny_, nz_, "strain",
-                                    "MultiMaterialMgisLaw::stress_and_tangent");
+      "MultiMaterialMgisLaw::stressAndTangent");
+  detail::requireFiniteComponents(strain, nx_, ny_, nz_, "strain",
+                                    "MultiMaterialMgisLaw::stressAndTangent");
   if (tangent.size() !=
       static_cast<std::size_t>(detail::kTangentComponentCount)) {
     tangent.clear();
@@ -424,32 +424,32 @@ void MultiMaterialMgisLaw::stress_and_tangent(
     }
   } else {
     for (std::size_t a = 0; a != tangent.size(); ++a) {
-      detail::require_host_slab_shape(
+      detail::requireHostSlabShape(
           tangent[a], nx_, ny_, nz_,
           "tangent component " + std::to_string(a),
-          "MultiMaterialMgisLaw::stress_and_tangent");
+          "MultiMaterialMgisLaw::stressAndTangent");
     }
   }
 
   for (auto& ps : phases_) {
     if (ps.manager == nullptr) continue;
-    pack_phase_gradients(ps, strain);
-    detail::integrate_from_s0(
+    packPhaseGradients(ps, strain);
+    detail::integrateFromS0(
         *ps.manager, ps.behaviour,
         mgis::behaviour::IntegrationType::INTEGRATION_CONSISTENT_TANGENT_OPERATOR,
-        dt_, "MultiMaterialMgisLaw::stress_and_tangent");
-    unpack_phase_forces(ps, sigma);
-    unpack_phase_tangent(ps, tangent);
+        dt_, "MultiMaterialMgisLaw::stressAndTangent");
+    unpackPhaseForces(ps, sigma);
+    unpackPhaseTangent(ps, tangent);
   }
 }
 
-void MultiMaterialMgisLaw::pack_phase_gradients(
+void MultiMaterialMgisLaw::packPhaseGradients(
     const PhaseState& phase, const std::vector<Field<double>>& strain) const {
   const bool plane_strain =
       phase.hypothesis == mgis::behaviour::Hypothesis::PLANESTRAIN;
-  const double* raw[6] = {strain[0].host_data(), strain[1].host_data(),
-                          strain[2].host_data(), strain[3].host_data(),
-                          strain[4].host_data(), strain[5].host_data()};
+  const double* raw[6] = {strain[0].hostData(), strain[1].hostData(),
+                          strain[2].hostData(), strain[3].hostData(),
+                          strain[4].hostData(), strain[5].hostData()};
   const auto stride =
       static_cast<std::size_t>(phase.manager->s1.gradients_stride);
   mgis::real* const gradients = phase.manager->s1.gradients.data();
@@ -469,7 +469,7 @@ void MultiMaterialMgisLaw::pack_phase_gradients(
       const auto& r = phase.rotation_is_field ? phase.phase_rotations[p]
                                               : phase.uniform_rotation;
       double eps_m[6] = {};
-      detail::rotate_sym_global_to_material(r, eps, eps_m);
+      detail::rotateSymGlobalToMaterial(r, eps, eps_m);
       std::copy_n(eps_m, 6, eps);
     }
     const std::size_t base = p * stride;
@@ -479,7 +479,7 @@ void MultiMaterialMgisLaw::pack_phase_gradients(
             static_cast<mgis::real>(eps[c]);
       }
     } else {
-      const int nf = detail::mgis_finite_tensor_count(phase.hypothesis);
+      const int nf = detail::mgisFiniteTensorCount(phase.hypothesis);
       const double f_m[9] = {1.0 + eps[0], 1.0 + eps[1], 1.0 + eps[2],
                              eps[3],       eps[3],       eps[4],
                              eps[4],       eps[5],       eps[5]};
@@ -491,7 +491,7 @@ void MultiMaterialMgisLaw::pack_phase_gradients(
   }
 }
 
-void MultiMaterialMgisLaw::unpack_phase_forces(
+void MultiMaterialMgisLaw::unpackPhaseForces(
     const PhaseState& phase, std::vector<Field<double>>& sigma) const {
   const bool plane_strain =
       phase.hypothesis == mgis::behaviour::Hypothesis::PLANESTRAIN;
@@ -499,9 +499,9 @@ void MultiMaterialMgisLaw::unpack_phase_forces(
       static_cast<std::size_t>(phase.manager->s1.thermodynamic_forces_stride);
   const mgis::real* const forces =
       phase.manager->s1.thermodynamic_forces.data();
-  double* dst[6] = {sigma[0].host_data(), sigma[1].host_data(),
-                    sigma[2].host_data(), sigma[3].host_data(),
-                    sigma[4].host_data(), sigma[5].host_data()};
+  double* dst[6] = {sigma[0].hostData(), sigma[1].hostData(),
+                    sigma[2].hostData(), sigma[3].hostData(),
+                    sigma[4].hostData(), sigma[5].hostData()};
 
   for (std::size_t p = 0; p != phase.voxel_indices.size(); ++p) {
     const std::size_t idx = phase.voxel_indices[p];
@@ -524,7 +524,7 @@ void MultiMaterialMgisLaw::unpack_phase_forces(
       const auto& r = phase.rotation_is_field ? phase.phase_rotations[p]
                                               : phase.uniform_rotation;
       double sig_g[6] = {};
-      detail::rotate_sym_material_to_global(r, sig_m, sig_g);
+      detail::rotateSymMaterialToGlobal(r, sig_m, sig_g);
       std::copy_n(sig_g, 6, sig_m);
     }
     for (int c = 0; c < detail::kStrainComponentCount; ++c) {
@@ -533,19 +533,19 @@ void MultiMaterialMgisLaw::unpack_phase_forces(
   }
 }
 
-void MultiMaterialMgisLaw::unpack_phase_tangent(
+void MultiMaterialMgisLaw::unpackPhaseTangent(
     const PhaseState& phase, std::vector<Field<double>>& tangent) const {
   const bool plane_strain =
       phase.hypothesis == mgis::behaviour::Hypothesis::PLANESTRAIN;
   const auto kstride = static_cast<std::size_t>(phase.manager->K_stride);
   const mgis::real* const K = phase.manager->K.data();
   const int nf = phase.is_finite_strain
-                     ? detail::mgis_finite_tensor_count(phase.hypothesis)
+                     ? detail::mgisFiniteTensorCount(phase.hypothesis)
                      : phase.ng;
 
   double* dst[36];
   for (int c = 0; c < detail::kTangentComponentCount; ++c) {
-    dst[c] = tangent[static_cast<std::size_t>(c)].host_data();
+    dst[c] = tangent[static_cast<std::size_t>(c)].hostData();
   }
 
   for (std::size_t p = 0; p != phase.voxel_indices.size(); ++p) {
@@ -587,7 +587,7 @@ void MultiMaterialMgisLaw::unpack_phase_tangent(
       const auto& r = phase.rotation_is_field ? phase.phase_rotations[p]
                                               : phase.uniform_rotation;
       double k_g[36] = {};
-      detail::rotate_sym_tangent_material_to_global(r, k_m, k_g);
+      detail::rotateSymTangentMaterialToGlobal(r, k_m, k_g);
       for (int c = 0; c < detail::kTangentComponentCount; ++c) {
         dst[c][idx] = k_g[c];
       }

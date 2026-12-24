@@ -37,22 +37,22 @@ constexpr std::size_t kMaxStateFields = 1024;
 constexpr double kLengthRelTol = 1e-12;
 constexpr int kCsvPrecision = 17;
 
-MPI_Comm as_comm(void* comm) { return core::to_mpi_comm(comm); }
+MPI_Comm asComm(void* comm) { return core::toMpiComm(comm); }
 
-void h5_fail(const std::string& what) {
+void h5Fail(const std::string& what) {
   throw std::runtime_error("field_state_h5: HDF5 failed to " + what);
 }
 
-hid_t h5_require(hid_t id, const std::string& what) {
+hid_t h5Require(hid_t id, const std::string& what) {
   if (id < 0) {
-    h5_fail(what);
+    h5Fail(what);
   }
   return id;
 }
 
-void h5_check(herr_t status, const std::string& what) {
+void h5Check(herr_t status, const std::string& what) {
   if (status < 0) {
-    h5_fail(what);
+    h5Fail(what);
   }
 }
 
@@ -87,7 +87,7 @@ class H5Id {
       id_ = -1;
       closer_ = nullptr;
       if (closer(id) < 0) {
-        h5_fail(what);
+        h5Fail(what);
       }
     }
   }
@@ -105,9 +105,9 @@ class H5Id {
   herr_t (*closer_)(hid_t){nullptr};
 };
 
-void require_scalar_attr(hid_t attr, const char* name, H5T_class_t want,
+void requireScalarAttr(hid_t attr, const char* name, H5T_class_t want,
                          const char* want_name) {
-  H5Id space(h5_require(H5Aget_space(attr),
+  H5Id space(h5Require(H5Aget_space(attr),
                         std::string("get dataspace of attribute ") + name),
              H5Sclose);
   const H5S_class_t sc = H5Sget_simple_extent_type(space.get());
@@ -119,7 +119,7 @@ void require_scalar_attr(hid_t attr, const char* name, H5T_class_t want,
     throw std::runtime_error(std::string("field_state_h5: attribute '") + name +
                              "' is not a scalar");
   }
-  H5Id type(h5_require(H5Aget_type(attr),
+  H5Id type(h5Require(H5Aget_type(attr),
                        std::string("get type of attribute ") + name),
             H5Tclose);
   if (H5Tget_class(type.get()) != want) {
@@ -128,74 +128,74 @@ void require_scalar_attr(hid_t attr, const char* name, H5T_class_t want,
   }
 }
 
-void write_int_attr(hid_t loc, const char* name, int value) {
-  H5Id space(h5_require(H5Screate(H5S_SCALAR), "create scalar dataspace"),
+void writeIntAttr(hid_t loc, const char* name, int value) {
+  H5Id space(h5Require(H5Screate(H5S_SCALAR), "create scalar dataspace"),
              H5Sclose);
-  H5Id attr(h5_require(H5Acreate2(loc, name, H5T_NATIVE_INT, space.get(),
+  H5Id attr(h5Require(H5Acreate2(loc, name, H5T_NATIVE_INT, space.get(),
                                   H5P_DEFAULT, H5P_DEFAULT),
                        std::string("create attribute ") + name),
             H5Aclose);
-  h5_check(H5Awrite(attr.get(), H5T_NATIVE_INT, &value), name);
+  h5Check(H5Awrite(attr.get(), H5T_NATIVE_INT, &value), name);
 }
 
-void write_double_attr(hid_t loc, const char* name, double value) {
-  H5Id space(h5_require(H5Screate(H5S_SCALAR), "create scalar dataspace"),
+void writeDoubleAttr(hid_t loc, const char* name, double value) {
+  H5Id space(h5Require(H5Screate(H5S_SCALAR), "create scalar dataspace"),
              H5Sclose);
-  H5Id attr(h5_require(H5Acreate2(loc, name, H5T_NATIVE_DOUBLE, space.get(),
+  H5Id attr(h5Require(H5Acreate2(loc, name, H5T_NATIVE_DOUBLE, space.get(),
                                   H5P_DEFAULT, H5P_DEFAULT),
                        std::string("create attribute ") + name),
             H5Aclose);
-  h5_check(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
+  h5Check(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
 }
 
-void write_string_attr(hid_t loc, const char* name, const std::string& value) {
-  H5Id strtype(h5_require(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
-  h5_check(H5Tset_size(strtype.get(), H5T_VARIABLE), "set variable string");
-  H5Id space(h5_require(H5Screate(H5S_SCALAR), "create scalar dataspace"),
+void writeStringAttr(hid_t loc, const char* name, const std::string& value) {
+  H5Id strtype(h5Require(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
+  h5Check(H5Tset_size(strtype.get(), H5T_VARIABLE), "set variable string");
+  H5Id space(h5Require(H5Screate(H5S_SCALAR), "create scalar dataspace"),
              H5Sclose);
-  H5Id attr(h5_require(H5Acreate2(loc, name, strtype.get(), space.get(),
+  H5Id attr(h5Require(H5Acreate2(loc, name, strtype.get(), space.get(),
                                   H5P_DEFAULT, H5P_DEFAULT),
                        std::string("create attribute ") + name),
             H5Aclose);
   const char* ptr = value.c_str();
-  h5_check(H5Awrite(attr.get(), strtype.get(), &ptr), name);
+  h5Check(H5Awrite(attr.get(), strtype.get(), &ptr), name);
 }
 
-int read_int_attr(hid_t loc, const char* name) {
+int readIntAttr(hid_t loc, const char* name) {
   H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
   if (attr.get() < 0) {
     throw std::runtime_error(std::string("field_state_h5: missing attribute '") +
                              name + "'");
   }
-  require_scalar_attr(attr.get(), name, H5T_INTEGER, "integer");
+  requireScalarAttr(attr.get(), name, H5T_INTEGER, "integer");
   int value = 0;
-  h5_check(H5Aread(attr.get(), H5T_NATIVE_INT, &value), name);
+  h5Check(H5Aread(attr.get(), H5T_NATIVE_INT, &value), name);
   return value;
 }
 
-double read_double_attr(hid_t loc, const char* name) {
+double readDoubleAttr(hid_t loc, const char* name) {
   H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
   if (attr.get() < 0) {
     throw std::runtime_error(std::string("field_state_h5: missing attribute '") +
                              name + "'");
   }
-  require_scalar_attr(attr.get(), name, H5T_FLOAT, "float");
+  requireScalarAttr(attr.get(), name, H5T_FLOAT, "float");
   double value = 0.0;
-  h5_check(H5Aread(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
+  h5Check(H5Aread(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
   return value;
 }
 
-std::string read_string_attr(hid_t loc, const char* name) {
-  H5Id strtype(h5_require(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
-  h5_check(H5Tset_size(strtype.get(), H5T_VARIABLE), "set variable string");
+std::string readStringAttr(hid_t loc, const char* name) {
+  H5Id strtype(h5Require(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
+  h5Check(H5Tset_size(strtype.get(), H5T_VARIABLE), "set variable string");
   H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
   if (attr.get() < 0) {
     throw std::runtime_error(std::string("field_state_h5: missing attribute '") +
                              name + "'");
   }
-  require_scalar_attr(attr.get(), name, H5T_STRING, "string");
+  requireScalarAttr(attr.get(), name, H5T_STRING, "string");
   char* raw = nullptr;
-  h5_check(H5Aread(attr.get(), strtype.get(), &raw), name);
+  h5Check(H5Aread(attr.get(), strtype.get(), &raw), name);
   const std::string out = (raw != nullptr) ? raw : "";
   if (raw != nullptr) {
     H5free_memory(raw);
@@ -203,7 +203,7 @@ std::string read_string_attr(hid_t loc, const char* name) {
   return out;
 }
 
-std::vector<std::string> parse_string_list(const std::string& json_text,
+std::vector<std::string> parseStringList(const std::string& json_text,
                                            const char* label) {
   const auto parsed = nlohmann::json::parse(json_text);
   if (!parsed.is_array() || parsed.size() > kMaxStateFields) {
@@ -222,7 +222,7 @@ std::vector<std::string> parse_string_list(const std::string& json_text,
   return out;
 }
 
-void check_close(const char* what, double got, double want) {
+void checkClose(const char* what, double got, double want) {
   const double scale = std::max(1.0, std::abs(want));
   if (!std::isfinite(got) || std::abs(got - want) > kLengthRelTol * scale) {
     throw std::runtime_error(std::string("field_state_h5: ") + what +
@@ -231,7 +231,7 @@ void check_close(const char* what, double got, double want) {
   }
 }
 
-void validate_dataset_space(hid_t fspace, const std::string& label, int nx,
+void validateDatasetSpace(hid_t fspace, const std::string& label, int nx,
                             int ny, int nz) {
   if (H5Sget_simple_extent_type(fspace) != H5S_SIMPLE ||
       H5Sget_simple_extent_ndims(fspace) != 3) {
@@ -239,7 +239,7 @@ void validate_dataset_space(hid_t fspace, const std::string& label, int nx,
                              "' is not a 3-D (nz, ny, nx) array");
   }
   hsize_t dims[3] = {0, 0, 0};
-  h5_check(H5Sget_simple_extent_dims(fspace, dims, nullptr),
+  h5Check(H5Sget_simple_extent_dims(fspace, dims, nullptr),
            "get dimensions of dataset " + label);
   if (dims[0] != static_cast<hsize_t>(nz) ||
       dims[1] != static_cast<hsize_t>(ny) ||
@@ -249,22 +249,22 @@ void validate_dataset_space(hid_t fspace, const std::string& label, int nx,
   }
 }
 
-H5Id slab_memory_space(int lnx, int lny, int lnz) {
+H5Id slabMemorySpace(int lnx, int lny, int lnz) {
   if (lnx <= 0 || lny <= 0 || lnz <= 0) {
-    return H5Id(h5_require(H5Screate(H5S_NULL), "create null dataspace"),
+    return H5Id(h5Require(H5Screate(H5S_NULL), "create null dataspace"),
                 H5Sclose);
   }
   const hsize_t mdims[3] = {static_cast<hsize_t>(lnz),
                             static_cast<hsize_t>(lny),
                             static_cast<hsize_t>(lnx)};
-  return H5Id(h5_require(H5Screate_simple(3, mdims, nullptr),
+  return H5Id(h5Require(H5Screate_simple(3, mdims, nullptr),
                          "create memory dataspace"),
               H5Sclose);
 }
 
-void select_slab(hid_t fspace, const CoefficientGrid& g) {
+void selectSlab(hid_t fspace, const CoefficientGrid& g) {
   if (g.local_nx <= 0 || g.local_ny <= 0 || g.local_nz <= 0) {
-    h5_check(H5Sselect_none(fspace), "select empty hyperslab");
+    h5Check(H5Sselect_none(fspace), "select empty hyperslab");
     return;
   }
   const hsize_t start[3] = {static_cast<hsize_t>(g.oz0),
@@ -273,12 +273,12 @@ void select_slab(hid_t fspace, const CoefficientGrid& g) {
   const hsize_t count[3] = {static_cast<hsize_t>(g.local_nz),
                             static_cast<hsize_t>(g.local_ny),
                             static_cast<hsize_t>(g.local_nx)};
-  h5_check(H5Sselect_hyperslab(fspace, H5S_SELECT_SET, start, nullptr, count,
+  h5Check(H5Sselect_hyperslab(fspace, H5S_SELECT_SET, start, nullptr, count,
                                nullptr),
            "select hyperslab");
 }
 
-OutputGrid output_grid_from_coeff(const CoefficientGrid& g) {
+OutputGrid outputGridFromCoeff(const CoefficientGrid& g) {
   OutputGrid og;
   og.global_nx = g.nx;
   og.global_ny = g.ny;
@@ -295,7 +295,7 @@ OutputGrid output_grid_from_coeff(const CoefficientGrid& g) {
   return og;
 }
 
-void ensure_parent_dir(const std::string& path, MPI_Comm comm, int rank) {
+void ensureParentDir(const std::string& path, MPI_Comm comm, int rank) {
   const std::filesystem::path parent = std::filesystem::path(path).parent_path();
   if (parent.empty()) {
     return;
@@ -312,26 +312,26 @@ void ensure_parent_dir(const std::string& path, MPI_Comm comm, int rank) {
     }
   }
   const std::string failure =
-      core::collective_failure(local_ok, local_msg, core::from_mpi_comm(comm));
+      core::collectiveFailure(local_ok, local_msg, core::fromMpiComm(comm));
   if (!failure.empty()) {
     throw std::runtime_error(failure);
   }
   MPI_Barrier(comm);
 }
 
-bool try_get_numeric(const Parameters::Value& value, double& out) noexcept {
+bool tryGetNumeric(const Parameters::Value& value, double& out) noexcept {
   if (value.is<double>()) {
-    out = value.get_or_throw<double>("");
+    out = value.getOrThrow<double>("");
     return true;
   }
   if (value.is<int>()) {
-    out = static_cast<double>(value.get_or_throw<int>(""));
+    out = static_cast<double>(value.getOrThrow<int>(""));
     return true;
   }
   return false;
 }
 
-void write_h5_field_dataset(hid_t group, const std::string& dset_name,
+void writeH5FieldDataset(hid_t group, const std::string& dset_name,
                             const Field<double>& field, hid_t fspace,
                             hid_t mspace, hid_t dxpl, bool empty,
                             void* opaque_comm) {
@@ -345,7 +345,7 @@ void write_h5_field_dataset(hid_t group, const std::string& dset_name,
       const auto [nx, ny, nz] = field.shape3();
       staged = std::make_unique<Field<double>>(dset_name, nx, ny, nz,
                                                FieldResidency::Host);
-      staged->copy_from(field);
+      staged->copyFrom(field);
       data_ptr = staged->data();
     }
   }
@@ -353,7 +353,7 @@ void write_h5_field_dataset(hid_t group, const std::string& dset_name,
   H5Id dset(H5Dcreate2(group, dset_name.c_str(), H5T_NATIVE_DOUBLE, fspace,
                        H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
             H5Oclose);
-  const std::string create_failure = core::collective_failure(
+  const std::string create_failure = core::collectiveFailure(
       dset.get() >= 0, "field_state_h5: failed to create dataset " + dset_name,
       opaque_comm);
   if (!create_failure.empty()) {
@@ -372,7 +372,7 @@ void write_h5_field_dataset(hid_t group, const std::string& dset_name,
     close_ok = false;
     close_msg = e.what();
   }
-  const std::string write_failure = core::collective_failure(
+  const std::string write_failure = core::collectiveFailure(
       write_status >= 0 && close_ok,
       write_status >= 0 ? close_msg
                         : "field_state_h5: failed to write dataset " + dset_name,
@@ -382,23 +382,23 @@ void write_h5_field_dataset(hid_t group, const std::string& dset_name,
   }
 }
 
-void read_h5_field_dataset(hid_t group, const std::string& dset_name,
+void readH5FieldDataset(hid_t group, const std::string& dset_name,
                            const std::string& full_label,
                            const CoefficientGrid& g, hid_t mspace, hid_t dxpl,
                            bool empty, std::vector<double>& buffer,
                            void* opaque_comm) {
   H5Id dset;
   H5Id fspace;
-  core::collective_guard(opaque_comm, "field_state_h5", [&] {
+  core::collectiveGuard(opaque_comm, "field_state_h5", [&] {
     dset = H5Id(H5Dopen2(group, dset_name.c_str(), H5P_DEFAULT), H5Oclose);
     if (dset.get() < 0) {
       throw std::runtime_error("missing dataset '" + full_label + "'");
     }
-    fspace = H5Id(h5_require(H5Dget_space(dset.get()),
+    fspace = H5Id(h5Require(H5Dget_space(dset.get()),
                              "get dataspace of dataset " + full_label),
                   H5Sclose);
-    validate_dataset_space(fspace.get(), full_label, g.nx, g.ny, g.nz);
-    select_slab(fspace.get(), g);
+    validateDatasetSpace(fspace.get(), full_label, g.nx, g.ny, g.nz);
+    selectSlab(fspace.get(), g);
   });
 
   const std::size_t n_local =
@@ -420,7 +420,7 @@ void read_h5_field_dataset(hid_t group, const std::string& dset_name,
     close_ok = false;
     close_msg = e.what();
   }
-  const std::string read_failure = core::collective_failure(
+  const std::string read_failure = core::collectiveFailure(
       read_status >= 0 && close_ok,
       read_status >= 0 ? close_msg
                        : "field_state_h5: failed to read dataset " + full_label,
@@ -430,7 +430,7 @@ void read_h5_field_dataset(hid_t group, const std::string& dset_name,
   }
 }
 
-void commit_buffer_to_field(const std::vector<double>& buffer,
+void commitBufferToField(const std::vector<double>& buffer,
                             Field<double>& field) {
   if (field.size() == 0) {
     return;
@@ -442,30 +442,30 @@ void commit_buffer_to_field(const std::vector<double>& buffer,
   const auto [nx, ny, nz] = field.shape3();
   Field<double> host_tmp("h5_stage", nx, ny, nz, FieldResidency::Host);
   std::copy(buffer.begin(), buffer.end(), host_tmp.data());
-  field.copy_from(host_tmp);
+  field.copyFrom(host_tmp);
 }
 
 }  // namespace
 
-void save_field_state_h5(const std::string& path, const FieldState& state,
+void saveFieldStateH5(const std::string& path, const FieldState& state,
                          double t, double dt, const Parameters& metrics,
                          void* mpi_comm) {
-  MPI_Comm comm = as_comm(mpi_comm);
-  void* opaque_comm = core::from_mpi_comm(comm);
+  MPI_Comm comm = asComm(mpi_comm);
+  void* opaque_comm = core::fromMpiComm(comm);
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
 
   const CoefficientGrid& g = state.geometry();
-  const auto names = state.field_names();
+  const auto names = state.fieldNames();
   std::vector<std::string> history_names;
   for (const auto& name : names) {
-    if (state.has_history(name)) {
+    if (state.hasHistory(name)) {
       history_names.push_back(name);
     }
   }
 
   std::string metrics_json;
-  core::collective_guard(opaque_comm, "save_field_state_h5", [&] {
+  core::collectiveGuard(opaque_comm, "saveFieldStateH5", [&] {
     if (path.empty()) {
       throw std::invalid_argument("path must not be empty");
     }
@@ -482,41 +482,41 @@ void save_field_state_h5(const std::string& path, const FieldState& state,
         g.oy0 + g.local_ny > g.ny || g.oz0 + g.local_nz > g.nz) {
       throw std::invalid_argument("local slab does not fit global grid");
     }
-    metrics_json = metrics.to_json_string();
+    metrics_json = metrics.toJsonString();
   });
 
-  ensure_parent_dir(path, comm, rank);
+  ensureParentDir(path, comm, rank);
 
-  H5Id fapl(h5_require(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
+  H5Id fapl(h5Require(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
             H5Pclose);
-  h5_check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
+  h5Check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
            "enable parallel HDF5");
 
   const std::string tmp_path = path + ".tmp";
   H5Id file(H5Fcreate(tmp_path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl.get()),
             H5Fclose);
-  const std::string create_failure = core::collective_failure(
+  const std::string create_failure = core::collectiveFailure(
       file.get() >= 0, "field_state_h5: failed to create " + tmp_path,
       opaque_comm);
   if (!create_failure.empty()) {
     throw std::runtime_error(create_failure);
   }
 
-  core::collective_guard(opaque_comm, "save_field_state_h5", [&] {
-    write_string_attr(file.get(), "format", kStateFormatTag);
-    write_int_attr(file.get(), "format_version", kStateFormatVersion);
-    write_int_attr(file.get(), "nx", g.nx);
-    write_int_attr(file.get(), "ny", g.ny);
-    write_int_attr(file.get(), "nz", g.nz);
-    write_double_attr(file.get(), "lx", g.lx);
-    write_double_attr(file.get(), "ly", g.ly);
-    write_double_attr(file.get(), "lz", g.lz);
-    write_double_attr(file.get(), "time", t);
-    write_double_attr(file.get(), "dt", dt);
-    write_string_attr(file.get(), "metrics_json", metrics_json);
-    write_string_attr(file.get(), "field_names_json",
+  core::collectiveGuard(opaque_comm, "saveFieldStateH5", [&] {
+    writeStringAttr(file.get(), "format", kStateFormatTag);
+    writeIntAttr(file.get(), "format_version", kStateFormatVersion);
+    writeIntAttr(file.get(), "nx", g.nx);
+    writeIntAttr(file.get(), "ny", g.ny);
+    writeIntAttr(file.get(), "nz", g.nz);
+    writeDoubleAttr(file.get(), "lx", g.lx);
+    writeDoubleAttr(file.get(), "ly", g.ly);
+    writeDoubleAttr(file.get(), "lz", g.lz);
+    writeDoubleAttr(file.get(), "time", t);
+    writeDoubleAttr(file.get(), "dt", dt);
+    writeStringAttr(file.get(), "metrics_json", metrics_json);
+    writeStringAttr(file.get(), "field_names_json",
                       nlohmann::json(names).dump());
-    write_string_attr(file.get(), "history_fields_json",
+    writeStringAttr(file.get(), "history_fields_json",
                       nlohmann::json(history_names).dump());
   });
 
@@ -528,22 +528,22 @@ void save_field_state_h5(const std::string& path, const FieldState& state,
   H5Id dxpl;
   H5Id current_group;
   H5Id previous_group;
-  core::collective_guard(opaque_comm, "save_field_state_h5", [&] {
-    fspace = H5Id(h5_require(H5Screate_simple(3, dims, nullptr),
+  core::collectiveGuard(opaque_comm, "saveFieldStateH5", [&] {
+    fspace = H5Id(h5Require(H5Screate_simple(3, dims, nullptr),
                              "create file dataspace"),
                   H5Sclose);
-    mspace = slab_memory_space(g.local_nx, g.local_ny, g.local_nz);
-    select_slab(fspace.get(), g);
-    dxpl = H5Id(h5_require(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
+    mspace = slabMemorySpace(g.local_nx, g.local_ny, g.local_nz);
+    selectSlab(fspace.get(), g);
+    dxpl = H5Id(h5Require(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
                 H5Pclose);
-    h5_check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
+    h5Check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
              "enable collective transfer");
-    current_group = H5Id(h5_require(H5Gcreate2(file.get(), "current",
+    current_group = H5Id(h5Require(H5Gcreate2(file.get(), "current",
                                                H5P_DEFAULT, H5P_DEFAULT,
                                                H5P_DEFAULT),
                                     "create current group"),
                          H5Gclose);
-    previous_group = H5Id(h5_require(H5Gcreate2(file.get(), "previous",
+    previous_group = H5Id(h5Require(H5Gcreate2(file.get(), "previous",
                                                 H5P_DEFAULT, H5P_DEFAULT,
                                                 H5P_DEFAULT),
                                      "create previous group"),
@@ -552,17 +552,17 @@ void save_field_state_h5(const std::string& path, const FieldState& state,
 
   const bool empty = (g.local_nx <= 0 || g.local_ny <= 0 || g.local_nz <= 0);
   for (const auto& name : names) {
-    write_h5_field_dataset(current_group.get(), name, state.current(name),
+    writeH5FieldDataset(current_group.get(), name, state.current(name),
                            fspace.get(), mspace.get(), dxpl.get(), empty,
                            opaque_comm);
   }
   for (const auto& name : history_names) {
-    write_h5_field_dataset(previous_group.get(), name, state.previous(name),
+    writeH5FieldDataset(previous_group.get(), name, state.previous(name),
                            fspace.get(), mspace.get(), dxpl.get(), empty,
                            opaque_comm);
   }
 
-  core::collective_guard(opaque_comm, "save_field_state_h5", [&] {
+  core::collectiveGuard(opaque_comm, "saveFieldStateH5", [&] {
     previous_group.close("close previous group");
     current_group.close("close current group");
     dxpl.close("close transfer list");
@@ -580,34 +580,34 @@ void save_field_state_h5(const std::string& path, const FieldState& state,
     std::filesystem::rename(tmp_path, path, ec);
     if (ec) {
       rename_ok = false;
-      rename_msg = "save_field_state_h5: failed to rename '" + tmp_path +
+      rename_msg = "saveFieldStateH5: failed to rename '" + tmp_path +
                    "' to '" + path + "': " + ec.message();
     }
   }
   const std::string rename_failure =
-      core::collective_failure(rename_ok, rename_msg, opaque_comm);
+      core::collectiveFailure(rename_ok, rename_msg, opaque_comm);
   if (!rename_failure.empty()) {
     throw std::runtime_error(rename_failure);
   }
 }
 
-FieldStateCheckpointInfo load_field_state_h5(const std::string& path,
+FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
                                              FieldState& state,
                                              void* mpi_comm) {
-  MPI_Comm comm = as_comm(mpi_comm);
-  void* opaque_comm = core::from_mpi_comm(comm);
+  MPI_Comm comm = asComm(mpi_comm);
+  void* opaque_comm = core::fromMpiComm(comm);
 
   if (path.empty()) {
-    throw std::invalid_argument("load_field_state_h5: path must not be empty");
+    throw std::invalid_argument("loadFieldStateH5: path must not be empty");
   }
 
-  H5Id fapl(h5_require(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
+  H5Id fapl(h5Require(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
             H5Pclose);
-  h5_check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
+  h5Check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
            "enable parallel HDF5");
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
-  const std::string open_failure = core::collective_failure(
+  const std::string open_failure = core::collectiveFailure(
       file.get() >= 0, "field_state_h5: failed to open '" + path + "'",
       opaque_comm);
   if (!open_failure.empty()) {
@@ -621,48 +621,48 @@ FieldStateCheckpointInfo load_field_state_h5(const std::string& path,
   H5Id mspace;
   H5Id dxpl;
 
-  core::collective_guard(opaque_comm, "load_field_state_h5", [&] {
-    const std::string format = read_string_attr(file.get(), "format");
+  core::collectiveGuard(opaque_comm, "loadFieldStateH5", [&] {
+    const std::string format = readStringAttr(file.get(), "format");
     if (format != kStateFormatTag) {
       throw std::runtime_error("unexpected checkpoint format '" + format + "'");
     }
-    const int version = read_int_attr(file.get(), "format_version");
+    const int version = readIntAttr(file.get(), "format_version");
     if (version != kStateFormatVersion) {
       throw std::runtime_error("unsupported checkpoint format version " +
                                std::to_string(version));
     }
-    info.nx = read_int_attr(file.get(), "nx");
-    info.ny = read_int_attr(file.get(), "ny");
-    info.nz = read_int_attr(file.get(), "nz");
+    info.nx = readIntAttr(file.get(), "nx");
+    info.ny = readIntAttr(file.get(), "ny");
+    info.nz = readIntAttr(file.get(), "nz");
     if (info.nx != g.nx || info.ny != g.ny || info.nz != g.nz) {
       throw std::runtime_error("grid extent mismatch");
     }
-    info.lx = read_double_attr(file.get(), "lx");
-    info.ly = read_double_attr(file.get(), "ly");
-    info.lz = read_double_attr(file.get(), "lz");
-    check_close("lx", info.lx, g.lx);
-    check_close("ly", info.ly, g.ly);
-    check_close("lz", info.lz, g.lz);
-    info.time = read_double_attr(file.get(), "time");
-    info.dt = read_double_attr(file.get(), "dt");
+    info.lx = readDoubleAttr(file.get(), "lx");
+    info.ly = readDoubleAttr(file.get(), "ly");
+    info.lz = readDoubleAttr(file.get(), "lz");
+    checkClose("lx", info.lx, g.lx);
+    checkClose("ly", info.ly, g.ly);
+    checkClose("lz", info.lz, g.lz);
+    info.time = readDoubleAttr(file.get(), "time");
+    info.dt = readDoubleAttr(file.get(), "dt");
     if (!std::isfinite(info.time) || !std::isfinite(info.dt)) {
       throw std::runtime_error("non-finite time or dt in checkpoint");
     }
     info.metrics =
-        Parameters::from_json_string(read_string_attr(file.get(), "metrics_json"));
-    info.field_names = parse_string_list(
-        read_string_attr(file.get(), "field_names_json"), "field_names_json");
-    info.history_fields = parse_string_list(
-        read_string_attr(file.get(), "history_fields_json"),
+        Parameters::fromJsonString(readStringAttr(file.get(), "metrics_json"));
+    info.field_names = parseStringList(
+        readStringAttr(file.get(), "field_names_json"), "field_names_json");
+    info.history_fields = parseStringList(
+        readStringAttr(file.get(), "history_fields_json"),
         "history_fields_json");
 
-    const auto state_names = state.field_names();
+    const auto state_names = state.fieldNames();
     if (info.field_names != state_names) {
       throw std::runtime_error("field names do not match target FieldState");
     }
     std::vector<std::string> state_history;
     for (const auto& name : state_names) {
-      if (state.has_history(name)) {
+      if (state.hasHistory(name)) {
         state_history.push_back(name);
       }
     }
@@ -680,28 +680,28 @@ FieldStateCheckpointInfo load_field_state_h5(const std::string& path,
     if (previous_group.get() < 0) {
       throw std::runtime_error("missing 'previous' group");
     }
-    mspace = slab_memory_space(g.local_nx, g.local_ny, g.local_nz);
-    dxpl = H5Id(h5_require(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
+    mspace = slabMemorySpace(g.local_nx, g.local_ny, g.local_nz);
+    dxpl = H5Id(h5Require(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
                 H5Pclose);
-    h5_check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
+    h5Check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
              "enable collective transfer");
   });
 
   const bool empty = (g.local_nx <= 0 || g.local_ny <= 0 || g.local_nz <= 0);
   std::vector<std::vector<double>> current_bufs(info.field_names.size());
   for (std::size_t i = 0; i < info.field_names.size(); ++i) {
-    read_h5_field_dataset(current_group.get(), info.field_names[i],
+    readH5FieldDataset(current_group.get(), info.field_names[i],
                           "current/" + info.field_names[i], g, mspace.get(),
                           dxpl.get(), empty, current_bufs[i], opaque_comm);
   }
   std::vector<std::vector<double>> previous_bufs(info.history_fields.size());
   for (std::size_t i = 0; i < info.history_fields.size(); ++i) {
-    read_h5_field_dataset(previous_group.get(), info.history_fields[i],
+    readH5FieldDataset(previous_group.get(), info.history_fields[i],
                           "previous/" + info.history_fields[i], g, mspace.get(),
                           dxpl.get(), empty, previous_bufs[i], opaque_comm);
   }
 
-  core::collective_guard(opaque_comm, "load_field_state_h5", [&] {
+  core::collectiveGuard(opaque_comm, "loadFieldStateH5", [&] {
     previous_group.close("close previous group");
     current_group.close("close current group");
     dxpl.close("close transfer list");
@@ -712,10 +712,10 @@ FieldStateCheckpointInfo load_field_state_h5(const std::string& path,
 
   // Transactional commit: only reached once every rank validated and read all datasets.
   for (std::size_t i = 0; i < info.field_names.size(); ++i) {
-    commit_buffer_to_field(current_bufs[i], state.current(info.field_names[i]));
+    commitBufferToField(current_bufs[i], state.current(info.field_names[i]));
   }
   for (std::size_t i = 0; i < info.history_fields.size(); ++i) {
-    commit_buffer_to_field(previous_bufs[i],
+    commitBufferToField(previous_bufs[i],
                            state.previous(info.history_fields[i]));
   }
 
@@ -769,7 +769,7 @@ void VtiPostProcessing::execute(const FieldState& state, double t,
   }
 
   if (!series_) {
-    const OutputGrid og = output_grid_from_coeff(state.geometry());
+    const OutputGrid og = outputGridFromCoeff(state.geometry());
     series_ = std::make_unique<OutputSeries>(out_dir_, label_, og, mpi_comm_);
     host_snapshots_.reserve(fields_.size());
     for (const auto& field_name : fields_) {
@@ -783,7 +783,7 @@ void VtiPostProcessing::execute(const FieldState& state, double t,
   }
 
   for (std::size_t i = 0; i < fields_.size(); ++i) {
-    host_snapshots_[i]->copy_from(state.current(fields_[i]));
+    host_snapshots_[i]->copyFrom(state.current(fields_[i]));
   }
   series_->write(t);
 }
@@ -811,7 +811,7 @@ void CheckpointPostProcessing::execute(const FieldState& state, double t,
   if (step % every_ != 0) {
     return;
   }
-  save_field_state_h5(path_, state, t, dt, metrics, mpi_comm_);
+  saveFieldStateH5(path_, state, t, dt, metrics, mpi_comm_);
 }
 
 CsvDiagnosticsPostProcessing::CsvDiagnosticsPostProcessing(
@@ -843,13 +843,13 @@ void CsvDiagnosticsPostProcessing::execute(const FieldState& state, double t,
     return;
   }
 
-  MPI_Comm comm = as_comm(mpi_comm_);
-  void* opaque_comm = core::from_mpi_comm(comm);
+  MPI_Comm comm = asComm(mpi_comm_);
+  void* opaque_comm = core::fromMpiComm(comm);
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
 
   const std::vector<std::string> target_fields =
-      fields_.empty() ? state.field_names() : fields_;
+      fields_.empty() ? state.fieldNames() : fields_;
   const std::size_t nf = target_fields.size();
   const CoefficientGrid& g = state.geometry();
   const double dv = g.dx() * g.dy() * g.dz();
@@ -859,7 +859,7 @@ void CsvDiagnosticsPostProcessing::execute(const FieldState& state, double t,
   std::vector<double> local_min(nf, std::numeric_limits<double>::infinity());
   std::vector<double> local_max(nf, -std::numeric_limits<double>::infinity());
 
-  core::collective_guard(opaque_comm, "CsvDiagnosticsPostProcessing", [&] {
+  core::collectiveGuard(opaque_comm, "CsvDiagnosticsPostProcessing", [&] {
     for (std::size_t i = 0; i < nf; ++i) {
       const auto& field = state.current(target_fields[i]);
       const std::size_t n = field.size();
@@ -881,7 +881,7 @@ void CsvDiagnosticsPostProcessing::execute(const FieldState& state, double t,
       } else {
         const auto [nx, ny, nz] = field.shape3();
         Field<double> host_tmp("csv_stage", nx, ny, nz, FieldResidency::Host);
-        host_tmp.copy_from(field);
+        host_tmp.copyFrom(field);
         const double* ptr = host_tmp.data();
         double mn = ptr[0];
         double mx = ptr[0];
@@ -915,11 +915,11 @@ void CsvDiagnosticsPostProcessing::execute(const FieldState& state, double t,
     header_metric_keys_.clear();
     for (const auto& [key, val] : metrics.entries()) {
       double numeric = 0.0;
-      if (try_get_numeric(val, numeric)) {
+      if (tryGetNumeric(val, numeric)) {
         header_metric_keys_.push_back(key);
       }
     }
-    ensure_parent_dir(csv_path_, comm, rank);
+    ensureParentDir(csv_path_, comm, rank);
   }
 
   bool io_ok = true;
@@ -959,7 +959,7 @@ void CsvDiagnosticsPostProcessing::execute(const FieldState& state, double t,
         const auto it = entries.find(key);
         if (it != entries.end()) {
           double numeric = 0.0;
-          if (try_get_numeric(it->second, numeric)) {
+          if (tryGetNumeric(it->second, numeric)) {
             out << numeric;
           }
         }
@@ -975,7 +975,7 @@ void CsvDiagnosticsPostProcessing::execute(const FieldState& state, double t,
   }
 
   const std::string io_failure =
-      core::collective_failure(io_ok, io_msg, opaque_comm);
+      core::collectiveFailure(io_ok, io_msg, opaque_comm);
   if (!io_failure.empty()) {
     throw std::runtime_error(io_failure);
   }

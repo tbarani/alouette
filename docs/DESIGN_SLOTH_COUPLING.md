@@ -90,7 +90,7 @@ council-reviewed). The micro clock is nondimensional, so the config carries a
 named time-scale factor (section 3.2); without it, "advanced by the macro clock" is undefined.
 
 This is the **online** counterpart of the M6 pipeline. M6 already computes `lambda*(t)` from a
-phase-field microstructure post hoc (`PhaseFieldMap` + `scalar_property` + `ThermalCell`); the
+phase-field microstructure post hoc (`PhaseFieldMap` + `scalarProperty` + `ThermalCell`); the
 coupling replaces the post-hoc table by a call at the macro material point. The M6 checks
 (`m6.pipeline_endtoend`, `m6.scalar_maps`, `m6.composite_vs_threshold`) are the micro-side
 precedent, not a substitute for the coupling checks.
@@ -198,7 +198,7 @@ consequences are marked.
   one, pin it in the branch. `test1`'s macro parameters (round 2, read from `TestParameters`):
   lx = 600 nm, ly = 224 nm per bubble x nb, dx = 5 nm, AMR attached to the order-parameter
   problem (error 1e-4, level 3), and the post-processing saves the switching functions under
-  SWAPPED names (`SwitchingFunctionBubble` as `h_g1`, `SwitchingFunctionGrain1` as `h_b`,
+  SWAPPED names (`SwitchingFunctionBubble` as `hG1`, `SwitchingFunctionGrain1` as `h_b`,
   `test1/main.cpp:339-344`), the Lane F adapter reads the field definitions, never the labels
   (section 5.4). The conductivity is a `Coefficient(Glossary::Conductivity, ...)`.
 - **The intergranular reference exists.** `tests/Studies/fissiongas/test1/main.cpp` is the
@@ -221,13 +221,13 @@ consequences are marked.
 - **The micro solvers, and the communicator truth (the council's headline correction).**
   `homogenization/thermal/ThermalCell.h` is the M4 steady cell solver:
   `div(lambda(x)(grad theta + E)) = 0`, WillotFD Green operator, harmonic face rule, Anderson
-  acceleration, `lambda*(i,j)` per unit load, `mean_current`, `gradient`. **v1 accepts unit loads
-  only** (`set_applied_gradient` throws otherwise); the caller sweeps the `d` loads and owns the
+  acceleration, `lambda*(i,j)` per unit load, `meanCurrent`, `gradient`. **v1 accepts unit loads
+  only** (`setAppliedGradient` throws otherwise); the caller sweeps the `d` loads and owns the
   tensor, so the FE² micro solve for an arbitrary macro gradient is `d` unit-load solves and a
   matrix-vector application, exact by linearity, no M4 API change is required FOR THE LOAD.
   `ThermalCell` (and `PhaseFieldMap`) take the MPI communicator as an opaque `void*`; but
   **`StabilizedSemiImplicit` and `FissionGas::guarded_cells` DO NOT**: they hardwire
-  `Runtime::mpi_comm()`, which is unconditionally `MPI_COMM_WORLD`
+  `Runtime::mpiComm()`, which is unconditionally `MPI_COMM_WORLD`
   (`StabilizedSemiImplicit.cxx:90-91,527,598,614`; `FissionGas.cxx:66-70`;
   `Runtime.cxx:154-158`). The first draft's "micro handles on MPI_COMM_SELF, no cross-rank
   collective" claim was therefore **FALSE for the evolving micro** (Lane T's CH advance, all of
@@ -235,13 +235,13 @@ consequences are marked.
   guards' reductions would mismatch across ranks, the F07 hang, invisible at np = 1 and
   passable on a symmetric demo. **The communicator plumb is a budgeted, default-preserving
   alouette task in S0** (section 6): an optional communicator on `StabilizedSemiImplicit`
-  (inherited by ABM, which overrides only `apply_update`), plumbed to the backend, `lyapunov` and
+  (inherited by ABM, which overrides only `applyUpdate`), plumbed to the backend, `lyapunov` and
   both checkpoint paths, plus a comm path for the FissionGas guards, defaulting to today's world
   behaviour so every pinned number stays byte-identical. The `Model` interface carries no
   communicator today, so the FissionGas path is a per-handle setter or a model plumb, decided in
   S0; the manager additionally coordinates micro failures across the macro communicator
   (section 3.2).
-- **The offline analogue.** M6 (`homogenization/composite`, `PhaseFieldMap`, `scalar_property`,
+- **The offline analogue.** M6 (`homogenization/composite`, `PhaseFieldMap`, `scalarProperty`,
   `LaminateLaw`, `m6.*`) is the post-hoc phase-field -> property pipeline; `examples/14_effective_properties`
   is its workflow. The coupling is the online version of the same computation.
 - **The fission-gas micro.** `models/FissionGas.h` / `src/models/FissionGas.cxx`, the two code
@@ -416,35 +416,35 @@ typedef struct {
 } alouette_macro_state;
 
 /* The lifecycle is EXPLICIT and ordered (3.9): the host initializes MPI (MFEM) FIRST, then
-   alouette_micro_init (Kokkos up; nothing the host owns is taken over), and every handle is
-   destroyed and alouette_micro_finalize called BEFORE the host's MPI_Finalize. MFEM is built
+   alouetteMicroInit (Kokkos up; nothing the host owns is taken over), and every handle is
+   destroyed and alouetteMicroFinalize called BEFORE the host's MPI_Finalize. MFEM is built
    WITHOUT exceptions: mfem::Mpi::Init ABORTS if MPI is already up, so the order is a gate. */
-int  alouette_micro_init(void);
-int  alouette_micro_finalize(void);
+int  alouetteMicroInit(void);
+int  alouetteMicroFinalize(void);
 
-alouette_micro* alouette_micro_create(const alouette_micro_config*, void* mpi_comm,
+alouette_micro* alouetteMicroCreate(const alouette_micro_config*, void* mpi_comm,
                                       char* err, int err_len);
-int  alouette_micro_set_microstructure(alouette_micro*, const double* field, int n_dims,
+int  alouetteMicroSetMicrostructure(alouette_micro*, const double* field, int n_dims,
                                        const int* dims);  /* v1 semantics: REBUILD the cell (the
                                        face precompute and the FFT backend are construction-time;
                                        the in-place set_lambda-style update is the recorded
                                        optimization, implemented only if the measured rebuild
                                        cost forces it) */
-int  alouette_micro_set_macro_state(alouette_micro*, const alouette_macro_state*);
-int  alouette_micro_advance(alouette_micro*);               /* n_sub substeps of the micro clock */
-int  alouette_micro_solve(alouette_micro*);                  /* the steady cell problem */
-int  alouette_micro_effective(alouette_micro*, double* lambda_star);  /* d*d, row major */
-int  alouette_micro_flux(alouette_micro*, double* flux);     /* d, the mean current */
-int  alouette_micro_exchange(alouette_micro*, double* exchange);  /* Lane F: the transfer OUT of
+int  alouetteMicroSetMacroState(alouette_micro*, const alouette_macro_state*);
+int  alouetteMicroAdvance(alouette_micro*);               /* n_sub substeps of the micro clock */
+int  alouetteMicroSolve(alouette_micro*);                  /* the steady cell problem */
+int  alouetteMicroEffective(alouette_micro*, double* lambda_star);  /* d*d, row major */
+int  alouetteMicroFlux(alouette_micro*, double* flux);     /* d, the mean current */
+int  alouetteMicroExchange(alouette_micro*, double* exchange);  /* Lane F: the transfer OUT of
                                        the micro cell, per species [2]; the macro carries it with
                                        the OPPOSITE sign in its inventory equation,
                                        volume-weighted (5.3) */
-int  alouette_micro_field(alouette_micro*, const char* name, double* data, int* dims);
-int  alouette_micro_save(alouette_micro*, const char* path);
-int  alouette_micro_load(alouette_micro*, const char* path);
-int  alouette_micro_last_error(alouette_micro*, char* err, int err_len);
-void alouette_micro_destroy(alouette_micro*);
-const char* alouette_micro_version(void);
+int  alouetteMicroField(alouette_micro*, const char* name, double* data, int* dims);
+int  alouetteMicroSave(alouette_micro*, const char* path);
+int  alouetteMicroLoad(alouette_micro*, const char* path);
+int  alouetteMicroLastError(alouette_micro*, char* err, int err_len);
+void alouetteMicroDestroy(alouette_micro*);
+const char* alouetteMicroVersion(void);
 ```
 
 Contract points:
@@ -469,7 +469,7 @@ Contract points:
   the recorded optimization, implemented only if the measurement forces it; "reuse of the FFT
   plans" is not an existing lever and is not claimed. The warm start (seeding the M4 iterate from
   the previous macro step's `gradient(axis)`) is the other cost lever, also measured in S2.
-- **Versioning.** `alouette_micro_version` and an ABI integer in the header; the SLOTH adapter
+- **Versioning.** `alouetteMicroVersion` and an ABI integer in the header; the SLOTH adapter
   refuses a mismatch at construction, not at the first solve.
 - **Thermal configuration (the 2026-10-22 amendment).** The temperature-dependent cases are
   selected at construction (T0 / T-lambda / T-feedback); the case selector, the law identifiers
@@ -580,15 +580,15 @@ The coefficient callback cannot see the element or the quadrature point (2.1). T
   the surviving `shared_ptr` inside the base, a small non-virtual predicate on the base exposes
   it, and the two call sites in `DiffusionNLFormIntegrator.tpp` (`:158` residual, `:230` Jacobian,
   where `Tr` and `ip` are in scope and `gradU` is already computed) branch to its
-  `eval_at(Tr, ip, ...)`: a lookup by element index into the manager's frozen table. The
+  `evalAt(Tr, ip, ...)`: a lookup by element index into the manager's frozen table. The
   Jacobian's `grad_diffu` term is ZERO for a frozen `lambda*`, pin it in the branch, or the
   Newton matrix carries a stale derivative of a quantity that is not a function of the macro
   unknown; with it pinned, the staggered tangent is exactly the existing one. The base is SHARED
   WITH `FICK` (Lane F's own mu transport), so the branch must leave every existing Fick/Fourier
   test bit-identical, checked. The coefficient returns the material point's `lambda*` (v1 scalar,
   the isotropic projection; the tensor/flux-vector branch is the explicitly-promoted option of
-  4.1). The micro solve is **not** inside `eval_at`: the manager has already computed
-  `lambda*`, and `eval_at` is a lookup.
+  4.1). The micro solve is **not** inside `evalAt`: the manager has already computed
+  `lambda*`, and `evalAt` is a lookup.
 - **Decision (adopted 2026-10-21).** R2 is the target. The round-2 council is unanimous (round
   1 was 5-1, the free seat preferring R1-first; it moved to R2 once the coupling-member manager
   made the kernel-free path orthogonal to the coefficient choice). R1, the nodal H1 field fed
@@ -644,9 +644,9 @@ projection (section 4.3).
 - **`Runtime::init` in the SLOTH process, and the ORDER (the council's round-2 catch).** The
   SLOTH spack's MFEM is built WITHOUT exceptions and WITHOUT OpenMP (`config/_config.hpp`), so
   `mfem::Mpi::Init`'s `MFEM_VERIFY(!IsInitialized())` ABORTS, it does not throw, if MPI is
-  already up: the coupled main calls `mfem::Mpi::Init` FIRST, then `alouette_micro_init`. Kokkos
+  already up: the coupled main calls `mfem::Mpi::Init` FIRST, then `alouetteMicroInit`. Kokkos
   initialization is explicit and terminal (4.7 refuses re-init after an owned teardown), so the
-  teardown order is: destroy every handle, `alouette_micro_finalize`, then the host's
+  teardown order is: destroy every handle, `alouetteMicroFinalize`, then the host's
   `MPI_Finalize`, and no handle may outlive MFEM's `Mpi` singleton, which finalizes from a
   static destructor. `MFEM_USE_OPENMP = NO` and no Kokkos anywhere in SLOTH's link line RETIRE the dual-runtime risk for this build (record the `ldd` of the coupled binary in S0 anyway;
 the AGENTS libgomp note stands). The coupled binary's ldd is item (ii) of the one-runtime link
@@ -896,7 +896,7 @@ declared `lambda_i(T)` law evaluated by the adapter at the material-point temper
 and uniform over the RVE (never the unit-load fluctuation fed back into the law, that would
 break the linear superposition the cell sweep rests on), through the same M6 lever-rule map; and
 **T-feedback**, an Arrhenius effective clock `d_tau/dt = clock_scale * r(T_q)` multiplying the
-WHOLE source-free CH right-hand side (`A = 0` recovers T0; `set_dt` + `set_substeps` + `step()`,
+WHOLE source-free CH right-hand side (`A = 0` recovers T0; `setDt` + `setSubsteps` + `step()`,
 never a naked `advance()`; both clocks retained and validated separately; ABM refused until a
 variable-step contract exists). The frozen-coefficient tangent is unchanged even though
 `d_lambda/dT != 0`. A thermal-HISTORY claim additionally requires the amendment's physical
@@ -942,7 +942,7 @@ the macro is nondimensional, the micro is SI). The micro cell holds a pointwise 
 the matrix phase, `s_ex = -k (mu_micro - mu_macro) h_m`, which drives the cell toward the macro
 potential and measures the gas absorbed. **The sign convention is fixed (the council caught the
 first draft adding the same signed source to both systems, which does not conserve)**:
-`alouette_micro_exchange` reports the transfer **OUT of the micro cell, per species**; the micro
+`alouetteMicroExchange` reports the transfer **OUT of the micro cell, per species**; the micro
 inventory equation carries `- exchange` and the macro carries `+ exchange`, volume-weighted by
 the RVE-to-material-point volume ratio, so the macro loses what the micro gains, production is
 counted EXACTLY ONCE (the micro's own production term is separated from the exchange in the
@@ -974,7 +974,7 @@ and records the limitation). Two adapter landmines the council found in `test1`:
 (attached to the order-parameter problem, error 1e-4, level 3) makes a fixed
 `element -> cell` map STALE under refinement, v1 disables AMR on the coupled prototype or
 defines the state transfer; and its post-processing saves the switching functions under SWAPPED
-names (`SwitchingFunctionBubble` as `h_g1`, `SwitchingFunctionGrain1` as `h_b`,
+names (`SwitchingFunctionBubble` as `hG1`, `SwitchingFunctionGrain1` as `h_b`,
 `test1/main.cpp:339-344`), the adapter reads `h_m` from the field definitions, never from the
 output labels.
 
@@ -1204,7 +1204,7 @@ frozen throughout).
   temperature amendment's nine checks are design-only (S3a/S3b; council-reviewed 2026-10-25
   with the must-fixes folded, nothing executed). Lane F stays
   blocked on the re-scope. The tensor branch is a named decision, not taken. The WARM START is
-  ABI-blocked: `alouette_micro_solve` exposes no iterate seed in v1, so the warm re-solve reuses the
+  ABI-blocked: `alouetteMicroSolve` exposes no iterate seed in v1, so the warm re-solve reuses the
   FFT backend and the face precompute but not the iterate, and the measured saving is ~1 percent,
   not sec 8's hypothesised "biggest single win"; exposing it needs an ABI bump.
 - **The uniform-lattice identity limit.** The persistent cell identity is GEOMETRY-derived (the
@@ -1294,7 +1294,7 @@ throughout: no ABI change was needed, so none was made.
 
 - **The five T0 exit items, with their evidence.** (1) *The micro energy monotone*:
   `t.monotone_schedule` (alouette), a direct `StabilizedSemiImplicit` + `spinodal_ch` on the
-  coupled schedule (`set_dt(clock_scale*dt)` / `set_substeps(n_sub)` / `step()`), 20 macro steps on
+  coupled schedule (`setDt(clock_scale*dt)` / `setSubsteps(n_sub)` / `step()`), 20 macro steps on
   the frozen fixture's four archived seeds; the spectral Lyapunov is non-increasing at EVERY
   advance (20 GOLD lines `dF_advance_00..19`, all <= 0; F 15.2109514714 -> 11.1669572011, total
   drop 3.1748338104, no rise anywhere), a second full pass is byte-identical, and the archive's
@@ -1534,7 +1534,7 @@ check was converted into a claimed pass.
   bound; all 24 candidate x size cells accepted, no size fallback); the RVE window RE-DERIVED
   0.617649615118606 (the T0 window 2.5852297633677024 NOT inherited after the map change; the
   measured gap 0.0245209 at 4.0 percent of the window); the tau readback 0.3125 = 20 x (1/64) x 1
-  read from the ACTUAL `alouette_micro_tau`; the counts tripwire 4096 band / 0 fallback voxels
+  read from the ACTUAL `alouetteMicroTau`; the counts tripwire 4096 band / 0 fallback voxels
   per seed; the field-mean drift 7.8e-16; the staleness window N/A at k = 1 BY CONSTRUCTION with
   the T0 bound never reused; `dt_ratio` not carried (a T0 pin, no T-lambda consumer); the T0
   monotone archive NOT consumed (it is the T0 chain's proof). The SCREEN (`scale_screen.json`,
@@ -1775,7 +1775,7 @@ at check time.
   the ABI's create-time business); the shared `micro_time_` accumulation CASE-SCOPED (T0 and
   T_LAMBDA keep the v1 expression the S3a pins depend on; T_FEEDBACK accumulates nothing) with
   `micro_time()` REFUSING under T_FEEDBACK and a new live `point_tau(point)` readback, the
-  authority, no mirror (G2's grep: no exp, no clock_rate, no 1/T anywhere in the manager); the
+  authority, no mirror (G2's grep: no exp, no clockRate, no 1/T anywhere in the manager); the
   fingerprint's tail widened with the clock fields appended only under T_FEEDBACK (T0/T_LAMBDA
   byte-identical, the recon's case=3-with-no-law silent-load hole closed); the sidecar moved
   to TAG 3 for all cases with the EXACT-KEY contract (a missing required key a loud MISMATCH,

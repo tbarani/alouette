@@ -65,8 +65,8 @@ int run(const std::string& out_dir, int steps, int snap_every) {
   const double F0 = solver.lyapunov();
 
   // The whole post-processing story: a directory, a label, the fields.
-  alouette::OutputSeries out(out_dir, kLabel, alouette::output_grid(solver.grid()),
-                             alouette::Runtime::mpi_comm());
+  alouette::OutputSeries out(out_dir, kLabel, alouette::outputGrid(solver.grid()),
+                             alouette::Runtime::mpiComm());
   out.add("u0", solver.field(0));
 
   std::printf("spinodal_demo: grid=%dx%d L=%g dt=%g steps=%d snap_every=%d\n",
@@ -102,20 +102,20 @@ int run(const std::string& out_dir, int steps, int snap_every) {
   std::printf("  F(%d steps) = %.10g  (decreased %s)\n", steps, F1,
               F1 < F0 ? "yes" : "NO");
 
-  std::printf("  wrote %d frames + %s\n", out.frame_count(),
-              out.collector_path().c_str());
+  std::printf("  wrote %d frames + %s\n", out.frameCount(),
+              out.collectorPath().c_str());
   std::printf("  OUTPUT DIRECTORY (open the .pvd in ParaView):\n    %s\n",
               std::filesystem::absolute(out_dir).c_str());
   std::printf("    e.g.  paraview %s\n",
-              std::filesystem::absolute(out.collector_path()).c_str());
+              std::filesystem::absolute(out.collectorPath()).c_str());
 
   // ---- structural verification of the output -----------------------------
   // The frames are named by the series, so ask it rather than re-deriving.
   const std::size_t expected =
       (snap_every > 0) ? static_cast<std::size_t>(steps / snap_every) : 0;
-  if (static_cast<std::size_t>(out.frame_count()) != expected) {
+  if (static_cast<std::size_t>(out.frameCount()) != expected) {
     std::fprintf(stderr, "FAIL: wrote %d frames, expected %zu\n",
-                 out.frame_count(), expected);
+                 out.frameCount(), expected);
     return 1;
   }
 
@@ -184,15 +184,15 @@ int run(const std::string& out_dir, int steps, int snap_every) {
   };
 
   int rc = 0;
-  for (int f = 0; f < out.frame_count(); ++f) {
-    rc |= check_frame(out.frame_path(f));
+  for (int f = 0; f < out.frameCount(); ++f) {
+    rc |= check_frame(out.framePath(f));
   }
   if (rc != 0) {
     return rc;
   }
 
   std::printf("PASS: spinodal visualization output (%d frames, F decreased)\n",
-              out.frame_count());
+              out.frameCount());
   return 0;
 }
 

@@ -49,7 +49,7 @@ enum class RealBasis { CosineII, SineII };
  * \throws std::invalid_argument On a non-positive `n` or `h`, or an
  *         out-of-range mode.
  */
-double real_eigenvalue(RealBasis basis, int mode, int n, double h);
+double realEigenvalue(RealBasis basis, int mode, int n, double h);
 
 namespace detail {
 struct RealLineTransformImpl;  // opaque; defined in RealTransform.cxx
@@ -189,7 +189,7 @@ class RealLineTransform {
  *
  * The mixed Dirichlet/Neumann problem has NO zero eigenvalue, because a SineII
  * axis starts at mode 1. An all-Neumann box DOES have one (the constant mode),
- * and `apply_inverse` refuses a singular diagonal rather than inventing a
+ * and `applyInverse` refuses a singular diagonal rather than inventing a
  * gauge.
  *
  * This is the SERIAL implementation: it holds the whole box, so it is also the
@@ -230,10 +230,10 @@ class RealTransform {
   double hy() const { return hy_; }
   /// Basis along the fast axis.
   /// \return `bx_`.
-  RealBasis basis_x() const { return bx_; }
+  RealBasis basisX() const { return bx_; }
   /// Basis along the slow axis.
   /// \return `by_`.
-  RealBasis basis_y() const { return by_; }
+  RealBasis basisY() const { return by_; }
 
   /**
    * \brief The 2D eigenvalue `lambda_x(p) + lambda_y(q)` of `A_unit`.
@@ -241,7 +241,7 @@ class RealTransform {
    * \param q Slow-axis mode index.
    * \return The eigenvalue.
    * \throws std::invalid_argument On an out-of-range mode (through
-   *         real_eigenvalue).
+   *         realEigenvalue).
    */
   double eigenvalue(int p, int q) const;
 
@@ -282,7 +282,7 @@ class RealTransform {
    *         null mode: it needs a compatibility condition and a gauge, which
    *         this API deliberately does not invent).
    */
-  void apply_inverse(const Field<double>& rhs, Field<double>& out,
+  void applyInverse(const Field<double>& rhs, Field<double>& out,
                      double mass, double scale);
 
  private:
@@ -291,21 +291,21 @@ class RealTransform {
    * \param in    Input box (the caller's storage).
    * \param coeff Output coefficient box; must be neither `in` nor the scratch.
    */
-  void forward_buffers(const double* in, double* coeff);
+  void forwardBuffers(const double* in, double* coeff);
   /**
    * \brief y-then-x through the scratch buffer.
    * \param coeff Input coefficient box; must not be the scratch.
    * \param out   Output box; may be `coeff` (the y pass consumes the whole
    *              input before the x pass writes anything).
    */
-  void inverse_buffers(const double* coeff, double* out);
+  void inverseBuffers(const double* coeff, double* out);
   /**
    * \brief Divide a coefficient array in place by the reference diagonal.
    * \param coefficients The coefficient box (overwritten).
    * \param mass   The constant diagonal part.
    * \param scale  The coefficient of `A_unit`.
    */
-  void divide_diagonal(double* coefficients, double mass, double scale) const;
+  void divideDiagonal(double* coefficients, double mass, double scale) const;
 
   int nx_ = 0;
   int ny_ = 0;
@@ -316,7 +316,7 @@ class RealTransform {
   std::unique_ptr<RealLineTransform> line_x_;
   std::unique_ptr<RealLineTransform> line_y_;
   /// The one intermediate box every call passes through. Allocated once, here:
-  /// a PCG iteration calls `apply_inverse` thousands of times and a per-call
+  /// a PCG iteration calls `applyInverse` thousands of times and a per-call
   /// allocation would make the preconditioner cost a malloc per iteration.
   Field<double> scratch_;
 };

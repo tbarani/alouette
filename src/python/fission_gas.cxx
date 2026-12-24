@@ -39,7 +39,7 @@ namespace {
  * \return The flat table, `phases * phases` entries.
  * \throws std::invalid_argument If the shape is wrong.
  */
-std::vector<double> flatten_interaction(
+std::vector<double> flattenInteraction(
     const std::vector<std::vector<double>>& interaction, std::size_t phases) {
   if (interaction.size() != phases) {
     throw std::invalid_argument(
@@ -68,15 +68,15 @@ std::vector<double> flatten_interaction(
  * \param m The pybind11 module to register the class on (Model must be
  *          registered first: this class derives from it).
  */
-void bind_fission_gas(py::module_& m) {
+void bindFissionGas(py::module_& m) {
   // The defaults ARE the factory: `alouette.FissionGas()` must be
-  // `FissionGas::kim_parameters(1)`, so the C++ factory check (G0 in
+  // `FissionGas::kimParameters(1)`, so the C++ factory check (G0 in
   // fission_gas.gates, which pins Kim's Table 1) also guards this surface.
   // A hand-typed copy of the constants here is exactly the twin that drifts
   // silently, and no check can see the drift because the test passes its own
   // values.
   const alouette::FissionGasParams kim =
-      alouette::FissionGas::kim_parameters(1);
+      alouette::FissionGas::kimParameters(1);
   std::vector<std::vector<double>> kim_table(
       kim.phases, std::vector<double>(kim.phases));
   for (std::size_t i = 0; i < kim.phases; ++i)
@@ -109,7 +109,7 @@ void bind_fission_gas(py::module_& m) {
              p.phases = phases;
              p.barrier_coeff = barrier_coeff;
              p.kappa = kappa;
-             p.interaction = flatten_interaction(interaction, phases);
+             p.interaction = flattenInteraction(interaction, phases);
              p.mobility = mobility;
              p.stabilization = stabilization;
              p.atomic_volume = atomic_volume;
@@ -157,16 +157,16 @@ void bind_fission_gas(py::module_& m) {
            "Construct the model. `phases` counts the bubble and the grains; "
            "`interaction` is the phases x phases symmetric, zero-diagonal "
            "table (0.922 bubble-grain, 1.5 grain-grain in the sources). "
-           "The defaults ARE `FissionGas.kim_parameters(1)`, so the C++ "
+           "The defaults ARE `FissionGas.kimParameters(1)`, so the C++ "
            "factory check pins them. `reference_diffusivity_* = None` follows "
            "`diffusivity_*` (the drag-only split the design recommends); a "
            "number changes only the implicit/explicit split, not the "
            "continuum. The C++ constructor's refusals surface as ValueError.")
       .def_static(
-          "kim_parameters",
+          "kimParameters",
           [](std::size_t grains) {
             const alouette::FissionGasParams p =
-                alouette::FissionGas::kim_parameters(grains);
+                alouette::FissionGas::kimParameters(grains);
             py::dict kwargs;
             kwargs["phases"] = p.phases;
             kwargs["barrier_coeff"] = p.barrier_coeff;
@@ -203,7 +203,7 @@ void bind_fission_gas(py::module_& m) {
           },
           py::arg("grains") = 1,
           "Kim et al.'s (2022) Table 1 as constructor keyword arguments: "
-          "FissionGas(**FissionGas.kim_parameters(3)) is the same parameter "
+          "FissionGas(**FissionGas.kimParameters(3)) is the same parameter "
           "set the C++ factory returns and the C++ checks pin.");
 }
 

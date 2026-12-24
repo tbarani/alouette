@@ -48,11 +48,11 @@ class HdfHandle {
 void fill(StabilizedSemiImplicit& s, double bias) {
   const auto [nx, ny, nz] = s.field(0).shape3();
   Field<double> host("initial", nx, ny, nz);
-  for (int a = 0; a < s.n_fields(); ++a) {
+  for (int a = 0; a < s.nFields(); ++a) {
     for (std::size_t i = 0; i < host.size(); ++i) {
       host.data()[i] = bias + (a+1) * 0.001 * static_cast<double>((i*13) % 59);
     }
-    s.field(a).copy_from(host);
+    s.field(a).copyFrom(host);
   }
 }
 
@@ -61,9 +61,9 @@ void identical(const StabilizedSemiImplicit& a, const StabilizedSemiImplicit& b)
   const auto [nx, ny, nz] = a.field(0).shape3();
   Field<double> lhs("lhs", nx, ny, nz);
   Field<double> rhs("rhs", nx, ny, nz);
-  for (int n = 0; n < a.n_fields(); ++n) {
-    lhs.copy_from(a.field(n));
-    rhs.copy_from(b.field(n));
+  for (int n = 0; n < a.nFields(); ++n) {
+    lhs.copyFrom(a.field(n));
+    rhs.copyFrom(b.field(n));
     require(std::memcmp(lhs.data(), rhs.data(), lhs.size() * sizeof(double)) == 0,
             "checkpoint changed field bytes");
   }
@@ -86,26 +86,26 @@ void run(const std::filesystem::path& dir, int nz, FftKind kind) {
   const std::string missing = (dir / "missing.h5").string();
   const std::string nonfinite = (dir / "nonfinite.h5").string();
   const SpectralGrid grid(15, 12, nz, 6.0, 7.0, 8.0);
-  const auto model = generated::make_model("grain_growth");
+  const auto model = generated::makeModel("grain_growth");
   StabilizedSemiImplicit host(grid, *model, kDt, nullptr, kind);
   StabilizedSemiImplicit device(grid, *model, kDt, nullptr, kind, ExecutionKind::Cuda);
   StabilizedSemiImplicit control(grid, *model, kDt, nullptr, kind, ExecutionKind::Cuda);
   fill(device, 0.23);
-  device.set_time(kSavedTime);
+  device.setTime(kSavedTime);
   device.step();
-  const auto before_save = field_transfers();
-  device.save_checkpoint(valid);
-  const auto after_save = field_transfers();
-  const auto payload = device.workload_report().state_payload_bytes;
+  const auto before_save = fieldTransfers();
+  device.saveCheckpoint(valid);
+  const auto after_save = fieldTransfers();
+  const auto payload = device.workloadReport().state_payload_bytes;
   require(after_save.device_to_host_bytes - before_save.device_to_host_bytes == payload,
           "save did not stage each live field exactly once");
-  host.load_checkpoint(valid);
+  host.loadCheckpoint(valid);
   identical(device, host);
 
   fill(host, -0.17);  // Earlier datasets differ from the accepted state.
-  host.set_time(0.875);
-  host.save_checkpoint(missing);
-  host.save_checkpoint(nonfinite);
+  host.setTime(0.875);
+  host.saveCheckpoint(missing);
+  host.saveCheckpoint(nonfinite);
   {
     HdfHandle file(H5Fopen(missing.c_str(), H5F_ACC_RDWR, H5P_DEFAULT), H5Fclose);
     require(H5Ldelete(file.get(), "u3", H5P_DEFAULT) >= 0, "cannot remove last dataset");
@@ -121,30 +121,30 @@ void run(const std::filesystem::path& dir, int nz, FftKind kind) {
 
   const auto* stable_handle = &device.field(0);
   fill(device, -0.37);
-  device.set_time(1.25);
-  const auto before_load = field_transfers();
-  device.load_checkpoint(valid);
-  const auto after_load = field_transfers();
+  device.setTime(1.25);
+  const auto before_load = fieldTransfers();
+  device.loadCheckpoint(valid);
+  const auto after_load = fieldTransfers();
   require(after_load.host_to_device_bytes - before_load.host_to_device_bytes == payload,
           "reload did not upload each accepted field exactly once");
   require(&device.field(0) == stable_handle, "restart moved a borrowed Field handle");
-  control.load_checkpoint(valid);
+  control.loadCheckpoint(valid);
   identical(device, control);
-  const auto manifest = device.run_manifest();
+  const auto manifest = device.runManifest();
 
   for (const auto& [path, reason] : {std::pair{missing, "missing dataset u3"},
                                    std::pair{nonfinite, "nonfinite CUDA restart payload"}}) {
-    const auto before = field_transfers();
-    refused([&] { device.load_checkpoint(path); }, reason);
-    const auto after = field_transfers();
+    const auto before = fieldTransfers();
+    refused([&] { device.loadCheckpoint(path); }, reason);
+    const auto after = fieldTransfers();
     require(after.host_to_device_bytes == before.host_to_device_bytes,
             "refused checkpoint uploaded an unvalidated payload");
     identical(device, control);
-    require(device.run_manifest() == manifest, "refusal changed restart provenance");
+    require(device.runManifest() == manifest, "refusal changed restart provenance");
   }
   {
-    auto lease = device.field(1).edit_host();
-    refused([&] { device.load_checkpoint(valid); }, "lease");
+    auto lease = device.field(1).editHost();
+    refused([&] { device.loadCheckpoint(valid); }, "lease");
   }
   identical(device, control);
   device.step();

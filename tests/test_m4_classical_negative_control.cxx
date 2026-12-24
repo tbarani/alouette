@@ -100,7 +100,7 @@ static int check(bool ok, const std::string& what) {
  * \return The measured area fraction (the disk voxel count over Nx * Ny),
  *         printed by the caller so the discretised fixture is on record.
  */
-static double fill_disk(alouette::Field<double>& f, double matrix_lambda,
+static double fillDisk(alouette::Field<double>& f, double matrix_lambda,
                         double inclusion_lambda) {
   const double r2 = kDiskRadius * kDiskRadius;
   long inside = 0;
@@ -125,11 +125,11 @@ static double fill_disk(alouette::Field<double>& f, double matrix_lambda,
  * `gradient(a).host(i,j) += A sin(2 pi i / Nx) cos(2 pi j / Ny)` with
  * A = kNoiseAmplitude. Zero mean and periodic, so it moves the iterate OFF
  * the fixed point without confounding the k = 0 bookkeeping. Call AFTER
- * set_applied_gradient, which resets the iterate to eps = E.
+ * setAppliedGradient, which resets the iterate to eps = E.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+static void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -160,7 +160,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  *                  count so the reader can see how much budget was left).
  * \param converged The return value of solve(), as run by the caller.
  */
-static void print_run(const alouette::homogenization::thermal::ThermalCell& cell,
+static void printRun(const alouette::homogenization::thermal::ThermalCell& cell,
                       const std::string& label, int budget, bool converged) {
   std::printf("   %-26s iterations=%-6d budget=%-6d eta=%.17g "
               "converged=%s (final eta is %s)\n",
@@ -185,12 +185,12 @@ constexpr const char* kClassicalLowLabel = "Classical plain 1e2";
 static int run() {
   int failures = 0;
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
-  void* const comm = alouette::Runtime::mpi_comm();
+  void* const comm = alouette::Runtime::mpiComm();
 
   alouette::Field<double> lambda_high("lambda_disk_1e4", kNx, kNy);
-  const double area_high = fill_disk(lambda_high, kLam1, kLam2High);
+  const double area_high = fillDisk(lambda_high, kLam1, kLam2High);
   alouette::Field<double> lambda_low("lambda_disk_1e2", kNx, kNy);
-  const double area_low = fill_disk(lambda_low, kLam1, kLam2Low);
+  const double area_low = fillDisk(lambda_low, kLam1, kLam2Low);
 
   std::printf("m4.classical_negative_control -- Willot's 2D disk, "
               "Nx=Ny=%d, h=1, np=1\n", kNx);
@@ -211,12 +211,12 @@ static int run() {
   alouette::homogenization::thermal::ThermalCell fd(grid, comm, lambda_high);
   std::printf("   lambda_ref (midpoint of the field's extremes) = %.17g\n",
               fd.lambda0());
-  fd.set_applied_gradient(kSeriesLoad);
-  perturb_iterate(fd);
+  fd.setAppliedGradient(kSeriesLoad);
+  perturbIterate(fd);
   const bool fd_ok = fd.solve(kMaxIterFd, kEtaTol);
   const int n_fd = fd.iterations();
   std::printf("   n_fd = iterations() = %d\n", n_fd);
-  print_run(fd, kFdLabel, kMaxIterFd, fd_ok);
+  printRun(fd, kFdLabel, kMaxIterFd, fd_ok);
   failures += check(
       fd_ok,
       "the DEFAULT solver (WillotFD + AA(5)) must converge at contrast 1e4 "
@@ -236,11 +236,11 @@ static int run() {
       alouette::homogenization::thermal::GreenOperatorKind::Classical,
       alouette::homogenization::thermal::FaceRule::HarmonicMean,
       std::numeric_limits<double>::quiet_NaN(), false);
-  classical_plain.set_applied_gradient(kSeriesLoad);
-  perturb_iterate(classical_plain);
+  classical_plain.setAppliedGradient(kSeriesLoad);
+  perturbIterate(classical_plain);
   const bool classical_plain_ok =
       classical_plain.solve(classical_budget, kEtaTol);
-  print_run(classical_plain, kClassicalPlainLabel, classical_budget,
+  printRun(classical_plain, kClassicalPlainLabel, classical_budget,
             classical_plain_ok);
   failures += check(
       !classical_plain_ok,
@@ -255,10 +255,10 @@ static int run() {
       alouette::homogenization::thermal::GreenOperatorKind::Classical,
       alouette::homogenization::thermal::FaceRule::HarmonicMean,
       std::numeric_limits<double>::quiet_NaN(), true);
-  classical_aa.set_applied_gradient(kSeriesLoad);
-  perturb_iterate(classical_aa);
+  classical_aa.setAppliedGradient(kSeriesLoad);
+  perturbIterate(classical_aa);
   const bool classical_aa_ok = classical_aa.solve(classical_budget, kEtaTol);
-  print_run(classical_aa, kClassicalAaLabel, classical_budget, classical_aa_ok);
+  printRun(classical_aa, kClassicalAaLabel, classical_budget, classical_aa_ok);
   if (classical_aa_ok) {
     std::printf("   FINDING (recorded, not a check failure): accelerated "
                 "classical CONVERGED here; the check's claim is about the "
@@ -273,11 +273,11 @@ static int run() {
       alouette::homogenization::thermal::GreenOperatorKind::Classical,
       alouette::homogenization::thermal::FaceRule::HarmonicMean,
       std::numeric_limits<double>::quiet_NaN(), false);
-  classical_low.set_applied_gradient(kSeriesLoad);
-  perturb_iterate(classical_low);
+  classical_low.setAppliedGradient(kSeriesLoad);
+  perturbIterate(classical_low);
   const bool classical_low_ok =
       classical_low.solve(kMaxIterClassicalLow, kEtaTol);
-  print_run(classical_low, kClassicalLowLabel, kMaxIterClassicalLow,
+  printRun(classical_low, kClassicalLowLabel, kMaxIterClassicalLow,
             classical_low_ok);
 
   // ---- summary: every recorded number, at full precision ----------------

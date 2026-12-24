@@ -43,30 +43,30 @@ class StabilizationOverride final : public alouette::Model {
   StabilizationOverride(const alouette::Model& base, std::vector<double> S)
       : base_(base), S_(std::move(S)) {}
 
-  int n_nonconserved() const override { return base_.n_nonconserved(); }
-  int n_conserved() const override { return base_.n_conserved(); }
-  void linear_symbol(int f, const alouette::SpectralGrid2D& g,
+  int nNonconserved() const override { return base_.nNonconserved(); }
+  int nConserved() const override { return base_.nConserved(); }
+  void linearSymbol(int f, const alouette::SpectralGrid2D& g,
                      alouette::Field<std::complex<double>>& L) const override {
-    base_.linear_symbol(f, g, L);
+    base_.linearSymbol(f, g, L);
   }
-  void explicit_rhs(const alouette::ConstFields& u,
+  void explicitRhs(const alouette::ConstFields& u,
                     const alouette::Fields& N) const override {
-    base_.explicit_rhs(u, N);
+    base_.explicitRhs(u, N);
   }
-  void nonlinear_symbol(int f, const alouette::SpectralGrid2D& g,
+  void nonlinearSymbol(int f, const alouette::SpectralGrid2D& g,
                         alouette::Field<std::complex<double>>& P) const override {
-    base_.nonlinear_symbol(f, g, P);
+    base_.nonlinearSymbol(f, g, P);
   }
   double stabilization(int f) const override { return S_.at(f); }
-  void bulk_density(const alouette::ConstFields& u,
+  void bulkDensity(const alouette::ConstFields& u,
                     alouette::Field<double>& out) const override {
-    base_.bulk_density(u, out);
+    base_.bulkDensity(u, out);
   }
-  double gradient_coeff(int f) const override {
-    return base_.gradient_coeff(f);
+  double gradientCoeff(int f) const override {
+    return base_.gradientCoeff(f);
   }
-  bool conserves_mass(int f) const override { return base_.conserves_mass(f); }
-  bool has_source() const override { return base_.has_source(); }
+  bool conservesMass(int f) const override { return base_.conservesMass(f); }
+  bool hasSource() const override { return base_.hasSource(); }
   void source(int f, const alouette::SpectralGrid2D& g, double t,
               alouette::Field<double>& out) const override {
     base_.source(f, g, t, out);
@@ -80,7 +80,7 @@ class StabilizationOverride final : public alouette::Model {
 
 // Runs the conserved CH double-well case with a fixed S; returns max per-step
 // Lyapunov rise. A non-finite state is reported as +inf.
-double ch_max_rise(double S, double* F0) {
+double chMaxRise(double S, double* F0) {
   alouette::generated::FreeEnergy_double_well_ch base;
   StabilizationOverride model(base, {S});
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
@@ -110,7 +110,7 @@ double ch_max_rise(double S, double* F0) {
 }
 
 // Multi-phase Allen-Cahn (grain growth) circular-grain case with fixed S.
-double ac_max_rise(double S, double* F0) {
+double acMaxRise(double S, double* F0) {
   alouette::generated::FreeEnergy_grain_growth base;
   StabilizationOverride model(base, {S, S, S, S});
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
@@ -185,8 +185,8 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;
 
-  const ScanResult ch = scan(ch_max_rise, "CH double-well dt=0.05");
-  const ScanResult ac = scan(ac_max_rise, "AC grain-growth dt=1.0");
+  const ScanResult ch = scan(chMaxRise, "CH double-well dt=0.05");
+  const ScanResult ac = scan(acMaxRise, "AC grain-growth dt=1.0");
 
   std::printf("min viable S: CH=%.2f  AC=%.2f\n", ch.min_viable_S,
               ac.min_viable_S);

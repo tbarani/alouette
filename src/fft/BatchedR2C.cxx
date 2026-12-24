@@ -44,7 +44,7 @@ struct BatchedR2C<HostExec>::Impl {
 
   Impl(int m_in, int batch_in) : m(m_in), batch(batch_in) {
     const int half = m / 2 + 1;
-    std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
+    std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
     // Dummy aligned scratch for guru planning; execute uses fftw_execute_dft_r2c/c2r.
     auto* rbuf = fftw_alloc_real(static_cast<std::size_t>(m) * batch);
     auto* cbuf = fftw_alloc_complex(static_cast<std::size_t>(half) * batch);
@@ -70,7 +70,7 @@ struct BatchedR2C<HostExec>::Impl {
   }
 
   ~Impl() {
-    std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
+    std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
     if (fwd) fftw_destroy_plan(fwd);
     if (bwd) fftw_destroy_plan(bwd);
   }
@@ -101,7 +101,7 @@ void BatchedR2C<HostExec>::backward(Kokkos::complex<double>* complex, double* re
 #ifdef ALOUETTE_HAVE_GPU
 #if defined(ALOUETTE_GPU_BACKEND_CUDA)
 namespace {
-void cufft_check(cufftResult code, const char* operation) {
+void cufftCheck(cufftResult code, const char* operation) {
   if (code != CUFFT_SUCCESS) {
     throw std::runtime_error(std::string("BatchedR2C: ") + operation +
                              " returned cuFFT status " + std::to_string(code));
@@ -121,27 +121,27 @@ struct BatchedR2C<DeviceExec>::Impl {
     const int half = m / 2 + 1;
     std::size_t fbytes = 0, bbytes = 0;
     try {
-      cufft_check(cufftCreate(&fwd), "cufftCreate(fwd)");
+      cufftCheck(cufftCreate(&fwd), "cufftCreate(fwd)");
       has_fwd = true;
-      cufft_check(cufftCreate(&bwd), "cufftCreate(bwd)");
+      cufftCheck(cufftCreate(&bwd), "cufftCreate(bwd)");
       has_bwd = true;
       for (const auto plan : {fwd, bwd}) {
-        cufft_check(cufftSetAutoAllocation(plan, 0), "cufftSetAutoAllocation");
-        cufft_check(cufftSetStream(plan, exec.cuda_stream()), "cufftSetStream");
+        cufftCheck(cufftSetAutoAllocation(plan, 0), "cufftSetAutoAllocation");
+        cufftCheck(cufftSetStream(plan, exec.cuda_stream()), "cufftSetStream");
       }
       int length = m, real_embed = m, complex_embed = half;
-      cufft_check(cufftMakePlanMany(fwd, 1, &length, &real_embed, 1, m,
+      cufftCheck(cufftMakePlanMany(fwd, 1, &length, &real_embed, 1, m,
                                     &complex_embed, 1, half, CUFFT_D2Z, batch, &fbytes),
                   "plan D2Z");
-      cufft_check(cufftMakePlanMany(bwd, 1, &length, &complex_embed, 1, half,
+      cufftCheck(cufftMakePlanMany(bwd, 1, &length, &complex_embed, 1, half,
                                     &real_embed, 1, m, CUFFT_Z2D, batch, &bbytes),
                   "plan Z2D");
       const std::size_t work_bytes = std::max(fbytes, bbytes);
       if (work_bytes > 0) {
         work = Kokkos::View<unsigned char*, DeviceMem>(
             Kokkos::view_alloc(Kokkos::WithoutInitializing, "batched_r2c_work"), work_bytes);
-        cufft_check(cufftSetWorkArea(fwd, work.data()), "set D2Z work area");
-        cufft_check(cufftSetWorkArea(bwd, work.data()), "set Z2D work area");
+        cufftCheck(cufftSetWorkArea(fwd, work.data()), "set D2Z work area");
+        cufftCheck(cufftSetWorkArea(bwd, work.data()), "set Z2D work area");
       }
     } catch (...) {
       if (has_bwd) cufftDestroy(bwd);
@@ -159,30 +159,30 @@ struct BatchedR2C<DeviceExec>::Impl {
 template <>
 void BatchedR2C<DeviceExec>::forward(double* real, Kokkos::complex<double>* complex) const {
   static_assert(sizeof(Kokkos::complex<double>) == sizeof(cufftDoubleComplex));
-  cufft_check(cufftExecD2Z(impl_->fwd, real, reinterpret_cast<cufftDoubleComplex*>(complex)),
+  cufftCheck(cufftExecD2Z(impl_->fwd, real, reinterpret_cast<cufftDoubleComplex*>(complex)),
               "execute D2Z");
 }
 
 template <>
 void BatchedR2C<DeviceExec>::backward(Kokkos::complex<double>* complex, double* real) const {
   static_assert(sizeof(Kokkos::complex<double>) == sizeof(cufftDoubleComplex));
-  cufft_check(cufftExecZ2D(impl_->bwd, reinterpret_cast<cufftDoubleComplex*>(complex), real),
+  cufftCheck(cufftExecZ2D(impl_->bwd, reinterpret_cast<cufftDoubleComplex*>(complex), real),
               "execute Z2D");
 }
 #elif defined(ALOUETTE_GPU_BACKEND_HIP)
 namespace {
 std::once_flag g_rocfft_once;
 
-void rocfft_check(rocfft_status code, const char* operation) {
+void rocfftCheck(rocfft_status code, const char* operation) {
   if (code != rocfft_status_success) {
     throw std::runtime_error(std::string("BatchedR2C: ") + operation +
                              " returned rocFFT status " + std::to_string(code));
   }
 }
 
-void ensure_rocfft_setup() {
+void ensureRocfftSetup() {
   std::call_once(g_rocfft_once, [] {
-    rocfft_check(rocfft_setup(), "rocfft_setup");
+    rocfftCheck(rocfft_setup(), "rocfft_setup");
   });
 }
 }  // namespace
@@ -195,7 +195,7 @@ struct BatchedR2C<DeviceExec>::Impl {
   Kokkos::View<unsigned char*, DeviceMem> work;
 
   Impl(const DeviceExec& exec, int m, int batch) {
-    ensure_rocfft_setup();
+    ensureRocfftSetup();
     const std::size_t length = static_cast<std::size_t>(m);
     const std::size_t half = static_cast<std::size_t>(m / 2 + 1);
     const std::size_t n_batch = static_cast<std::size_t>(batch);
@@ -203,26 +203,26 @@ struct BatchedR2C<DeviceExec>::Impl {
     rocfft_plan_description fwd_desc{nullptr};
     rocfft_plan_description bwd_desc{nullptr};
     try {
-      rocfft_check(rocfft_plan_description_create(&fwd_desc),
+      rocfftCheck(rocfft_plan_description_create(&fwd_desc),
                    "rocfft_plan_description_create(fwd)");
-      rocfft_check(rocfft_plan_description_set_data_layout(
+      rocfftCheck(rocfft_plan_description_set_data_layout(
                        fwd_desc, rocfft_array_type_real, rocfft_array_type_hermitian_interleaved,
                        nullptr, nullptr, 1, &stride, length, 1, &stride, half),
                    "rocfft_plan_description_set_data_layout(fwd)");
-      rocfft_check(rocfft_plan_create(&fwd, rocfft_placement_notinplace,
+      rocfftCheck(rocfft_plan_create(&fwd, rocfft_placement_notinplace,
                                       rocfft_transform_type_real_forward, rocfft_precision_double,
                                       1, &length, n_batch, fwd_desc),
                    "rocfft_plan_create(fwd)");
       rocfft_plan_description_destroy(fwd_desc);
       fwd_desc = nullptr;
 
-      rocfft_check(rocfft_plan_description_create(&bwd_desc),
+      rocfftCheck(rocfft_plan_description_create(&bwd_desc),
                    "rocfft_plan_description_create(bwd)");
-      rocfft_check(rocfft_plan_description_set_data_layout(
+      rocfftCheck(rocfft_plan_description_set_data_layout(
                        bwd_desc, rocfft_array_type_hermitian_interleaved, rocfft_array_type_real,
                        nullptr, nullptr, 1, &stride, half, 1, &stride, length),
                    "rocfft_plan_description_set_data_layout(bwd)");
-      rocfft_check(rocfft_plan_create(&bwd, rocfft_placement_notinplace,
+      rocfftCheck(rocfft_plan_create(&bwd, rocfft_placement_notinplace,
                                       rocfft_transform_type_real_inverse, rocfft_precision_double,
                                       1, &length, n_batch, bwd_desc),
                    "rocfft_plan_create(bwd)");
@@ -230,17 +230,17 @@ struct BatchedR2C<DeviceExec>::Impl {
       bwd_desc = nullptr;
 
       std::size_t fbytes = 0, bbytes = 0;
-      rocfft_check(rocfft_plan_get_work_buffer_size(fwd, &fbytes), "get_work_buffer_size(fwd)");
-      rocfft_check(rocfft_plan_get_work_buffer_size(bwd, &bbytes), "get_work_buffer_size(bwd)");
+      rocfftCheck(rocfft_plan_get_work_buffer_size(fwd, &fbytes), "get_work_buffer_size(fwd)");
+      rocfftCheck(rocfft_plan_get_work_buffer_size(bwd, &bbytes), "get_work_buffer_size(bwd)");
       const std::size_t work_bytes = std::max(fbytes, bbytes);
 
-      rocfft_check(rocfft_execution_info_create(&exec_info), "rocfft_execution_info_create");
-      rocfft_check(rocfft_execution_info_set_stream(exec_info, exec.hip_stream()),
+      rocfftCheck(rocfft_execution_info_create(&exec_info), "rocfft_execution_info_create");
+      rocfftCheck(rocfft_execution_info_set_stream(exec_info, exec.hip_stream()),
                    "rocfft_execution_info_set_stream");
       if (work_bytes > 0) {
         work = Kokkos::View<unsigned char*, DeviceMem>(
             Kokkos::view_alloc(Kokkos::WithoutInitializing, "batched_r2c_work"), work_bytes);
-        rocfft_check(rocfft_execution_info_set_work_buffer(exec_info, work.data(), work_bytes),
+        rocfftCheck(rocfft_execution_info_set_work_buffer(exec_info, work.data(), work_bytes),
                      "rocfft_execution_info_set_work_buffer");
       }
     } catch (...) {
@@ -264,7 +264,7 @@ template <>
 void BatchedR2C<DeviceExec>::forward(double* real, Kokkos::complex<double>* complex) const {
   void* in_ptrs[1] = {real};
   void* out_ptrs[1] = {complex};
-  rocfft_check(rocfft_execute(impl_->fwd, in_ptrs, out_ptrs, impl_->exec_info),
+  rocfftCheck(rocfft_execute(impl_->fwd, in_ptrs, out_ptrs, impl_->exec_info),
                "execute real_forward");
 }
 
@@ -272,7 +272,7 @@ template <>
 void BatchedR2C<DeviceExec>::backward(Kokkos::complex<double>* complex, double* real) const {
   void* in_ptrs[1] = {complex};
   void* out_ptrs[1] = {real};
-  rocfft_check(rocfft_execute(impl_->bwd, in_ptrs, out_ptrs, impl_->exec_info),
+  rocfftCheck(rocfft_execute(impl_->bwd, in_ptrs, out_ptrs, impl_->exec_info),
                "execute real_inverse");
 }
 #elif defined(ALOUETTE_GPU_BACKEND_SYCL)

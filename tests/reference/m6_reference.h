@@ -39,7 +39,7 @@
  * the normal, and `P^2 = P` holds to roundoff (measured <= 1.1e-16, asserted
  * below). With `+N_iN_jN_kN_l` it is not a projector (measured
  * `max|P^2 - P| = 1.33`) and the lambda form disagrees with the direct rule
- * (measured 0.892 to 3.568 stored units with `lambda_reference` on the
+ * (measured 0.892 to 3.568 stored units with `lambdaReference` on the
  * finite-contrast fixtures, far above the `kSignTrapFloor` of 1e-2); the
  * check REFUSES that variant by asserting the disagreement exists.
  *
@@ -58,8 +58,8 @@
  *   the identity. The lambda form is DERIVED in Mandel and is evaluated there.
  *
  * The conversions are `stored_ab = W_b pair_ab` and `M_ab = sqrt(W_a W_b)
- * pair_ab`; `pair_from_mandel` / `stored_from_pair` below are the only paths
- * between them. `laminate_direct` and `laminate_lambda` BOTH return STORED, so
+ * pair_ab`; `pairFromMandel` / `storedFromPair` below are the only paths
+ * between them. `laminateDirect` and `laminateLambda` BOTH return STORED, so
  * a caller never has to know which form produced the matrix.
  *
  * THE SCALAR DEGENERATION, AND THE FINDING ABOUT IT. The note's scalar result
@@ -102,7 +102,7 @@
  * h-interpolation and the threshold are not: the quintic re-weights the
  * fraction (at `f = 0.5`, `h = 0.5`; the bias is symmetric about it), and the
  * threshold is a staircase, mid-point sampled. Both are BIASED, and the
- * measured bias on the pinned profile is recorded in `check_m6_reference_math`.
+ * measured bias on the pinned profile is recorded in `checkM6ReferenceMath`.
  *
  * TWO findings the pinned profile carries, both MEASURED:
  *
@@ -175,7 +175,7 @@ inline constexpr double kRoundoffRel = 1e-12;
 inline constexpr double kRoundoffFloor = 1e-300;
 
 /// The minimum stored disagreement the `+NNNN` sign trap must show. MEASURED
-/// with `lambda_reference` on the finite-contrast fixtures: 0.892 at
+/// with `lambdaReference` on the finite-contrast fixtures: 0.892 at
 /// `n = (1,1,1)/sqrt(3)` (the smallest) up to 3.568 (the largest), on
 /// matrices of scale ~14. The trap fires on a disagreement ABOVE this floor;
 /// 1e-2 sits two orders below the smallest measurement and ten above the
@@ -208,12 +208,12 @@ inline constexpr double kContrastFiniteCeiling = 1e4;
 /// check asserts the 512 vs 4096 agreement.
 inline constexpr int kQuadraturePoints = 4096;
 
-/// The lambda separation of `lambda_reference`: a regulariser within this
+/// The lambda separation of `lambdaReference`: a regulariser within this
 /// distance of an eigenvalue `{3 kappa_i, 2 mu_i}` or of zero is refused,
 /// because the lambda-form inverses are ill-conditioned there.
 inline constexpr double kLambdaSeparation = 1e-2;
 
-/// The deterministic nudge of `lambda_reference` (see `kLambdaSeparation`).
+/// The deterministic nudge of `lambdaReference` (see `kLambdaSeparation`).
 inline constexpr double kLambdaNudge = 0.37;
 
 // ---------------------------------------------------------------------------
@@ -326,7 +326,7 @@ inline void require(bool ok, const std::string& msg) {
  * \param f   The phase-2 volume fraction.
  * \param who The caller's name, for the message.
  */
-inline void check_fraction(double f, const char* who) {
+inline void checkFraction(double f, const char* who) {
   require(std::isfinite(f) && f >= 0.0 && f <= 1.0,
           std::string(who) + ": f2 must be finite and in [0, 1]");
 }
@@ -335,14 +335,14 @@ inline void check_fraction(double f, const char* who) {
  * \brief Validate a lambda-form regulariser: finite and at least
  *        `kLambdaSeparation` away from zero.
  *
- * The eigenvalue separation is the CALLER's (see `lambda_reference`); a
+ * The eigenvalue separation is the CALLER's (see `lambdaReference`); a
  * general 6x6 phase has no cheap eigenvalue list here, and the inverse guard
  * in `invert6` refuses an exactly singular one.
  *
  * \param lambda The regulariser.
  * \param who    The caller's name, for the message.
  */
-inline void check_lambda(double lambda, const char* who) {
+inline void checkLambda(double lambda, const char* who) {
   require(std::isfinite(lambda) && std::fabs(lambda) >= kLambdaSeparation,
           std::string(who) + ": lambda must be finite and separated from 0 by "
                               "kLambdaSeparation");
@@ -354,7 +354,7 @@ inline void check_lambda(double lambda, const char* who) {
  * \param pair The pair matrix.
  * \return The Mandel matrix.
  */
-inline Matrix6 mandel_from_pair(const Matrix6& pair) {
+inline Matrix6 mandelFromPair(const Matrix6& pair) {
   Matrix6 out{};
   for (int a = 0; a < 6; ++a) {
     for (int b = 0; b < 6; ++b) {
@@ -373,7 +373,7 @@ inline Matrix6 mandel_from_pair(const Matrix6& pair) {
  * \param mandel The Mandel matrix.
  * \return The pair matrix.
  */
-inline Matrix6 pair_from_mandel(const Matrix6& mandel) {
+inline Matrix6 pairFromMandel(const Matrix6& mandel) {
   Matrix6 out{};
   for (int a = 0; a < 6; ++a) {
     for (int b = 0; b < 6; ++b) {
@@ -391,13 +391,13 @@ inline Matrix6 pair_from_mandel(const Matrix6& mandel) {
  *
  * This is the conversion that cost time: the direct rule naturally assembles
  * `sigma_a` columns (stored), the lambda form naturally returns a pair matrix
- * (in Mandel, before `pair_from_mandel`), and comparing the two without this
+ * (in Mandel, before `pairFromMandel`), and comparing the two without this
  * weight fakes a factor-2 error on every shear column.
  *
  * \param pair The pair matrix.
  * \return The stored matrix.
  */
-inline Stiffness6 stored_from_pair(const Matrix6& pair) {
+inline Stiffness6 storedFromPair(const Matrix6& pair) {
   Stiffness6 out;
   for (int a = 0; a < 6; ++a) {
     for (int b = 0; b < 6; ++b) {
@@ -415,7 +415,7 @@ inline Stiffness6 stored_from_pair(const Matrix6& pair) {
  * \param stored The stored matrix.
  * \return The pair matrix.
  */
-inline Matrix6 pair_from_stored(const Stiffness6& stored) {
+inline Matrix6 pairFromStored(const Stiffness6& stored) {
   Matrix6 out{};
   for (int a = 0; a < 6; ++a) {
     for (int b = 0; b < 6; ++b) {
@@ -435,9 +435,9 @@ inline Matrix6 pair_from_stored(const Stiffness6& stored) {
  * \return The pair matrix.
  * \throws std::invalid_argument On non-finite input.
  */
-inline Matrix6 isotropic_pair(double lambda, double mu) {
+inline Matrix6 isotropicPair(double lambda, double mu) {
   require(std::isfinite(lambda) && std::isfinite(mu),
-          "isotropic_pair: (lambda, mu) must be finite");
+          "isotropicPair: (lambda, mu) must be finite");
   Matrix6 out{};
   for (int a = 0; a < 6; ++a) {
     const int i = kPairIndex[static_cast<std::size_t>(a)][0];
@@ -603,7 +603,7 @@ inline Normal3 solve3(Matrix3 m, const Normal3& rhs, const char* who) {
  * \param n    The unit normal (not renormalised here; callers pass a unit).
  * \return The 3x3 acoustic tensor.
  */
-inline Matrix3 acoustic_tensor(const Matrix6& pair, const Normal3& n) {
+inline Matrix3 acousticTensor(const Matrix6& pair, const Normal3& n) {
   Matrix3 d{};
   for (int i = 0; i < 3; ++i) {
     for (int k = 0; k < 3; ++k) {
@@ -630,7 +630,7 @@ inline Matrix3 acoustic_tensor(const Matrix6& pair, const Normal3& n) {
  * \param eps  The strain in TRUE components.
  * \return The stress in TRUE components (stored-contractible).
  */
-inline std::array<double, 6> contract_pair(const Matrix6& pair,
+inline std::array<double, 6> contractPair(const Matrix6& pair,
                                            const std::array<double, 6>& eps) {
   std::array<double, 6> sigma{};
   for (int a = 0; a < 6; ++a) {
@@ -653,7 +653,7 @@ inline std::array<double, 6> contract_pair(const Matrix6& pair,
  * \param n The unit normal.
  * \return The six true components.
  */
-inline std::array<double, 6> symmetric_product(const Normal3& a,
+inline std::array<double, 6> symmetricProduct(const Normal3& a,
                                                const Normal3& n) {
   std::array<double, 6> s{};
   for (int q = 0; q < 6; ++q) {
@@ -681,7 +681,7 @@ inline std::array<double, 6> symmetric_product(const Normal3& a,
  * \param b The other component index.
  * \return The pair entry.
  */
-inline double i4s_pair(int a, int b) {
+inline double i4sPair(int a, int b) {
   const int i = kPairIndex[static_cast<std::size_t>(a)][0];
   const int j = kPairIndex[static_cast<std::size_t>(a)][1];
   const int k = kPairIndex[static_cast<std::size_t>(b)][0];
@@ -707,7 +707,7 @@ inline double i4s_pair(int a, int b) {
  * \param n4_sign `-1.0` for the correct form, `+1.0` for the trap.
  * \return The Mandel matrix.
  */
-inline Matrix6 projector_mandel(const Normal3& n, double n4_sign) {
+inline Matrix6 projectorMandel(const Normal3& n, double n4_sign) {
   Matrix6 p{};
   auto delta = [](int i, int j) { return (i == j) ? 1.0 : 0.0; };
   for (int a = 0; a < 6; ++a) {
@@ -726,7 +726,7 @@ inline Matrix6 projector_mandel(const Normal3& n, double n4_sign) {
       p[static_cast<std::size_t>(a)][static_cast<std::size_t>(b)] = t;
     }
   }
-  return mandel_from_pair(p);
+  return mandelFromPair(p);
 }
 
 }  // namespace detail
@@ -742,11 +742,11 @@ inline Matrix6 projector_mandel(const Normal3& n, double n4_sign) {
  * \return The unit vector.
  * \throws std::invalid_argument On non-finite components or a zero vector.
  */
-inline Normal3 unit_normal(const Normal3& v) {
+inline Normal3 unitNormal(const Normal3& v) {
   const double n2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
   detail::require(std::isfinite(v[0]) && std::isfinite(v[1]) &&
                       std::isfinite(v[2]) && n2 > 0.0,
-                  "unit_normal: requires a finite nonzero vector");
+                  "unitNormal: requires a finite nonzero vector");
   const double norm = std::sqrt(n2);
   return {v[0] / norm, v[1] / norm, v[2] / norm};
 }
@@ -757,7 +757,7 @@ inline Normal3 unit_normal(const Normal3& v) {
  * `stored_ab = W_b (lam d_ij d_kl + mu (d_ik d_jl + d_il d_jk))`: the three
  * normal diagonals are `lam + 2 mu`, the normal off-diagonals `lam`, the shear
  * diagonals `2 mu`, everything else zero -- the same entries
- * `m5ref::detail::isotropic_entry` produces, so the M5 anchors and the M6
+ * `m5ref::detail::isotropicEntry` produces, so the M5 anchors and the M6
  * rules share one storage.
  *
  * \param lambda The first Lame coefficient.
@@ -765,8 +765,8 @@ inline Normal3 unit_normal(const Normal3& v) {
  * \return The stored 6x6.
  * \throws std::invalid_argument On non-finite input.
  */
-inline Stiffness6 isotropic_stiffness(double lambda, double mu) {
-  return detail::stored_from_pair(detail::isotropic_pair(lambda, mu));
+inline Stiffness6 isotropicStiffness(double lambda, double mu) {
+  return detail::storedFromPair(detail::isotropicPair(lambda, mu));
 }
 
 /**
@@ -781,17 +781,17 @@ inline Stiffness6 isotropic_stiffness(double lambda, double mu) {
  * \param lambda The scalar conductivity (also the Lame coefficient).
  * \return The stored 6x6.
  */
-inline Stiffness6 scalar_stiffness(double lambda) {
+inline Stiffness6 scalarStiffness(double lambda) {
   detail::require(std::isfinite(lambda),
-                  "scalar_stiffness: lambda must be finite");
+                  "scalarStiffness: lambda must be finite");
   Matrix6 pair{};
   for (int a = 0; a < 6; ++a) {
     for (int b = 0; b < 6; ++b) {
       pair[static_cast<std::size_t>(a)][static_cast<std::size_t>(b)] =
-          lambda * detail::i4s_pair(a, b);
+          lambda * detail::i4sPair(a, b);
     }
   }
-  return detail::stored_from_pair(pair);
+  return detail::storedFromPair(pair);
 }
 
 /**
@@ -815,15 +815,15 @@ inline Stiffness6 scalar_stiffness(double lambda) {
  * \throws std::invalid_argument On a non-finite or out-of-range fraction, or a
  *         singular 3x3 system.
  */
-inline Stiffness6 laminate_direct(const Stiffness6& c1, const Stiffness6& c2,
+inline Stiffness6 laminateDirect(const Stiffness6& c1, const Stiffness6& c2,
                                   double f2, const Normal3& n) {
-  detail::check_fraction(f2, "laminate_direct");
-  const Normal3 unit = unit_normal(n);
+  detail::checkFraction(f2, "laminateDirect");
+  const Normal3 unit = unitNormal(n);
   const double f1 = 1.0 - f2;
-  const Matrix6 p1 = detail::pair_from_stored(c1);
-  const Matrix6 p2 = detail::pair_from_stored(c2);
-  const Matrix3 d1 = detail::acoustic_tensor(p1, unit);
-  const Matrix3 d2 = detail::acoustic_tensor(p2, unit);
+  const Matrix6 p1 = detail::pairFromStored(c1);
+  const Matrix6 p2 = detail::pairFromStored(c2);
+  const Matrix3 d1 = detail::acousticTensor(p1, unit);
+  const Matrix3 d2 = detail::acousticTensor(p2, unit);
   Matrix3 system{};
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
@@ -849,7 +849,7 @@ inline Stiffness6 laminate_direct(const Stiffness6& c1, const Stiffness6& c2,
     std::array<double, 6> e{};
     e[static_cast<std::size_t>(b)] = 1.0;
     const std::array<double, 6> jump_stress =
-        detail::contract_pair(diff_pair, e);
+        detail::contractPair(diff_pair, e);
     Normal3 rhs{};
     for (int a = 0; a < 6; ++a) {
       const int i = detail::kPairIndex[static_cast<std::size_t>(a)][0];
@@ -867,11 +867,11 @@ inline Stiffness6 laminate_direct(const Stiffness6& c1, const Stiffness6& c2,
             unit[static_cast<std::size_t>(i)];
       }
     }
-    const Normal3 a_vec = detail::solve3(system, rhs, "laminate_direct");
-    const std::array<double, 6> s = detail::symmetric_product(a_vec, unit);
-    const std::array<double, 6> b1 = detail::contract_pair(p1, e);
-    const std::array<double, 6> b2 = detail::contract_pair(p2, e);
-    const std::array<double, 6> ds = detail::contract_pair(neg_diff_pair, s);
+    const Normal3 a_vec = detail::solve3(system, rhs, "laminateDirect");
+    const std::array<double, 6> s = detail::symmetricProduct(a_vec, unit);
+    const std::array<double, 6> b1 = detail::contractPair(p1, e);
+    const std::array<double, 6> b2 = detail::contractPair(p2, e);
+    const std::array<double, 6> ds = detail::contractPair(neg_diff_pair, s);
     for (int a = 0; a < 6; ++a) {
       out.at(a, b) = f1 * b1[static_cast<std::size_t>(a)] +
                      f2 * b2[static_cast<std::size_t>(a)] +
@@ -888,8 +888,8 @@ inline Stiffness6 laminate_direct(const Stiffness6& c1, const Stiffness6& c2,
  * `Q(C) = (P + lam (C - lam I)^-1)^-1`, `Q* = f1 Q(C_1) + f2 Q(C_2)`,
  * `C* = lam I + lam (Q*^-1 - P)^-1`, evaluated in Mandel and returned STORED.
  * The identity holds for every `lam` outside the phases' spectra; the choice
- * of `lam` is NOT part of the answer, and `check_m6_reference_math` asserts
- * that independence. `lambda_reference` produces a safe one.
+ * of `lam` is NOT part of the answer, and `checkM6ReferenceMath` asserts
+ * that independence. `lambdaReference` produces a safe one.
  *
  * \param c1     Phase 1 stored stiffness.
  * \param c2     Phase 2 stored stiffness.
@@ -901,27 +901,27 @@ inline Stiffness6 laminate_direct(const Stiffness6& c1, const Stiffness6& c2,
  * \throws std::invalid_argument On a bad fraction or regulariser.
  * \throws std::runtime_error On a singular intermediate inverse.
  */
-inline Stiffness6 laminate_lambda(const Stiffness6& c1, const Stiffness6& c2,
+inline Stiffness6 laminateLambda(const Stiffness6& c1, const Stiffness6& c2,
                                   double f2, const Normal3& n, double lambda,
                                   LaminateForm form = LaminateForm::Minus) {
-  detail::check_fraction(f2, "laminate_lambda");
-  detail::check_lambda(lambda, "laminate_lambda");
-  const Normal3 unit = unit_normal(n);
+  detail::checkFraction(f2, "laminateLambda");
+  detail::checkLambda(lambda, "laminateLambda");
+  const Normal3 unit = unitNormal(n);
   const double f1 = 1.0 - f2;
-  const Matrix6 p = detail::projector_mandel(
+  const Matrix6 p = detail::projectorMandel(
       unit, form == LaminateForm::Minus ? -1.0 : 1.0);
   Matrix6 identity{};
   for (int i = 0; i < 6; ++i) {
     identity[static_cast<std::size_t>(i)][static_cast<std::size_t>(i)] = 1.0;
   }
   const auto q_of = [&](const Stiffness6& c) {
-    const Matrix6 cm = detail::mandel_from_pair(detail::pair_from_stored(c));
+    const Matrix6 cm = detail::mandelFromPair(detail::pairFromStored(c));
     Matrix6 shifted = cm;
     for (int i = 0; i < 6; ++i) {
       shifted[static_cast<std::size_t>(i)][static_cast<std::size_t>(i)] -=
           lambda;
     }
-    const Matrix6 inv = detail::invert6(shifted, "laminate_lambda (C - lam I)");
+    const Matrix6 inv = detail::invert6(shifted, "laminateLambda (C - lam I)");
     Matrix6 inside = inv;
     for (int a = 0; a < 6; ++a) {
       for (int b = 0; b < 6; ++b) {
@@ -931,7 +931,7 @@ inline Stiffness6 laminate_lambda(const Stiffness6& c1, const Stiffness6& c2,
                         [static_cast<std::size_t>(b)];
       }
     }
-    return detail::invert6(inside, "laminate_lambda (P + lam inv)");
+    return detail::invert6(inside, "laminateLambda (P + lam inv)");
   };
   Matrix6 qstar{};
   const Matrix6 q1 = q_of(c1);
@@ -943,7 +943,7 @@ inline Stiffness6 laminate_lambda(const Stiffness6& c1, const Stiffness6& c2,
           f2 * q2[static_cast<std::size_t>(a)][static_cast<std::size_t>(b)];
     }
   }
-  const Matrix6 qinv = detail::invert6(qstar, "laminate_lambda (Q* inverse)");
+  const Matrix6 qinv = detail::invert6(qstar, "laminateLambda (Q* inverse)");
   Matrix6 bracket = qinv;
   for (int a = 0; a < 6; ++a) {
     for (int b = 0; b < 6; ++b) {
@@ -962,7 +962,7 @@ inline Stiffness6 laminate_lambda(const Stiffness6& c1, const Stiffness6& c2,
     }
   }
   const Matrix6 inv_scaled =
-      detail::invert6(scaled, "laminate_lambda (Q*^-1 - P)");
+      detail::invert6(scaled, "laminateLambda (Q*^-1 - P)");
   Matrix6 result = inv_scaled;
   for (int a = 0; a < 6; ++a) {
     for (int b = 0; b < 6; ++b) {
@@ -970,7 +970,7 @@ inline Stiffness6 laminate_lambda(const Stiffness6& c1, const Stiffness6& c2,
           (a == b) ? lambda : 0.0;
     }
   }
-  return detail::stored_from_pair(detail::pair_from_mandel(result));
+  return detail::storedFromPair(detail::pairFromMandel(result));
 }
 
 /**
@@ -988,17 +988,17 @@ inline Stiffness6 laminate_lambda(const Stiffness6& c1, const Stiffness6& c2,
  * \param lambda2 Phase 2 first Lame coefficient.
  * \param mu2     Phase 2 shear modulus.
  * \param offset  The offset from the mean (default 0; the check sweeps it).
- * \return A regulariser safe for `laminate_lambda`.
+ * \return A regulariser safe for `laminateLambda`.
  * \throws std::invalid_argument On non-finite input.
  * \throws std::runtime_error If no safe value is found (cannot happen for
  *         finite input; bounded search).
  */
-inline double lambda_reference(double lambda1, double mu1, double lambda2,
+inline double lambdaReference(double lambda1, double mu1, double lambda2,
                                double mu2, double offset = 0.0) {
   detail::require(std::isfinite(lambda1) && std::isfinite(mu1) &&
                       std::isfinite(lambda2) && std::isfinite(mu2) &&
                       std::isfinite(offset),
-                  "lambda_reference: all inputs must be finite");
+                  "lambdaReference: all inputs must be finite");
   const std::array<double, 4> eig = {
       3.0 * (lambda1 + 2.0 * mu1 / 3.0), 2.0 * mu1,
       3.0 * (lambda2 + 2.0 * mu2 / 3.0), 2.0 * mu2};
@@ -1019,7 +1019,7 @@ inline double lambda_reference(double lambda1, double mu1, double lambda2,
   }
   if (!safe(lambda)) {
     throw std::runtime_error(
-        "m6ref::lambda_reference: no safe regulariser found");
+        "m6ref::lambdaReference: no safe regulariser found");
   }
   return lambda;
 }
@@ -1053,9 +1053,9 @@ inline double lambda_reference(double lambda1, double mu1, double lambda2,
  * \return The 6x6 in the note's Voigt order with ENGINEERING shear entries.
  * \throws std::invalid_argument On a bad fraction.
  */
-inline Matrix6 backus_voigt(double lambda1, double mu1, double lambda2,
+inline Matrix6 backusVoigt(double lambda1, double mu1, double lambda2,
                             double mu2, double f2) {
-  detail::check_fraction(f2, "backus_voigt");
+  detail::checkFraction(f2, "backusVoigt");
   const double f1 = 1.0 - f2;
   const double inv1 = 1.0 / (lambda1 + 2.0 * mu1);
   const double inv2 = 1.0 / (lambda2 + 2.0 * mu2);
@@ -1103,9 +1103,9 @@ inline Matrix6 backus_voigt(double lambda1, double mu1, double lambda2,
  * \param f2      The MEASURED volume fraction of phase 2.
  * \return The stored 6x6 in the TFEL frame of `m5ref::Stiffness6`.
  */
-inline Stiffness6 backus_x1(double lambda1, double mu1, double lambda2,
+inline Stiffness6 backusX1(double lambda1, double mu1, double lambda2,
                             double mu2, double f2) {
-  const Matrix6 v = backus_voigt(lambda1, mu1, lambda2, mu2, f2);
+  const Matrix6 v = backusVoigt(lambda1, mu1, lambda2, mu2, f2);
   Stiffness6 s;
   s.at(kCompXX, kCompXX) = v[2][2];
   s.at(kCompYY, kCompYY) = v[0][0];
@@ -1141,14 +1141,14 @@ inline Stiffness6 backus_x1(double lambda1, double mu1, double lambda2,
  * \throws std::invalid_argument On a bad fraction or a non-positive
  *         conductivity.
  */
-inline Matrix3 scalar_laminate_tensor(double lambda1, double lambda2,
+inline Matrix3 scalarLaminateTensor(double lambda1, double lambda2,
                                       double f2, const Normal3& n) {
-  detail::check_fraction(f2, "scalar_laminate_tensor");
+  detail::checkFraction(f2, "scalarLaminateTensor");
   detail::require(std::isfinite(lambda1) && std::isfinite(lambda2) &&
                       lambda1 > 0.0 && lambda2 > 0.0,
-                  "scalar_laminate_tensor: conductivities must be finite and "
+                  "scalarLaminateTensor: conductivities must be finite and "
                   "positive");
-  const Normal3 u = unit_normal(n);
+  const Normal3 u = unitNormal(n);
   const double f1 = 1.0 - f2;
   const double lam_h = 1.0 / (f1 / lambda1 + f2 / lambda2);
   const double lam_a = f1 * lambda1 + f2 * lambda2;
@@ -1175,7 +1175,7 @@ inline Matrix3 scalar_laminate_tensor(double lambda1, double lambda2,
  * vector loads `e_b`, this returns the 3x3 tensor whose columns are the mean
  * fluxes.
  *
- * NOTE the structural difference from `laminate_direct`: the scalar rule
+ * NOTE the structural difference from `laminateDirect`: the scalar rule
  * contracts `a_vec` DIRECTLY into the flux (a vector equation), where the
  * elastic rule symmetrises `a (x) n` (a tensor equation). That difference is
  * exactly why the elastic rule does not degenerate to this tensor; see the
@@ -1189,14 +1189,14 @@ inline Matrix3 scalar_laminate_tensor(double lambda1, double lambda2,
  * \throws std::invalid_argument On a bad fraction or non-positive
  *         conductivity.
  */
-inline Matrix3 scalar_laminate_direct(double lambda1, double lambda2,
+inline Matrix3 scalarLaminateDirect(double lambda1, double lambda2,
                                       double f2, const Normal3& n) {
-  detail::check_fraction(f2, "scalar_laminate_direct");
+  detail::checkFraction(f2, "scalarLaminateDirect");
   detail::require(std::isfinite(lambda1) && std::isfinite(lambda2) &&
                       lambda1 > 0.0 && lambda2 > 0.0,
-                  "scalar_laminate_direct: conductivities must be finite and "
+                  "scalarLaminateDirect: conductivities must be finite and "
                   "positive");
-  const Normal3 u = unit_normal(n);
+  const Normal3 u = unitNormal(n);
   const double f1 = 1.0 - f2;
   const double lam_a = f1 * lambda1 + f2 * lambda2;
   const double system = f2 * lambda1 + f1 * lambda2;
@@ -1262,7 +1262,7 @@ enum class ScalarRule {
  * \param f The phase-2 fraction, in `[0, 1]`.
  * \return `h(f)`.
  */
-inline double quintic_weight(double f) {
+inline double quinticWeight(double f) {
   return f * f * f * (6.0 * f * f - 15.0 * f + 10.0);
 }
 
@@ -1280,11 +1280,11 @@ inline double quintic_weight(double f) {
  * \return The mapped property.
  * \throws std::invalid_argument On a non-finite fraction or property.
  */
-inline double scalar_rule_value(ScalarRule rule, double f, double lambda1,
+inline double scalarRuleValue(ScalarRule rule, double f, double lambda1,
                                 double lambda2) {
   detail::require(std::isfinite(f) && std::isfinite(lambda1) &&
                       std::isfinite(lambda2),
-                  "scalar_rule_value: f and the properties must be finite");
+                  "scalarRuleValue: f and the properties must be finite");
   if (f <= 0.0) {
     return lambda1;
   }
@@ -1295,7 +1295,7 @@ inline double scalar_rule_value(ScalarRule rule, double f, double lambda1,
     case ScalarRule::Threshold:
       return (f > 0.5) ? lambda2 : lambda1;
     case ScalarRule::HInterpolation: {
-      const double h = quintic_weight(f);
+      const double h = quinticWeight(f);
       return (1.0 - h) * lambda1 + h * lambda2;
     }
     case ScalarRule::ReussMixture:
@@ -1303,7 +1303,7 @@ inline double scalar_rule_value(ScalarRule rule, double f, double lambda1,
     case ScalarRule::VoigtMixture:
       return f * lambda2 + (1.0 - f) * lambda1;
   }
-  throw std::invalid_argument("m6ref::scalar_rule_value: unknown rule");
+  throw std::invalid_argument("m6ref::scalarRuleValue: unknown rule");
 }
 
 /**
@@ -1342,7 +1342,7 @@ struct FractionProfile {
  *
  * \return The pinned profile.
  */
-inline FractionProfile pinned_fraction_profile() { return FractionProfile{}; }
+inline FractionProfile pinnedFractionProfile() { return FractionProfile{}; }
 
 /**
  * \brief The SYMMETRIC profile `0.5 + 0.25 cos(2 pi t)`.
@@ -1355,7 +1355,7 @@ inline FractionProfile pinned_fraction_profile() { return FractionProfile{}; }
  *
  * \return The symmetric profile.
  */
-inline FractionProfile symmetric_fraction_profile() {
+inline FractionProfile symmetricFractionProfile() {
   FractionProfile p;
   p.mean = 0.5;
   p.first = 0.25;
@@ -1387,11 +1387,11 @@ struct SharpScalarLaminate {
  * \throws std::invalid_argument On a bad fraction or non-positive
  *         conductivities.
  */
-inline SharpScalarLaminate sharp_scalar_laminate(double lambda1,
+inline SharpScalarLaminate sharpScalarLaminate(double lambda1,
                                                  double lambda2, double f2) {
-  detail::check_fraction(f2, "sharp_scalar_laminate");
+  detail::checkFraction(f2, "sharpScalarLaminate");
   detail::require(lambda1 > 0.0 && lambda2 > 0.0,
-                  "sharp_scalar_laminate: conductivities must be positive");
+                  "sharpScalarLaminate: conductivities must be positive");
   SharpScalarLaminate out;
   out.normal = 1.0 / ((1.0 - f2) / lambda1 + f2 / lambda2);
   out.tangential = (1.0 - f2) * lambda1 + f2 * lambda2;
@@ -1404,7 +1404,7 @@ inline SharpScalarLaminate sharp_scalar_laminate(double lambda1,
  * `series = 1 / <1/lam(x)>` (the load along the normal) and
  * `parallel = <lam(x)>` (the load along the layers), evaluated by the
  * midpoint rule at `points` points -- which IS the periodic quadrature of a
- * tilted field (see `tilt_coordinate`).
+ * tilted field (see `tiltCoordinate`).
  */
 struct OneDResponses {
   /// `1 / <1/lam>` over the profile.
@@ -1430,15 +1430,15 @@ struct OneDResponses {
  * \throws std::invalid_argument On a point count below 2 or a non-finite
  *         property.
  */
-inline OneDResponses one_d_responses(ScalarRule rule,
+inline OneDResponses oneDResponses(ScalarRule rule,
                                      const FractionProfile& profile,
                                      double lambda1, double lambda2,
                                      int points = kQuadraturePoints,
                                      double offset = 0.0) {
   detail::require(points >= 2,
-                  "one_d_responses: points must be at least 2");
+                  "oneDResponses: points must be at least 2");
   detail::require(std::isfinite(lambda1) && std::isfinite(lambda2),
-                  "one_d_responses: properties must be finite");
+                  "oneDResponses: properties must be finite");
   double sum = 0.0;
   double sum_inv = 0.0;
   for (int m = 0; m < points; ++m) {
@@ -1448,11 +1448,11 @@ inline OneDResponses one_d_responses(ScalarRule rule,
     double tt = t - std::floor(t);
     const double f = profile.at(tt);
     detail::require(std::isfinite(f) && f >= 0.0 && f <= 1.0,
-                    "one_d_responses: the profile left [0, 1] at t = " +
+                    "oneDResponses: the profile left [0, 1] at t = " +
                         std::to_string(tt));
-    const double v = scalar_rule_value(rule, f, lambda1, lambda2);
+    const double v = scalarRuleValue(rule, f, lambda1, lambda2);
     detail::require(std::isfinite(v) && v != 0.0,
-                    "one_d_responses: a mapped value is non-finite or zero");
+                    "oneDResponses: a mapped value is non-finite or zero");
     sum += v;
     sum_inv += 1.0 / v;
   }
@@ -1479,10 +1479,10 @@ inline OneDResponses one_d_responses(ScalarRule rule,
  * \return `t`, in `[0, 1)`.
  * \throws std::invalid_argument On a non-positive extent or `p = q = 0`.
  */
-inline double tilt_coordinate(int p, int q, int i, int j, int n) {
-  detail::require(n > 0, "tilt_coordinate: n must be positive");
+inline double tiltCoordinate(int p, int q, int i, int j, int n) {
+  detail::require(n > 0, "tiltCoordinate: n must be positive");
   detail::require(p != 0 || q != 0,
-                  "tilt_coordinate: the tilt (p, q) must be nonzero");
+                  "tiltCoordinate: the tilt (p, q) must be nonzero");
   const double raw = (static_cast<double>(p) *
                           (static_cast<double>(i) + 0.5) +
                       static_cast<double>(q) *
@@ -1547,7 +1547,7 @@ namespace detail {
  * \param ratio The directional contrast `scale_2 / scale_1`.
  * \return The record.
  */
-inline ContrastRecord contrast_from_ratio(double ratio) {
+inline ContrastRecord contrastFromRatio(double ratio) {
   ContrastRecord rec;
   rec.ratio = ratio;
   if (ratio > kContrastFiniteCeiling) {
@@ -1576,12 +1576,12 @@ inline ContrastRecord contrast_from_ratio(double ratio) {
  * \return The record.
  * \throws std::invalid_argument On non-finite or non-positive conductivities.
  */
-inline ContrastRecord classify_scalar_pair(double lambda1, double lambda2) {
+inline ContrastRecord classifyScalarPair(double lambda1, double lambda2) {
   detail::require(std::isfinite(lambda1) && std::isfinite(lambda2) &&
                       lambda1 > 0.0 && lambda2 > 0.0,
-                  "classify_scalar_pair: conductivities must be finite and "
+                  "classifyScalarPair: conductivities must be finite and "
                   "positive");
-  return detail::contrast_from_ratio(lambda2 / lambda1);
+  return detail::contrastFromRatio(lambda2 / lambda1);
 }
 
 /**
@@ -1597,17 +1597,17 @@ inline ContrastRecord classify_scalar_pair(double lambda1, double lambda2) {
  * \return The record.
  * \throws std::invalid_argument On a non-finite pair or a non-positive scale.
  */
-inline ContrastRecord classify_phase_pair(double lambda1, double mu1,
+inline ContrastRecord classifyPhasePair(double lambda1, double mu1,
                                           double lambda2, double mu2) {
   detail::require(std::isfinite(lambda1) && std::isfinite(mu1) &&
                       std::isfinite(lambda2) && std::isfinite(mu2),
-                  "classify_phase_pair: moduli must be finite");
+                  "classifyPhasePair: moduli must be finite");
   const double s1 = lambda1 + 2.0 * mu1;
   const double s2 = lambda2 + 2.0 * mu2;
   detail::require(s1 > 0.0 && s2 > 0.0,
-                  "classify_phase_pair: lambda + 2 mu must be positive for "
+                  "classifyPhasePair: lambda + 2 mu must be positive for "
                   "both phases");
-  return detail::contrast_from_ratio(s2 / s1);
+  return detail::contrastFromRatio(s2 / s1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1618,7 +1618,7 @@ inline ContrastRecord classify_phase_pair(double lambda1, double mu1,
  * \brief The GLOBAL origin of a field's local slab.
  *
  * A fixture is built over the GLOBAL box and copied into a field's own
- * (local-slab) storage by `fill_phi`; this offset says where the slab starts.
+ * (local-slab) storage by `fillPhi`; this offset says where the slab starts.
  * `{0, 0, 0}` is the serial frame (np = 1).
  */
 struct SlabOffset {
@@ -1634,7 +1634,7 @@ struct SlabOffset {
  * \brief A global-box fixture payload: the field a check copies into its slab.
  *
  * Values are stored C-order over the GLOBAL box (`i + nx (j + ny k)`), the
- * same layout as `alouette::Field` storage, so `fill_phi` is a copy. Keeping
+ * same layout as `alouette::Field` storage, so `fillPhi` is a copy. Keeping
  * the payload independent of `alouette::Field` is deliberate: the reference
  * math can be checked without constructing a Field (and therefore without
  * linking the core library), which is what lets the self-check run in a
@@ -1713,7 +1713,7 @@ struct FixtureField {
  * \throws std::invalid_argument If the slab plus offset does not fit the
  *         payload's box.
  */
-inline void fill_phi(alouette::Field<double>& phi, const FixtureField& source,
+inline void fillPhi(alouette::Field<double>& phi, const FixtureField& source,
                      const SlabOffset& offset = SlabOffset{}) {
   const int lx = phi.extent(0);
   const int ly = phi.extent(1);
@@ -1722,7 +1722,7 @@ inline void fill_phi(alouette::Field<double>& phi, const FixtureField& source,
                       offset.ox0 + lx <= source.nx &&
                       offset.oy0 + ly <= source.ny &&
                       offset.oz0 + lz <= source.nz,
-                  "fill_phi: the slab plus its offset does not fit the "
+                  "fillPhi: the slab plus its offset does not fit the "
                   "fixture's global box");
   for (int k = 0; k < lz; ++k) {
     for (int j = 0; j < ly; ++j) {
@@ -1768,7 +1768,7 @@ namespace detail {
  * \param w   The pair.
  * \param who The caller's name, for the message.
  */
-inline void check_wells(const KnownWells& w, const char* who) {
+inline void checkWells(const KnownWells& w, const char* who) {
   require(std::isfinite(w.c1) && std::isfinite(w.c2) && w.c1 < w.c2,
           std::string(who) + ": the wells must be finite with c1 < c2");
 }
@@ -1786,8 +1786,8 @@ inline void check_wells(const KnownWells& w, const char* who) {
  * \param wells The coexistence pair.
  * \return `true` inside the open band.
  */
-inline bool is_band(double phi, const KnownWells& wells) {
-  detail::check_wells(wells, "is_band");
+inline bool isBand(double phi, const KnownWells& wells) {
+  detail::checkWells(wells, "isBand");
   return phi > wells.c1 && phi < wells.c2;
 }
 
@@ -1803,8 +1803,8 @@ inline bool is_band(double phi, const KnownWells& wells) {
  * \return The phase-2 fraction (outside `[0, 1]` outside the band, by
  *         construction).
  */
-inline double lever_fraction(double phi, const KnownWells& wells) {
-  detail::check_wells(wells, "lever_fraction");
+inline double leverFraction(double phi, const KnownWells& wells) {
+  detail::checkWells(wells, "leverFraction");
   return (phi - wells.c1) / wells.span();
 }
 
@@ -1819,8 +1819,8 @@ inline double lever_fraction(double phi, const KnownWells& wells) {
  * \param wells The coexistence pair.
  * \return 1 or 2.
  */
-inline int nearest_well_phase(double phi, const KnownWells& wells) {
-  detail::check_wells(wells, "nearest_well_phase");
+inline int nearestWellPhase(double phi, const KnownWells& wells) {
+  detail::checkWells(wells, "nearestWellPhase");
   return (phi > wells.midpoint()) ? 2 : 1;
 }
 
@@ -1883,8 +1883,8 @@ struct RampFixture {
    * \param k The global z index.
    * \return `(phi - c1)/(c2 - c1)`.
    */
-  double lever_at(int i, int j, int k = 0) const {
-    return lever_fraction(field.at(i, j, k), wells);
+  double leverAt(int i, int j, int k = 0) const {
+    return leverFraction(field.at(i, j, k), wells);
   }
 };
 
@@ -1899,13 +1899,13 @@ struct RampFixture {
  * \throws std::invalid_argument On a non-positive extent, `lo >= hi`, a bad
  *         well pair, or a value outside `[0, 1]`.
  */
-inline RampFixture make_known_wells_ramp(const RampSpec& spec = RampSpec{}) {
+inline RampFixture makeKnownWellsRamp(const RampSpec& spec = RampSpec{}) {
   detail::require(spec.nx > 0 && spec.ny > 0 && spec.nz > 0,
-                  "make_known_wells_ramp: extents must be positive");
-  detail::check_wells(spec.wells, "make_known_wells_ramp");
+                  "makeKnownWellsRamp: extents must be positive");
+  detail::checkWells(spec.wells, "makeKnownWellsRamp");
   detail::require(std::isfinite(spec.lo) && std::isfinite(spec.hi) &&
                       spec.lo < spec.hi && spec.lo >= 0.0 && spec.hi <= 1.0,
-                  "make_known_wells_ramp: requires 0 <= lo < hi <= 1");
+                  "makeKnownWellsRamp: requires 0 <= lo < hi <= 1");
   RampFixture out;
   out.wells = spec.wells;
   out.field.nx = spec.nx;
@@ -1940,7 +1940,7 @@ inline RampFixture make_known_wells_ramp(const RampSpec& spec = RampSpec{}) {
   }
   const double pure = static_cast<double>(out.count1 + out.count2);
   detail::require(pure > 0.0,
-                  "make_known_wells_ramp: no pure voxels (degenerate ramp)");
+                  "makeKnownWellsRamp: no pure voxels (degenerate ramp)");
   out.f1 = static_cast<double>(out.count1) / pure;
   out.f2 = static_cast<double>(out.count2) / pure;
   return out;
@@ -1954,7 +1954,7 @@ inline RampFixture make_known_wells_ramp(const RampSpec& spec = RampSpec{}) {
  * \brief The specification of a periodic tilted tanh interface.
  *
  * `phi = c1 + (c2 - c1) * 0.5 (1 + tanh(sin(2 pi t)/width))` with
- * `t = tilt_coordinate(p, q, i, j, n)`; the box is `n x n` (square, so the
+ * `t = tiltCoordinate(p, q, i, j, n)`; the box is `n x n` (square, so the
  * uniform-sampling theorem applies) and 2D (`nz = 1`). The profile is
  * periodic by construction, so the spectral gradient has no seam.
  */
@@ -2005,7 +2005,7 @@ struct TanhFixture {
    * \return `(phi - c1)/(c2 - c1)`.
    */
   double fraction(int i, int j) const {
-    return lever_fraction(field.at(i, j, 0), wells);
+    return leverFraction(field.at(i, j, 0), wells);
   }
 
   /**
@@ -2020,8 +2020,8 @@ struct TanhFixture {
    * \return The unit normal, or a zero vector where it is undefined.
    * \throws std::out_of_range On an index outside the box.
    */
-  Normal3 analytic_normal(int i, int j) const {
-    const double t = tilt_coordinate(p, q, i, j, n);
+  Normal3 analyticNormal(int i, int j) const {
+    const double t = tiltCoordinate(p, q, i, j, n);
     const double c = std::cos(kTwoPi * t);
     const double norm = std::sqrt(static_cast<double>(p) * p +
                                   static_cast<double>(q) * q);
@@ -2042,13 +2042,13 @@ struct TanhFixture {
  * \throws std::invalid_argument On a non-positive extent, a zero tilt, a
  *         non-positive width, a bad well pair, or a value outside `[0, 1]`.
  */
-inline TanhFixture make_tilted_tanh(const TanhSpec& spec = TanhSpec{}) {
-  detail::require(spec.n > 0, "make_tilted_tanh: n must be positive");
+inline TanhFixture makeTiltedTanh(const TanhSpec& spec = TanhSpec{}) {
+  detail::require(spec.n > 0, "makeTiltedTanh: n must be positive");
   detail::require(spec.p != 0 || spec.q != 0,
-                  "make_tilted_tanh: the tilt (p, q) must be nonzero");
+                  "makeTiltedTanh: the tilt (p, q) must be nonzero");
   detail::require(std::isfinite(spec.width) && spec.width > 0.0,
-                  "make_tilted_tanh: width must be finite and positive");
-  detail::check_wells(spec.wells, "make_tilted_tanh");
+                  "makeTiltedTanh: width must be finite and positive");
+  detail::checkWells(spec.wells, "makeTiltedTanh");
   TanhFixture out;
   out.wells = spec.wells;
   out.n = spec.n;
@@ -2062,12 +2062,12 @@ inline TanhFixture make_tilted_tanh(const TanhSpec& spec = TanhSpec{}) {
                           static_cast<std::size_t>(spec.n));
   for (int j = 0; j < spec.n; ++j) {
     for (int i = 0; i < spec.n; ++i) {
-      const double t = tilt_coordinate(spec.p, spec.q, i, j, spec.n);
+      const double t = tiltCoordinate(spec.p, spec.q, i, j, spec.n);
       const double g =
           0.5 * (1.0 + std::tanh(std::sin(kTwoPi * t) / spec.width));
       const double phi = spec.wells.c1 + spec.wells.span() * g;
       detail::require(std::isfinite(phi) && phi >= 0.0 && phi <= 1.0,
-                      "make_tilted_tanh: phi left [0, 1]");
+                      "makeTiltedTanh: phi left [0, 1]");
       const std::size_t idx =
           static_cast<std::size_t>(i) +
           static_cast<std::size_t>(spec.n) * static_cast<std::size_t>(j);
@@ -2145,7 +2145,7 @@ struct CircleFixture {
    * \return `(phi - c1)/(c2 - c1)`.
    */
   double fraction(int i, int j) const {
-    return lever_fraction(field.at(i, j, 0), wells);
+    return leverFraction(field.at(i, j, 0), wells);
   }
 
   /**
@@ -2160,7 +2160,7 @@ struct CircleFixture {
    * \return The unit normal, or `{0, 0, 0}` at `r == 0`.
    * \throws std::out_of_range On an index outside the box.
    */
-  Normal3 analytic_normal(int i, int j) const {
+  Normal3 analyticNormal(int i, int j) const {
     const double x = static_cast<double>(i) + 0.5 - cx;
     const double y = static_cast<double>(j) + 0.5 - cy;
     const double r = std::sqrt(x * x + y * y);
@@ -2179,11 +2179,11 @@ struct CircleFixture {
  * \throws std::invalid_argument On a non-positive extent or width, a bad well
  *         pair, or a value outside `[0, 1]`.
  */
-inline CircleFixture make_circle(const CircleSpec& spec = CircleSpec{}) {
-  detail::require(spec.n > 0, "make_circle: n must be positive");
+inline CircleFixture makeCircle(const CircleSpec& spec = CircleSpec{}) {
+  detail::require(spec.n > 0, "makeCircle: n must be positive");
   detail::require(std::isfinite(spec.width) && spec.width > 0.0,
-                  "make_circle: width must be finite and positive");
-  detail::check_wells(spec.wells, "make_circle");
+                  "makeCircle: width must be finite and positive");
+  detail::checkWells(spec.wells, "makeCircle");
   CircleFixture out;
   out.wells = spec.wells;
   out.n = spec.n;
@@ -2204,7 +2204,7 @@ inline CircleFixture make_circle(const CircleSpec& spec = CircleSpec{}) {
       const double g = 0.5 * (1.0 - std::tanh((r - spec.r0) / spec.width));
       const double phi = spec.wells.c1 + spec.wells.span() * g;
       detail::require(std::isfinite(phi) && phi >= 0.0 && phi <= 1.0,
-                      "make_circle: phi left [0, 1]");
+                      "makeCircle: phi left [0, 1]");
       const std::size_t idx =
           static_cast<std::size_t>(i) +
           static_cast<std::size_t>(spec.n) * static_cast<std::size_t>(j);
@@ -2281,7 +2281,7 @@ struct FlatBandPlant {
    * \return `(phi - c1)/(c2 - c1)`.
    */
   double fraction(int i, int j) const {
-    return lever_fraction(field.at(i, j, 0), wells);
+    return leverFraction(field.at(i, j, 0), wells);
   }
 
   /**
@@ -2295,7 +2295,7 @@ struct FlatBandPlant {
    * \return The unit normal, or a zero vector at the crest.
    * \throws std::out_of_range On an index outside the box.
    */
-  Normal3 analytic_normal(int i, int j) const {
+  Normal3 analyticNormal(int i, int j) const {
     const double x = static_cast<double>(i) + 0.5 -
                      (static_cast<double>(i0) + 0.5);
     const double y = static_cast<double>(j) + 0.5 -
@@ -2316,18 +2316,18 @@ struct FlatBandPlant {
  * \throws std::invalid_argument On a non-positive extent, a bad well pair, an
  *         amplitude outside `(0, 1)`, or a crest outside the box.
  */
-inline FlatBandPlant make_flat_band_plant(
+inline FlatBandPlant makeFlatBandPlant(
     const FlatPlantSpec& spec = FlatPlantSpec{}) {
-  detail::require(spec.n > 0, "make_flat_band_plant: n must be positive");
+  detail::require(spec.n > 0, "makeFlatBandPlant: n must be positive");
   detail::require(spec.i0 >= 0 && spec.i0 < spec.n && spec.j0 >= 0 &&
                       spec.j0 < spec.n,
-                  "make_flat_band_plant: the crest must lie inside the box");
+                  "makeFlatBandPlant: the crest must lie inside the box");
   detail::require(std::isfinite(spec.sigma) && spec.sigma > 0.0,
-                  "make_flat_band_plant: sigma must be finite and positive");
+                  "makeFlatBandPlant: sigma must be finite and positive");
   detail::require(std::isfinite(spec.amplitude) && spec.amplitude > 0.0 &&
                       spec.amplitude < 1.0,
-                  "make_flat_band_plant: amplitude must be in (0, 1)");
-  detail::check_wells(spec.wells, "make_flat_band_plant");
+                  "makeFlatBandPlant: amplitude must be in (0, 1)");
+  detail::checkWells(spec.wells, "makeFlatBandPlant");
   FlatBandPlant out;
   out.wells = spec.wells;
   out.i0 = spec.i0;
@@ -2348,7 +2348,7 @@ inline FlatBandPlant make_flat_band_plant(
                                 (2.0 * spec.sigma * spec.sigma));
       const double phi = spec.wells.c1 + spec.wells.span() * a;
       detail::require(std::isfinite(phi) && phi >= 0.0 && phi <= 1.0,
-                      "make_flat_band_plant: phi left [0, 1]");
+                      "makeFlatBandPlant: phi left [0, 1]");
       const std::size_t idx =
           static_cast<std::size_t>(i) +
           static_cast<std::size_t>(spec.n) * static_cast<std::size_t>(j);
@@ -2363,7 +2363,7 @@ inline FlatBandPlant make_flat_band_plant(
     }
   }
   out.crest_phi = out.field.at(spec.i0, spec.j0);
-  out.crest_phase = nearest_well_phase(out.crest_phi, spec.wells);
+  out.crest_phase = nearestWellPhase(out.crest_phi, spec.wells);
   return out;
 }
 
@@ -2374,9 +2374,9 @@ inline FlatBandPlant make_flat_band_plant(
 /**
  * \brief The specification of the periodic tilted laminate.
  *
- * `phi = c1 + (c2 - c1) f(t)` with `t = tilt_coordinate(p, q, i, j, n)` and
+ * `phi = c1 + (c2 - c1) f(t)` with `t = tiltCoordinate(p, q, i, j, n)` and
  * `f` the one-parameter profile. The default profile is
- * `pinned_fraction_profile()` (`0.3 + 0.12 cos 2 pi t`), which stays strictly
+ * `pinnedFractionProfile()` (`0.3 + 0.12 cos 2 pi t`), which stays strictly
  * inside `(0, 1)`, so every voxel is a band voxel and the 1D reduction is
  * the fixture's exact reference.
  */
@@ -2425,7 +2425,7 @@ struct TiltedLaminateFixture {
    * \return `(phi - c1)/(c2 - c1)`.
    */
   double fraction(int i, int j) const {
-    return lever_fraction(field.at(i, j, 0), wells);
+    return leverFraction(field.at(i, j, 0), wells);
   }
 
   /**
@@ -2440,8 +2440,8 @@ struct TiltedLaminateFixture {
    * \return The unit normal, or a zero vector at a profile extremum.
    * \throws std::out_of_range On an index outside the box.
    */
-  Normal3 analytic_normal(int i, int j) const {
-    const double t = tilt_coordinate(p, q, i, j, n);
+  Normal3 analyticNormal(int i, int j) const {
+    const double t = tiltCoordinate(p, q, i, j, n);
     const double df = -kTwoPi * profile.first * std::sin(kTwoPi * t) -
                       2.0 * kTwoPi * profile.second *
                           std::sin(2.0 * kTwoPi * t);
@@ -2465,12 +2465,12 @@ struct TiltedLaminateFixture {
  *         well pair, or a profile that leaves `(0, 1)` (this fixture has no
  *         pure voxels by design).
  */
-inline TiltedLaminateFixture make_tilted_laminate(
+inline TiltedLaminateFixture makeTiltedLaminate(
     const TiltedLaminateSpec& spec = TiltedLaminateSpec{}) {
-  detail::require(spec.n > 0, "make_tilted_laminate: n must be positive");
+  detail::require(spec.n > 0, "makeTiltedLaminate: n must be positive");
   detail::require(spec.p != 0 || spec.q != 0,
-                  "make_tilted_laminate: the tilt (p, q) must be nonzero");
-  detail::check_wells(spec.wells, "make_tilted_laminate");
+                  "makeTiltedLaminate: the tilt (p, q) must be nonzero");
+  detail::checkWells(spec.wells, "makeTiltedLaminate");
   TiltedLaminateFixture out;
   out.wells = spec.wells;
   out.n = spec.n;
@@ -2485,10 +2485,10 @@ inline TiltedLaminateFixture make_tilted_laminate(
   double sum = 0.0;
   for (int j = 0; j < spec.n; ++j) {
     for (int i = 0; i < spec.n; ++i) {
-      const double t = tilt_coordinate(spec.p, spec.q, i, j, spec.n);
+      const double t = tiltCoordinate(spec.p, spec.q, i, j, spec.n);
       const double f = spec.profile.at(t);
       detail::require(std::isfinite(f) && f > 0.0 && f < 1.0,
-                      "make_tilted_laminate: the profile must stay strictly "
+                      "makeTiltedLaminate: the profile must stay strictly "
                       "inside (0, 1) (this fixture has no pure voxels)");
       const double phi = spec.wells.c1 + spec.wells.span() * f;
       const std::size_t idx =
@@ -2509,7 +2509,7 @@ inline TiltedLaminateFixture make_tilted_laminate(
 // ---------------------------------------------------------------------------
 
 /**
- * \brief The report of `check_m6_reference_math()`.
+ * \brief The report of `checkM6ReferenceMath()`.
  *
  * The function throws on the first violation, so a returned report always
  * describes a clean run; `checks` and `worst_rel` are the evidence a check
@@ -2532,7 +2532,7 @@ namespace detail {
  * \param s The matrix.
  * \return The infinity-norm scale.
  */
-inline double row_norm(const Stiffness6& s) {
+inline double rowNorm(const Stiffness6& s) {
   double worst = 0.0;
   for (int i = 0; i < 6; ++i) {
     double row = 0.0;
@@ -2551,7 +2551,7 @@ inline double row_norm(const Stiffness6& s) {
  * \param b The other.
  * \return The max absolute difference.
  */
-inline double max_stored_diff(const Stiffness6& a, const Stiffness6& b) {
+inline double maxStoredDiff(const Stiffness6& a, const Stiffness6& b) {
   double worst = 0.0;
   for (int i = 0; i < 6; ++i) {
     for (int j = 0; j < 6; ++j) {
@@ -2593,7 +2593,7 @@ inline Matrix6 matmul(const Matrix6& a, const Matrix6& b) {
  * \param b The other.
  * \return The max absolute difference.
  */
-inline double max_abs_diff(const Matrix6& a, const Matrix6& b) {
+inline double maxAbsDiff(const Matrix6& a, const Matrix6& b) {
   double worst = 0.0;
   for (int i = 0; i < 6; ++i) {
     for (int j = 0; j < 6; ++j) {
@@ -2612,7 +2612,7 @@ inline double max_abs_diff(const Matrix6& a, const Matrix6& b) {
  * \param a The matrix.
  * \return The max absolute entry.
  */
-inline double max_abs(const Matrix6& a) {
+inline double maxAbs(const Matrix6& a) {
   double worst = 0.0;
   for (int i = 0; i < 6; ++i) {
     for (int j = 0; j < 6; ++j) {
@@ -2637,7 +2637,7 @@ inline double max_abs(const Matrix6& a) {
  *    regularisers -- the lambda-INDEPENDENCE included;
  * 2. the `+NNNN` projector is NOT a projector and the `Plus` form does not
  *    reproduce the direct rule (the refusing sign trap);
- * 3. the Backus closed forms reproduce `m5ref::laminate_stiffness_x1`, the
+ * 3. the Backus closed forms reproduce `m5ref::laminateStiffnessX1`, the
  *    four rational anchors, the direct rule at `n = e_1`, and the homogeneous
  *    collapses;
  * 4. the scalar degeneration: the scalar direct 3x3 jump solve equals
@@ -2656,7 +2656,7 @@ inline double max_abs(const Matrix6& a) {
  * \return The number of comparisons and the worst relative deviation seen.
  * \throws std::runtime_error On the first violated check.
  */
-inline M6CheckReport check_m6_reference_math() {
+inline M6CheckReport checkM6ReferenceMath() {
   M6CheckReport rep;
   auto compare = [&rep](double a, double b, const std::string& what) {
     const double scale =
@@ -2666,7 +2666,7 @@ inline M6CheckReport check_m6_reference_math() {
     ++rep.checks;
     if (!(rel <= kRoundoffRel)) {
       throw std::runtime_error(
-          "m6ref::check_m6_reference_math: " + what + ": computed " +
+          "m6ref::checkM6ReferenceMath: " + what + ": computed " +
           std::to_string(a) + " vs reference " + std::to_string(b) + " (rel " +
           std::to_string(rel) + " > " + std::to_string(kRoundoffRel) + ")");
     }
@@ -2674,7 +2674,7 @@ inline M6CheckReport check_m6_reference_math() {
   auto compare_stored = [&rep](const Stiffness6& a, const Stiffness6& b,
                                const std::string& what) {
     const double scale =
-        std::max({detail::row_norm(a), detail::row_norm(b), kRoundoffFloor});
+        std::max({detail::rowNorm(a), detail::rowNorm(b), kRoundoffFloor});
     for (int i = 0; i < 6; ++i) {
       for (int j = 0; j < 6; ++j) {
         const double rel = std::fabs(a.at(i, j) - b.at(i, j)) / scale;
@@ -2682,7 +2682,7 @@ inline M6CheckReport check_m6_reference_math() {
         ++rep.checks;
         if (!(rel <= kRoundoffRel)) {
           throw std::runtime_error(
-              "m6ref::check_m6_reference_math: " + what + " entry (" +
+              "m6ref::checkM6ReferenceMath: " + what + " entry (" +
               std::to_string(i) + "," + std::to_string(j) + "): computed " +
               std::to_string(a.at(i, j)) + " vs reference " +
               std::to_string(b.at(i, j)) + " (norm-scaled rel " +
@@ -2708,7 +2708,7 @@ inline M6CheckReport check_m6_reference_math() {
         ++rep.checks;
         if (!(rel <= kRoundoffRel)) {
           throw std::runtime_error(
-              "m6ref::check_m6_reference_math: " + what + " entry (" +
+              "m6ref::checkM6ReferenceMath: " + what + " entry (" +
               std::to_string(i) + "," + std::to_string(j) + "): computed " +
               std::to_string(a[i][j]) + " vs reference " +
               std::to_string(b[i][j]) + " (norm-scaled rel " +
@@ -2722,7 +2722,7 @@ inline M6CheckReport check_m6_reference_math() {
     ++rep.checks;
     if (!ok) {
       throw std::runtime_error(
-          "m6ref::check_m6_reference_math: " + what);
+          "m6ref::checkM6ReferenceMath: " + what);
     }
   };
 
@@ -2738,16 +2738,16 @@ inline M6CheckReport check_m6_reference_math() {
                                  {0.02, 0.0, 0.9998}};
   const double offsets[4] = {0.0, 0.5, -0.7, 3.1};
   for (const PhasePair& p : pairs) {
-    const Stiffness6 c1 = isotropic_stiffness(p.lambda1, p.mu1);
-    const Stiffness6 c2 = isotropic_stiffness(p.lambda2, p.mu2);
+    const Stiffness6 c1 = isotropicStiffness(p.lambda1, p.mu1);
+    const Stiffness6 c2 = isotropicStiffness(p.lambda2, p.mu2);
     for (double f : fractions) {
       for (const Normal3& dir : directions) {
-        const Stiffness6 direct = laminate_direct(c1, c2, f, dir);
+        const Stiffness6 direct = laminateDirect(c1, c2, f, dir);
         for (double offset : offsets) {
           const double lambda =
-              lambda_reference(p.lambda1, p.mu1, p.lambda2, p.mu2, offset);
+              lambdaReference(p.lambda1, p.mu1, p.lambda2, p.mu2, offset);
           const Stiffness6 via_lambda =
-              laminate_lambda(c1, c2, f, dir, lambda);
+              laminateLambda(c1, c2, f, dir, lambda);
           compare_stored(direct, via_lambda,
                          "two forms (pair " + std::to_string(p.lambda1) +
                              "/" + std::to_string(p.lambda2) + ", f=" +
@@ -2760,10 +2760,10 @@ inline M6CheckReport check_m6_reference_math() {
       }
     }
     // Identical phases -> the identity, in both forms.
-    const Stiffness6 self_direct = laminate_direct(c1, c1, 0.3, {0.6, 0.8, 0.0});
-    const Stiffness6 self_lambda = laminate_lambda(
+    const Stiffness6 self_direct = laminateDirect(c1, c1, 0.3, {0.6, 0.8, 0.0});
+    const Stiffness6 self_lambda = laminateLambda(
         c1, c1, 0.3, {0.6, 0.8, 0.0},
-        lambda_reference(p.lambda1, p.mu1, p.lambda1, p.mu1));
+        lambdaReference(p.lambda1, p.mu1, p.lambda1, p.mu1));
     compare_stored(c1, self_direct, "identical phases, direct");
     compare_stored(c1, self_lambda, "identical phases, lambda form");
   }
@@ -2771,24 +2771,24 @@ inline M6CheckReport check_m6_reference_math() {
   // ---- (2) the sign trap --------------------------------------------------
   {
     const PhasePair p{0.4, 0.6, 4.0, 6.0};
-    const Stiffness6 c1 = isotropic_stiffness(p.lambda1, p.mu1);
-    const Stiffness6 c2 = isotropic_stiffness(p.lambda2, p.mu2);
+    const Stiffness6 c1 = isotropicStiffness(p.lambda1, p.mu1);
+    const Stiffness6 c2 = isotropicStiffness(p.lambda2, p.mu2);
     double smallest_gap = std::numeric_limits<double>::infinity();
     for (const Normal3& dir : directions) {
-      const double lambda = lambda_reference(p.lambda1, p.mu1, p.lambda2, p.mu2);
-      const Stiffness6 right = laminate_direct(c1, c2, 0.25, dir);
+      const double lambda = lambdaReference(p.lambda1, p.mu1, p.lambda2, p.mu2);
+      const Stiffness6 right = laminateDirect(c1, c2, 0.25, dir);
       const Stiffness6 wrong =
-          laminate_lambda(c1, c2, 0.25, dir, lambda, LaminateForm::Plus);
+          laminateLambda(c1, c2, 0.25, dir, lambda, LaminateForm::Plus);
       smallest_gap = std::min(smallest_gap,
-                              detail::max_stored_diff(right, wrong));
+                              detail::maxStoredDiff(right, wrong));
       // The correct form IS a projector; the trap is not.
-      const Normal3 u = unit_normal(dir);
-      const Matrix6 p_minus = detail::projector_mandel(u, -1.0);
-      const Matrix6 p_plus = detail::projector_mandel(u, 1.0);
-      require(detail::max_abs_diff(detail::matmul(p_minus, p_minus),
+      const Normal3 u = unitNormal(dir);
+      const Matrix6 p_minus = detail::projectorMandel(u, -1.0);
+      const Matrix6 p_plus = detail::projectorMandel(u, 1.0);
+      require(detail::maxAbsDiff(detail::matmul(p_minus, p_minus),
                                    p_minus) <= kRoundoffRel,
               "the minus projector is not idempotent (P^2 != P)");
-      require(detail::max_abs_diff(detail::matmul(p_plus, p_plus), p_plus) >
+      require(detail::maxAbsDiff(detail::matmul(p_plus, p_plus), p_plus) >
                   kSignTrapFloor,
               "the plus projector is (wrongly) a projector");
     }
@@ -2807,29 +2807,29 @@ inline M6CheckReport check_m6_reference_math() {
     for (const PhasePair& p : backus_pairs) {
       for (double f : backus_f) {
         const Stiffness6 backus =
-            backus_x1(p.lambda1, p.mu1, p.lambda2, p.mu2, f);
+            backusX1(p.lambda1, p.mu1, p.lambda2, p.mu2, f);
         const Stiffness6 m5 =
-            m5ref::laminate_stiffness_x1(p.lambda1, p.mu1, p.lambda2, p.mu2, f);
+            m5ref::laminateStiffnessX1(p.lambda1, p.mu1, p.lambda2, p.mu2, f);
         compare_stored(backus, m5,
-                       "Backus vs m5 laminate_stiffness_x1 (f=" +
+                       "Backus vs m5 laminateStiffnessX1 (f=" +
                            std::to_string(f) + ")");
-        const Stiffness6 direct = laminate_direct(
-            isotropic_stiffness(p.lambda1, p.mu1),
-            isotropic_stiffness(p.lambda2, p.mu2), f, {1.0, 0.0, 0.0});
+        const Stiffness6 direct = laminateDirect(
+            isotropicStiffness(p.lambda1, p.mu1),
+            isotropicStiffness(p.lambda2, p.mu2), f, {1.0, 0.0, 0.0});
         compare_stored(backus, direct,
                        "Backus vs direct at n = e1 (f=" + std::to_string(f) +
                            ")");
       }
       // The homogeneous collapses: all phase 1 / all phase 2.
-      compare_stored(backus_x1(p.lambda1, p.mu1, p.lambda2, p.mu2, 0.0),
-                     isotropic_stiffness(p.lambda1, p.mu1),
+      compare_stored(backusX1(p.lambda1, p.mu1, p.lambda2, p.mu2, 0.0),
+                     isotropicStiffness(p.lambda1, p.mu1),
                      "Backus f = 0 collapse");
-      compare_stored(backus_x1(p.lambda1, p.mu1, p.lambda2, p.mu2, 1.0),
-                     isotropic_stiffness(p.lambda2, p.mu2),
+      compare_stored(backusX1(p.lambda1, p.mu1, p.lambda2, p.mu2, 1.0),
+                     isotropicStiffness(p.lambda2, p.mu2),
                      "Backus f = 1 collapse");
     }
     // The four independent rational anchors (laminate_stiffness.h's table).
-    const Stiffness6 anchors = backus_x1(0.4, 0.6, 4.0, 6.0, 0.25);
+    const Stiffness6 anchors = backusX1(0.4, 0.6, 4.0, 6.0, 0.25);
     compare(anchors.at(kCompXX, kCompXX), 64.0 / 31.0,
             "anchor C_1111 = 64/31");
     compare(anchors.at(kCompYY, kCompYY), 1241.0 / 248.0,
@@ -2849,9 +2849,9 @@ inline M6CheckReport check_m6_reference_math() {
     for (const auto& sp : scalar_pairs) {
       for (double f : scalar_f) {
         for (const auto& raw : scalar_normals) {
-          const Normal3 n = unit_normal({raw[0], raw[1], raw[2]});
-          const Matrix3 tensor = scalar_laminate_tensor(sp[0], sp[1], f, n);
-          const Matrix3 direct = scalar_laminate_direct(sp[0], sp[1], f, n);
+          const Normal3 n = unitNormal({raw[0], raw[1], raw[2]});
+          const Matrix3 tensor = scalarLaminateTensor(sp[0], sp[1], f, n);
+          const Matrix3 direct = scalarLaminateDirect(sp[0], sp[1], f, n);
           compare_matrix3(tensor, direct,
                           "scalar degeneration (lam=" +
                               std::to_string(sp[0]) + "/" +
@@ -2860,12 +2860,12 @@ inline M6CheckReport check_m6_reference_math() {
         }
       }
       // The harmonic/arithmetic identities, on the tensor's action.
-      const Normal3 n = unit_normal({0.6, 0.8, 0.0});
-      const Normal3 t = unit_normal({-n[1], n[0], 0.0});
+      const Normal3 n = unitNormal({0.6, 0.8, 0.0});
+      const Normal3 t = unitNormal({-n[1], n[0], 0.0});
       const double f = 0.3;
       const double lam_h = 1.0 / ((1.0 - f) / sp[0] + f / sp[1]);
       const double lam_a = (1.0 - f) * sp[0] + f * sp[1];
-      const Matrix3 tensor = scalar_laminate_tensor(sp[0], sp[1], f, n);
+      const Matrix3 tensor = scalarLaminateTensor(sp[0], sp[1], f, n);
       for (int i = 0; i < 3; ++i) {
         double qn = 0.0;
         double qt = 0.0;
@@ -2885,7 +2885,7 @@ inline M6CheckReport check_m6_reference_math() {
     const double f = 0.3;
     const Normal3 e1 = {1.0, 0.0, 0.0};
     const Stiffness6 elastic =
-        laminate_direct(scalar_stiffness(l1), scalar_stiffness(l2), f, e1);
+        laminateDirect(scalarStiffness(l1), scalarStiffness(l2), f, e1);
     const double lam_h = 1.0 / ((1.0 - f) / l1 + f / l2);
     const double lam_a = (1.0 - f) * l1 + f * l2;
     Matrix6 embed_pair{};
@@ -2896,11 +2896,11 @@ inline M6CheckReport check_m6_reference_math() {
         const int k = detail::kPairIndex[static_cast<std::size_t>(b)][0];
         const int l = detail::kPairIndex[static_cast<std::size_t>(b)][1];
         embed_pair[static_cast<std::size_t>(a)][static_cast<std::size_t>(b)] =
-            lam_a * detail::i4s_pair(a, b) + (lam_h - lam_a) * e1[i] * e1[j] *
+            lam_a * detail::i4sPair(a, b) + (lam_h - lam_a) * e1[i] * e1[j] *
                                                  e1[k] * e1[l];
       }
     }
-    const Stiffness6 embedded = detail::stored_from_pair(embed_pair);
+    const Stiffness6 embedded = detail::storedFromPair(embed_pair);
     compare(elastic.at(kCompXX, kCompXX), lam_h,
             "elastic scalar embedding: normal block = lam_h");
     compare(embedded.at(kCompXX, kCompXX), lam_h,
@@ -2924,17 +2924,17 @@ inline M6CheckReport check_m6_reference_math() {
   {
     const double l1 = 1.0;
     const double l2 = 10.0;
-    const FractionProfile pinned = pinned_fraction_profile();
+    const FractionProfile pinned = pinnedFractionProfile();
     const SharpScalarLaminate sharp =
-        sharp_scalar_laminate(l1, l2, pinned.mean);
+        sharpScalarLaminate(l1, l2, pinned.mean);
     const OneDResponses reuss =
-        one_d_responses(ScalarRule::ReussMixture, pinned, l1, l2);
+        oneDResponses(ScalarRule::ReussMixture, pinned, l1, l2);
     const OneDResponses voigt =
-        one_d_responses(ScalarRule::VoigtMixture, pinned, l1, l2);
+        oneDResponses(ScalarRule::VoigtMixture, pinned, l1, l2);
     const OneDResponses h =
-        one_d_responses(ScalarRule::HInterpolation, pinned, l1, l2);
+        oneDResponses(ScalarRule::HInterpolation, pinned, l1, l2);
     const OneDResponses thr =
-        one_d_responses(ScalarRule::Threshold, pinned, l1, l2);
+        oneDResponses(ScalarRule::Threshold, pinned, l1, l2);
     // The two EXACT identities (any profile).
     compare(reuss.series, sharp.normal, "Reuss series identity");
     compare(voigt.parallel, sharp.tangential, "Voigt parallel identity");
@@ -2965,11 +2965,11 @@ inline M6CheckReport check_m6_reference_math() {
     // The symmetric-profile negative control: with p = f_bar = 1/2 the
     // threshold reproduces BOTH sharp values (the reason the 1D fixture is
     // one-sided).
-    const FractionProfile symmetric = symmetric_fraction_profile();
+    const FractionProfile symmetric = symmetricFractionProfile();
     const SharpScalarLaminate sharp_sym =
-        sharp_scalar_laminate(l1, l2, symmetric.mean);
+        sharpScalarLaminate(l1, l2, symmetric.mean);
     const OneDResponses thr_sym =
-        one_d_responses(ScalarRule::Threshold, symmetric, l1, l2);
+        oneDResponses(ScalarRule::Threshold, symmetric, l1, l2);
     compare(thr_sym.series, sharp_sym.normal,
             "symmetric-profile threshold series (the degeneracy)");
     compare(thr_sym.parallel, sharp_sym.tangential,
@@ -2978,25 +2978,25 @@ inline M6CheckReport check_m6_reference_math() {
     // (the periodic midpoint rule is exact for these analytic profiles), and
     // a coordinate OFFSET leaves the identities untouched.
     const OneDResponses reuss64 =
-        one_d_responses(ScalarRule::ReussMixture, pinned, l1, l2, 64);
+        oneDResponses(ScalarRule::ReussMixture, pinned, l1, l2, 64);
     compare(reuss64.series, sharp.normal, "Reuss identity at 64 points");
-    const OneDResponses reuss_shifted = one_d_responses(
+    const OneDResponses reuss_shifted = oneDResponses(
         ScalarRule::ReussMixture, pinned, l1, l2, kQuadraturePoints, 0.137);
     compare(reuss_shifted.series, sharp.normal,
             "Reuss identity under a coordinate offset");
-    const OneDResponses voigt_shifted = one_d_responses(
+    const OneDResponses voigt_shifted = oneDResponses(
         ScalarRule::VoigtMixture, pinned, l1, l2, kQuadraturePoints, 0.137);
     compare(voigt_shifted.parallel, sharp.tangential,
             "Voigt identity under a coordinate offset");
     const OneDResponses reuss512 =
-        one_d_responses(ScalarRule::ReussMixture, pinned, l1, l2, 512);
+        oneDResponses(ScalarRule::ReussMixture, pinned, l1, l2, 512);
     compare(reuss512.series, reuss.series, "quadrature 512 vs 4096");
   }
 
   // ---- (6) the fixtures --------------------------------------------------
   {
     // (a) the known-wells ramp: the pinned measured counts and the lever.
-    const RampFixture ramp = make_known_wells_ramp();
+    const RampFixture ramp = makeKnownWellsRamp();
     require(ramp.band_count == 2048 && ramp.count1 == 1024 &&
                 ramp.count2 == 1024,
             "the ramp's measured counts are not 2048/1024/1024 (computed " +
@@ -3009,8 +3009,8 @@ inline M6CheckReport check_m6_reference_math() {
         require(ramp.field.at(i, j, 0) == phi,
                 "the ramp is not constant along y");
       }
-      if (is_band(phi, ramp.wells)) {
-        const double f = ramp.lever_at(i, 0, 0);
+      if (isBand(phi, ramp.wells)) {
+        const double f = ramp.leverAt(i, 0, 0);
         require(f > 0.0 && f < 1.0, "the ramp's lever left (0, 1)");
         require(std::fabs(phi - (ramp.wells.c1 + ramp.wells.span() * f)) <=
                     kRoundoffRel * ramp.wells.span(),
@@ -3023,7 +3023,7 @@ inline M6CheckReport check_m6_reference_math() {
     }
 
     // (b) the tilted tanh: band/well structure and the analytic normal.
-    const TanhFixture tanh = make_tilted_tanh();
+    const TanhFixture tanh = makeTiltedTanh();
     require(tanh.band_count + tanh.count1 + tanh.count2 ==
                 static_cast<long long>(tanh.field.size()),
             "the tanh fixture's counts do not cover the box");
@@ -3032,12 +3032,12 @@ inline M6CheckReport check_m6_reference_math() {
     for (int j = 0; j < tanh.n; ++j) {
       for (int i = 0; i < tanh.n; ++i) {
         const double phi = tanh.field.at(i, j, 0);
-        if (is_band(phi, tanh.wells)) {
-          const Normal3 n = tanh.analytic_normal(i, j);
+        if (isBand(phi, tanh.wells)) {
+          const Normal3 n = tanh.analyticNormal(i, j);
           compare(std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), 1.0,
                   "tanh analytic normal is unit");
           compare(n[2], 0.0, "tanh analytic normal's nz is 0 (the 2D field)");
-          const double t = tilt_coordinate(tanh.p, tanh.q, i, j, tanh.n);
+          const double t = tiltCoordinate(tanh.p, tanh.q, i, j, tanh.n);
           const double c = std::cos(kTwoPi * t);
           const double sign = (c > 0.0) ? 1.0 : (c < 0.0 ? -1.0 : 0.0);
           const double norm = std::sqrt(static_cast<double>(tanh.p) * tanh.p +
@@ -3067,7 +3067,7 @@ inline M6CheckReport check_m6_reference_math() {
     long long predicted2 = 0;
     for (int j = 0; j < tanh.n; ++j) {
       for (int i = 0; i < tanh.n; ++i) {
-        const double t = tilt_coordinate(tanh.p, tanh.q, i, j, tanh.n);
+        const double t = tiltCoordinate(tanh.p, tanh.q, i, j, tanh.n);
         const double s = std::sin(kTwoPi * t);
         if (std::fabs(s) / tanh.width < kTanhSaturation) {
           ++predicted_band;
@@ -3091,7 +3091,7 @@ inline M6CheckReport check_m6_reference_math() {
                 std::to_string(tanh.count2));
 
     // (c) the circle: the same structure, plus the radial direction.
-    const CircleFixture circle = make_circle();
+    const CircleFixture circle = makeCircle();
     require(circle.band_count + circle.count1 + circle.count2 ==
                 static_cast<long long>(circle.field.size()),
             "the circle fixture's counts do not cover the box");
@@ -3100,8 +3100,8 @@ inline M6CheckReport check_m6_reference_math() {
     for (int j = 0; j < circle.n; ++j) {
       for (int i = 0; i < circle.n; ++i) {
         const double phi = circle.field.at(i, j, 0);
-        if (is_band(phi, circle.wells)) {
-          const Normal3 n = circle.analytic_normal(i, j);
+        if (isBand(phi, circle.wells)) {
+          const Normal3 n = circle.analyticNormal(i, j);
           compare(std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), 1.0,
                   "circle analytic normal is unit");
           require(n[2] == 0.0, "the circle normal's nz is not 0");
@@ -3117,7 +3117,7 @@ inline M6CheckReport check_m6_reference_math() {
     }
 
     // (d) the flat plant: the exact-midpoint TIE and both branches.
-    const FlatBandPlant tie = make_flat_band_plant();
+    const FlatBandPlant tie = makeFlatBandPlant();
     require(tie.crest_phi == tie.wells.midpoint(),
             "the planted crest is not the exact midpoint: computed " +
                 std::to_string(tie.crest_phi) + " vs " +
@@ -3133,17 +3133,17 @@ inline M6CheckReport check_m6_reference_math() {
     }
     FlatPlantSpec lower;
     lower.amplitude = 0.4;
-    const FlatBandPlant low = make_flat_band_plant(lower);
+    const FlatBandPlant low = makeFlatBandPlant(lower);
     require(low.crest_phi < low.wells.midpoint() && low.crest_phase == 1,
             "the below-midpoint plant did not take phase 1");
     FlatPlantSpec upper;
     upper.amplitude = 0.6;
-    const FlatBandPlant high = make_flat_band_plant(upper);
+    const FlatBandPlant high = makeFlatBandPlant(upper);
     require(high.crest_phi > high.wells.midpoint() && high.crest_phase == 2,
             "the above-midpoint plant did not take phase 2");
 
     // (e) the tilted laminate: uniform midpoint sampling and mean fraction.
-    const TiltedLaminateFixture lam = make_tilted_laminate();
+    const TiltedLaminateFixture lam = makeTiltedLaminate();
     require(lam.band_count ==
                 static_cast<long long>(lam.field.size()),
             "the tilted laminate is not all band");
@@ -3152,7 +3152,7 @@ inline M6CheckReport check_m6_reference_math() {
     std::vector<int> multiplicity(static_cast<std::size_t>(lam.n), 0);
     for (int j = 0; j < lam.n; ++j) {
       for (int i = 0; i < lam.n; ++i) {
-        const double t = tilt_coordinate(lam.p, lam.q, i, j, lam.n);
+        const double t = tiltCoordinate(lam.p, lam.q, i, j, lam.n);
         const int k = static_cast<int>(std::floor(t * lam.n));
         require(k >= 0 && k < lam.n,
                 "the tilt coordinate left [0, 1)");
@@ -3168,41 +3168,41 @@ inline M6CheckReport check_m6_reference_math() {
     }
     // The fixture's own resolution IS the midpoint rule: 64 points reproduce
     // the exact Reuss identity to roundoff.
-    const OneDResponses reuss64 = one_d_responses(ScalarRule::ReussMixture,
+    const OneDResponses reuss64 = oneDResponses(ScalarRule::ReussMixture,
                                                   lam.profile, 1.0, 10.0, lam.n);
     const SharpScalarLaminate sharp =
-        sharp_scalar_laminate(1.0, 10.0, lam.profile.mean);
+        sharpScalarLaminate(1.0, 10.0, lam.profile.mean);
     compare(reuss64.series, sharp.normal,
             "1D reduction at the fixture's own resolution");
   }
 
   // ---- (7) the contrast record -------------------------------------------
   {
-    const ContrastRecord finite = classify_phase_pair(0.4, 0.6, 4.0, 6.0);
+    const ContrastRecord finite = classifyPhasePair(0.4, 0.6, 4.0, 6.0);
     require(finite.classification == ContrastClass::Finite &&
                 finite.rule == RuleSelection::Laminate,
             "a finite-contrast pair was not classified Finite/Laminate");
     compare(finite.ratio, 10.0, "finite-contrast ratio (lambda + 2 mu)");
-    const ContrastRecord scalar_finite = classify_scalar_pair(2.0, 4.0);
+    const ContrastRecord scalar_finite = classifyScalarPair(2.0, 4.0);
     require(scalar_finite.classification == ContrastClass::Finite &&
                 scalar_finite.rule == RuleSelection::Laminate,
             "a finite scalar pair was not classified Finite/Laminate");
     compare(scalar_finite.ratio, 2.0, "scalar ratio uses lambda");
-    const ContrastRecord v = classify_scalar_pair(1.0, 1.0e-6);
+    const ContrastRecord v = classifyScalarPair(1.0, 1.0e-6);
     require(v.classification == ContrastClass::VoidLike &&
                 v.rule == RuleSelection::Voigt,
             "a void-like pair was not classified VoidLike/Voigt");
-    const ContrastRecord r = classify_scalar_pair(1.0, 1.0e6);
+    const ContrastRecord r = classifyScalarPair(1.0, 1.0e6);
     require(r.classification == ContrastClass::RigidLike &&
                 r.rule == RuleSelection::Reuss,
             "a rigid-like pair was not classified RigidLike/Reuss");
     // The boundary is inclusive on the FINITE side (|ratio| <= 1e4).
     const ContrastRecord edge_hi =
-        classify_scalar_pair(1.0, kContrastFiniteCeiling);
+        classifyScalarPair(1.0, kContrastFiniteCeiling);
     require(edge_hi.classification == ContrastClass::Finite,
             "the upper contrast boundary is not Finite");
     const ContrastRecord edge_lo =
-        classify_scalar_pair(1.0, 1.0 / kContrastFiniteCeiling);
+        classifyScalarPair(1.0, 1.0 / kContrastFiniteCeiling);
     require(edge_lo.classification == ContrastClass::Finite,
             "the lower contrast boundary is not Finite");
   }

@@ -445,12 +445,12 @@ solver and the cell solvers live in the same run; at each snapshot interval the
 driver takes the solver's `phi` field (the local slab), runs the D2 precompute,
 solves the cell, and appends to the series. The slab-alignment check is well-defined
 and the repo already contains its mechanism (R14b): the cell's backend factory is
-DETERMINISTIC for fixed (extents, comm) (`choose_proc_grid` + `split_world`), a probe
+DETERMINISTIC for fixed (extents, comm) (`chooseProcGrid` + `split_world`), a probe
 of the same kind returns the decomposition the cell will build, and the cell's
 constructor already compares the input field's local extents with its own box and
 throws on drift, the pattern example 12 (lines 135–142) documents as "a CHECKED
 convention, not an assumed one". D6's assertion is therefore: the solver's exposed
-local offsets (`StabilizedSemiImplicit::local_x0()/y0()/z0()`) compared against the
+local offsets (`StabilizedSemiImplicit::localX0()/y0()/z0()`) compared against the
 PROBE's box offsets, **offsets, not just extents** (the constructor's check covers
 extents only), with the probe factory hoisted from the example to a shared helper.
 The gather/scatter alternative (routing through the global field) is REJECTED: it is
@@ -474,7 +474,7 @@ CHECKPOINT, not the `.vti` frames (amended at the implementation, 2026-10-18)**:
 the repo WRITES `.vti` (the 17-digit ParaView output) but has no `.vti` READER.
 The R14e assumption of a `.vti` round-trip was wrong, and an in-test reader of our
 own format is exactly the fragile thing the house refuses. The validated read path
-is the solver's own HDF5 checkpoint (`save_checkpoint`/`load_checkpoint`,
+is the solver's own HDF5 checkpoint (`saveCheckpoint`/`loadCheckpoint`,
 np-portable, the m2 checks' own cross-rank discipline): the two-run workflow is run
 → the checkpoint at the snapshot steps → the homogenization pass loads each
 checkpoint and maps its `phi`. The two forms' agreement is pinned bit-exact

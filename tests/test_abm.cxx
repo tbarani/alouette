@@ -37,7 +37,7 @@ double manufactured(double x, double y, double t) {
   return std::exp(-t) * std::sin(x) * std::sin(y);
 }
 
-double l2_error(const alouette::Field<double>& f,
+double l2Error(const alouette::Field<double>& f,
                 const alouette::SpectralGrid& g, double t) {
   double s = 0.0;
   const int nx = f.extent(0);
@@ -58,13 +58,13 @@ struct Config {
   int corr_steps;
 };
 
-double run_error(double dt, const Config& cfg) {
+double runError(double dt, const Config& cfg) {
   alouette::generated::FreeEnergy_mms_ac model;
   alouette::SpectralGrid grid(kN, kN, kTwoPi, kTwoPi);
   alouette::AdamsBashforthMoulton solver(grid, model, dt);
-  solver.set_predictor_order(cfg.pred_order);
-  solver.set_corrector_order(cfg.corr_order);
-  solver.set_corrector_steps(cfg.corr_steps);
+  solver.setPredictorOrder(cfg.pred_order);
+  solver.setCorrectorOrder(cfg.corr_order);
+  solver.setCorrectorSteps(cfg.corr_steps);
 
   auto& phi = solver.field(0);
   for (int j = 0; j < kN; ++j) {
@@ -76,12 +76,12 @@ double run_error(double dt, const Config& cfg) {
   for (int n = 0; n < steps; ++n) {
     solver.step();
   }
-  return l2_error(solver.field(0), grid, solver.time());
+  return l2Error(solver.field(0), grid, solver.time());
 }
 
 // The same MMS problem with the BASE stabilized semi-implicit scheme, for the
 // AB1 comparison.
-double base_error(double dt) {
+double baseError(double dt) {
   alouette::generated::FreeEnergy_mms_ac model;
   alouette::SpectralGrid grid(kN, kN, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, dt);
@@ -95,7 +95,7 @@ double base_error(double dt) {
   for (int n = 0; n < steps; ++n) {
     solver.step();
   }
-  return l2_error(solver.field(0), grid, solver.time());
+  return l2Error(solver.field(0), grid, solver.time());
 }
 
 // ===========================================================================
@@ -145,10 +145,10 @@ class UniformForcingModel : public alouette::Model {
    */
   explicit UniformForcingModel(bool constant) : constant_(constant) {}
 
-  int n_nonconserved() const override { return 1; }
-  int n_conserved() const override { return 0; }
+  int nNonconserved() const override { return 1; }
+  int nConserved() const override { return 0; }
 
-  void linear_symbol(int, const alouette::SpectralGrid2D&,
+  void linearSymbol(int, const alouette::SpectralGrid2D&,
                      alouette::Field<std::complex<double>>& L) const override {
     const int nx = L.extent(0);
     const int ny = L.extent(1);
@@ -162,7 +162,7 @@ class UniformForcingModel : public alouette::Model {
     }
   }
 
-  void nonlinear_symbol(int, const alouette::SpectralGrid2D&,
+  void nonlinearSymbol(int, const alouette::SpectralGrid2D&,
                         alouette::Field<std::complex<double>>& P) const override {
     const int nx = P.extent(0);
     const int ny = P.extent(1);
@@ -178,7 +178,7 @@ class UniformForcingModel : public alouette::Model {
 
   double stabilization(int) const override { return 0.0; }
 
-  void bulk_density(const alouette::ConstFields&,
+  void bulkDensity(const alouette::ConstFields&,
                     alouette::Field<double>& out) const override {
     const int nx = out.extent(0);
     const int ny = out.extent(1);
@@ -192,11 +192,11 @@ class UniformForcingModel : public alouette::Model {
     }
   }
 
-  double gradient_coeff(int) const override { return 0.0; }
+  double gradientCoeff(int) const override { return 0.0; }
 
-  bool conserves_mass(int) const override { return false; }
+  bool conservesMass(int) const override { return false; }
 
-  void explicit_rhs(const alouette::ConstFields&,
+  void explicitRhs(const alouette::ConstFields&,
                     const alouette::Fields& N) const override {
     const int nx = N[0].get().extent(0);
     const int ny = N[0].get().extent(1);
@@ -210,7 +210,7 @@ class UniformForcingModel : public alouette::Model {
     }
   }
 
-  bool has_source() const override { return true; }
+  bool hasSource() const override { return true; }
 
   void source(int, const alouette::SpectralGrid2D&, double t,
               alouette::Field<double>& out) const override {
@@ -243,7 +243,7 @@ class UniformForcingModel : public alouette::Model {
 // Panels panels, exact to roundoff for the degree <= 4 basis used here. AB
 // nodes are {0, -1, ...}; AM nodes are {1, 0, -1, ...} (entry 0 multiplies
 // Nhat^{n+1}, the stage END of the current interval).
-double lagrange_integral(int terms, int i, bool corrector_nodes) {
+double lagrangeIntegral(int terms, int i, bool corrector_nodes) {
   const auto node = [&](int j) -> double {
     return corrector_nodes ? static_cast<double>(1 - j) : -static_cast<double>(j);
   };
@@ -274,13 +274,13 @@ struct WeightTables {
   double am[kMaxAbm][kMaxAbm] = {};
 };
 
-const WeightTables& weight_tables() {
+const WeightTables& weightTables() {
   static const WeightTables w = [] {
     WeightTables t;
     for (int s = 1; s <= kMaxAbm; ++s) {
       for (int i = 0; i < s; ++i) {
-        t.ab[s - 1][i] = lagrange_integral(s, i, false);
-        t.am[s - 1][i] = lagrange_integral(s, i, true);
+        t.ab[s - 1][i] = lagrangeIntegral(s, i, false);
+        t.am[s - 1][i] = lagrangeIntegral(s, i, true);
       }
     }
     return t;
@@ -318,7 +318,7 @@ struct RefAbm {
       const double s = (i == 0)
                            ? forcing(t_stage, constant)
                            : hist[static_cast<std::size_t>(i - 1)];
-      pred += weight_tables().ab[terms - 1][i] * s;
+      pred += weightTables().ab[terms - 1][i] * s;
     }
     u = un + h * pred;
 
@@ -337,7 +337,7 @@ struct RefAbm {
         const double s = (i == 0)
                              ? forcing(t_stage + h, constant)
                              : hist[static_cast<std::size_t>(i - 1)];
-        corr += weight_tables().am[cterms - 1][i] * s;
+        corr += weightTables().am[cterms - 1][i] * s;
       }
       // Every corrector iteration re-applies the update from u^n; with a
       // state-independent source the iterations coincide, so one formula is
@@ -347,7 +347,7 @@ struct RefAbm {
   }
 
   /// One outer step, mirroring Solver::step() with `nsub` substeps.
-  void outer_step(double dt, int nsub) {
+  void outerStep(double dt, int nsub) {
     const double h = dt / static_cast<double>(nsub);
     for (int s = 0; s < nsub; ++s) {
       advance(h, t);
@@ -357,7 +357,7 @@ struct RefAbm {
 };
 
 /// The uniform value of field 0 (every cell holds it).
-double uniform_value(const alouette::AdamsBashforthMoulton& s) {
+double uniformValue(const alouette::AdamsBashforthMoulton& s) {
   return s.field(0).host(0, 0, 0);
 }
 
@@ -394,9 +394,9 @@ int main(int argc, char** argv) {
   double e_ab2 = 0.0;
   double e_ab3 = 0.0;
   for (std::size_t c = 0; c < 4; ++c) {
-    const double e0 = run_error(dts[0], configs[c]);
-    const double e1 = run_error(dts[1], configs[c]);
-    const double e2 = run_error(dts[2], configs[c]);
+    const double e0 = runError(dts[0], configs[c]);
+    const double e1 = runError(dts[1], configs[c]);
+    const double e2 = runError(dts[2], configs[c]);
     ratios[c][0] = e0 / e1;
     ratios[c][1] = e1 / e2;
     std::printf("  %-9s %-14.6e %-14.6e %-14.6e %-8.4f %-8.4f\n",
@@ -442,7 +442,7 @@ int main(int argc, char** argv) {
   // accurate here -- it trades accuracy for stability. Recorded rather than
   // checked, because the right value depends on the model's S.
   {
-    const double eb = base_error(dt0);
+    const double eb = baseError(dt0);
     alouette::generated::FreeEnergy_mms_ac probe;
     std::printf("  base scheme E(dt)=%.6e vs AB1 E(dt)=%.6e (base carries "
                 "S=%.3g, AB1 does not)\n",
@@ -472,18 +472,18 @@ int main(int argc, char** argv) {
     UniformForcingModel model(true);
     const alouette::SpectralGrid grid(kForceN, kForceN, kForceL, kForceL);
     alouette::AdamsBashforthMoulton solver(grid, model, kForceDt);
-    solver.set_predictor_order(k);
-    solver.set_corrector_steps(0);
-    double prev = uniform_value(solver);
+    solver.setPredictorOrder(k);
+    solver.setCorrectorSteps(0);
+    double prev = uniformValue(solver);
     double worst = 0.0;
     for (int n = 0; n < kForceSteps; ++n) {
       solver.step();
-      const double value = uniform_value(solver);
+      const double value = uniformValue(solver);
       worst = std::max(worst, std::abs((value - prev) - kForceDt * 1.0));
       prev = value;
     }
     const std::string name = "abm.const_forcing_ab" + std::to_string(k);
-    rc |= gold::check_abs(name.c_str(), worst, 0.0, 1e-13);
+    rc |= gold::checkAbs(name.c_str(), worst, 0.0, 1e-13);
     if (worst > 1e-13) {
       std::fprintf(stderr,
                    "FAIL: requested order %d integrates a constant forcing "
@@ -510,8 +510,8 @@ int main(int argc, char** argv) {
       UniformForcingModel model(false);
       const alouette::SpectralGrid grid(kForceN, kForceN, kForceL, kForceL);
       alouette::AdamsBashforthMoulton solver(grid, model, kForceDt);
-      solver.set_predictor_order(k);
-      solver.set_corrector_steps(0);
+      solver.setPredictorOrder(k);
+      solver.setCorrectorSteps(0);
       RefAbm ref;
       ref.constant = false;
       ref.pred_order = k;
@@ -519,11 +519,11 @@ int main(int argc, char** argv) {
       double worst = 0.0;
       for (int n = 0; n < kForceSteps; ++n) {
         solver.step();
-        ref.outer_step(kForceDt, 1);
-        worst = std::max(worst, std::abs(uniform_value(solver) - ref.u));
+        ref.outerStep(kForceDt, 1);
+        worst = std::max(worst, std::abs(uniformValue(solver) - ref.u));
       }
       const std::string name = "abm.recurrence_ab" + std::to_string(k);
-      rc |= gold::check_abs(name.c_str(), worst, 0.0, 1e-12);
+      rc |= gold::checkAbs(name.c_str(), worst, 0.0, 1e-12);
       if (worst > 1e-12) {
         std::fprintf(stderr,
                      "FAIL: requested predictor order %d deviates from the "
@@ -548,10 +548,10 @@ int main(int argc, char** argv) {
       UniformForcingModel model(false);
       const alouette::SpectralGrid grid(kForceN, kForceN, kForceL, kForceL);
       alouette::AdamsBashforthMoulton solver(grid, model, dt4);
-      solver.set_predictor_order(1);
-      solver.set_corrector_order(corr_order);
-      solver.set_corrector_steps(1);
-      solver.set_substeps(4);
+      solver.setPredictorOrder(1);
+      solver.setCorrectorOrder(corr_order);
+      solver.setCorrectorSteps(1);
+      solver.setSubsteps(4);
       RefAbm ref;
       ref.constant = false;
       ref.pred_order = 1;
@@ -560,12 +560,12 @@ int main(int argc, char** argv) {
       double worst = 0.0;
       for (int n = 0; n < 3; ++n) {
         solver.step();
-        ref.outer_step(dt4, 4);
-        worst = std::max(worst, std::abs(uniform_value(solver) - ref.u));
+        ref.outerStep(dt4, 4);
+        worst = std::max(worst, std::abs(uniformValue(solver) - ref.u));
       }
       const std::string name = "abm.corrector_stage_am" +
                                std::to_string(corr_order);
-      rc |= gold::check_abs(name.c_str(), worst, 0.0, 1e-12);
+      rc |= gold::checkAbs(name.c_str(), worst, 0.0, 1e-12);
       if (worst > 1e-12) {
         std::fprintf(stderr,
                      "FAIL: AM%d across 4 substages deviates by %.6e -- the "
@@ -582,25 +582,25 @@ int main(int argc, char** argv) {
       const alouette::SpectralGrid grid(kForceN, kForceN, kForceL, kForceL);
       const double t_out = 5.0;
       alouette::AdamsBashforthMoulton s1(grid, model, kForceDt);
-      s1.set_predictor_order(1);
-      s1.set_corrector_steps(0);
+      s1.setPredictorOrder(1);
+      s1.setCorrectorSteps(0);
       s1.advance(kForceDt, t_out);
       const double want1 = kForceDt * forcing(t_out, false);
-      rc |= gold::check_abs("abm.advance_direct_ab1",
-                            std::abs(uniform_value(s1) - want1), 0.0, 1e-13);
+      rc |= gold::checkAbs("abm.advance_direct_ab1",
+                            std::abs(uniformValue(s1) - want1), 0.0, 1e-13);
       alouette::AdamsBashforthMoulton s2(grid, model, kForceDt);
-      s2.set_predictor_order(1);
-      s2.set_corrector_order(1);
-      s2.set_corrector_steps(1);
+      s2.setPredictorOrder(1);
+      s2.setCorrectorOrder(1);
+      s2.setCorrectorSteps(1);
       s2.advance(kForceDt, t_out);
       const double want2 = kForceDt * forcing(t_out + kForceDt, false);
-      rc |= gold::check_abs("abm.advance_direct_am1",
-                            std::abs(uniform_value(s2) - want2), 0.0, 1e-13);
-      if (std::abs(uniform_value(s2) - want2) > 1e-13) {
+      rc |= gold::checkAbs("abm.advance_direct_am1",
+                            std::abs(uniformValue(s2) - want2), 0.0, 1e-13);
+      if (std::abs(uniformValue(s2) - want2) > 1e-13) {
         std::fprintf(stderr,
                      "FAIL: advance(h, t) with t != time_ evaluates the "
                      "corrector source at the wrong time (got %.9f, want "
-                     "%.9f)\n", uniform_value(s2), want2);
+                     "%.9f)\n", uniformValue(s2), want2);
         rc |= 1;
       }
     }
@@ -624,10 +624,10 @@ int main(int argc, char** argv) {
       UniformForcingModel model(false);
       const alouette::SpectralGrid grid(kForceN, kForceN, kForceL, kForceL);
       alouette::AdamsBashforthMoulton solver(grid, model, dt_a);
-      solver.set_predictor_order(pred);
-      solver.set_corrector_order(corr);
-      solver.set_corrector_steps(corr_steps);
-      solver.set_substeps(nsub_a);
+      solver.setPredictorOrder(pred);
+      solver.setCorrectorOrder(corr);
+      solver.setCorrectorSteps(corr_steps);
+      solver.setSubsteps(nsub_a);
       RefAbm ref;
       ref.constant = false;
       ref.pred_order = pred;
@@ -636,17 +636,17 @@ int main(int argc, char** argv) {
       double worst = 0.0;
       for (int n = 0; n < n_a; ++n) {
         solver.step();
-        ref.outer_step(dt_a, nsub_a);
-        worst = std::max(worst, std::abs(uniform_value(solver) - ref.u));
+        ref.outerStep(dt_a, nsub_a);
+        worst = std::max(worst, std::abs(uniformValue(solver) - ref.u));
       }
-      solver.set_dt(dt_b);
-      solver.set_substeps(nsub_b);
+      solver.setDt(dt_b);
+      solver.setSubsteps(nsub_b);
       for (int n = 0; n < n_b; ++n) {
         solver.step();
-        ref.outer_step(dt_b, nsub_b);
-        worst = std::max(worst, std::abs(uniform_value(solver) - ref.u));
+        ref.outerStep(dt_b, nsub_b);
+        worst = std::max(worst, std::abs(uniformValue(solver) - ref.u));
       }
-      rc |= gold::check_abs(label, worst, 0.0, 1e-12);
+      rc |= gold::checkAbs(label, worst, 0.0, 1e-12);
       if (worst > 1e-12) {
         std::fprintf(stderr,
                      "FAIL: %s deviates from the history-discard reference by "
@@ -662,7 +662,7 @@ int main(int argc, char** argv) {
 
   // =========================================================================
   // Non-finite refusals (audit "Additional concerns" 1): the constructor's
-  // `dt <= 0` check accepted NaN, `set_dt`'s `!(dt > 0)` accepted +inf, and
+  // `dt <= 0` check accepted NaN, `setDt`'s `!(dt > 0)` accepted +inf, and
   // SpectralGrid's positivity check accepted +inf -- which silently
   // degenerates dx and the wavenumbers to 0 while the message said "positive
   // and finite".
@@ -686,23 +686,23 @@ int main(int argc, char** argv) {
         refuses([&] { alouette::AdamsBashforthMoulton s(grid, model, inf); });
     const bool set_dt_nan = refuses([&] {
       alouette::AdamsBashforthMoulton s(grid, model, kForceDt);
-      s.set_dt(nan);
+      s.setDt(nan);
     });
     const bool set_dt_inf = refuses([&] {
       alouette::AdamsBashforthMoulton s(grid, model, kForceDt);
-      s.set_dt(inf);
+      s.setDt(inf);
     });
     const bool grid_inf =
         refuses([&] { alouette::SpectralGrid g(kForceN, kForceN, inf, kForceL); });
-    rc |= gold::check_abs("abm.dt_nan_ctor_refused", ctor_nan ? 1.0 : 0.0,
+    rc |= gold::checkAbs("abm.dt_nan_ctor_refused", ctor_nan ? 1.0 : 0.0,
                           1.0, 0.0);
-    rc |= gold::check_abs("abm.dt_inf_ctor_refused", ctor_inf ? 1.0 : 0.0,
+    rc |= gold::checkAbs("abm.dt_inf_ctor_refused", ctor_inf ? 1.0 : 0.0,
                           1.0, 0.0);
-    rc |= gold::check_abs("abm.dt_nan_set_dt_refused", set_dt_nan ? 1.0 : 0.0,
+    rc |= gold::checkAbs("abm.dt_nan_set_dt_refused", set_dt_nan ? 1.0 : 0.0,
                           1.0, 0.0);
-    rc |= gold::check_abs("abm.dt_inf_set_dt_refused", set_dt_inf ? 1.0 : 0.0,
+    rc |= gold::checkAbs("abm.dt_inf_set_dt_refused", set_dt_inf ? 1.0 : 0.0,
                           1.0, 0.0);
-    rc |= gold::check_abs("abm.grid_inf_length_refused",
+    rc |= gold::checkAbs("abm.grid_inf_length_refused",
                           grid_inf ? 1.0 : 0.0, 1.0, 0.0);
     if (!ctor_nan || !ctor_inf || !set_dt_nan || !set_dt_inf || !grid_inf) {
       std::fprintf(stderr,

@@ -159,7 +159,7 @@ class UsageError : public std::runtime_error {
 /// under -std=c++20.
 ///
 /// \return The radius, in cells.
-double disk_radius() {
+double diskRadius() {
   return static_cast<double>(kNx) * std::sqrt(kDiskAreaFraction / kPi);
 }
 
@@ -182,7 +182,7 @@ double disk_radius() {
  * \param lam1 The layer-1 value (global x below the split).
  * \param lam2 The layer-2 value (global x at or above the split).
  */
-void fill_two_layer(alouette::Field<double>& f, int gx0, double lam1,
+void fillTwoLayer(alouette::Field<double>& f, int gx0, double lam1,
                     double lam2) {
   const int nx = f.extent(0);
   const int ny = f.extent(1);
@@ -199,11 +199,11 @@ void fill_two_layer(alouette::Field<double>& f, int gx0, double lam1,
  * A cell is inclusion when its index-space distance from (32, 32) is at most
  * the radius. The radius is not voxel-aligned, so the outermost shell is
  * rounded by the `<=` test and the discretised area fraction is slightly off
- * 0.25 -- the example MEASURES it (global_count_equal) and feeds the measured
+ * 0.25 -- the example MEASURES it (globalCountEqual) and feeds the measured
  * value to the Hashin-Shtrikman bounds rather than the nominal one.
  *
  * The two phase VALUES are parameters for the same reason as in
- * fill_two_layer: the `--conductivity` section re-uses the raster with its
+ * fillTwoLayer: the `--conductivity` section re-uses the raster with its
  * 0.4/4.0 anchors and its 300/350 per-phase temperatures.
  *
  * \param f    The voxel field to fill (a 2D field, Nz = 1).
@@ -212,9 +212,9 @@ void fill_two_layer(alouette::Field<double>& f, int gx0, double lam1,
  * \param lam1 The matrix value (outside the disk).
  * \param lam2 The inclusion value (inside the disk).
  */
-void fill_disk(alouette::Field<double>& f, int gx0, int gy0, double lam1,
+void fillDisk(alouette::Field<double>& f, int gx0, int gy0, double lam1,
                double lam2) {
-  const double radius = disk_radius();
+  const double radius = diskRadius();
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   for (int j = 0; j < ny; ++j) {
@@ -232,7 +232,7 @@ void fill_disk(alouette::Field<double>& f, int gx0, int gy0, double lam1,
  * `eps.host(i, j) += A sin(2 pi (gx0+i) / Nx) cos(2 pi (gy0+j) / Ny)` with
  * A = kNoiseAmplitude. Zero mean and periodic, so it moves the iterate OFF
  * the flat start without disturbing the k = 0 bookkeeping (`<eps> = E`, which
- * the driver pins exactly). Call AFTER `set_applied_gradient()`, which resets
+ * the driver pins exactly). Call AFTER `setAppliedGradient()`, which resets
  * the iterate to eps = E and clears the Anderson history.
  *
  * The perturbation is a function of the GLOBAL index for the usual reason: a
@@ -243,7 +243,7 @@ void fill_disk(alouette::Field<double>& f, int gx0, int gy0, double lam1,
  * \param gx0  Global x index of this rank's local i = 0.
  * \param gy0  Global y index of this rank's local j = 0.
  */
-void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell, int gx0, int gy0,
+void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell, int gx0, int gy0,
                      int gz0, int Nx, int Ny, int Nz) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
@@ -278,7 +278,7 @@ void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell, int g
 /**
  * \brief Apply a unit load, perturb the iterate, solve, and print the outcome.
  *
- * Order matters: `set_applied_gradient()` resets eps to E and clears the
+ * Order matters: `setAppliedGradient()` resets eps to E and clears the
  * Anderson history, so the perturbation must follow it. The solve is
  * collective over the communicator (FFT pairs and global reductions), so
  * EVERY rank calls this function; only the printf is rank-0-guarded.
@@ -294,14 +294,14 @@ void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell, int g
  * \param eta_tol Convergence tolerance on the monitor eta.
  * \param label   Name of the loaded axis, for the printed line (e.g. "e_x").
  */
-void load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
+void loadSolveNoisy(alouette::homogenization::thermal::ThermalCell& cell,
                       const std::array<double, 3>& E, int gx0, int gy0,
                       int gz0, int Nx, int Ny, int Nz, double eta_tol,
                       const char* label) {
-  cell.set_applied_gradient(E);
-  perturb_iterate(cell, gx0, gy0, gz0, Nx, Ny, Nz);
+  cell.setAppliedGradient(E);
+  perturbIterate(cell, gx0, gy0, gz0, Nx, Ny, Nz);
   const bool converged = cell.solve(kMaxIter, eta_tol);
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("   load E = %-3s  iterations = %-6d  eta = %.3e  "
                 "converged = %s\n",
                 label, cell.iterations(), cell.residual(),
@@ -327,7 +327,7 @@ void load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
  * \param mean            OUT: `<lambda>` over the whole grid.
  * \param reciprocal_mean OUT: `<1/lambda>` over the whole grid.
  */
-void global_lambda_means(const alouette::Field<double>& f, double cells,
+void globalLambdaMeans(const alouette::Field<double>& f, double cells,
                          double& mean, double& reciprocal_mean) {
   double local_sum = 0.0;
   double local_inv = 0.0;
@@ -368,7 +368,7 @@ void global_lambda_means(const alouette::Field<double>& f, double cells,
  * \param value The conductivity to count (the inclusion's constant).
  * \return The global number of cells holding `value`.
  */
-int global_count_equal(const alouette::Field<double>& f, double value) {
+int globalCountEqual(const alouette::Field<double>& f, double value) {
   int local = 0;
   const int nx = f.extent(0);
   const int ny = f.extent(1);
@@ -391,7 +391,7 @@ int global_count_equal(const alouette::Field<double>& f, double value) {
  * \param caption The line's title (e.g. "lambda*", or the conductivity
  *                comparison's per-path caption).
  */
-void print_matrix(const double m[2][2], const std::string& caption) {
+void printMatrix(const double m[2][2], const std::string& caption) {
   std::printf("   %s = [ %.10g  %.10g ]\n", caption.c_str(), m[0][0], m[0][1]);
   std::printf("             [ %.10g  %.10g ]\n", m[1][0], m[1][1]);
 }
@@ -414,7 +414,7 @@ void print_matrix(const double m[2][2], const std::string& caption) {
  * \param b The second field (same extents as `a`).
  * \return The global maximum of |a(i,j) - b(i,j)|.
  */
-double global_max_abs_diff(const alouette::Field<double>& a,
+double globalMaxAbsDiff(const alouette::Field<double>& a,
                            const alouette::Field<double>& b) {
   double local = 0.0;
   const int nx = a.extent(0);
@@ -437,7 +437,7 @@ double global_max_abs_diff(const alouette::Field<double>& a,
  * two anchors at the mapped temperatures), so the two lambda* tables must
  * agree to the solve's own tolerance. The function prints the field's
  * global max deviation, runs both sweeps (each load's solve prints its own
- * iteration evidence through load_solve_noisy), then the two 2x2 tables
+ * iteration evidence through loadSolveNoisy), then the two 2x2 tables
  * side by side, the worst |lambda*_property - lambda*_direct| and its ratio
  * to the tables' own scale. The scale-normalised form is the comparison
  * the m4.symmetry check uses: an absolute bound alone is meaningless when
@@ -459,28 +459,28 @@ double global_max_abs_diff(const alouette::Field<double>& a,
  * \param eta_tol      Convergence tolerance of both solves (the verdict's
  *                     yardstick; kEtaTolLaminate or kEtaTolDisk).
  */
-void conductivity_fixture(
+void conductivityFixture(
     const char* label,
     alouette::homogenization::thermal::ThermalCell& direct_cell,
     alouette::homogenization::thermal::ThermalCell& prop_cell,
     const alouette::Field<double>& lambda_direct,
     const alouette::Field<double>& lambda_prop, int gx0, int gy0, int Nx,
     int Ny, double eta_tol) {
-  const double field_diff = global_max_abs_diff(lambda_direct, lambda_prop);
-  if (alouette_examples::is_rank0()) {
+  const double field_diff = globalMaxAbsDiff(lambda_direct, lambda_prop);
+  if (alouette_examples::isRank0()) {
     std::printf("   [%s] field max |lambda_property - lambda_direct| = "
                 "%.3e\n",
                 label, field_diff);
   }
 
   double star_direct[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("   [%s] solving on the direct constants:\n", label);
   }
   for (int j = 0; j < 2; ++j) {
     std::array<double, 3> E{0.0, 0.0, 0.0};
     E[static_cast<std::size_t>(j)] = 1.0;
-    load_solve_noisy(direct_cell, E, gx0, gy0, 0, Nx, Ny, 1, eta_tol,
+    loadSolveNoisy(direct_cell, E, gx0, gy0, 0, Nx, Ny, 1, eta_tol,
                      (j == 0) ? "e_x" : "e_y");
     for (int i = 0; i < 2; ++i) {
       star_direct[i][j] = direct_cell.effective(i, j);
@@ -488,23 +488,23 @@ void conductivity_fixture(
   }
 
   double star_prop[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("   [%s] solving on the property-evaluated field:\n", label);
   }
   for (int j = 0; j < 2; ++j) {
     std::array<double, 3> E{0.0, 0.0, 0.0};
     E[static_cast<std::size_t>(j)] = 1.0;
-    load_solve_noisy(prop_cell, E, gx0, gy0, 0, Nx, Ny, 1, eta_tol,
+    loadSolveNoisy(prop_cell, E, gx0, gy0, 0, Nx, Ny, 1, eta_tol,
                      (j == 0) ? "e_x" : "e_y");
     for (int i = 0; i < 2; ++i) {
       star_prop[i][j] = prop_cell.effective(i, j);
     }
   }
 
-  if (alouette_examples::is_rank0()) {
-    print_matrix(star_direct, std::string("lambda* (") + label +
+  if (alouette_examples::isRank0()) {
+    printMatrix(star_direct, std::string("lambda* (") + label +
                                   ", direct constants)");
-    print_matrix(star_prop,
+    printMatrix(star_prop,
                  std::string("lambda* (") + label + ", property field)");
     double worst = 0.0;
     double scale = 0.0;
@@ -543,7 +543,7 @@ void conductivity_fixture(
  * \return true when the last suffix.size() characters of path match,
  *         ignoring case.
  */
-bool ends_with_ci(const std::string& path, const std::string& suffix) {
+bool endsWithCi(const std::string& path, const std::string& suffix) {
   if (path.size() < suffix.size()) {
     return false;
   }
@@ -568,7 +568,7 @@ bool ends_with_ci(const std::string& path, const std::string& suffix) {
  * \endverbatim
  * with the count column aligned at kSummaryCountColumn whatever the id's
  * width, and the `lambda =` column present only when the map covers the id
- * (on the production path every id in use IS covered -- fill_local threw
+ * (on the production path every id in use IS covered -- fillLocal threw
  * otherwise, D2 -- so the guard is the helper staying honest for any
  * caller, not a live branch).
  *
@@ -577,7 +577,7 @@ bool ends_with_ci(const std::string& path, const std::string& suffix) {
  * \param total The total voxel count (the fraction's denominator).
  * \param map   The phase map (the lambda column's source).
  */
-void print_phase_summary_row(std::uint16_t id, std::size_t count,
+void printPhaseSummaryRow(std::uint16_t id, std::size_t count,
                              std::size_t total,
                              const alouette::voxel::PhaseMap& map) {
   std::string line =
@@ -620,14 +620,14 @@ void print_phase_summary_row(std::uint16_t id, std::size_t count,
  * collective is involved.
  *
  * \param path The structure's path (named in the header line).
- * \param png  true when the structure came from read_png_gray (pixel
+ * \param png  true when the structure came from readPngGray (pixel
  *             wording); false for a VTK structure (voxel wording).
  * \param s    The structure (must be integral; every id in use must be
- *             covered by `map` -- fill_local has already enforced that on
+ *             covered by `map` -- fillLocal has already enforced that on
  *             the production path).
  * \param map  The phase map (the lambda columns' source).
  */
-void print_phase_summary(const std::string& path, bool png,
+void printPhaseSummary(const std::string& path, bool png,
                          const alouette::voxel::VoxelStructure& s,
                          const alouette::voxel::PhaseMap& map) {
   std::map<std::uint16_t, std::size_t> counts;
@@ -664,11 +664,11 @@ void print_phase_summary(const std::string& path, bool png,
   }
   std::printf("   phase summary (decreasing surface fraction):\n");
 
-  const std::size_t total = s.voxel_count();
+  const std::size_t total = s.voxelCount();
   const bool truncated = rows.size() > kSummaryPhaseLimit;
   const std::size_t shown = truncated ? kSummaryTopRows : rows.size();
   for (std::size_t i = 0; i < shown; ++i) {
-    print_phase_summary_row(rows[i].id, rows[i].count, total, map);
+    printPhaseSummaryRow(rows[i].id, rows[i].count, total, map);
   }
   if (truncated) {
     std::printf("   ... %zu more phases\n", rows.size() - shown);
@@ -702,7 +702,7 @@ void print_phase_summary(const std::string& path, bool png,
  * \param property  OUT: the property name half.
  * \throws UsageError If the spec has no colon or an empty half.
  */
-void parse_lib_spec(const std::string& spec, std::string& library,
+void parseLibSpec(const std::string& spec, std::string& library,
                     std::string& property) {
   const std::size_t colon = spec.rfind(':');
   if (colon == std::string::npos || colon == 0 || colon + 1 >= spec.size()) {
@@ -746,7 +746,7 @@ struct Options {
 /**
  * \brief Print the command-line usage message.
  */
-void print_usage() {
+void printUsage() {
   std::printf(
       "usage:\n"
       "  thermal_cell [out_dir]\n"
@@ -771,10 +771,10 @@ void print_usage() {
  * Without `--structure` nothing changes: the two analytic fixtures run and
  * print exactly what they always printed. The structure's extension selects
  * the reader (`.vtk` or `.png`, case-insensitively; anything else is refused
- * in run_structure, naming both readers). `--coeffs`, `--phase-map` and
+ * in runStructure, naming both readers). `--coeffs`, `--phase-map` and
  * `--lambdas` are mutually exclusive (all three define the same id -> lambda
  * table) and all require `--structure`. Whether a map is needed at all
- * depends on the file's dtype and is decided in run_structure, where the
+ * depends on the file's dtype and is decided in runStructure, where the
  * structure has been read (an id structure needs one -- there is no default
  * conductivity, D2 -- and a real-valued one refuses one, D4).
  *
@@ -795,7 +795,7 @@ void print_usage() {
  *         second positional argument, or an incompatible combination (the
  *         legacy exit-1 contract).
  */
-Options parse_args(int argc, char** argv) {
+Options parseArgs(int argc, char** argv) {
   Options opt;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -804,7 +804,7 @@ Options parse_args(int argc, char** argv) {
       return opt;
     }
     // Consume the value of a flag, refusing a missing one at the cause rather
-    // than letting an empty string travel into read_structure/PhaseMap.
+    // than letting an empty string travel into readStructure/PhaseMap.
     const auto value = [&i, argc, argv](const char* flag) {
       if (i + 1 >= argc) {
         throw std::runtime_error(std::string(flag) + " needs a file path");
@@ -833,7 +833,7 @@ Options parse_args(int argc, char** argv) {
                          "'): one property per run");
       }
       opt.conductivity_spec = argv[++i];
-      parse_lib_spec(opt.conductivity_spec, opt.conductivity_lib,
+      parseLibSpec(opt.conductivity_spec, opt.conductivity_lib,
                      opt.conductivity_property);
     } else if (!arg.empty() && arg[0] == '-') {
       throw std::runtime_error(
@@ -907,9 +907,9 @@ Options parse_args(int argc, char** argv) {
  *         MGIS refusal (main maps it to exit 1: a bad library is a runtime
  *         failure, a bad FLAG was exit 2).
  */
-int run_conductivity(const Options& opt, const alouette::SpectralGrid& grid,
+int runConductivity(const Options& opt, const alouette::SpectralGrid& grid,
                      int gx0, int gy0, int local_nx, int local_ny) {
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("\n-- Conductivity from an MFront material property "
                 "(--conductivity <library.so>:<property>)\n");
     std::printf("   library:  %s\n", opt.conductivity_lib.c_str());
@@ -937,18 +937,18 @@ int run_conductivity(const Options& opt, const alouette::SpectralGrid& grid,
                                        local_ny);
     alouette::Field<double> temperature("temperature_cond_lam", local_nx,
                                         local_ny);
-    fill_two_layer(lam_direct, gx0, kCondLam1, kCondLam2);
-    fill_two_layer(temperature, gx0, kCondT1, kCondT2);
+    fillTwoLayer(lam_direct, gx0, kCondLam1, kCondLam2);
+    fillTwoLayer(temperature, gx0, kCondT1, kCondT2);
     std::map<std::string, alouette::Field<double>> args;
     args.emplace("Temperature", temperature);
-    alouette::Field<double> lam_prop = alouette::materials::evaluate_property(
+    alouette::Field<double> lam_prop = alouette::materials::evaluateProperty(
         opt.conductivity_lib, opt.conductivity_property, args);
 
     alouette::homogenization::thermal::ThermalCell direct_cell(
-        grid, alouette::Runtime::mpi_comm(), lam_direct);
+        grid, alouette::Runtime::mpiComm(), lam_direct);
     alouette::homogenization::thermal::ThermalCell prop_cell(
-        grid, alouette::Runtime::mpi_comm(), lam_prop);
-    conductivity_fixture("laminate 0.4/4.0", direct_cell, prop_cell,
+        grid, alouette::Runtime::mpiComm(), lam_prop);
+    conductivityFixture("laminate 0.4/4.0", direct_cell, prop_cell,
                          lam_direct, lam_prop, gx0, gy0, kNx, kNy,
                          kEtaTolLaminate);
   }
@@ -959,18 +959,18 @@ int run_conductivity(const Options& opt, const alouette::SpectralGrid& grid,
                                        local_ny);
     alouette::Field<double> temperature("temperature_cond_disk", local_nx,
                                         local_ny);
-    fill_disk(lam_direct, gx0, gy0, kCondLam1, kCondLam2);
-    fill_disk(temperature, gx0, gy0, kCondT1, kCondT2);
+    fillDisk(lam_direct, gx0, gy0, kCondLam1, kCondLam2);
+    fillDisk(temperature, gx0, gy0, kCondT1, kCondT2);
     std::map<std::string, alouette::Field<double>> args;
     args.emplace("Temperature", temperature);
-    alouette::Field<double> lam_prop = alouette::materials::evaluate_property(
+    alouette::Field<double> lam_prop = alouette::materials::evaluateProperty(
         opt.conductivity_lib, opt.conductivity_property, args);
 
     alouette::homogenization::thermal::ThermalCell direct_cell(
-        grid, alouette::Runtime::mpi_comm(), lam_direct);
+        grid, alouette::Runtime::mpiComm(), lam_direct);
     alouette::homogenization::thermal::ThermalCell prop_cell(
-        grid, alouette::Runtime::mpi_comm(), lam_prop);
-    conductivity_fixture("disk 0.4/4.0", direct_cell, prop_cell, lam_direct,
+        grid, alouette::Runtime::mpiComm(), lam_prop);
+    conductivityFixture("disk 0.4/4.0", direct_cell, prop_cell, lam_direct,
                          lam_prop, gx0, gy0, kNx, kNy, kEtaTolDisk);
   }
   return 0;
@@ -984,8 +984,8 @@ int run_conductivity(const Options& opt, const alouette::SpectralGrid& grid,
  *        (2 or 3 -- the file's own shape).
  *
  * The extension selects the reader, case-insensitively: `.png` goes through
- * alouette::voxel::read_png_gray (gray value = phase id, design note section
- * 12), `.vtk` through read_structure; any other extension is refused up
+ * alouette::voxel::readPngGray (gray value = phase id, design note section
+ * 12), `.vtk` through readStructure; any other extension is refused up
  * front, naming both readers and their formats. The two produce the same
  * VoxelStructure, so everything below is format-blind.
  *
@@ -998,7 +998,7 @@ int run_conductivity(const Options& opt, const alouette::SpectralGrid& grid,
  * PARALLEL and 2D/3D (the extension the previous revision documented as its
  * extension point): the slab layout comes from a PROBE BACKEND -- the
  * backend's inbox is the only authority on the decomposition -- and each rank
- * fills its own box through voxel::fill_local. A 2D grid splits y, a 3D one
+ * fills its own box through voxel::fillLocal. A 2D grid splits y, a 3D one
  * splits z (the single-axis decomposition ThermalCell v1 supports); np that
  * does not divide the split extent is refused LOUDLY on every rank (a
  * replicated quantity: a rank that threw alone inside the collective cell
@@ -1018,27 +1018,27 @@ int run_conductivity(const Options& opt, const alouette::SpectralGrid& grid,
  * \param opt The parsed command line (structure, map and output directory).
  * \return 0 on success.
  * \throws std::runtime_error On an unrecognised extension, an undecomposable
- *         np, a missing or inapplicable phase map; read_png_gray and
- *         read_structure throw on a malformed file; fill_local throws on an
+ *         np, a missing or inapplicable phase map; readPngGray and
+ *         readStructure throw on a malformed file; fillLocal throws on an
  *         unmapped id (D2).
  */
-int run_structure(const Options& opt) {
+int runStructure(const Options& opt) {
   // The extension dispatch (design note section 12). A wrong extension is
   // refused HERE, naming both readers -- never guessed from the file's bytes:
   // a misnamed file would otherwise be decoded by the wrong parser and could
   // silently produce a plausible-looking structure.
-  const bool is_png = ends_with_ci(opt.structure, ".png");
-  if (!is_png && !ends_with_ci(opt.structure, ".vtk")) {
+  const bool is_png = endsWithCi(opt.structure, ".png");
+  if (!is_png && !endsWithCi(opt.structure, ".vtk")) {
     throw std::runtime_error(
         "unrecognised structure extension for '" + opt.structure +
         "': expected .vtk (the Merope VTK-legacy reader, "
-        "alouette::voxel::read_structure) or .png (the grayscale PNG reader, "
-        "alouette::voxel::read_png_gray); the extension test is "
+        "alouette::voxel::readStructure) or .png (the grayscale PNG reader, "
+        "alouette::voxel::readPngGray); the extension test is "
         "case-insensitive");
   }
   const alouette::voxel::VoxelStructure s =
-      is_png ? alouette::voxel::read_png_gray(opt.structure)
-             : alouette::voxel::read_structure(opt.structure);
+      is_png ? alouette::voxel::readPngGray(opt.structure)
+             : alouette::voxel::readStructure(opt.structure);
   const int d = (s.nz == 1) ? 2 : 3;
 
   // L = n*dx per axis: the file's SPACING is the authority (design note
@@ -1068,10 +1068,10 @@ int run_structure(const Options& opt) {
   alouette::voxel::PhaseMap map;
   std::string map_path;
   if (!opt.coeffs.empty()) {
-    map = alouette::voxel::PhaseMap::from_coeffs(opt.coeffs);
+    map = alouette::voxel::PhaseMap::fromCoeffs(opt.coeffs);
     map_path = opt.coeffs;
   } else if (!opt.phase_map.empty()) {
-    map = alouette::voxel::PhaseMap::from_json(opt.phase_map);
+    map = alouette::voxel::PhaseMap::fromJson(opt.phase_map);
     map_path = opt.phase_map;
   } else if (!opt.lambdas.empty()) {
     // The inline form: "0=1.0,1=50.0" -> define(0, 1.0), define(1, 50.0).
@@ -1130,7 +1130,7 @@ int run_structure(const Options& opt) {
         "loudly on every rank");
   }
 
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("thermal_cell: structure input, %dx%dx%d voxels, "
                 "dx/dy/dz = %g/%g/%g, SCALARS \"%s\" (%s), d = %d\n",
                 s.nx, s.ny, s.nz, s.dx, s.dy, s.dz, s.scalar_name.c_str(),
@@ -1147,15 +1147,15 @@ int run_structure(const Options& opt) {
                 np);
   }
 
-  // The slab layout from `make_periodic_state`: queries heFFTe's inbox so
+  // The slab layout from `makePeriodicState`: queries heFFTe's inbox so
   // the fill cannot disagree with the solver about where this rank's box is.
   const alouette::SpectralGrid raw_grid =
       (d == 2) ? alouette::SpectralGrid(s.nx, s.ny, lx, ly)
                : alouette::SpectralGrid(s.nx, s.ny, s.nz, lx, ly, lz);
   const alouette::FieldState layout_state =
-      alouette_examples::make_periodic_state(
+      alouette_examples::makePeriodicState(
           raw_grid, alouette::ExecutionKind::Host, kProbeFftKind,
-          alouette::Runtime::mpi_comm());
+          alouette::Runtime::mpiComm());
   const auto& geom = layout_state.geometry();
   const std::array<int, 3> low{geom.ox0, geom.oy0, geom.oz0};
   const int local_nx = geom.local_nx;
@@ -1166,20 +1166,20 @@ int run_structure(const Options& opt) {
   alouette::Field<double> lambda("lambda_structure", local_nx, local_ny,
                                  local_nz);
   if (s.integral) {
-    alouette::voxel::fill_local(s, map, low[0], low[1], low[2], lambda);
+    alouette::voxel::fillLocal(s, map, low[0], low[1], low[2], lambda);
   } else {
-    alouette::voxel::fill_local(s, low[0], low[1], low[2], lambda);
+    alouette::voxel::fillLocal(s, low[0], low[1], low[2], lambda);
   }
 
   // The characteristics summary, at the phase-report position and after
-  // fill_local: the unmapped-id refusal has already fired on the production
+  // fillLocal: the unmapped-id refusal has already fired on the production
   // path (D2), so every map lookup inside is covered by construction. Only
   // the integral path has phases: a real-valued structure IS the field (D4)
   // and has no table to report.
-  if (s.integral && alouette_examples::is_rank0()) {
+  if (s.integral && alouette_examples::isRank0()) {
     std::printf("   phase map: %s (%zu phases)\n", map_path.c_str(),
                 map.size());
-    print_phase_summary(opt.structure, is_png, s, map);
+    printPhaseSummary(opt.structure, is_png, s, map);
   }
 
   // The grid carries the global extents AND this rank's origin: the origin
@@ -1189,7 +1189,7 @@ int run_structure(const Options& opt) {
           ? alouette::SpectralGrid(s.nx, s.ny, lx, ly, low[0], low[1])
           : alouette::SpectralGrid(s.nx, s.ny, s.nz, lx, ly, lz, low[0],
                                    low[1], low[2]);
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("   solver: WillotFD Green operator, harmonic faces, "
                 "lambda0 = midpoint of the extremes (D4), Anderson AA(5)\n");
     std::printf("   this rank's slab: %d x %d x %d cells, local origin "
@@ -1203,7 +1203,7 @@ int run_structure(const Options& opt) {
   // target). Recomputed from the SAME array the solver sees.
   double lam_mean = 0.0;
   double lam_inv_mean = 0.0;
-  global_lambda_means(
+  globalLambdaMeans(
       lambda,
       static_cast<double>(s.nx) * static_cast<double>(s.ny) *
           static_cast<double>(s.nz),
@@ -1211,9 +1211,9 @@ int run_structure(const Options& opt) {
   const double wiener_lo = 1.0 / lam_inv_mean;
   const double wiener_hi = lam_mean;
 
-  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                       lambda);
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("   Wiener bracket from the voxel array: "
                 "harmonic = %.10g  arithmetic = %.10g\n",
                 wiener_lo, wiener_hi);
@@ -1235,12 +1235,12 @@ int run_structure(const Options& opt) {
         grid, alouette::ExecutionKind::Host, local_nx, local_ny, local_nz,
         low[0], low[1], low[2]);
     for (const auto& name : out_fields) {
-      out_state->add_field(name, false);
+      out_state->addField(name, false);
     }
-    out_state->current("lambda").copy_from(lambda);
+    out_state->current("lambda").copyFrom(lambda);
     vti_out = std::make_unique<alouette::VtiPostProcessing>(
         opt.out_dir, "thermal_cell", std::move(out_fields), 1,
-        alouette::Runtime::mpi_comm());
+        alouette::Runtime::mpiComm());
   }
 
   double star[3][3] = {{0.0, 0.0, 0.0},
@@ -1251,23 +1251,23 @@ int run_structure(const Options& opt) {
   for (int j = 0; j < d; ++j) {
     std::array<double, 3> E{0.0, 0.0, 0.0};
     E[static_cast<std::size_t>(j)] = 1.0;
-    load_solve_noisy(cell, E, low[0], low[1], low[2], s.nx, s.ny, s.nz,
+    loadSolveNoisy(cell, E, low[0], low[1], low[2], s.nx, s.ny, s.nz,
                      kEtaTolStructure, kAxisNames[j]);
     for (int i = 0; i < d; ++i) {
       star[i][j] = cell.effective(i, j);
     }
     if (have_out) {
-      out_state->current("eps_x").copy_from(cell.gradient(0));
-      out_state->current("eps_y").copy_from(cell.gradient(1));
+      out_state->current("eps_x").copyFrom(cell.gradient(0));
+      out_state->current("eps_y").copyFrom(cell.gradient(1));
       if (d == 3) {
-        out_state->current("eps_z").copy_from(cell.gradient(2));
+        out_state->current("eps_z").copyFrom(cell.gradient(2));
       }
       vti_out->execute(*out_state, static_cast<double>(j), 0.0,
                        alouette::Parameters{});
     }
   }
 
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("   lambda* =\n");
     for (int i = 0; i < d; ++i) {
       std::printf("             [");
@@ -1296,7 +1296,7 @@ int run_structure(const Options& opt) {
 
   if (have_out) {
     const std::string pvd_path = opt.out_dir + "/thermal_cell.pvd";
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("\n   wrote %d frame(s), one per load in %s\n", d,
                   opt.out_dir.c_str());
       std::printf("   collector:         %s   (paraview %s)\n",
@@ -1304,7 +1304,7 @@ int run_structure(const Options& opt) {
       std::printf("   independent check: ./scripts/verify_vti.sh %s\n",
                   opt.out_dir.c_str());
     }
-  } else if (alouette_examples::is_rank0()) {
+  } else if (alouette_examples::isRank0()) {
     std::printf("\n   no output directory given: nothing written "
                 "(pass one as a positional argument for one frame per "
                 "load)\n");
@@ -1318,7 +1318,7 @@ int run_structure(const Options& opt) {
  *
  * Split out of main() so the entry point stays the small driver every
  * alouette example has (Runtime::init, dispatch, Runtime::finalize). The
- * `--structure` flags route to run_structure() before this function is ever
+ * `--structure` flags route to runStructure() before this function is ever
  * called; `opt.out_dir` selects the one-frame output and (on ON builds)
  * `opt.conductivity_lib` appends the property-evaluated section after the
  * two fixtures.
@@ -1336,11 +1336,11 @@ int run(const Options& opt) {
   const alouette::SpectralGrid2D grid(kNx, kNy, kLx, kLy);
 
   // ---- where is this rank's slab? -----------------------------------------
-  // `make_periodic_state` queries heFFTe's inbox for the exact local slab
+  // `makePeriodicState` queries heFFTe's inbox for the exact local slab
   // extents and origin used by ThermalCell (with `kProbeFftKind`).
-  alouette::FieldState out_state = alouette_examples::make_periodic_state(
+  alouette::FieldState out_state = alouette_examples::makePeriodicState(
       grid, alouette::ExecutionKind::Host, kProbeFftKind,
-      alouette::Runtime::mpi_comm());
+      alouette::Runtime::mpiComm());
   const auto& geom = out_state.geometry();
   const std::array<int, 3> low{geom.ox0, geom.oy0, geom.oz0};
   const int local_nx = geom.local_nx;
@@ -1348,7 +1348,7 @@ int run(const Options& opt) {
 
   int np = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &np);
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("thermal_cell: M4 steady cell problem, %dx%d cells, "
                 "Lx = Ly = %g (h = %g), np = %d\n",
                 kNx, kNy, kLx, kLx / static_cast<double>(kNx), np);
@@ -1363,22 +1363,22 @@ int run(const Options& opt) {
   // Fixture 1: the two-layer laminate, 50/50 at i = 32, contrast 10^3.
   // ==========================================================================
   alouette::Field<double> lambda_lam("lambda_2layer", local_nx, local_ny);
-  fill_two_layer(lambda_lam, low[0], kLam1, kLam2);
+  fillTwoLayer(lambda_lam, low[0], kLam1, kLam2);
 
   // The references, recomputed from the voxel array independently of the
   // solver. For the 50/50 laminate the harmonic mean is 2 lam1 lam2 /(lam1 +
   // lam2) = 1.998001998... and the arithmetic mean is 500.5.
   double lam_mean = 0.0;
   double lam_inv_mean = 0.0;
-  global_lambda_means(lambda_lam,
+  globalLambdaMeans(lambda_lam,
                       static_cast<double>(kNx) * static_cast<double>(kNy),
                       lam_mean, lam_inv_mean);
   const double ref_harmonic = 1.0 / lam_inv_mean;
   const double ref_arithmetic = lam_mean;
 
-  alouette::homogenization::thermal::ThermalCell lam_cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell lam_cell(grid, alouette::Runtime::mpiComm(),
                                           lambda_lam);
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("\n-- Fixture 1: two-layer laminate, 50/50 at i = %d "
                 "(lam1 = %g, lam2 = %g, contrast %g)\n",
                 kTwoLayerSplit, kLam1, kLam2, kLam2 / kLam1);
@@ -1397,7 +1397,7 @@ int run(const Options& opt) {
   for (int j = 0; j < 2; ++j) {
     std::array<double, 3> E{0.0, 0.0, 0.0};
     E[static_cast<std::size_t>(j)] = 1.0;
-    load_solve_noisy(lam_cell, E, low[0], low[1], 0, kNx, kNy, 1,
+    loadSolveNoisy(lam_cell, E, low[0], low[1], 0, kNx, kNy, 1,
                      kEtaTolLaminate, (j == 0) ? "e_x" : "e_y");
     for (int i = 0; i < 2; ++i) {
       lam_star[i][j] = lam_cell.effective(i, j);
@@ -1408,8 +1408,8 @@ int run(const Options& opt) {
                         ref_harmonic;
   const double dev_yy = std::abs(lam_star[1][1] - ref_arithmetic) /
                         ref_arithmetic;
-  if (alouette_examples::is_rank0()) {
-    print_matrix(lam_star, "lambda*");
+  if (alouette_examples::isRank0()) {
+    printMatrix(lam_star, "lambda*");
     std::printf("   lambda*_xx = %.17g  vs harmonic   %.17g  "
                 "(rel dev %.3e)\n",
                 lam_star[0][0], ref_harmonic, dev_xx);
@@ -1426,13 +1426,13 @@ int run(const Options& opt) {
   // contrast 100.
   // ==========================================================================
   alouette::Field<double> lambda_disk("lambda_disk", local_nx, local_ny);
-  fill_disk(lambda_disk, low[0], low[1], kDiskLam1, kDiskLam2);
+  fillDisk(lambda_disk, low[0], low[1], kDiskLam1, kDiskLam2);
 
   // The MEASURED inclusion fraction: the radius is not voxel-aligned, so the
   // grid's fraction is 1033/4096 = 0.252197..., not 0.25 exactly. The bounds
   // are evaluated with the measured one -- the reference must be derived from
   // the same bookkeeping as the thing measured.
-  const int n_incl = global_count_equal(lambda_disk, kDiskLam2);
+  const int n_incl = globalCountEqual(lambda_disk, kDiskLam2);
   const double f2 = static_cast<double>(n_incl) /
                     (static_cast<double>(kNx) * static_cast<double>(kNy));
   const double f1 = 1.0 - f2;
@@ -1452,12 +1452,12 @@ int run(const Options& opt) {
       kDiskLam2 +
       f1 / (1.0 / (kDiskLam1 - kDiskLam2) + f2 / (kDim * kDiskLam2));
 
-  alouette::homogenization::thermal::ThermalCell disk_cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell disk_cell(grid, alouette::Runtime::mpiComm(),
                                            lambda_disk);
-  if (alouette_examples::is_rank0()) {
+  if (alouette_examples::isRank0()) {
     std::printf("\n-- Fixture 2: Willot's disk, r = %.6f cells at "
                 "(%.0f, %.0f), lam1 = %g, lam2 = %g (contrast %g)\n",
-                disk_radius(), kDiskCenter, kDiskCenter, kDiskLam1, kDiskLam2,
+                diskRadius(), kDiskCenter, kDiskCenter, kDiskLam1, kDiskLam2,
                 kDiskLam2 / kDiskLam1);
     std::printf("   measured voxel fraction: f2 = %d/%d = %.10g "
                 "(analytic target %g; the radius is not voxel-aligned)\n",
@@ -1473,7 +1473,7 @@ int run(const Options& opt) {
   for (int j = 0; j < 2; ++j) {
     std::array<double, 3> E{0.0, 0.0, 0.0};
     E[static_cast<std::size_t>(j)] = 1.0;
-    load_solve_noisy(disk_cell, E, low[0], low[1], 0, kNx, kNy, 1,
+    loadSolveNoisy(disk_cell, E, low[0], low[1], 0, kNx, kNy, 1,
                      kEtaTolDisk, (j == 0) ? "e_x" : "e_y");
     for (int i = 0; i < 2; ++i) {
       disk_star[i][j] = disk_cell.effective(i, j);
@@ -1482,8 +1482,8 @@ int run(const Options& opt) {
 
   const double asym =
       std::abs(disk_star[0][1] - disk_star[1][0]);
-  if (alouette_examples::is_rank0()) {
-    print_matrix(disk_star, "lambda*");
+  if (alouette_examples::isRank0()) {
+    printMatrix(disk_star, "lambda*");
     std::printf("   lambda*_xx = %.10g in [HS-, HS+] = [%.10g, %.10g]: %s\n",
                 disk_star[0][0], hs_minus, hs_plus,
                 (disk_star[0][0] >= hs_minus && disk_star[0][0] <= hs_plus)
@@ -1508,7 +1508,7 @@ int run(const Options& opt) {
   // not only on the parser).
   if (!opt.conductivity_lib.empty()) {
 #ifdef ALOUETTE_HAVE_MGIS
-    run_conductivity(opt, grid, low[0], low[1], local_nx, local_ny);
+    runConductivity(opt, grid, low[0], low[1], local_nx, local_ny);
 #endif
   }
 
@@ -1516,25 +1516,25 @@ int run(const Options& opt) {
   // ONE frame of the disk fixture: lambda and the converged gradient of the
   // LAST solve (E = e_y), written via `FieldState` + `VtiPostProcessing`.
   if (!out_dir.empty()) {
-    out_state.add_field("lambda", false);
-    out_state.add_field("eps_x", false);
-    out_state.add_field("eps_y", false);
-    out_state.current("lambda").copy_from(lambda_disk);
-    out_state.current("eps_x").copy_from(disk_cell.gradient(0));
-    out_state.current("eps_y").copy_from(disk_cell.gradient(1));
+    out_state.addField("lambda", false);
+    out_state.addField("eps_x", false);
+    out_state.addField("eps_y", false);
+    out_state.current("lambda").copyFrom(lambda_disk);
+    out_state.current("eps_x").copyFrom(disk_cell.gradient(0));
+    out_state.current("eps_y").copyFrom(disk_cell.gradient(1));
     alouette::VtiPostProcessing vti_out(
         out_dir, "thermal_cell", {"lambda", "eps_x", "eps_y"}, 1,
-        alouette::Runtime::mpi_comm());
+        alouette::Runtime::mpiComm());
     vti_out.execute(out_state, 0.0, 0.0, alouette::Parameters{});
     const std::string pvd_path = out_dir + "/thermal_cell.pvd";
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("\n   wrote ONE frame in %s\n", out_dir.c_str());
       std::printf("   collector:         %s   (paraview %s)\n",
                   pvd_path.c_str(), pvd_path.c_str());
       std::printf("   independent check: ./scripts/verify_vti.sh %s\n",
                   out_dir.c_str());
     }
-  } else if (alouette_examples::is_rank0()) {
+  } else if (alouette_examples::isRank0()) {
     std::printf("\n   no output directory given: nothing written "
                 "(pass one as argv[1] for one frame of the disk)\n");
   }
@@ -1548,7 +1548,7 @@ int run(const Options& opt) {
  * \brief Example 12 entry point.
  *
  * Three paths, one dispatch: `--structure` routes to the structure reader
- * (run_structure: the Mérope VTK-legacy reader or the grayscale-PNG reader,
+ * (runStructure: the Mérope VTK-legacy reader or the grayscale-PNG reader,
  * by extension), otherwise the analytic fixtures run (run, which appends the
  * `--conductivity` section when the flag was given on an ON build). A
  * well-formed `--conductivity` on an MFRONT/MGIS-OFF build is refused with
@@ -1572,16 +1572,16 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    const Options opt = parse_args(argc, argv);
+    const Options opt = parseArgs(argc, argv);
     if (opt.show_help) {
-      if (alouette_examples::is_rank0()) {
-        print_usage();
+      if (alouette_examples::isRank0()) {
+        printUsage();
       }
       alouette::Runtime::finalize();
       return 0;
     }
 #ifndef ALOUETTE_HAVE_MGIS
-    if (!opt.conductivity_spec.empty() && alouette_examples::is_rank0()) {
+    if (!opt.conductivity_spec.empty() && alouette_examples::isRank0()) {
       std::fprintf(stderr,
                    "thermal_cell: --conductivity %s was given, but this "
                    "build was configured with MFront/MGIS support OFF "
@@ -1591,7 +1591,7 @@ int main(int argc, char** argv) {
                    opt.conductivity_spec.c_str());
     }
 #endif
-    rc = opt.structure.empty() ? run(opt) : run_structure(opt);
+    rc = opt.structure.empty() ? run(opt) : runStructure(opt);
   } catch (const UsageError& e) {
     // The `--conductivity` contract: a bad value or a bad combination with
     // the flag. Exit 2, as example 13's usage errors do.

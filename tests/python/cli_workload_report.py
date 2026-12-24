@@ -13,7 +13,7 @@ byte-identical text: the report is configuration-derived, not a timing.
 
 `--report` prints the same accounting while a real run proceeds, and the run
 still writes its manifest. The numerical accounting itself is
-`solver.workload_report` (`tests/test_workload_report.cxx`); this check is the
+`solver.workloadReport` (`tests/test_workload_report.cxx`); this check is the
 CLI contract.
 
 The CLI runs as a fresh singleton MPI process, so this test does not call
@@ -35,7 +35,7 @@ MODEL = ROOT / "free_energies" / "spinodal_ch.json"
 class CliWorkloadReport(unittest.TestCase):
     """The `--report` / `--report-only` CLI contract."""
 
-    def run_cli(self, *args):
+    def runCli(self, *args):
         """Run `phase_field_run` and return the completed process."""
         self.assertIsNotNone(
             CLI, "usage: cli_workload_report.py <path-to-alouette-cli> "
@@ -45,11 +45,11 @@ class CliWorkloadReport(unittest.TestCase):
                "--steps", "1", "--dt", "0.01", *args]
         return subprocess.run(cmd, capture_output=True, text=True, check=True)
 
-    def test_report_only_is_reproducible_and_writes_nothing(self):
+    def testReportOnlyIsReproducibleAndWritesNothing(self):
         tmp = Path(tempfile.mkdtemp(prefix="cli_workload_report_"))
         out = tmp / "out_report"
-        first = self.run_cli("--out", str(out), "--report-only")
-        second = self.run_cli("--out", str(out), "--report-only")
+        first = self.runCli("--out", str(out), "--report-only")
+        second = self.runCli("--out", str(out), "--report-only")
         self.assertEqual(
             first.stdout, second.stdout,
             "--report-only output is not byte-identical between two runs")
@@ -61,11 +61,11 @@ class CliWorkloadReport(unittest.TestCase):
             out.exists(),
             "--report-only created its output directory; a preflight is not a run")
 
-    def test_report_keeps_the_accounting_during_a_real_run(self):
+    def testReportKeepsTheAccountingDuringARealRun(self):
         tmp = Path(tempfile.mkdtemp(prefix="cli_workload_report_"))
         out = tmp / "out_run"
-        proc = self.run_cli("--out", str(out), "--report")
-        self.assertTrue((out / "run_manifest.json").is_file(),
+        proc = self.runCli("--out", str(out), "--report")
+        self.assertTrue((out / "runManifest.json").is_file(),
                         "--report did not write the run manifest")
         self.assertIn("alouette solver workload report", proc.stdout)
 

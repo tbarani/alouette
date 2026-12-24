@@ -31,10 +31,10 @@ enum class HomogenizationKind {
  * \brief Periodic homogenization `Problem` evaluating `PhaseFieldMap` and
  *        `ThermalCell` or `MechanicsCell` on a configurable step cadence.
  *
- * For `HomogenizationKind::Thermal`, `last_effective_tensor()` stores the 3x3
+ * For `HomogenizationKind::Thermal`, `lastEffectiveTensor()` stores the 3x3
  * row-major effective conductivity tensor `k_eff` (9 entries; `k_eff_xx`,
  * `k_eff_yy`, and in 3D `k_eff_zz` recorded in metrics).
- * For `HomogenizationKind::Elastic`, `last_effective_tensor()` stores the 6x6
+ * For `HomogenizationKind::Elastic`, `lastEffectiveTensor()` stores the 6x6
  * row-major effective stiffness tensor `C_eff` in TFEL true-shear order
  * (36 entries; diagonal components including `C_eff_00`, `C_eff_11`,
  * `C_eff_55` recorded in metrics).
@@ -48,7 +48,7 @@ class HomogenizationProblem final : public Problem {
    * \param kind      `HomogenizationKind::Thermal` or `HomogenizationKind::Elastic`.
    * \param execution Execution space (`Host` or `Device`).
    * \param mpi_comm  Optional opaque `MPI_Comm` pointer (`nullptr` uses
-   *                  `Runtime::mpi_comm()`).
+   *                  `Runtime::mpiComm()`).
    * \throws std::invalid_argument If `name` is empty.
    */
   HomogenizationProblem(std::string name, const SpectralGrid& grid,
@@ -64,7 +64,7 @@ class HomogenizationProblem final : public Problem {
    * \throws std::invalid_argument If `field_name` is empty, values are non-finite,
    *         or `phi_phase0 >= phi_phase1`.
    */
-  void set_phase_field(const std::string& field_name, double phi_phase0 = 0.0,
+  void setPhaseField(const std::string& field_name, double phi_phase0 = 0.0,
                        double phi_phase1 = 1.0);
 
   /**
@@ -74,7 +74,7 @@ class HomogenizationProblem final : public Problem {
    * \param prop1 Phase-1 positive finite conductivity.
    * \throws std::invalid_argument If either property is non-positive or non-finite.
    */
-  void set_scalar_map(homogenization::composite::ScalarMap rule, double prop0,
+  void setScalarMap(homogenization::composite::ScalarMap rule, double prop0,
                       double prop1);
 
   /**
@@ -92,7 +92,7 @@ class HomogenizationProblem final : public Problem {
    * \param nu1 Phase-1 Poisson's ratio (`-1 < nu1 < 0.5`).
    * \throws std::invalid_argument If any parameter is non-finite or out of range.
    */
-  void set_elastic_isotropic_phases(double E0, double nu0, double E1,
+  void setElasticIsotropicPhases(double E0, double nu0, double E1,
                                     double nu1);
 
   /**
@@ -100,14 +100,14 @@ class HomogenizationProblem final : public Problem {
    * \param every_steps Positive integer cadence (`1` runs every call).
    * \throws std::invalid_argument If `every_steps < 1`.
    */
-  void set_cadence(int every_steps);
+  void setCadence(int every_steps);
 
   /**
    * \brief Guard against using Host-only MGIS laws with non-Host execution.
    * \param active True to throw loudly when `execution != ExecutionKind::Host`.
    * \throws std::invalid_argument If `active` is true and execution is non-Host.
    */
-  void set_mgis_host_only_guard(bool active);
+  void setMgisHostOnlyGuard(bool active);
 
   /// \copydoc Problem::name
   std::string name() const override;
@@ -149,7 +149,7 @@ class HomogenizationProblem final : public Problem {
    * \return Row-major tensor entries (9 for thermal 3x3, 36 for elastic 6x6;
    *         empty before the first evaluation).
    */
-  const std::vector<double>& last_effective_tensor() const noexcept;
+  const std::vector<double>& lastEffectiveTensor() const noexcept;
 
  private:
   std::string name_;

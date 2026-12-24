@@ -278,13 +278,13 @@ class ThermalCell {       // the M4 solver: the steady scalar cell problem
               const Field<double>& lambda_voxels,
               GreenOperatorKind kind = GreenOperatorKind::WillotFD,
               double lambda_ref = kAutoMidpoint);
-  void set_applied_gradient(const std::array<double, 3>& E);  // unit loads per axis
+  void setAppliedGradient(const std::array<double, 3>& E);  // unit loads per axis
   bool solve(int max_iterations, double eta_tolerance);
   double effective(int i, int j) const;    // lambda*_ij from <J_i^(j)> (global mean)
   int iterations() const;
   double residual() const;                 // eta, the monitored criterion
   const Field<double>& gradient(int axis) const;   // eps_i (per-axis storage)
-  double mean_current(int axis) const;     // <J_i>, for tests and evidence
+  double meanCurrent(int axis) const;     // <J_i>, for tests and evidence
 };
 
 }  // namespace alouette::thermal
@@ -463,13 +463,13 @@ The six review catches, each credited at its site:
 3. **The first Anderson draft's stagnation path zeroed the entry it had just stored**
    (plus a self-move and m² Allreduces per mix); the rewrite fixes all three and cuts
    the reduction budget to one per step and per mix.
-4. **`test_m4_mean_gradient`'s `fill_five_layer` dropped the exemplar's `x0 = x1`
+4. **`test_m4_mean_gradient`'s `fillFiveLayer` dropped the exemplar's `x0 = x1`
    advance**: columns 16..63 were NEVER WRITTEN, an uninitialized medium on 3/4 of
    the domain that diverged (η = 8.56 after 20 000) while the mean checks still passed.
    Found by the isolation-probe method (isolation → exact replication → the project's
    own `-march` flags); the lesson, the checksum comparisons covered `eps` but never
    the `lambda` field, is recorded in the test.
-5. **The orchestrator's `hs_bounds` spec was numerically impossible** (a 1e-12
+5. **The orchestrator's `hsBounds` spec was numerically impossible** (a 1e-12
    asymptotic equality at d=1000, where the finite-d residual is 4.6e-3, this note's
    own "tolerance below the floor" trap, §8); implemented as a widening check at
    d=1000 and the equality at d=1e18. The spec author accepts the correction.
@@ -500,7 +500,7 @@ reporting `converged = no`. Every m4 check runs h = 1 isotropic, the two forms a
 bit-identical there, which is exactly why the check table never saw it. Found by the
 voxel example with real Mérope spacing (the cross-read fixer's quantitative proof:
 physical form 3.4e-16 vs monitor form 2.97e-2 at one stalled iterate); fixed by
-switching the residual symbols to the physical `willot_kstar` (no isotropic pin
+switching the residual symbols to the physical `willotKstar` (no isotropic pin
 moved); checked by `m4.anisotropic_monitor`, whose author then PROVED the originally
 specified laminate fixture has no regression teeth (at the laminate fixed points
 the residual degenerates and both forms converge) and added the disk fixture, the

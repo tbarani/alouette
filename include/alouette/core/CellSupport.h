@@ -40,7 +40,7 @@ namespace cell {
  * \param n     The number of components.
  * \param ntot  The global cell count `Nx*Ny*Nz`, as a double.
  */
-void inject_mean_mode(const std::array<int, 3>& low,
+void injectMeanMode(const std::array<int, 3>& low,
                       std::vector<Field<std::complex<double>>>& hat,
                       const double* means, int n, double ntot);
 
@@ -55,13 +55,13 @@ void inject_mean_mode(const std::array<int, 3>& low,
  * \param ntot     The global cell count, as a double.
  * \return `<f>` over the whole grid.
  */
-double global_mean(const Field<double>& f, void* mpi_comm, double ntot);
+double globalMean(const Field<double>& f, void* mpi_comm, double ntot);
 
 /**
  * \brief The global mean of the pointwise product of two real slab
  *        fields: `<a * b>`.
  *
- * The same discipline as global_mean(); the accumulation order (k, then
+ * The same discipline as globalMean(); the accumulation order (k, then
  * j, then i) is the original ThermalCell order and is part of the
  * bit-identity contract.
  *
@@ -72,7 +72,7 @@ double global_mean(const Field<double>& f, void* mpi_comm, double ntot);
  * \return `<a * b>` over the whole grid.
  * \throws std::invalid_argument On an extent mismatch.
  */
-double global_mean_product(const Field<double>& a, const Field<double>& b,
+double globalMeanProduct(const Field<double>& a, const Field<double>& b,
                            void* mpi_comm, double ntot);
 
 /**
@@ -87,7 +87,7 @@ double global_mean_product(const Field<double>& a, const Field<double>& b,
  * \param mpi_comm The communicator (opaque void*).
  * \return {min, max} over the whole grid.
  */
-std::array<double, 2> global_minmax(const Field<double>& f, void* mpi_comm);
+std::array<double, 2> globalMinmax(const Field<double>& f, void* mpi_comm);
 
 /**
  * \brief Validate a unit load and return its component index.
@@ -103,7 +103,7 @@ std::array<double, 2> global_minmax(const Field<double>& f, void* mpi_comm);
  * \return The index of the unique 1.0 component.
  * \throws std::invalid_argument If E is not a unit load.
  */
-int unit_load_index(const double* E, int n, const std::string& what);
+int unitLoadIndex(const double* E, int n, const std::string& what);
 
 }  // namespace cell
 }  // namespace core

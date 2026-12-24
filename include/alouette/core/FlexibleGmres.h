@@ -81,7 +81,7 @@ struct FlexibleGmresWorkspace {
  *        case the solve owns a local workspace.
  * \return Number of Krylov iterations, verified by a true residual.
  */
-int flexible_gmres(const KrylovAction& apply, const KrylovAction& precondition,
+int flexibleGmres(const KrylovAction& apply, const KrylovAction& precondition,
                    const KrylovVector& rhs, KrylovVector& x, void* mpi_comm,
                    FlexibleGmresParams params = {},
                    FlexibleGmresStats* stats = nullptr,

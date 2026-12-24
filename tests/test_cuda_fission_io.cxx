@@ -79,13 +79,13 @@ void fill(StabilizedSemiImplicit& solver) {
   const auto [nx, ny, nz] = solver.field(0).shape3();
   const SpectralGrid& grid = solver.grid();
   Field<double> host("initial", nx, ny, nz);
-  for (int a = 0; a < solver.n_fields(); ++a) {
+  for (int a = 0; a < solver.nFields(); ++a) {
     for (int k = 0; k < nz; ++k)
       for (int j = 0; j < ny; ++j)
         for (int i = 0; i < nx; ++i) {
-          const int gx = solver.local_x0() + i;
-          const int gy = solver.local_y0() + j;
-          const int gz = solver.local_z0() + k;
+          const int gx = solver.localX0() + i;
+          const int gy = solver.localY0() + j;
+          const int gz = solver.localZ0() + k;
           const double x = 2.0 * std::numbers::pi * gx / grid.Nx;
           const double y = 2.0 * std::numbers::pi * gy / grid.Ny;
           const double z = 2.0 * std::numbers::pi * gz / grid.Nz;
@@ -94,7 +94,7 @@ void fill(StabilizedSemiImplicit& solver) {
           host.host(i, j, k) = base + amplitude * std::sin((1 + a) * x + z) *
                                           std::cos((2.0 - 0.5 * a) * y);
         }
-    solver.field(a).copy_from(host);
+    solver.field(a).copyFrom(host);
   }
 }
 
@@ -106,10 +106,10 @@ void identical(const StabilizedSemiImplicit& a, const StabilizedSemiImplicit& b,
   const auto [nx, ny, nz] = a.field(0).shape3();
   Field<double> lhs("lhs", nx, ny, nz);
   Field<double> rhs("rhs", nx, ny, nz);
-  for (int n = 0; n < a.n_fields(); ++n) {
+  for (int n = 0; n < a.nFields(); ++n) {
     require(a.field(n).shape3() == b.field(n).shape3(), what);
-    lhs.copy_from(a.field(n));
-    rhs.copy_from(b.field(n));
+    lhs.copyFrom(a.field(n));
+    rhs.copyFrom(b.field(n));
     require(std::memcmp(lhs.data(), rhs.data(), lhs.size() * sizeof(double)) == 0, what);
   }
 }
@@ -120,9 +120,9 @@ void compare(const StabilizedSemiImplicit& a, const StabilizedSemiImplicit& b,
   const auto [nx, ny, nz] = a.field(0).shape3();
   Field<double> lhs("lhs", nx, ny, nz);
   Field<double> rhs("rhs", nx, ny, nz);
-  for (int n = 0; n < a.n_fields(); ++n) {
-    lhs.copy_from(a.field(n));
-    rhs.copy_from(b.field(n));
+  for (int n = 0; n < a.nFields(); ++n) {
+    lhs.copyFrom(a.field(n));
+    rhs.copyFrom(b.field(n));
     for (std::size_t i = 0; i < lhs.size(); ++i) {
       const double scale = std::max(1.0, std::abs(rhs.data()[i]));
       require(std::abs(lhs.data()[i] - rhs.data()[i]) / scale < tolerance, what);
@@ -132,14 +132,14 @@ void compare(const StabilizedSemiImplicit& a, const StabilizedSemiImplicit& b,
 
 // The Host callable on a staged copy of the device state: the same-step
 // reference the Python verifier compares each frame's derived arrays against.
-std::vector<std::vector<double>> derived_reference(const FissionGas& model,
+std::vector<std::vector<double>> derivedReference(const FissionGas& model,
                                                    const StabilizedSemiImplicit& solver) {
   const auto [nx, ny, nz] = solver.field(0).shape3();
   std::vector<Field<double>> staged;
-  staged.reserve(static_cast<std::size_t>(model.n_fields()));
-  for (int a = 0; a < model.n_fields(); ++a) {
+  staged.reserve(static_cast<std::size_t>(model.nFields()));
+  for (int a = 0; a < model.nFields(); ++a) {
     staged.emplace_back("staged", nx, ny, nz);
-    staged.back().copy_from(solver.field(a));
+    staged.back().copyFrom(solver.field(a));
   }
   ConstFields views;
   for (const auto& field : staged) views.emplace_back(std::cref(field));
@@ -147,7 +147,7 @@ std::vector<std::vector<double>> derived_reference(const FissionGas& model,
   columns.reserve(kDerived.size());
   for (const auto name : kDerived) {
     Field<double> out(std::string(name), nx, ny, nz);
-    require(model.derived_field(std::string(name), views, out),
+    require(model.derivedField(std::string(name), views, out),
             "missing Host fission-gas derived field");
     columns.emplace_back(out.data(), out.data() + out.size());
   }
@@ -158,21 +158,21 @@ std::vector<std::vector<double>> derived_reference(const FissionGas& model,
 // before the reference is used for the frame comparison. This is the resident
 // leg of the acceptance criterion: the array in the file must be backed by a
 // device computation, not only by a Host one.
-void compare_resident(const FissionGas& model, const StabilizedSemiImplicit& solver,
+void compareResident(const FissionGas& model, const StabilizedSemiImplicit& solver,
                       const std::vector<std::vector<double>>& reference,
                       double& worst) {
-  const auto hooks = detail::cuda_handwritten(model);
+  const auto hooks = detail::cudaHandwritten(model);
   require(hooks.has_value(), "missing fission-gas CUDA companion");
   ConstFields inputs;
-  for (int a = 0; a < solver.n_fields(); ++a)
+  for (int a = 0; a < solver.nFields(); ++a)
     inputs.emplace_back(std::cref(solver.field(a)));
   const auto [nx, ny, nz] = solver.field(0).shape3();
   for (std::size_t n = 0; n < kDerived.size(); ++n) {
     Field<double> device(std::string(kDerived[n]), nx, ny, nz, FieldResidency::Cuda);
-    require(hooks->derived_field(std::string(kDerived[n]), inputs, device),
+    require(hooks->derivedField(std::string(kDerived[n]), inputs, device),
             "missing CUDA fission-gas derived field");
     Field<double> readback("readback", nx, ny, nz);
-    readback.copy_from(device);
+    readback.copyFrom(device);
     const auto& want = reference[n];
     for (std::size_t i = 0; i < readback.size(); ++i) {
       const double scale = std::max(1.0, std::abs(want[i]));
@@ -186,7 +186,7 @@ void compare_resident(const FissionGas& model, const StabilizedSemiImplicit& sol
 // A self-describing binary sidecar: a text header plus the seven arrays in
 // kDerived order, C order (nz, ny, nx), so the Python verifier can compare the
 // real VTK frame values against this same-step Host-callable reference.
-void write_reference(const std::string& path, double time, int nz,
+void writeReference(const std::string& path, double time, int nz,
                      const std::vector<std::vector<double>>& columns) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   require(out.good(), "cannot open the derived reference sidecar");
@@ -210,7 +210,7 @@ void write_reference(const std::string& path, double time, int nz,
  * \param nz Number of z planes (one in 2D).
  * \return The worst resident-vs-Host derived error.
  */
-double run_kind(const std::string& directory, FftKind kind, const FissionGas& model, int nz) {
+double runKind(const std::string& directory, FftKind kind, const FissionGas& model, int nz) {
   const SpectralGrid grid(kNx, kNy, nz, kLx, kLy, nz == 1 ? 1.0 : 4.0);
   StabilizedSemiImplicit device(grid, model, kDt, nullptr, kind, ExecutionKind::Cuda);
   require(device.execution() == ExecutionKind::Cuda, "CUDA execution was not selected");
@@ -218,35 +218,35 @@ double run_kind(const std::string& directory, FftKind kind, const FissionGas& mo
   fill(device);
 
   ConstFields fields;
-  for (int a = 0; a < model.n_fields(); ++a)
+  for (int a = 0; a < model.nFields(); ++a)
     fields.emplace_back(std::cref(device.field(a)));
-  OutputSeries out(directory, "fission", output_grid(device.grid()), nullptr);
-  for (int a = 0; a < model.n_fields(); ++a)
+  OutputSeries out(directory, "fission", outputGrid(device.grid()), nullptr);
+  for (int a = 0; a < model.nFields(); ++a)
     out.add("u" + std::to_string(a), device.field(a));
-  for (const auto name : kDerived) out.add_derived(std::string(name), model, fields);
+  for (const auto name : kDerived) out.addDerived(std::string(name), model, fields);
 
   out.write(device.time());
-  write_reference(directory + "/derived_f0.bin", device.time(), nz,
-                  derived_reference(model, device));
+  writeReference(directory + "/derived_f0.bin", device.time(), nz,
+                  derivedReference(model, device));
   for (int step = 0; step < kSteps; ++step) device.step();
   out.write(device.time());
-  const auto reference = derived_reference(model, device);
-  write_reference(directory + "/derived_f1.bin", device.time(), nz, reference);
+  const auto reference = derivedReference(model, device);
+  writeReference(directory + "/derived_f1.bin", device.time(), nz, reference);
 
   double worst = 0.0;
-  compare_resident(model, device, reference, worst);
+  compareResident(model, device, reference, worst);
   require(device.time() == kSteps * kDt, "staged CUDA clock");
 
   const std::string checkpoint = directory + "/fission.h5";
-  device.save_checkpoint(checkpoint);
+  device.saveCheckpoint(checkpoint);
   // The checkpoint must restore EVERY field byte for byte and the clock, on
   // both executions. Host performs the ordinary staged read; CUDA performs the
   // upload path. A shared field layout means the same bytes must come back.
   StabilizedSemiImplicit host(grid, model, kDt, nullptr, kind, ExecutionKind::Host);
-  host.load_checkpoint(checkpoint);
+  host.loadCheckpoint(checkpoint);
   identical(device, host, "Host restart changed fission-gas bytes or the clock");
   StabilizedSemiImplicit cuda_restart(grid, model, kDt, nullptr, kind, ExecutionKind::Cuda);
-  cuda_restart.load_checkpoint(checkpoint);
+  cuda_restart.loadCheckpoint(checkpoint);
   identical(device, cuda_restart, "CUDA restart changed fission-gas bytes or the clock");
 
   // A checkpoint is a sufficient state for this scheme: one continuation step
@@ -279,10 +279,10 @@ int main(int argc, char** argv) {
     double worst = 0.0;
     for (const auto kind : {FftKind::R2C, FftKind::C2C}) {
       const std::string label = kind == FftKind::R2C ? "r2c" : "c2c";
-      worst = std::max(worst, run_kind(std::string(argv[1]) + "/" + label, kind, model, nz));
+      worst = std::max(worst, runKind(std::string(argv[1]) + "/" + label, kind, model, nz));
     }
     std::cout << "PASS serial " << dimension << "D FissionGas CUDA staged I/O: r2c+c2c frames carry "
-              << model.n_fields() << " evolved fields and " << kDerived.size()
+              << model.nFields() << " evolved fields and " << kDerived.size()
               << " fresh derived fields; Host and CUDA checkpoints byte-exact; "
                  "resident-vs-Host derived error "
               << worst << '\n';

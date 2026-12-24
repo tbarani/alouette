@@ -315,7 +315,7 @@ compliance is the STORED-convention inverse**: invert the stored 6x6 reference
 stiffness once at construction (the normal block `lambda0`, the shear diagonal
 `2 mu0`, the true-component storage), and every convention (the `1/(2 mu0)` shear
 entries included) carries by construction. **The monitor is kind-independent**: its
-symbols are ALWAYS the HEX1 backward physical symbols (willot_kstar), for both kinds,
+symbols are ALWAYS the HEX1 backward physical symbols (willotKstar), for both kinds,
 M4's own discipline (thermal's `sym_res_` is filled unconditionally): the monitor
 judges the DISCRETE equilibrium, so the Continuum control's pathology shows up as a
 residual instead of being hidden by judging the control against its own continuum
@@ -330,7 +330,7 @@ that argument is a per-mode scalar contraction `|1 − c/c0| < 1`, while the ten
 map is a 6×6 amplification, and an opposite-sign contrast (`lambda` up, `mu` down) is
 outside the scalar argument's reach entirely. Stability is therefore stated as
 anchored by Willot's measurements and **re-measured by the checks**, with an
-opposite-contrast-sign fixture added to `m5.hs_bounds` (cheap, and it is the one case
+opposite-contrast-sign fixture added to `m5.hsBounds` (cheap, and it is the one case
 the scalar heuristic genuinely cannot speak to). The accelerated-scheme `sqrt` rule
 (eq. 17) is recorded as an alternative default for a future accelerated driver.
 Overridable, like `lambda_ref` in M4. For a `LocalLaw`-driven (nonlinear) cell the
@@ -618,7 +618,7 @@ example documents `LD_LIBRARY_PATH`/`BUILD_RPATH`; each test sets its
 
 **D12: the thermal consumption is a precompute, and the thermal cell does not change.**
 `ThermalCell` already accepts `lambda_voxels`; the MGIS path produces that field:
-`materials::evaluate_property(library, property, args_per_voxel) -> Field<double>`
+`materials::evaluateProperty(library, property, args_per_voxel) -> Field<double>`
 driving the material-property function pointer with an **`OutOfBoundsPolicy::STRICT`
 and the returned `OutputStatus` checked on every call** (a silently extrapolating
 `T0`-varying law is exactly the class of silent-wrong the house refuses). v1 evaluates
@@ -648,7 +648,7 @@ composite checks run on laminate fixtures where the fixed point suffices and the
 in-test 1D reference is available (§6).
 
 **D13 sign record (measured 2026-10-17, at the driver's landing).** In the code the
-operator's symbol is `S = -Gamma_hat`: `apply_operator` carries the minus INSIDE (it
+operator's symbol is `S = -Gamma_hat`: `applyOperator` carries the minus INSIDE (it
 returns the strain correction `-Gamma:tau`; the driver's fixed point is
 `eps = E - Gamma:tau`), so the per-mode Newton system assembles as
 `(I - S (K - C0)) delta_hat = -F_hat`, algebraically the `J` above with `G' = -S`.
@@ -709,9 +709,9 @@ class MechanicsCell {
                 double lambda_ref = kAutoMidpoint, double mu_ref = kAutoMidpoint);
   MechanicsCell(const SpectralGrid&, MPI_Comm, LocalLaw& law,
                 double lambda_ref, double mu_ref);       // C0 explicit (D4)
-  void set_applied_strain(const std::array<double, 6>& E);   // TFEL component order
+  void setAppliedStrain(const std::array<double, 6>& E);   // TFEL component order
   bool solve(int max_iterations, double eta_tolerance);
-  // mean_stress(ij) of the last-solved load IS the C*_{ij,(kl)} column: sweep the
+  // meanStress(ij) of the last-solved load IS the C*_{ij,(kl)} column: sweep the
   // loads to fill the matrix (the m4 effective(i,j) semantics, documented).
   double mean_stress(int component) const;
   int iterations() const;  double residual() const;
@@ -735,7 +735,7 @@ Multi-rank entries carry `LABELS mpi` (the AGENTS.md label contract).
 | `m5.laminate_teeth` | the harmonic-FACE variant compiled in (the M4-style bond sampling, the rejected structure), FOUR legs: the nu=0.25 blind boundary, the nu=0.25 deviations, the proportional-nu still-blind leg, the MIXED-nu leg (nu=0.25 vs 0.3) | must PASS the series/parallel scalars; `C*_{2222}`/`C*_{3322}` deviate on every leg, `C*_{1122}` deviates ONLY on the mixed-nu leg (the equal-nu blindness, section 3(b)) | the D3 negative control, biting on exactly the component that forced the structure choice, with its own blindness condition derived and checked |
 | `m5.eshelby` | single cylinder (2D) / sphere (3D), `phi <= 2%`, contrast 10 | §3e dilute formula, dimension-dispatched | GOLD relative to the dilute estimate; tolerance pinned after measurement; two resolutions print the measured order |
 | `m5.checkerboard` | the DISK at `f2 ~ 20%` (`r ~ 16` voxels, the v2 needs the exactly-uniform interior; the square's singular corner is the physical contamination the v1 died of), the contrast the highest at which BOTH direct schemes stagnate (the scan {10, 30, 100, 300, 1000}; the stagnation contract `<= 1e-15` over a 100-iteration continuation), the load the paper's own eq. (42) pure in-plane shear | the v2 index: the inclusion-INTERIOR uniformity deviation `X_c = \|\|eps_c − <eps_c>_mask\|\|_2 / \|\|E_c\|\|`, the mask = the inclusion voxels whose Chebyshev-2 ball lies fully in the phase (every strain stencil plus one bond of margin), ZERO physical content BY CONSTRUCTION (the exact interior is the uniform `A:E`; sec 3(i); the paper's inside-the-inclusion artifact made quantitative) | the ratio `X_continuum / X_hex1 >= 3` pre-registered, pinned by the first measurement at the pinned contrast; the stagnation contract for BOTH solves (the Continuum's stopping is stagnation, NEVER the discrete eta, its eta-floor ~ 4.6e-2 recorded as a check output, the moderate-contrast discrete-equilibrium violation); HEX1's absolute bound re-pinned from the measurement (the v1's 0.5 does not carry, a different quantity); the v1 attempt kept in the test header as the refuted pre-registration with its evidence |
-| `m5.hs_bounds` | sphere/random two-phase, contrasts 10/100/1e4 x both phases stiffer **including one opposite-sign contrast pair (`lambda` up, `mu` down)** | §3f 3D and 2D bounds | strict inside, all loads; the evaluator carries the collapse and dilute-consistency asserts (§3f) |
+| `m5.hsBounds` | sphere/random two-phase, contrasts 10/100/1e4 x both phases stiffer **including one opposite-sign contrast pair (`lambda` up, `mu` down)** | §3f 3D and 2D bounds | strict inside, all loads; the evaluator carries the collapse and dilute-consistency asserts (§3f) |
 | `m5.contrast_1e4` | the disk, contrasts 100 / 1e4 / 1e5 / 1e6 (the saturation probe) | finite iteration counts at high contrast, Willot's finite-at-infinity claim | the m4 SCALAR statistic (`<= 3`) was REFUTED by the tensor's measurement (4.1288, the two-constant in-plane conditioning does not follow the scalar proxy) and RE-PINNED at 4.5, with the saturation CO-CHECKED in the same run: r1=4.13 (100→1e4), r2=1.29 (1e4→1e5), r3=1.04 (1e5→1e6), the count essentially flat by 1e6, the increments collapsing toward ~1300; the refuted pre-registration kept verbatim in the check's record |
 | `m5.classical_negative_control` | sphere, contrast 1e4, `GreenOperatorKind::Continuum` | Willot 2015 §5-6: ringing + slow/diverging | must FAIL to reach the tolerance in budget, **with the §3c `q_i = pi` convention declared in the code**; its contrast-100 count recorded |
 | `m5.symmetry` | sphere, contrast 100 | §2 self-adjointness | the major bound `|C*ij,kl − C*kl,ij| <= C eta_final C_scale` (`C` pinned after measurement, the m4.symmetry form) **and the minor asserts** `C*ij,kl = C*ji,kl = C*ij,lk` |
@@ -746,7 +746,7 @@ Multi-rank entries carry `LABELS mpi` (the AGENTS.md label contract).
 | `mgis.adapter_contract` | the checked-in behaviours | §3g-iii | load/integrate/update on the **single 1:1 manager**; **pointer-identity borrow proof** on gradients/forces/tangent; the measured conventions pinned as identity tests (`Temperature` required; `sigma_xy = 2 mu eps_xy`; `K` 6×6 with `K[21] = 2 mu`; strides 6/6/36); PlaneStrain mapping (4-component order `(xx, yy, zz, xy)`, `eps_zz = 0`) and that **MGIS PlaneStrain cannot express the anti-plane loads**, a permanent hypothesis limitation, recorded (§9); `update` direction verified; the `STRICT` out-of-bounds policy and per-call status check; the refusals (missing library/behaviour, unsupported hypothesis) named |
 | `m5.mgis_elastic` | the two-phase sphere, `Elasticity.mfront` through `MgisLaw` | the built-in path | `C*` agrees to the solve tolerance, the plan's "MFront elastic reproduces the linear result" |
 | `m5.mgis_conductivity` | (thermal, the M4 material) the laminate fixture + a `T0`-dependent law | the direct `lambda` field | the table case is **exact** (roundoff) against the direct path and lands on the `m4.laminate_2d` anchors; the `T0`-varying case matches a directly computed field; an out-of-bounds argument refuses through the policy |
-| `m5.nonlinear_laminate` | Norton two-layer laminate, series load, **with the v1 MEASURED LIMIT (2026-10-17): the StandardElastoViscoPlasticity brick's `A`/`n` are process-global PARAMETERS, not material properties (`behaviour().mps` is empty, measured), so PER-PHASE creep constants are not expressible through the single 1:1 manager; the fixture is the two-layer GEOMETRY with a shared `A` (the f-weighted series formula collapses to the homogeneous form), and the two-phase series rate joins the v2 list (a properties-based Norton, or the mixed-behaviour managers, sec 9)** | the **transient** is an in-test ODE integration of the 1D system (stated, not "analytic"); the reference is the late-time rate balance of the held-strain relaxation (the only realizable history, `set_applied_strain` is unit-load-only, v1), with the brick's first-step half-amplitude artifact worked around by an elastic pre-load + commit (source-derived; the measured effect on the trajectory 4.5e-2 -> 1.5e-3) | rate and transient within pinned tolerances (measured: worst trajectory 1.5e-3 vs 5e-3, end rate balance 1.4e-3 vs 5e-3, the RK4 sub-stepped cross-check 1.5e-14); MFEM-MGIS/literature recorded as untested (sec 9) |
+| `m5.nonlinear_laminate` | Norton two-layer laminate, series load, **with the v1 MEASURED LIMIT (2026-10-17): the StandardElastoViscoPlasticity brick's `A`/`n` are process-global PARAMETERS, not material properties (`behaviour().mps` is empty, measured), so PER-PHASE creep constants are not expressible through the single 1:1 manager; the fixture is the two-layer GEOMETRY with a shared `A` (the f-weighted series formula collapses to the homogeneous form), and the two-phase series rate joins the v2 list (a properties-based Norton, or the mixed-behaviour managers, sec 9)** | the **transient** is an in-test ODE integration of the 1D system (stated, not "analytic"); the reference is the late-time rate balance of the held-strain relaxation (the only realizable history, `setAppliedStrain` is unit-load-only, v1), with the brick's first-step half-amplitude artifact worked around by an elastic pre-load + commit (source-derived; the measured effect on the trajectory 4.5e-2 -> 1.5e-3) | rate and transient within pinned tolerances (measured: worst trajectory 1.5e-3 vs 5e-3, end rate balance 1.4e-3 vs 5e-3, the RK4 sub-stepped cross-check 1.5e-14); MFEM-MGIS/literature recorded as untested (sec 9) |
 | `m5.newton_quadratic` | homogeneous Norton/J2, noisy start | D13's `F(eps)`, `J(eps) = I + G'(K − C0)` | Newton residual slope >= 1.9 over the last iterations, pinned |
 | `m5.j2_uniaxial` | homogeneous J2, monotone path | the closed-form uniaxial elasto-plastic curve | stress to a pinned tolerance, printed |
 
@@ -897,7 +897,7 @@ M4's scalar `lambda*_{11}` to 3e-12, two codes, one number;
 printed); `checkerboard` the v2 criterion MET at the pinned chi=1000, the ratios
 9.41/9.41/9.50 against the pre-registered R=3, with the Continuum's eta-floor
 rising 0.158 -> 1.566 across the scan (the moderate-contrast discrete-equilibrium
-violation, the free datum the negative control cannot provide); `hs_bounds` the
+violation, the free datum the negative control cannot provide); `hsBounds` the
 envelopes at four contrasts including the opposite-sign pair, with the in-plane
 anisotropy findings recorded; `contrast_1e4` the scalar statistic refuted (4.1288)
 and re-pinned at 4.5 with the saturation CO-CHECKED (r = 4.13 -> 1.29 -> 1.04, the

@@ -66,8 +66,8 @@ const ScalarMap kMaps[kMapCount] = {ScalarMap::Threshold,
 /**
  * \brief One boolean check: print on failure, count it in the caller.
  *
- * Numeric checks go through `gold::check` / `gold::check_abs` /
- * `gold::check_le` (computed AND reference printed); this helper carries only
+ * Numeric checks go through `gold::check` / `gold::checkAbs` /
+ * `gold::checkLe` (computed AND reference printed); this helper carries only
  * the conditions that have no reference value (a convergence flag, a strict
  * inequality).
  *
@@ -88,7 +88,7 @@ int check(bool ok, const char* what) {
  * \param map The map.
  * \return Its stable label.
  */
-const char* map_name(ScalarMap map) {
+const char* mapName(ScalarMap map) {
   switch (map) {
     case ScalarMap::Threshold:
       return "thr";
@@ -107,7 +107,7 @@ const char* map_name(ScalarMap map) {
  * \param it The counts, in the sweep's load order.
  * \return A string like `[24 24 24 24 25]`.
  */
-std::string iter_text(const std::vector<int>& it) {
+std::string iterText(const std::vector<int>& it) {
   std::string out = "[";
   for (std::size_t i = 0; i < it.size(); ++i) {
     if (i != 0) {
@@ -122,14 +122,14 @@ std::string iter_text(const std::vector<int>& it) {
 /**
  * \brief The reference self-check (the m6ref authority runs first).
  *
- * `check_m6_reference_math` throws on the first violated identity, so a
+ * `checkM6ReferenceMath` throws on the first violated identity, so a
  * returned report always describes a clean run; the checks here are the
  * non-vacuity guard (`checks > 0`) and the roundoff invariant.
  *
  * \return The number of failed checks.
  */
-int check_reference_selfcheck() {
-  const m6ref::M6CheckReport report = m6ref::check_m6_reference_math();
+int checkReferenceSelfcheck() {
+  const m6ref::M6CheckReport report = m6ref::checkM6ReferenceMath();
   std::printf("m6ref self-check: %d comparisons, worst relative deviation "
               "%.3e\n",
               report.checks, report.worst_rel);
@@ -216,7 +216,7 @@ constexpr double kErrToAnchorFloor = 3.0;
  * \param n      The global box side (the physical coordinate scale).
  * \param amplitude The rms amplitude of the perturbation.
  */
-void fill_ring_ic(StabilizedSemiImplicit& solver, int n, double amplitude) {
+void fillRingIc(StabilizedSemiImplicit& solver, int n, double amplitude) {
   std::uint32_t state = kIcSeed;
   const auto rnd = [&state]() {
     state = 1664525u * state + 1013904223u;
@@ -235,10 +235,10 @@ void fill_ring_ic(StabilizedSemiImplicit& solver, int n, double amplitude) {
   for (int j = 0; j < phi.extent(1); ++j) {
     for (int i = 0; i < phi.extent(0); ++i) {
       const double x =
-          (static_cast<double>(solver.local_x0() + i) + 0.5) * kL /
+          (static_cast<double>(solver.localX0() + i) + 0.5) * kL /
           static_cast<double>(n);
       const double y =
-          (static_cast<double>(solver.local_y0() + j) + 0.5) * kL /
+          (static_cast<double>(solver.localY0() + j) + 0.5) * kL /
           static_cast<double>(n);
       double value = 0.0;
       for (int m = 0; m < kIcModes; ++m) {
@@ -258,7 +258,7 @@ void fill_ring_ic(StabilizedSemiImplicit& solver, int n, double amplitude) {
  * `eps.host(i,j) += A sin(2 pi (gx0+i)/n) cos(2 pi (gy0+j)/n)` with
  * `A = kCellNoise`, zero mean and periodic. A function of the GLOBAL index:
  * a local-index formula would give every rank the same wave and the run would
- * silently change with np. Call AFTER `set_applied_gradient`, which resets
+ * silently change with np. Call AFTER `setAppliedGradient`, which resets
  * the iterate to `eps = E` and clears the Anderson history.
  *
  * \param cell The cell; its non-const `gradient(axis)` views are perturbed.
@@ -266,7 +266,7 @@ void fill_ring_ic(StabilizedSemiImplicit& solver, int n, double amplitude) {
  * \param gy0  Global y index of this rank's local j = 0.
  * \param n    Global x/y extent (the wave's period).
  */
-void perturb_iterate(ThermalCell& cell, int gx0, int gy0, int n) {
+void perturbIterate(ThermalCell& cell, int gx0, int gy0, int n) {
   for (int a = 0; a < cell.d(); ++a) {
     Field<double>& eps = cell.gradient(a);
     const int lnx = eps.extent(0);
@@ -323,7 +323,7 @@ struct LadderRow {
  * \param n The global box side.
  * \return The resolution's measured row.
  */
-LadderRow run_ladder_entry(int n) {
+LadderRow runLadderEntry(int n) {
   using Clock = std::chrono::steady_clock;
   LadderRow row;
   row.n = n;
@@ -331,12 +331,12 @@ LadderRow run_ladder_entry(int n) {
   alouette::generated::FreeEnergy_spinodal_ch model;
   const SpectralGrid grid(n, n, kL, kL);
   StabilizedSemiImplicit solver(grid, model, kDt);
-  fill_ring_ic(solver, n, kIcAmplitude);
+  fillRingIc(solver, n, kIcAmplitude);
   for (long s = 1; s <= kEpochSteps; ++s) {
     solver.step();
   }
 
-  PhaseFieldMap map(solver.grid(), alouette::Runtime::mpi_comm(), kC1, kC2);
+  PhaseFieldMap map(solver.grid(), alouette::Runtime::mpiComm(), kC1, kC2);
   const InterfaceGeometry geometry = map.compute(solver.field(0));
   row.band = geometry.band_voxels;
   row.fallback = geometry.fallback_voxels;
@@ -346,13 +346,13 @@ LadderRow run_ladder_entry(int n) {
   const auto t0 = Clock::now();
   for (int m = 0; m < kMapCount; ++m) {
     const Field<double> property =
-        map.scalar_property(geometry, kMaps[m], kProperty1, kProperty2);
-    ThermalCell cell(solver.grid(), alouette::Runtime::mpi_comm(), property);
+        map.scalarProperty(geometry, kMaps[m], kProperty1, kProperty2);
+    ThermalCell cell(solver.grid(), alouette::Runtime::mpiComm(), property);
     for (int jj = 0; jj < 2; ++jj) {
       std::array<double, 3> E{0.0, 0.0, 0.0};
       E[static_cast<std::size_t>(jj)] = 1.0;
-      cell.set_applied_gradient(E);
-      perturb_iterate(cell, solver.local_x0(), solver.local_y0(), n);
+      cell.setAppliedGradient(E);
+      perturbIterate(cell, solver.localX0(), solver.localY0(), n);
       row.converged[m][jj] = cell.solve(kCellMaxIter, kCellEtaTol);
       row.iters[m][jj] = cell.iterations();
       // `effective(i, j)` answers from the CURRENT solve's mean current, so
@@ -377,7 +377,7 @@ LadderRow run_ladder_entry(int n) {
  * \brief Print one ladder row: the band record, the four maps, the costs.
  * \param row The resolution's measured row.
  */
-void print_ladder(const LadderRow& row) {
+void printLadder(const LadderRow& row) {
   std::printf(
       "=== ladder n = %d (L = %g, h = %g): band %ld (fb %.5f), fallback %ld, "
       "8 solves %.2f s\n",
@@ -389,7 +389,7 @@ void print_ladder(const LadderRow& row) {
     char iters[32];
     std::snprintf(iters, sizeof iters, "%d/%d", row.iters[m][0],
                   row.iters[m][1]);
-    std::printf("   %-6s %14.9f %14.9f %14.9f %9s\n", map_name(kMaps[m]),
+    std::printf("   %-6s %14.9f %14.9f %14.9f %9s\n", mapName(kMaps[m]),
                 row.lam11[m], row.lam22[m], row.lam_mean[m], iters);
   }
 }
@@ -406,7 +406,7 @@ void print_ladder(const LadderRow& row) {
  * \param rows The three resolutions' rows, ascending by n.
  * \return The number of failed checks.
  */
-int check_ladder(const LadderRow (&rows)[kResolutionCount]) {
+int checkLadder(const LadderRow (&rows)[kResolutionCount]) {
   int failures = 0;
   double anchor[kMapCount];
   double anchor_res[kMapCount];
@@ -438,7 +438,7 @@ int check_ladder(const LadderRow (&rows)[kResolutionCount]) {
     std::printf(
         "   %-6s %13.9f %13.9f %13.9f %13.9f %11.4e %10.4e %10.4e %8.3f "
         "%8.3f\n",
-        map_name(kMaps[m]), rows[0].lam_mean[m], rows[1].lam_mean[m],
+        mapName(kMaps[m]), rows[0].lam_mean[m], rows[1].lam_mean[m],
         rows[2].lam_mean[m], anchor[m], anchor_res[m], err64[m], err128[m],
         factor64[m], factor128[m]);
   }
@@ -459,7 +459,7 @@ int check_ladder(const LadderRow (&rows)[kResolutionCount]) {
           ++solve_converged;
         } else {
           std::fprintf(stderr, "FAIL: ladder n = %d %s load %d did not converge\n",
-                       rows[r].n, map_name(kMaps[m]), jj);
+                       rows[r].n, mapName(kMaps[m]), jj);
           ++failures;
         }
       }
@@ -468,13 +468,13 @@ int check_ladder(const LadderRow (&rows)[kResolutionCount]) {
   for (int m = 0; m < kMapCount; ++m) {
     char label[192];
     std::snprintf(label, sizeof label, "ladder.err64.%s (must be finite and positive)",
-                  map_name(kMaps[m]));
+                  mapName(kMaps[m]));
     failures += check(std::isfinite(err64[m]) && err64[m] > 0.0, label);
     std::snprintf(label, sizeof label, "ladder.err128.%s (must be finite and positive)",
-                  map_name(kMaps[m]));
+                  mapName(kMaps[m]));
     failures += check(std::isfinite(err128[m]) && err128[m] > 0.0, label);
     std::snprintf(label, sizeof label, "ladder.anchor_res.%s (must be positive)",
-                  map_name(kMaps[m]));
+                  mapName(kMaps[m]));
     failures += check(anchor_res[m] > 0.0, label);
   }
   std::printf("-- ladder solve health: %d/%d solves converged; iteration counts "
@@ -487,9 +487,9 @@ int check_ladder(const LadderRow (&rows)[kResolutionCount]) {
   for (int m = 0; m < kMapCount; ++m) {
     char label[192];
     std::snprintf(label, sizeof label, "ladder.err64_over_anchor.%s",
-                  map_name(kMaps[m]));
+                  mapName(kMaps[m]));
     failures +=
-        gold::check_le(label, -(err64[m] / anchor_res[m]), -kErrToAnchorFloor);
+        gold::checkLe(label, -(err64[m] / anchor_res[m]), -kErrToAnchorFloor);
   }
 
   // (b) the best MIXTURE map's factor at both resolutions (R4: the maximum
@@ -506,20 +506,20 @@ int check_ladder(const LadderRow (&rows)[kResolutionCount]) {
   std::printf(
       "-- (b) best mixture factor (max over h/reuss/voigt, trial function "
       "= %s, floor %g): 64^2 %.4f, 128^2 %.4f\n",
-      map_name(kMaps[kThreshold]), kFactorFloor, best64, best128);
-  failures += gold::check_le("ladder.factor64.best", -best64, -kFactorFloor);
-  failures += gold::check_le("ladder.factor128.best", -best128, -kFactorFloor);
+      mapName(kMaps[kThreshold]), kFactorFloor, best64, best128);
+  failures += gold::checkLe("ladder.factor64.best", -best64, -kFactorFloor);
+  failures += gold::checkLe("ladder.factor128.best", -best128, -kFactorFloor);
 
   // Recorded, not checked: every map's factor and the err128 = 4 anchor_res
   // bookkeeping identity.
   for (int m = 0; m < kMapCount; ++m) {
     char label[192];
-    std::snprintf(label, sizeof label, "ladder.factor64.%s", map_name(kMaps[m]));
+    std::snprintf(label, sizeof label, "ladder.factor64.%s", mapName(kMaps[m]));
     gold::record(label, factor64[m]);
-    std::snprintf(label, sizeof label, "ladder.factor128.%s", map_name(kMaps[m]));
+    std::snprintf(label, sizeof label, "ladder.factor128.%s", mapName(kMaps[m]));
     gold::record(label, factor128[m]);
     std::snprintf(label, sizeof label, "ladder.err128_over_anchor.%s",
-                  map_name(kMaps[m]));
+                  mapName(kMaps[m]));
     gold::record(label, err128[m] / anchor_res[m]);
   }
   return failures;
@@ -530,9 +530,9 @@ int check_ladder(const LadderRow (&rows)[kResolutionCount]) {
  *        the analysis.
  * \return 0 on success, EXIT_FAILURE if any check failed.
  */
-int run_mode() {
+int runMode() {
   const auto test_start = std::chrono::steady_clock::now();
-  int failures = check_reference_selfcheck();
+  int failures = checkReferenceSelfcheck();
 
   std::printf(
       "\nm6.composite_vs_threshold: the composite-vs-threshold ladder on the CH "
@@ -553,10 +553,10 @@ int run_mode() {
 
   LadderRow rows[kResolutionCount];
   for (int r = 0; r < kResolutionCount; ++r) {
-    rows[r] = run_ladder_entry(kResolutions[r]);
-    print_ladder(rows[r]);
+    rows[r] = runLadderEntry(kResolutions[r]);
+    printLadder(rows[r]);
   }
-  failures += check_ladder(rows);
+  failures += checkLadder(rows);
 
   const auto elapsed = std::chrono::duration<double>(
                            std::chrono::steady_clock::now() - test_start)
@@ -615,7 +615,7 @@ constexpr double kA2BandFloor = 1.0e-3;
 /// saturated there, so the claim is the harder one).
 constexpr double kA2FactorFloor = 10.0;
 /// The leg-B pure-phase closure pin, ABSOLUTE relative distance. MEASURED:
-/// 2.18e-15 against `laminate_direct` and the (smaller) direct-vs-m5 leg; the
+/// 2.18e-15 against `laminateDirect` and the (smaller) direct-vs-m5 leg; the
 /// pin keeps six decades of margin.
 constexpr double kLegBPin = 1.0e-10;
 /// The leg-C composite iteration stability cap: per load,
@@ -643,8 +643,8 @@ constexpr int kCircleN[kCircleCount] = {64, 128, 256};
 constexpr int kLoadCount = static_cast<int>(m5ref::kLoadComponents2d.size());
 
 /// The fixture's unit normal `(1, 2, 0)/sqrt(5)`: the graded laminate's
-/// interface normal, and the normal handed to `laminate_direct`.
-const Normal3 kNormal = m6ref::unit_normal({1.0, 2.0, 0.0});
+/// interface normal, and the normal handed to `laminateDirect`.
+const Normal3 kNormal = m6ref::unitNormal({1.0, 2.0, 0.0});
 
 // ---- the shared measurement helpers --------------------------------------
 
@@ -659,7 +659,7 @@ const Normal3 kNormal = m6ref::unit_normal({1.0, 2.0, 0.0});
  * \param b The other.
  * \return The max absolute difference over the non-zz columns.
  */
-double max_diff_no_zz(const Stiffness6& a, const Stiffness6& b) {
+double maxDiffNoZz(const Stiffness6& a, const Stiffness6& b) {
   double worst = 0.0;
   for (int i = 0; i < 6; ++i) {
     for (int j = 0; j < 6; ++j) {
@@ -673,7 +673,7 @@ double max_diff_no_zz(const Stiffness6& a, const Stiffness6& b) {
 }
 
 /**
- * \brief The reference's scale for `rel_dist_no_zz`: the max absolute entry
+ * \brief The reference's scale for `relDistNoZz`: the max absolute entry
  *        with the SAME zz column excluded.
  *
  * Including the zz column pinned the relative error at exactly 1.0
@@ -683,7 +683,7 @@ double max_diff_no_zz(const Stiffness6& a, const Stiffness6& b) {
  * \param a The stored 6x6.
  * \return The max absolute non-zz-column entry.
  */
-double max_abs_no_zz(const Stiffness6& a) {
+double maxAbsNoZz(const Stiffness6& a) {
   double worst = 0.0;
   for (int i = 0; i < 6; ++i) {
     for (int j = 0; j < 6; ++j) {
@@ -701,11 +701,11 @@ double max_abs_no_zz(const Stiffness6& a) {
  *        excluded on both sides.
  * \param a     The measured matrix.
  * \param b     The reference matrix.
- * \param scale The reference's scale (`max_abs_no_zz` of the reference).
- * \return `max_diff_no_zz(a, b) / scale`.
+ * \param scale The reference's scale (`maxAbsNoZz` of the reference).
+ * \return `maxDiffNoZz(a, b) / scale`.
  */
-double rel_dist_no_zz(const Stiffness6& a, const Stiffness6& b, double scale) {
-  return max_diff_no_zz(a, b) / scale;
+double relDistNoZz(const Stiffness6& a, const Stiffness6& b, double scale) {
+  return maxDiffNoZz(a, b) / scale;
 }
 
 /**
@@ -713,7 +713,7 @@ double rel_dist_no_zz(const Stiffness6& a, const Stiffness6& b, double scale) {
  * \param tag The label line.
  * \param s   The matrix.
  */
-void print_stiffness(const char* tag, const Stiffness6& s) {
+void printStiffness(const char* tag, const Stiffness6& s) {
   std::printf("%s\n", tag);
   for (int i = 0; i < 6; ++i) {
     std::printf("   ");
@@ -744,17 +744,17 @@ struct ElasticRun {
  * \param law  The law (BORROWED by the cell; must outlive this call).
  * \return The measured stiffness and the per-load evidence.
  */
-ElasticRun run_law(const SpectralGrid& grid, LaminateLaw& law) {
-  const bool cuda = law.supports_execution(alouette::ExecutionKind::Cuda);
-  MechanicsCell cell(grid, alouette::Runtime::mpi_comm(), law,
+ElasticRun runLaw(const SpectralGrid& grid, LaminateLaw& law) {
+  const bool cuda = law.supportsExecution(alouette::ExecutionKind::Cuda);
+  MechanicsCell cell(grid, alouette::Runtime::mpiComm(), law,
                      GreenOperatorKind::WillotHEX1, kRef0, kRef0, true,
                      alouette::FftKind::R2C,
                      cuda ? alouette::ExecutionKind::Cuda : alouette::ExecutionKind::Host);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol, cuda ? 0.0 : m5ref::kNoiseAmplitude};
-  const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
+  const m5ref::SweepResult sweep = m5ref::sweepStiffness(cell, controls);
   ElasticRun out;
   out.cstar = sweep.stiffness;
-  out.converged = sweep.all_converged();
+  out.converged = sweep.allConverged();
   for (const m5ref::LoadEvidence& ev : sweep.loads) {
     out.iterations.push_back(ev.iterations);
   }
@@ -768,17 +768,17 @@ ElasticRun run_law(const SpectralGrid& grid, LaminateLaw& law) {
  * \param mu     The per-voxel shear modulus.
  * \return The measured stiffness and the per-load evidence.
  */
-ElasticRun run_fields(const SpectralGrid& grid, const Field<double>& lambda,
+ElasticRun runFields(const SpectralGrid& grid, const Field<double>& lambda,
                       const Field<double>& mu) {
   const bool cuda = lambda.residency() == alouette::FieldResidency::Cuda;
-  MechanicsCell cell(grid, alouette::Runtime::mpi_comm(), lambda, mu,
+  MechanicsCell cell(grid, alouette::Runtime::mpiComm(), lambda, mu,
                      GreenOperatorKind::WillotHEX1, kRef0, kRef0, true, alouette::FftKind::R2C,
                      cuda ? alouette::ExecutionKind::Cuda : alouette::ExecutionKind::Host);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol, cuda ? 0.0 : m5ref::kNoiseAmplitude};
-  const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
+  const m5ref::SweepResult sweep = m5ref::sweepStiffness(cell, controls);
   ElasticRun out;
   out.cstar = sweep.stiffness;
-  out.converged = sweep.all_converged();
+  out.converged = sweep.allConverged();
   for (const m5ref::LoadEvidence& ev : sweep.loads) {
     out.iterations.push_back(ev.iterations);
   }
@@ -801,9 +801,9 @@ struct LaminateLegRow {
   double mean_fraction = 0.0;
   /// The reference's scale (zz column excluded).
   double scale = 0.0;
-  /// The composite band's relative error against `laminate_direct`.
+  /// The composite band's relative error against `laminateDirect`.
   double rel_band = 0.0;
-  /// The threshold's relative error against `laminate_direct`.
+  /// The threshold's relative error against `laminateDirect`.
   double rel_thr = 0.0;
   /// `rel_thr / rel_band` (the design row's factor).
   double factor = 0.0;
@@ -832,7 +832,7 @@ struct LaminateLegRow {
  * \param execution Host or CUDA execution.
  * \return The leg's measured row.
  */
-LaminateLegRow run_laminate_leg(int n, const m6ref::FractionProfile& profile,
+LaminateLegRow runLaminateLeg(int n, const m6ref::FractionProfile& profile,
     alouette::ExecutionKind execution = alouette::ExecutionKind::Host) {
   LaminateLegRow row;
   row.n = n;
@@ -841,44 +841,44 @@ LaminateLegRow run_laminate_leg(int n, const m6ref::FractionProfile& profile,
   spec.p = kTiltP;
   spec.q = kTiltQ;
   spec.profile = profile;
-  const m6ref::TiltedLaminateFixture fx = m6ref::make_tilted_laminate(spec);
+  const m6ref::TiltedLaminateFixture fx = m6ref::makeTiltedLaminate(spec);
   const SpectralGrid grid(n, n, static_cast<double>(n), static_cast<double>(n));
   Field<double> phi("phi", n, n);
-  m6ref::fill_phi(phi, fx.field, m6ref::SlabOffset{});
-  PhaseFieldMap map(grid, alouette::Runtime::mpi_comm(), fx.wells.c1,
+  m6ref::fillPhi(phi, fx.field, m6ref::SlabOffset{});
+  PhaseFieldMap map(grid, alouette::Runtime::mpiComm(), fx.wells.c1,
                     fx.wells.c2, alouette::FftKind::R2C, execution);
   const InterfaceGeometry geometry = [&] {
     if (execution == alouette::ExecutionKind::Host) return map.compute(phi);
     Field<double> device("tilted laminate", n, n, 1, alouette::FieldResidency::Cuda);
-    device.copy_from(phi);
+    device.copyFrom(phi);
     return map.compute(device);
   }();
   row.band = geometry.band_voxels;
   row.fallback = geometry.fallback_voxels;
   row.mean_fraction = fx.mean_fraction;
 
-  const Stiffness6 c1 = m6ref::isotropic_stiffness(kLam1, kMu1);
-  const Stiffness6 c2 = m6ref::isotropic_stiffness(kLam2, kMu2);
-  row.reference = m6ref::laminate_direct(c1, c2, fx.mean_fraction, kNormal);
-  row.scale = max_abs_no_zz(row.reference);
+  const Stiffness6 c1 = m6ref::isotropicStiffness(kLam1, kMu1);
+  const Stiffness6 c2 = m6ref::isotropicStiffness(kLam2, kMu2);
+  row.reference = m6ref::laminateDirect(c1, c2, fx.mean_fraction, kNormal);
+  row.scale = maxAbsNoZz(row.reference);
 
   LaminateLaw law(geometry, kLam1, kMu1, kLam2, kMu2);
-  const ElasticRun band = run_law(grid, law);
+  const ElasticRun band = runLaw(grid, law);
   row.band_cstar = band.cstar;
   row.band_iters = band.iterations;
   row.band_converged = band.converged;
 
   const Field<double> lambda_thr =
-      map.scalar_property(geometry, ScalarMap::Threshold, kLam1, kLam2);
+      map.scalarProperty(geometry, ScalarMap::Threshold, kLam1, kLam2);
   const Field<double> mu_thr =
-      map.scalar_property(geometry, ScalarMap::Threshold, kMu1, kMu2);
-  const ElasticRun thr = run_fields(grid, lambda_thr, mu_thr);
+      map.scalarProperty(geometry, ScalarMap::Threshold, kMu1, kMu2);
+  const ElasticRun thr = runFields(grid, lambda_thr, mu_thr);
   row.thr_cstar = thr.cstar;
   row.thr_iters = thr.iterations;
   row.thr_converged = thr.converged;
 
-  row.rel_band = rel_dist_no_zz(row.band_cstar, row.reference, row.scale);
-  row.rel_thr = rel_dist_no_zz(row.thr_cstar, row.reference, row.scale);
+  row.rel_band = relDistNoZz(row.band_cstar, row.reference, row.scale);
+  row.rel_thr = relDistNoZz(row.thr_cstar, row.reference, row.scale);
   row.factor = row.rel_thr / row.rel_band;
   return row;
 }
@@ -890,23 +890,23 @@ LaminateLegRow run_laminate_leg(int n, const m6ref::FractionProfile& profile,
  * \param row      The measured row.
  * \param matrices Whether to print the three 6x6 blocks.
  */
-void print_laminate_leg(const char* tag, const LaminateLegRow& row,
+void printLaminateLeg(const char* tag, const LaminateLegRow& row,
                         bool matrices) {
   std::printf(
       "   %s n = %d: band %ld, fallback %ld, mean_f = %.12f, scale %g\n", tag,
       row.n, row.band, row.fallback, row.mean_fraction, row.scale);
   std::printf("      band: conv %d it %s rel %.6e\n",
-              row.band_converged ? 1 : 0, iter_text(row.band_iters).c_str(),
+              row.band_converged ? 1 : 0, iterText(row.band_iters).c_str(),
               row.rel_band);
   std::printf("      thr : conv %d it %s rel %.6e\n",
-              row.thr_converged ? 1 : 0, iter_text(row.thr_iters).c_str(),
+              row.thr_converged ? 1 : 0, iterText(row.thr_iters).c_str(),
               row.rel_thr);
   std::printf("      factor %.4f\n", row.factor);
   if (matrices) {
-    print_stiffness("      ref (laminate_direct at the measured fraction)",
+    printStiffness("      ref (laminateDirect at the measured fraction)",
                     row.reference);
-    print_stiffness("      band (composite)", row.band_cstar);
-    print_stiffness("      thr (threshold)", row.thr_cstar);
+    printStiffness("      band (composite)", row.band_cstar);
+    printStiffness("      thr (threshold)", row.thr_cstar);
   }
 }
 
@@ -916,13 +916,13 @@ void print_laminate_leg(const char* tag, const LaminateLegRow& row,
  * \param row The leg's measured row.
  * \return The number of failed checks.
  */
-int check_leg_a(const LaminateLegRow& row) {
+int checkLegA(const LaminateLegRow& row) {
   int failures = 0;
   char label[192];
   std::snprintf(label, sizeof label, "legA.n%d.converged", row.n);
   failures += check(row.band_converged && row.thr_converged, label);
   std::snprintf(label, sizeof label, "legA.n%d.factor", row.n);
-  return failures + gold::check_le(label, -row.factor, -kLegAFactorFloor);
+  return failures + gold::checkLe(label, -row.factor, -kLegAFactorFloor);
 }
 
 /**
@@ -931,14 +931,14 @@ int check_leg_a(const LaminateLegRow& row) {
  * \param row The leg's measured row.
  * \return The number of failed checks.
  */
-int check_leg_a2(const LaminateLegRow& row) {
+int checkLegA2(const LaminateLegRow& row) {
   int failures = 0;
   char label[192];
   std::snprintf(label, sizeof label, "legA2.n%d.converged", row.n);
   failures += check(row.band_converged && row.thr_converged, label);
-  failures += gold::check_le(label, row.rel_band, kA2BandFloor);
+  failures += gold::checkLe(label, row.rel_band, kA2BandFloor);
   std::snprintf(label, sizeof label, "legA2.n%d.factor", row.n);
-  return failures + gold::check_le(label, -row.factor, -kA2FactorFloor);
+  return failures + gold::checkLe(label, -row.factor, -kA2FactorFloor);
 }
 
 // ---- leg B: the pure-phase closure ----------------------------------------
@@ -954,9 +954,9 @@ struct LegBRow {
   long fallback = 0;
   /// Whether the sweep converged.
   bool converged = false;
-  /// The composite's relative distance to `laminate_direct`.
+  /// The composite's relative distance to `laminateDirect`.
   double rel_direct = 0.0;
-  /// The composite's relative distance to `m5ref::laminate_stiffness_x1`.
+  /// The composite's relative distance to `m5ref::laminateStiffnessX1`.
   double rel_m5 = 0.0;
   /// The per-load iteration counts.
   std::vector<int> iterations;
@@ -978,7 +978,7 @@ struct LegBRow {
  *
  * \return The leg's measured row.
  */
-LegBRow run_leg_b() {
+LegBRow runLegB() {
   const int n = 64;
   const SpectralGrid grid(n, n, static_cast<double>(n), static_cast<double>(n));
   Field<double> phi("phi", n, n);
@@ -987,27 +987,27 @@ LegBRow run_leg_b() {
       phi.host(i, j) = (i < n / 2) ? 0.3 : 0.7;
     }
   }
-  PhaseFieldMap map(grid, alouette::Runtime::mpi_comm(), 0.3, 0.7);
+  PhaseFieldMap map(grid, alouette::Runtime::mpiComm(), 0.3, 0.7);
   const InterfaceGeometry geometry = map.compute(phi);
   LegBRow row;
   row.band = geometry.band_voxels;
   row.fallback = geometry.fallback_voxels;
 
-  const Stiffness6 c1 = m6ref::isotropic_stiffness(kLam1, kMu1);
-  const Stiffness6 c2 = m6ref::isotropic_stiffness(kLam2, kMu2);
-  row.direct = m6ref::laminate_direct(c1, c2, 0.5, {1.0, 0.0, 0.0});
+  const Stiffness6 c1 = m6ref::isotropicStiffness(kLam1, kMu1);
+  const Stiffness6 c2 = m6ref::isotropicStiffness(kLam2, kMu2);
+  row.direct = m6ref::laminateDirect(c1, c2, 0.5, {1.0, 0.0, 0.0});
   row.m5_anchor =
-      m5ref::laminate_stiffness_x1(kLam1, kMu1, kLam2, kMu2, 0.5);
+      m5ref::laminateStiffnessX1(kLam1, kMu1, kLam2, kMu2, 0.5);
 
   LaminateLaw law(geometry, kLam1, kMu1, kLam2, kMu2);
-  const ElasticRun run = run_law(grid, law);
+  const ElasticRun run = runLaw(grid, law);
   row.cstar = run.cstar;
   row.iterations = run.iterations;
   row.converged = run.converged;
 
-  const double scale = max_abs_no_zz(row.direct);
-  row.rel_direct = rel_dist_no_zz(row.cstar, row.direct, scale);
-  row.rel_m5 = rel_dist_no_zz(row.cstar, row.m5_anchor, scale);
+  const double scale = maxAbsNoZz(row.direct);
+  row.rel_direct = relDistNoZz(row.cstar, row.direct, scale);
+  row.rel_m5 = relDistNoZz(row.cstar, row.m5_anchor, scale);
   return row;
 }
 
@@ -1017,7 +1017,7 @@ LegBRow run_leg_b() {
  * \param row The leg's measured row.
  * \return The number of failed checks.
  */
-int check_leg_b(const LegBRow& row) {
+int checkLegB(const LegBRow& row) {
   int failures = 0;
   failures += check(row.band == 0,
                     "legB: the strict band must be empty on the pure-phase "
@@ -1025,8 +1025,8 @@ int check_leg_b(const LegBRow& row) {
   failures += check(row.fallback == 0,
                     "legB: a sub-floor fallback fired on a pure-phase field");
   failures += check(row.converged, "legB: the sweep did not converge");
-  failures += gold::check_le("legB.rel_vs_direct", row.rel_direct, kLegBPin);
-  failures += gold::check_le("legB.rel_vs_m5_anchor", row.rel_m5, kLegBPin);
+  failures += gold::checkLe("legB.rel_vs_direct", row.rel_direct, kLegBPin);
+  failures += gold::checkLe("legB.rel_vs_m5_anchor", row.rel_m5, kLegBPin);
   return failures;
 }
 
@@ -1062,7 +1062,7 @@ struct CircleRow {
  * \param n The box side.
  * \return The resolution's measured row.
  */
-CircleRow run_circle(int n) {
+CircleRow runCircle(int n) {
   using Clock = std::chrono::steady_clock;
   const double s = static_cast<double>(n) / 64.0;
   m6ref::CircleSpec spec;
@@ -1071,11 +1071,11 @@ CircleRow run_circle(int n) {
   spec.cy = 32.0 * s;
   spec.r0 = 12.0 * s;
   spec.width = 0.5 * s;
-  const m6ref::CircleFixture fx = m6ref::make_circle(spec);
+  const m6ref::CircleFixture fx = m6ref::makeCircle(spec);
   const SpectralGrid grid(n, n, static_cast<double>(n), static_cast<double>(n));
   Field<double> phi("phi", n, n);
-  m6ref::fill_phi(phi, fx.field, m6ref::SlabOffset{});
-  PhaseFieldMap map(grid, alouette::Runtime::mpi_comm(), fx.wells.c1,
+  m6ref::fillPhi(phi, fx.field, m6ref::SlabOffset{});
+  PhaseFieldMap map(grid, alouette::Runtime::mpiComm(), fx.wells.c1,
                     fx.wells.c2);
   const InterfaceGeometry geometry = map.compute(phi);
 
@@ -1086,15 +1086,15 @@ CircleRow run_circle(int n) {
 
   LaminateLaw law(geometry, kLam1, kMu1, kLam2, kMu2);
   const auto t0 = Clock::now();
-  row.comp = run_law(grid, law);
+  row.comp = runLaw(grid, law);
   const auto t1 = Clock::now();
   row.comp_seconds = std::chrono::duration<double>(t1 - t0).count();
 
   const Field<double> lambda_thr =
-      map.scalar_property(geometry, ScalarMap::Threshold, kLam1, kLam2);
+      map.scalarProperty(geometry, ScalarMap::Threshold, kLam1, kLam2);
   const Field<double> mu_thr =
-      map.scalar_property(geometry, ScalarMap::Threshold, kMu1, kMu2);
-  row.thr = run_fields(grid, lambda_thr, mu_thr);
+      map.scalarProperty(geometry, ScalarMap::Threshold, kMu1, kMu2);
+  row.thr = runFields(grid, lambda_thr, mu_thr);
   const auto t2 = Clock::now();
   row.thr_seconds = std::chrono::duration<double>(t2 - t1).count();
   return row;
@@ -1105,16 +1105,16 @@ CircleRow run_circle(int n) {
  *        6x6 blocks and the wall costs.
  * \param row The resolution's measured row.
  */
-void print_circle(const CircleRow& row) {
+void printCircle(const CircleRow& row) {
   std::printf(
       "=== circle n = %d: band %ld, fallback %ld | comp: conv %d it %s %.2f s "
       "| thr: conv %d it %s %.2f s\n",
       row.n, row.band, row.fallback, row.comp.converged ? 1 : 0,
-      iter_text(row.comp.iterations).c_str(), row.comp_seconds,
-      row.thr.converged ? 1 : 0, iter_text(row.thr.iterations).c_str(),
+      iterText(row.comp.iterations).c_str(), row.comp_seconds,
+      row.thr.converged ? 1 : 0, iterText(row.thr.iterations).c_str(),
       row.thr_seconds);
-  print_stiffness("   comp C*", row.comp.cstar);
-  print_stiffness("   thr  C*", row.thr.cstar);
+  printStiffness("   comp C*", row.comp.cstar);
+  printStiffness("   thr  C*", row.thr.cstar);
 }
 
 /**
@@ -1130,7 +1130,7 @@ void print_circle(const CircleRow& row) {
  * \param rows The three resolutions' rows, ascending by n.
  * \return The number of failed checks.
  */
-int check_circle(const CircleRow (&rows)[kCircleCount]) {
+int checkCircle(const CircleRow (&rows)[kCircleCount]) {
   int failures = 0;
   char label[192];
 
@@ -1184,20 +1184,20 @@ int check_circle(const CircleRow (&rows)[kCircleCount]) {
     }
     std::printf("\n");
   }
-  failures += gold::check_le("circle.comp_over_thr.max", worst_ratio,
+  failures += gold::checkLe("circle.comp_over_thr.max", worst_ratio,
                              kCircleRatioCap);
 
   // (iii) the self-anchor comparison, RECORDED. The composite at 256 is the
   // anchor; note again that this is a self-anchor, the weakest reference here.
-  const double scale = max_abs_no_zz(rows[2].comp.cstar);
+  const double scale = maxAbsNoZz(rows[2].comp.cstar);
   std::printf("-- leg C (iii): RECORDED against the 256^2 composite self-anchor "
               "(scale %g, zz column excluded; NOT asserted)\n",
               scale);
   for (int r = 0; r < kCircleCount - 1; ++r) {
     const double rel_comp =
-        rel_dist_no_zz(rows[r].comp.cstar, rows[2].comp.cstar, scale);
+        relDistNoZz(rows[r].comp.cstar, rows[2].comp.cstar, scale);
     const double rel_thr =
-        rel_dist_no_zz(rows[r].thr.cstar, rows[2].comp.cstar, scale);
+        relDistNoZz(rows[r].thr.cstar, rows[2].comp.cstar, scale);
     char record_label[192];
     std::snprintf(record_label, sizeof record_label,
                   "circle.comp_vs_selfanchor.n%d", rows[r].n);
@@ -1213,9 +1213,9 @@ int check_circle(const CircleRow (&rows)[kCircleCount]) {
  * \brief MODE `elastic` body: the self-check, leg A, leg A2, leg B, leg C.
  * \return 0 on success, EXIT_FAILURE if any check failed.
  */
-int run_mode() {
+int runMode() {
   const auto test_start = std::chrono::steady_clock::now();
-  int failures = check_reference_selfcheck();
+  int failures = checkReferenceSelfcheck();
 
   std::printf(
       "\nm6.elastic_composite: the elastic mirror -- the R11 laminate primary, "
@@ -1232,13 +1232,13 @@ int run_mode() {
 
   std::printf(
       "\n-- leg A (the R11 primary): the tilted graded laminate, one-sided "
-      "profile (mean_f = 0.3), vs laminate_direct at the measured fraction "
+      "profile (mean_f = 0.3), vs laminateDirect at the measured fraction "
       "with n = (1, 2, 0)/sqrt(5)\n");
   LaminateLegRow leg_a[kLegACount];
   for (int r = 0; r < kLegACount; ++r) {
-    leg_a[r] = run_laminate_leg(kLegAN[r], m6ref::pinned_fraction_profile());
-    print_laminate_leg("legA", leg_a[r], leg_a[r].n == kPrintN);
-    failures += check_leg_a(leg_a[r]);
+    leg_a[r] = runLaminateLeg(kLegAN[r], m6ref::pinnedFractionProfile());
+    printLaminateLeg("legA", leg_a[r], leg_a[r].n == kPrintN);
+    failures += checkLegA(leg_a[r]);
   }
 
   std::printf(
@@ -1247,25 +1247,25 @@ int run_mode() {
       "one\n");
   LaminateLegRow leg_a2[kA2Count];
   for (int r = 0; r < kA2Count; ++r) {
-    leg_a2[r] = run_laminate_leg(kA2N[r], m6ref::symmetric_fraction_profile());
-    print_laminate_leg("legA2", leg_a2[r], leg_a2[r].n == kPrintN);
-    failures += check_leg_a2(leg_a2[r]);
+    leg_a2[r] = runLaminateLeg(kA2N[r], m6ref::symmetricFractionProfile());
+    printLaminateLeg("legA2", leg_a2[r], leg_a2[r].n == kPrintN);
+    failures += checkLegA2(leg_a2[r]);
   }
 
   std::printf(
       "\n-- leg B: the sharp voxel-aligned laminate (phi = 0.3/0.7, wells "
       "0.3/0.7): the pure-phase closure vs both reference builders\n");
-  const LegBRow leg_b = run_leg_b();
+  const LegBRow leg_b = runLegB();
   std::printf("   band %ld, fallback %ld, conv %d it %s\n", leg_b.band,
               leg_b.fallback, leg_b.converged ? 1 : 0,
-              iter_text(leg_b.iterations).c_str());
-  std::printf("   rel vs laminate_direct    %.6e\n", leg_b.rel_direct);
+              iterText(leg_b.iterations).c_str());
+  std::printf("   rel vs laminateDirect    %.6e\n", leg_b.rel_direct);
   std::printf("   rel vs m5 laminate anchor %.6e\n", leg_b.rel_m5);
-  print_stiffness("   band (composite)", leg_b.cstar);
-  print_stiffness("   ref (laminate_direct, n = e_x)",
+  printStiffness("   band (composite)", leg_b.cstar);
+  printStiffness("   ref (laminateDirect, n = e_x)",
                   leg_b.direct);
-  print_stiffness("   m5 anchor (laminate_stiffness_x1)", leg_b.m5_anchor);
-  failures += check_leg_b(leg_b);
+  printStiffness("   m5 anchor (laminateStiffnessX1)", leg_b.m5_anchor);
+  failures += checkLegB(leg_b);
 
   std::printf(
       "\n-- leg C: the circle robustness leg (the same physical circle at "
@@ -1273,10 +1273,10 @@ int run_mode() {
       "measurement, see the header)\n");
   CircleRow circle[kCircleCount];
   for (int r = 0; r < kCircleCount; ++r) {
-    circle[r] = run_circle(kCircleN[r]);
-    print_circle(circle[r]);
+    circle[r] = runCircle(kCircleN[r]);
+    printCircle(circle[r]);
   }
-  failures += check_circle(circle);
+  failures += checkCircle(circle);
 
   const auto elapsed = std::chrono::duration<double>(
                            std::chrono::steady_clock::now() - test_start)
@@ -1314,16 +1314,16 @@ int main(int argc, char** argv) {
   int rc = 2;
   const std::string mode = (argc > 1) ? argv[1] : "";
   if (mode == "vs_threshold") {
-    rc = vt::run_mode();
+    rc = vt::runMode();
   } else if (mode == "elastic") {
-    rc = el::run_mode();
+    rc = el::runMode();
   } else if (mode == "elastic_cuda") {
     const auto cuda = alouette::ExecutionKind::Cuda;
-    const auto a = el::run_laminate_leg(el::kLegAN[0], m6ref::pinned_fraction_profile(), cuda);
-    const auto a2 = el::run_laminate_leg(el::kA2N[0], m6ref::symmetric_fraction_profile(), cuda);
-    el::print_laminate_leg("CUDA legA", a, false);
-    el::print_laminate_leg("CUDA legA2", a2, false);
-    rc = el::check_leg_a(a) + el::check_leg_a2(a2) != 0 ? 1 : 0;
+    const auto a = el::runLaminateLeg(el::kLegAN[0], m6ref::pinnedFractionProfile(), cuda);
+    const auto a2 = el::runLaminateLeg(el::kA2N[0], m6ref::symmetricFractionProfile(), cuda);
+    el::printLaminateLeg("CUDA legA", a, false);
+    el::printLaminateLeg("CUDA legA2", a2, false);
+    rc = el::checkLegA(a) + el::checkLegA2(a2) != 0 ? 1 : 0;
   } else {
     std::fprintf(stderr, "usage: %s {vs_threshold|elastic|elastic_cuda}\n",
                  argc > 0 ? argv[0] : "test_m6_composite");

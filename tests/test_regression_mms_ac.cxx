@@ -38,7 +38,7 @@ double manufactured(double x, double y, double t) {
  */
 static int run() {
   alouette::generated::FreeEnergy_mms_ac model;
-  if (!model.has_source()) {
+  if (!model.hasSource()) {
     std::fprintf(stderr, "FAIL: mms_ac model has no source\n");
     return 1;
   }

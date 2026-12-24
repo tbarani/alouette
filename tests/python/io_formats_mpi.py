@@ -12,8 +12,8 @@ import sys
 import numpy as np
 
 import alouette
-from io_formats import (DT, FORMATS, LX, LY, PARITY_LABEL, assert_same_values,
-                        decode_u0, expected_paths, mosaic_pieces)
+from io_formats import (DT, FORMATS, LX, LY, PARITY_LABEL, assertSameValues,
+                        decodeU0, expectedPaths, mosaicPieces)
 
 
 NX = 65
@@ -21,7 +21,7 @@ NY = 64
 NZ = 1
 
 
-def write_series(solver, directory, token):
+def writeSeries(solver, directory, token):
     """Write one collective frame on every rank, then release the series."""
     out = None
     try:
@@ -29,9 +29,9 @@ def write_series(solver, directory, token):
                                     format=token)
         out.add("u0", 0)
         out.write(solver.time())
-        frame = Path(out.frame_path(0))
-        collector = Path(out.collector_path())
-        expected_frame, expected_collector = expected_paths(
+        frame = Path(out.framePath(0))
+        collector = Path(out.collectorPath())
+        expected_frame, expected_collector = expectedPaths(
             directory, token, parallel=True)
         if frame != expected_frame or collector != expected_collector:
             raise AssertionError(f"wrong MPI paths: {frame} / {collector}")
@@ -68,10 +68,10 @@ def main():
         # tree before constructing the solver, and the collective Allgather
         # cannot complete until rank 0 participates after that removal.
         solver.gather(0)
-        solver.set_field(0, np.full((NZ, NY, NX), 0.3))
+        solver.setField(0, np.full((NZ, NY, NX), 0.3))
         solver.step()
         for token in FORMATS:
-            paths[token] = write_series(solver, base / token, token)
+            paths[token] = writeSeries(solver, base / token, token)
         # Collective on every rank; only rank 0 receives the owned global copy.
         expected = solver.gather(0)
     finally:
@@ -90,13 +90,13 @@ def main():
         if not frame.is_file() or not collector.is_file():
             raise AssertionError(f"missing {token} output: {frame} / {collector}")
         if token == "hdf5":
-            values, shape, _, _ = decode_u0(frame, token)
+            values, shape, _, _ = decodeU0(frame, token)
             if shape != expected.shape:
                 raise AssertionError(f"HDF5 shape {shape}, expected {expected.shape}")
-            assert_same_values(values, expected.ravel(), "MPI HDF5 global u0")
+            assertSameValues(values, expected.ravel(), "MPI HDF5 global u0")
             continue
 
-        pieces = mosaic_pieces(frame)
+        pieces = mosaicPieces(frame)
         if len(pieces) != nranks:
             raise AssertionError(f"{frame}: {len(pieces)} pieces, expected {nranks}")
         sources = set()
@@ -105,7 +105,7 @@ def main():
                 raise AssertionError(f"duplicate PVTI source {source}")
             sources.add(source)
             piece_path = frame.parent / source
-            values, shape, whole, piece = decode_u0(piece_path, token)
+            values, shape, whole, piece = decodeU0(piece_path, token)
             if whole != global_extent or piece != mosaic_box:
                 raise AssertionError(f"{piece_path}: extent mismatch "
                                      f"{whole} / {piece} versus {mosaic_box}")
@@ -114,7 +114,7 @@ def main():
             if shape != expected_piece.shape:
                 raise AssertionError(f"{piece_path}: shape {shape}, "
                                      f"expected {expected_piece.shape}")
-            assert_same_values(values, expected_piece.ravel(),
+            assertSameValues(values, expected_piece.ravel(),
                                f"MPI {token} piece {source}")
     print("PASS: collective Python ASCII/binary/HDF5 output matches gathered state")
     return 0

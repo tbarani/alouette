@@ -39,7 +39,7 @@ struct Box {
 constexpr int kHaloTag = 7;
 
 // Directory part of a path ("" when there is none).
-std::string directory_of(const std::string& path) {
+std::string directoryOf(const std::string& path) {
   const std::size_t slash = path.find_last_of('/');
   if (slash == std::string::npos) {
     return "";
@@ -49,19 +49,19 @@ std::string directory_of(const std::string& path) {
 
 }  // namespace
 
-void write_pvti_2d(const std::string& path,
+void writePvti2d(const std::string& path,
                    const std::vector<std::string>& array_names, int global_nx,
                    int global_ny, double origin_x, double origin_y, double dx,
                    double dy, const std::vector<PvtiPiece>& pieces) {
   if (global_nx <= 0 || global_ny <= 0) {
     throw std::invalid_argument(
-        "write_pvti_2d: global extents must be positive");
+        "writePvti2d: global extents must be positive");
   }
   if (pieces.empty()) {
-    throw std::invalid_argument("write_pvti_2d: no pieces given");
+    throw std::invalid_argument("writePvti2d: no pieces given");
   }
   if (array_names.empty()) {
-    throw std::invalid_argument("write_pvti_2d: no arrays given");
+    throw std::invalid_argument("writePvti2d: no arrays given");
   }
 
   std::ostringstream xml;
@@ -93,25 +93,25 @@ void write_pvti_2d(const std::string& path,
 
   std::ofstream out(path, std::ios::binary);
   if (!out) {
-    throw std::runtime_error("write_pvti_2d: cannot open " + path);
+    throw std::runtime_error("writePvti2d: cannot open " + path);
   }
   out << xml.str();
 }
 
-void write_pvti_3d(const std::string& path,
+void writePvti3d(const std::string& path,
                    const std::vector<std::string>& array_names, int global_nx,
                    int global_ny, int global_nz, double origin_x,
                    double origin_y, double origin_z, double dx, double dy,
                    double dz, const std::vector<PvtiPiece>& pieces) {
   if (global_nx <= 0 || global_ny <= 0 || global_nz <= 0) {
     throw std::invalid_argument(
-        "write_pvti_3d: global extents must be positive");
+        "writePvti3d: global extents must be positive");
   }
   if (pieces.empty()) {
-    throw std::invalid_argument("write_pvti_3d: no pieces given");
+    throw std::invalid_argument("writePvti3d: no pieces given");
   }
   if (array_names.empty()) {
-    throw std::invalid_argument("write_pvti_3d: no arrays given");
+    throw std::invalid_argument("writePvti3d: no arrays given");
   }
 
   std::ostringstream xml;
@@ -142,12 +142,12 @@ void write_pvti_3d(const std::string& path,
 
   std::ofstream out(path, std::ios::binary);
   if (!out) {
-    throw std::runtime_error("write_pvti_3d: cannot open " + path);
+    throw std::runtime_error("writePvti3d: cannot open " + path);
   }
   out << xml.str();
 }
 
-void write_pvti_mosaic(const std::string& pvti_path,
+void writePvtiMosaic(const std::string& pvti_path,
                        const std::string& piece_prefix,
                        const std::vector<NamedField>& fields, int global_nx,
                        int global_ny, int global_nz, int slab_x0, int slab_y0,
@@ -155,31 +155,31 @@ void write_pvti_mosaic(const std::string& pvti_path,
                        double origin_z, double dx, double dy, double dz,
                        void* mpi_comm, VtiEncoding encoding) {
   // Documented void* <-> MPI_Comm boundary (keeps mpi.h out of public headers).
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
+  MPI_Comm comm = core::toMpiComm(mpi_comm);
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(comm, &rank);
   MPI_Comm_size(comm, &np);
 
   if (fields.empty()) {
-    throw std::invalid_argument("write_pvti_mosaic: no fields given");
+    throw std::invalid_argument("writePvtiMosaic: no fields given");
   }
   for (const NamedField& f : fields) {
     if (f.data == nullptr) {
-      throw std::invalid_argument("write_pvti_mosaic: null field pointer");
+      throw std::invalid_argument("writePvtiMosaic: null field pointer");
     }
   }
   const int nx = fields.front().data->extent(0);
   const int ny = fields.front().data->extent(1);
   const int nz = fields.front().data->extent(2);
   if (nx <= 0 || ny <= 0 || nz <= 0) {
-    throw std::invalid_argument("write_pvti_mosaic: this rank owns no cells");
+    throw std::invalid_argument("writePvtiMosaic: this rank owns no cells");
   }
   for (const NamedField& f : fields) {
     if (f.data->extent(0) != nx || f.data->extent(1) != ny ||
         f.data->extent(2) != nz) {
       throw std::invalid_argument(
-          "write_pvti_mosaic: all fields must share the same extents");
+          "writePvtiMosaic: all fields must share the same extents");
     }
   }
 
@@ -187,7 +187,7 @@ void write_pvti_mosaic(const std::string& pvti_path,
   std::vector<Box> boxes(static_cast<std::size_t>(np));
   if (MPI_Allgather(&mine, 6, MPI_INT, boxes.data(), 6, MPI_INT, comm) !=
       MPI_SUCCESS) {
-    throw std::runtime_error("write_pvti_mosaic: box exchange failed");
+    throw std::runtime_error("writePvtiMosaic: box exchange failed");
   }
 
   // The backend never splits x (r2c requires it, and the 3D fallback uses
@@ -197,7 +197,7 @@ void write_pvti_mosaic(const std::string& pvti_path,
   for (const Box& b : boxes) {
     if (b.nx <= 0 || b.ny <= 0 || b.nz <= 0) {
       throw std::invalid_argument(
-          "write_pvti_mosaic: an idle rank (zero cells) cannot take part; "
+          "writePvtiMosaic: an idle rank (zero cells) cannot take part; "
           "the backend refuses empty pencils");
     }
   }
@@ -245,7 +245,7 @@ void write_pvti_mosaic(const std::string& pvti_path,
   if ((has_y_next && y_next < 0) || (!has_y_next && y_next >= 0) ||
       (has_z_next && z_next < 0) || (!has_z_next && z_next >= 0)) {
     throw std::invalid_argument(
-        "write_pvti_mosaic: the gathered boxes are not a Cartesian y/z grid; "
+        "writePvtiMosaic: the gathered boxes are not a Cartesian y/z grid; "
         "the shared-layer exchange would leave a hole");
   }
 
@@ -281,7 +281,7 @@ void write_pvti_mosaic(const std::string& pvti_path,
       if (MPI_Sendrecv(src.data(), nx * ny, MPI_DOUBLE, z_send, kHaloTag,
                        halo_z.data(), nx * ny, MPI_DOUBLE, z_recv, kHaloTag,
                        comm, MPI_STATUS_IGNORE) != MPI_SUCCESS) {
-        throw std::runtime_error("write_pvti_mosaic: z halo exchange failed");
+        throw std::runtime_error("writePvtiMosaic: z halo exchange failed");
       }
       if (has_z_next) {
         for (int j = 0; j < ny; ++j) {
@@ -309,7 +309,7 @@ void write_pvti_mosaic(const std::string& pvti_path,
                        kHaloTag + 1, halo_y.data(), nx * ext_nz, MPI_DOUBLE,
                        y_recv, kHaloTag + 1, comm, MPI_STATUS_IGNORE) !=
           MPI_SUCCESS) {
-        throw std::runtime_error("write_pvti_mosaic: y halo exchange failed");
+        throw std::runtime_error("writePvtiMosaic: y halo exchange failed");
       }
       if (has_y_next) {
         for (int k = 0; k < ext_nz; ++k) {
@@ -325,7 +325,7 @@ void write_pvti_mosaic(const std::string& pvti_path,
   // VTK resolves a Piece `Source` RELATIVE to the .pvti's directory, so the
   // recorded name must be a bare filename even though we write next to the
   // collector.
-  const std::string dir = directory_of(pvti_path);
+  const std::string dir = directoryOf(pvti_path);
   const std::string base = piece_prefix + "_r" + std::to_string(rank) + ".vti";
   const std::string piece_path = dir.empty() ? base : dir + "/" + base;
 
@@ -334,8 +334,8 @@ void write_pvti_mosaic(const std::string& pvti_path,
   for (std::size_t a = 0; a < fields.size(); ++a) {
     ext_named.push_back({fields[a].name, &ext[a]});
   }
-  core::collective_guard(mpi_comm, "write_pvti_mosaic", [&] {
-    write_vti_slab_arrays(piece_path, ext_named, global_nx, global_ny,
+  core::collectiveGuard(mpi_comm, "writePvtiMosaic", [&] {
+    writeVtiSlabArrays(piece_path, ext_named, global_nx, global_ny,
                           global_nz, slab_x0, slab_y0, slab_z0, origin_x,
                           origin_y, origin_z, dx, dy, dz, encoding);
 
@@ -363,10 +363,10 @@ void write_pvti_mosaic(const std::string& pvti_path,
       // The collector form follows the GRID, not the split: a 3D grid needs
       // the 3D WholeExtent even when it is split only along y.
       if (global_nz > 1) {
-        write_pvti_3d(pvti_path, names, global_nx, global_ny, global_nz,
+        writePvti3d(pvti_path, names, global_nx, global_ny, global_nz,
                       origin_x, origin_y, origin_z, dx, dy, dz, pieces);
       } else {
-        write_pvti_2d(pvti_path, names, global_nx, global_ny, origin_x,
+        writePvti2d(pvti_path, names, global_nx, global_ny, origin_x,
                       origin_y, dx, dy, pieces);
       }
     }

@@ -1,10 +1,10 @@
 # Solver workload and memory preflight
 
 Status: implemented and gated. The C++ API is
-`StabilizedSemiImplicit::workload_report()` (`include/alouette/time/WorkloadReport.h`),
-the Python surface is `Solver.workload_report()`, and the `phase_field_run` CLI
-exposes `--report` / `--report-only`. The gate is `solver.workload_report`
-(`tests/test_workload_report.cxx`) plus `cli.workload_report`
+`StabilizedSemiImplicit::workloadReport()` (`include/alouette/time/WorkloadReport.h`),
+the Python surface is `Solver.workloadReport()`, and the `phase_field_run` CLI
+exposes `--report` / `--report-only`. The gate is `solver.workloadReport`
+(`tests/test_workload_report.cxx`) plus `cli.workloadReport`
 (`tests/python/cli_workload_report.py`).
 
 This note is the authority for what the report counts, what it deliberately
@@ -46,8 +46,8 @@ The constructor's buffers are counted by category:
 | `state_real` | `4 * f * R * 8` | always (`u`, band-limited copy, nonlinear density, source) |
 | `state_spectral` | `4 * f * H * 16` | always (`uhat`, `nhat`, `Lhat`, `Phat`) |
 | `shared_spectral` | `2 * H * 16` | always (`work_hat`, `in_cplx`) |
-| `derivatives` | `(f * dim + f) * R * 8` | `needs_gradients()` |
-| `flux` | `f * dim * R * 8` | any field declares `has_flux()` |
+| `derivatives` | `(f * dim + f) * R * 8` | `needsGradients()` |
+| `flux` | `f * dim * R * 8` | any field declares `hasFlux()` |
 | `scheme_history` | ABM: `(kMaxOrder - 1 + 1) * f * H * 16` | ABM only |
 
 The flux layout is the full `f * dim` even when only one field opts in. That
@@ -63,12 +63,12 @@ The transform counts follow the same source:
 | `band_limit_inverse` | `f` | always |
 | `nonlinear_forward` | `f` | always |
 | `state_inverse` | `f` | always |
-| `derivative_inverse` | `f * (dim + 1)` | `needs_gradients()` |
-| `flux_forward` | `n_flux * dim` | `n_flux` fields declare `has_flux()` |
+| `derivative_inverse` | `f * (dim + 1)` | `needsGradients()` |
+| `flux_forward` | `n_flux * dim` | `n_flux` fields declare `hasFlux()` |
 
-`transforms_per_advance()` is the sum. `transforms_per_step()` multiplies by
+`transformsPerAdvance()` is the sum. `transformsPerStep()` multiplies by
 `substeps` and by `(1 + corrector_steps)`: an ABM corrector iteration repeats
-the whole advance (`inverse_state`, `forward_state`, `compute_nhat`), which is
+the whole advance (`inverseState`, `forwardState`, `computeNhat`), which is
 the same transform count as one base advance.
 
 These are counts, not timings. A transform's wall cost depends on the backend,
@@ -101,9 +101,9 @@ kind of unmeasured claim this project forbids.
 
 `SolverWorkload` is a plain value with the fields above, plus:
 
-- `total_bytes()`, `transforms_per_advance()`, `transforms_per_step()`;
-- `format_workload_report(report)` — deterministic human-readable text;
-- `workload_report_json(report)` — deterministic JSON, schema
+- `totalBytes()`, `transformsPerAdvance()`, `transformsPerStep()`;
+- `formatWorkloadReport(report)` — deterministic human-readable text;
+- `workloadReportJson(report)` — deterministic JSON, schema
   `alouette-solver-workload`, version 1.
 
 The formatter uses the classic locale and fixed precision, so two identical
@@ -112,7 +112,7 @@ no solver buffers.
 
 ### Python
 
-`Solver.workload_report()` returns a dict with the same schema, including the
+`Solver.workloadReport()` returns a dict with the same schema, including the
 `excluded` list. It is a preflight: it does not step the solver and does not
 copy field data.
 
@@ -138,7 +138,7 @@ resource estimate and would force a schema bump for no user benefit.
 
 ## 5. Predicted versus measured
 
-The gate is `solver.workload_report`. Its unit leg pins the accounting for:
+The gate is `solver.workloadReport`. Its unit leg pins the accounting for:
 
 - `spinodal_ch` 2D, r2c: the minimal four-transform path, the r2c half
   spectrum, and the exact byte categories;
@@ -189,7 +189,7 @@ Limits of the measured leg:
 - It does not cover Anderson history or `LaminateLaw`'s dense stiffness
   fields; those owners must report their own storage (audit items 5 and 8).
 - It does not count collectives per step (audit P6) or per-model capability
-  metadata beyond `needs_gradients()` / `has_flux()` (audit P3).
+  metadata beyond `needsGradients()` / `hasFlux()` (audit P3).
 
 ## 7. Open items
 

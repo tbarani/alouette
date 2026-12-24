@@ -73,7 +73,7 @@ static_assert(kFiveLayerWidths[0] + kFiveLayerWidths[1] +
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every numeric check in this test goes through gold::check / gold::check_abs
+ * Every numeric check in this test goes through gold::check / gold::checkAbs
  * (computed AND reference printed); this helper carries only the conditions
  * that have no reference value, e.g. "the solve converged".
  *
@@ -95,7 +95,7 @@ static int check(bool ok, const char* what) {
  * \param lam1 Conductivity of the first layer.
  * \param lam2 Conductivity of the second layer.
  */
-static void fill_two_layer(alouette::Field<double>& f, double lam1,
+static void fillTwoLayer(alouette::Field<double>& f, double lam1,
                            double lam2) {
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -108,7 +108,7 @@ static void fill_two_layer(alouette::Field<double>& f, double lam1,
  * \brief Fill the five-layer laminate from the width/lambda tables.
  * \param f The voxel conductivity field (2D, kNx x kNy).
  */
-static void fill_five_layer(alouette::Field<double>& f) {
+static void fillFiveLayer(alouette::Field<double>& f) {
   int x0 = 0;
   for (int layer = 0; layer < kFiveLayerCount; ++layer) {
     const int x1 = x0 + kFiveLayerWidths[layer];
@@ -132,7 +132,7 @@ static void fill_five_layer(alouette::Field<double>& f) {
  * \param lambda The voxel conductivity field.
  * \return `N / Sum(1 / lambda_voxel)` over all cells of the field.
  */
-static double harmonic_mean(const alouette::Field<double>& lambda) {
+static double harmonicMean(const alouette::Field<double>& lambda) {
   double inv_sum = 0.0;
   for (int j = 0; j < lambda.extent(1); ++j) {
     for (int i = 0; i < lambda.extent(0); ++i) {
@@ -154,7 +154,7 @@ static double harmonic_mean(const alouette::Field<double>& lambda) {
  * \param lambda The voxel conductivity field.
  * \return `Sum(lambda_voxel) / N` over all cells of the field.
  */
-static double arithmetic_mean(const alouette::Field<double>& lambda) {
+static double arithmeticMean(const alouette::Field<double>& lambda) {
   double sum = 0.0;
   for (int j = 0; j < lambda.extent(1); ++j) {
     for (int i = 0; i < lambda.extent(0); ++i) {
@@ -171,7 +171,7 @@ static double arithmetic_mean(const alouette::Field<double>& lambda) {
  * \param f The field (a local slab).
  * \return The arithmetic mean of the local entries.
  */
-static double mean_of(const alouette::Field<double>& f) {
+static double meanOf(const alouette::Field<double>& f) {
   double sum = 0.0;
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -189,11 +189,11 @@ static double mean_of(const alouette::Field<double>& f) {
  * `gradient(a).host(i,j) += A sin(2 pi i / Nx) cos(2 pi j / Ny)` with
  * A = kNoiseAmplitude. Zero mean and periodic, so it moves the iterate OFF
  * the answer without confounding the k = 0 bookkeeping measured separately.
- * Call AFTER set_applied_gradient, which resets the iterate to eps = E.
+ * Call AFTER setAppliedGradient, which resets the iterate to eps = E.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+static void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -210,7 +210,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
 /**
  * \brief Apply a unit load, perturb the iterate, and solve to tolerance.
  *
- * Order matters: set_applied_gradient resets eps to E and clears the Anderson
+ * Order matters: setAppliedGradient resets eps to E and clears the Anderson
  * history, so the noise must follow it. The noisy start is what forces the
  * iteration to FIND the solution -- a clean start on the parallel load would
  * sit on eps = E and pass vacuously (design note section 6).
@@ -220,10 +220,10 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * \param label Case label for the printed line and failure messages.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
+static int loadSolveNoisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E, const char* label) {
-  cell.set_applied_gradient(E);
-  perturb_iterate(cell);
+  cell.setAppliedGradient(E);
+  perturbIterate(cell);
   const bool converged = cell.solve(kMaxIter, kEtaTol);
   std::printf("   %-22s iterations=%-5d eta=%.3e converged=%s\n", label,
               cell.iterations(), cell.residual(), converged ? "yes" : "no");
@@ -250,9 +250,9 @@ static int run() {
   for (int c = 0; c < kTwoLayerCount; ++c) {
     const double lam2 = kTwoLayerLam2[c];
     alouette::Field<double> lambda("lambda_2layer", kNx, kNy);
-    fill_two_layer(lambda, kLam1, lam2);
-    const double ref_harmonic = harmonic_mean(lambda);
-    const double ref_arithmetic = arithmetic_mean(lambda);
+    fillTwoLayer(lambda, kLam1, lam2);
+    const double ref_harmonic = harmonicMean(lambda);
+    const double ref_arithmetic = arithmeticMean(lambda);
 
     char fixture[64];
     std::snprintf(fixture, sizeof(fixture), "two-layer lam2=%g", lam2);
@@ -266,11 +266,11 @@ static int run() {
                 "arithmetic=%.17g\n",
                 ref_harmonic, ref_arithmetic);
 
-    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                         lambda);
 
     // SERIES: layers normal to x, load along x -> the harmonic mean.
-    failures += load_solve_noisy(cell, {1.0, 0.0, 0.0},
+    failures += loadSolveNoisy(cell, {1.0, 0.0, 0.0},
                                  (tag + " series").c_str());
     failures += gold::check((tag + ".series_lamxx").c_str(),
                             cell.effective(0, 0), ref_harmonic, kRelTol);
@@ -280,19 +280,19 @@ static int run() {
     // direct local sum IS the global mean. E = e_x here, so the two
     // references are 1 and 0.
     if (c == 0) {
-      const double mean_x = mean_of(cell.gradient(0));
-      const double mean_y = mean_of(cell.gradient(1));
+      const double mean_x = meanOf(cell.gradient(0));
+      const double mean_y = meanOf(cell.gradient(1));
       std::printf("   mean-gradient bookkeeping: <eps_0>=%.17g <eps_1>=%.17g "
                   "(E = e_x)\n",
                   mean_x, mean_y);
-      failures += gold::check_abs((tag + ".mean_eps_x").c_str(), mean_x, 1.0,
+      failures += gold::checkAbs((tag + ".mean_eps_x").c_str(), mean_x, 1.0,
                                   kMeanGradientTol);
-      failures += gold::check_abs((tag + ".mean_eps_y").c_str(), mean_y, 0.0,
+      failures += gold::checkAbs((tag + ".mean_eps_y").c_str(), mean_y, 0.0,
                                   kMeanGradientTol);
     }
 
     // PARALLEL: layers tangent to the load, load along y -> arithmetic mean.
-    failures += load_solve_noisy(cell, {0.0, 1.0, 0.0},
+    failures += loadSolveNoisy(cell, {0.0, 1.0, 0.0},
                                  (tag + " parallel").c_str());
     failures += gold::check((tag + ".parallel_lamyy").c_str(),
                             cell.effective(1, 1), ref_arithmetic, kRelTol);
@@ -301,9 +301,9 @@ static int run() {
   // ---------------- fixture 2: five-layer laminate ------------------------
   {
     alouette::Field<double> lambda("lambda_5layer", kNx, kNy);
-    fill_five_layer(lambda);
-    const double ref_harmonic = harmonic_mean(lambda);
-    const double ref_arithmetic = arithmetic_mean(lambda);
+    fillFiveLayer(lambda);
+    const double ref_harmonic = harmonicMean(lambda);
+    const double ref_arithmetic = arithmeticMean(lambda);
 
     std::printf("\n-- five-layer laminate, widths (8, 16, 8, 16, 16), lambdas "
                 "(1, 10, 1, 1000, 1)\n");
@@ -311,14 +311,14 @@ static int run() {
                 "arithmetic=%.17g\n",
                 ref_harmonic, ref_arithmetic);
 
-    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                         lambda);
 
-    failures += load_solve_noisy(cell, {1.0, 0.0, 0.0}, "lam5 series");
+    failures += loadSolveNoisy(cell, {1.0, 0.0, 0.0}, "lam5 series");
     failures += gold::check("lam5.series_lamxx", cell.effective(0, 0),
                             ref_harmonic, kRelTol);
 
-    failures += load_solve_noisy(cell, {0.0, 1.0, 0.0}, "lam5 parallel");
+    failures += loadSolveNoisy(cell, {0.0, 1.0, 0.0}, "lam5 parallel");
     failures += gold::check("lam5.parallel_lamyy", cell.effective(1, 1),
                             ref_arithmetic, kRelTol);
   }

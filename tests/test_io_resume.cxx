@@ -77,14 +77,14 @@ std::string slurp(const std::string& path) {
   return ss.str();
 }
 
-void write_file(const std::string& path, const std::string& bytes) {
+void writeFile(const std::string& path, const std::string& bytes) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out << bytes;
 }
 
-// The collector path for a format, mirroring OutputSeries::collector_path():
+// The collector path for a format, mirroring OutputSeries::collectorPath():
 // .pvd for the VTI formats, .xmf for Hdf5Xdmf.
-std::string collector_file_path(const std::string& dir,
+std::string collectorFilePath(const std::string& dir,
                                 const std::string& label,
                                 alouette::OutputFormat format) {
   return dir + "/" + label +
@@ -93,7 +93,7 @@ std::string collector_file_path(const std::string& dir,
 
 // Test-side attribute extraction, deliberately independent of the production
 // parsers in src/io/pvd.cxx and src/io/xdmf.cxx.
-std::string extract_attr(const std::string& tag, const std::string& key) {
+std::string extractAttr(const std::string& tag, const std::string& key) {
   const std::string needle = key + "=\"";
   const std::size_t pos = tag.find(needle);
   if (pos == std::string::npos) {
@@ -109,7 +109,7 @@ std::string extract_attr(const std::string& tag, const std::string& key) {
 
 // Rank 0 only: read the <DataSet> entries of a .pvd collector, in document
 // order. Never called on other ranks, and never on a malformed collector.
-std::vector<CollectorEntry> read_pvd_collector(const std::string& path) {
+std::vector<CollectorEntry> readPvdCollector(const std::string& path) {
   const std::string text = slurp(path);
   std::vector<CollectorEntry> entries;
   std::size_t pos = 0;
@@ -123,13 +123,13 @@ std::vector<CollectorEntry> read_pvd_collector(const std::string& path) {
       break;
     }
     const std::string tag = text.substr(start, end - start + 1);
-    const std::string ts = extract_attr(tag, "timestep");
+    const std::string ts = extractAttr(tag, "timestep");
     double time = std::numeric_limits<double>::quiet_NaN();
     const auto res = std::from_chars(ts.data(), ts.data() + ts.size(), time);
     if (res.ec != std::errc{} || res.ptr != ts.data() + ts.size()) {
       time = std::numeric_limits<double>::quiet_NaN();
     }
-    entries.push_back({time, extract_attr(tag, "file")});
+    entries.push_back({time, extractAttr(tag, "file")});
     pos = end + 1;
   }
   return entries;
@@ -140,7 +140,7 @@ std::vector<CollectorEntry> read_pvd_collector(const std::string& path) {
 // of its HDF reference. Deliberately independent of the production parser in
 // src/io/xdmf.cxx. Never called on other ranks, and never on a malformed
 // collector.
-std::vector<CollectorEntry> read_xdmf_collector(const std::string& path) {
+std::vector<CollectorEntry> readXdmfCollector(const std::string& path) {
   const std::string text = slurp(path);
   std::vector<CollectorEntry> entries;
   std::size_t pos = 0;
@@ -154,7 +154,7 @@ std::vector<CollectorEntry> read_xdmf_collector(const std::string& path) {
       break;
     }
     const std::string tag = text.substr(start, end - start + 1);
-    if (extract_attr(tag, "GridType") != "Uniform") {
+    if (extractAttr(tag, "GridType") != "Uniform") {
       pos = end + 1;
       continue;
     }
@@ -168,7 +168,7 @@ std::vector<CollectorEntry> read_xdmf_collector(const std::string& path) {
     if (time_pos != std::string::npos) {
       const std::size_t time_end = block.find('>', time_pos);
       if (time_end != std::string::npos) {
-        const std::string val = extract_attr(
+        const std::string val = extractAttr(
             block.substr(time_pos, time_end - time_pos + 1), "Value");
         const auto res =
             std::from_chars(val.data(), val.data() + val.size(), time);
@@ -197,15 +197,15 @@ std::vector<CollectorEntry> read_xdmf_collector(const std::string& path) {
 }
 
 // Format-dispatched rank-0 collector reader.
-std::vector<CollectorEntry> read_collector(const std::string& path,
+std::vector<CollectorEntry> readCollector(const std::string& path,
                                            alouette::OutputFormat format) {
   if (format == alouette::OutputFormat::Hdf5Xdmf) {
-    return read_xdmf_collector(path);
+    return readXdmfCollector(path);
   }
-  return read_pvd_collector(path);
+  return readPvdCollector(path);
 }
 
-void expect_times(const std::vector<CollectorEntry>& entries,
+void expectTimes(const std::vector<CollectorEntry>& entries,
                   const std::vector<double>& expected, const std::string& what,
                   int& failures) {
   if (entries.size() != expected.size()) {
@@ -224,11 +224,11 @@ void expect_times(const std::vector<CollectorEntry>& entries,
   }
 }
 
-void expect_file_token(const std::vector<CollectorEntry>& entries,
+void expectFileToken(const std::vector<CollectorEntry>& entries,
                        std::size_t index, const std::string& token,
                        const std::string& what, int& failures) {
   // Task 1 review, minor 1: an out-of-range index must FAIL loudly instead of
-  // passing silently (it was previously masked by expect_times).
+  // passing silently (it was previously masked by expectTimes).
   if (index >= entries.size()) {
     std::fprintf(stderr,
                  "FAIL: %s: entry %zu is out of range (%zu entries)\n",
@@ -249,7 +249,7 @@ void expect_file_token(const std::vector<CollectorEntry>& entries,
 // across the communicator, so EVERY rank must observe the same
 // std::runtime_error refusal -- no rank-local escape, no deadlock. Returns
 // true when THIS rank observed the refusal.
-bool expect_refusal(const std::string& dir, const std::string& label,
+bool expectRefusal(const std::string& dir, const std::string& label,
                     const alouette::OutputGrid& grid, void* comm,
                     alouette::OutputFormat format,
                     const std::string& collector, const std::string& what,
@@ -298,22 +298,22 @@ bool expect_refusal(const std::string& dir, const std::string& label,
 }
 
 // Rank 0 plants the exact malformed bytes, then every rank must refuse.
-void scenario_malformed(const std::string& root,
+void scenarioMalformed(const std::string& root,
                         alouette::StabilizedSemiImplicit& solver,
                         alouette::OutputFormat format, int rank,
                         const std::string& scenario, const std::string& label,
                         const std::string& bytes, bool check_message,
                         bool require_unanimous, int& failures) {
-  const std::string tag = alouette::output_format_name(format);
+  const std::string tag = alouette::outputFormatName(format);
   const std::string dir = root + "/" + scenario;
-  const std::string collector = collector_file_path(dir, label, format);
-  const alouette::OutputGrid grid = alouette::output_grid(solver.grid());
-  void* comm = alouette::Runtime::mpi_comm();
+  const std::string collector = collectorFilePath(dir, label, format);
+  const alouette::OutputGrid grid = alouette::outputGrid(solver.grid());
+  void* comm = alouette::Runtime::mpiComm();
   const std::string what = "[" + tag + "] " + scenario;
 
   if (rank == 0) {
     std::filesystem::create_directories(dir);
-    write_file(collector, bytes);
+    writeFile(collector, bytes);
     if (slurp(collector) != bytes) {
       std::fprintf(stderr, "FAIL: %s: could not plant the malformed input\n",
                    what.c_str());
@@ -322,7 +322,7 @@ void scenario_malformed(const std::string& root,
   }
   MPI_Barrier(MPI_COMM_WORLD);
 
-  const bool threw = expect_refusal(dir, label, grid, comm, format, collector,
+  const bool threw = expectRefusal(dir, label, grid, comm, format, collector,
                                     what, check_message, failures);
   if (require_unanimous) {
     // A rank-local escape is a failure even on the ranks that did refuse.
@@ -349,15 +349,15 @@ void scenario_malformed(const std::string& root,
 }
 
 // The first three cases reopen the SAME collector in sequence.
-void scenario_sequence(const std::string& root,
+void scenarioSequence(const std::string& root,
                        alouette::StabilizedSemiImplicit& solver,
                        alouette::OutputFormat format, int rank, int& failures) {
-  const std::string tag = alouette::output_format_name(format);
+  const std::string tag = alouette::outputFormatName(format);
   const std::string dir = root + "/sequence";
   const std::string label = "seq";
-  const std::string collector = collector_file_path(dir, label, format);
-  const alouette::OutputGrid grid = alouette::output_grid(solver.grid());
-  void* comm = alouette::Runtime::mpi_comm();
+  const std::string collector = collectorFilePath(dir, label, format);
+  const alouette::OutputGrid grid = alouette::outputGrid(solver.grid());
+  void* comm = alouette::Runtime::mpiComm();
 
   // Initial run: frames at 0.0, 0.5, 1.0.
   {
@@ -366,9 +366,9 @@ void scenario_sequence(const std::string& root,
     out.write(0.0);
     out.write(0.5);
     out.write(1.0);
-    if (out.frame_count() != 3) {
-      std::fprintf(stderr, "FAIL: [%s] initial frame_count=%d, expected 3\n",
-                   tag.c_str(), out.frame_count());
+    if (out.frameCount() != 3) {
+      std::fprintf(stderr, "FAIL: [%s] initial frameCount=%d, expected 3\n",
+                   tag.c_str(), out.frameCount());
       ++failures;
     }
   }
@@ -379,27 +379,27 @@ void scenario_sequence(const std::string& root,
   {
     alouette::OutputSeries out(dir, label, grid, comm, format, true, kNan);
     out.add("phi", solver.field(0));
-    if (out.frame_count() != 3) {
+    if (out.frameCount() != 3) {
       std::fprintf(stderr,
-                   "FAIL: [%s] append/NaN: frame_count=%d before writing, "
+                   "FAIL: [%s] append/NaN: frameCount=%d before writing, "
                    "expected 3\n",
-                   tag.c_str(), out.frame_count());
+                   tag.c_str(), out.frameCount());
       ++failures;
     }
     out.write(1.5);
-    if (rank == 0 && !std::filesystem::exists(out.frame_path(3))) {
+    if (rank == 0 && !std::filesystem::exists(out.framePath(3))) {
       std::fprintf(stderr, "FAIL: [%s] append/NaN: %s was not written\n",
-                   tag.c_str(), out.frame_path(3).c_str());
+                   tag.c_str(), out.framePath(3).c_str());
       ++failures;
     }
   }
   MPI_Barrier(MPI_COMM_WORLD);
   if (rank == 0) {
     const std::vector<CollectorEntry> entries =
-        read_collector(collector, format);
+        readCollector(collector, format);
     const std::string what = "[" + tag + "] append/NaN collector";
-    expect_times(entries, {0.0, 0.5, 1.0, 1.5}, what, failures);
-    expect_file_token(entries, 3, "seq_000003", what, failures);
+    expectTimes(entries, {0.0, 0.5, 1.0, 1.5}, what, failures);
+    expectFileToken(entries, 3, "seq_000003", what, failures);
   }
   MPI_Barrier(MPI_COMM_WORLD);
 
@@ -408,28 +408,28 @@ void scenario_sequence(const std::string& root,
   {
     alouette::OutputSeries out(dir, label, grid, comm, format, true, 0.5);
     out.add("phi", solver.field(0));
-    if (out.frame_count() != 1) {
+    if (out.frameCount() != 1) {
       std::fprintf(stderr,
-                   "FAIL: [%s] append/0.5: frame_count=%d before writing, "
+                   "FAIL: [%s] append/0.5: frameCount=%d before writing, "
                    "expected 1\n",
-                   tag.c_str(), out.frame_count());
+                   tag.c_str(), out.frameCount());
       ++failures;
     }
     out.write(0.75);
-    if (rank == 0 && !std::filesystem::exists(out.frame_path(1))) {
+    if (rank == 0 && !std::filesystem::exists(out.framePath(1))) {
       std::fprintf(stderr, "FAIL: [%s] append/0.5: %s was not written\n",
-                   tag.c_str(), out.frame_path(1).c_str());
+                   tag.c_str(), out.framePath(1).c_str());
       ++failures;
     }
   }
   MPI_Barrier(MPI_COMM_WORLD);
   if (rank == 0) {
     const std::vector<CollectorEntry> entries =
-        read_collector(collector, format);
+        readCollector(collector, format);
     const std::string what = "[" + tag + "] append/0.5 collector";
-    expect_times(entries, {0.0, 0.75}, what, failures);
-    expect_file_token(entries, 0, "seq_000000", what, failures);
-    expect_file_token(entries, 1, "seq_000001", what, failures);
+    expectTimes(entries, {0.0, 0.75}, what, failures);
+    expectFileToken(entries, 0, "seq_000000", what, failures);
+    expectFileToken(entries, 1, "seq_000001", what, failures);
     for (const CollectorEntry& entry : entries) {
       if (entry.time == 0.5 || entry.time == 1.0 || entry.time == 1.5) {
         std::fprintf(stderr, "FAIL: %s: dropped entry at %.17g survives\n",
@@ -444,9 +444,9 @@ void scenario_sequence(const std::string& root,
   {
     alouette::OutputSeries out(dir, label, grid, comm, format, false, 0.0);
     out.add("phi", solver.field(0));
-    if (out.frame_count() != 0) {
-      std::fprintf(stderr, "FAIL: [%s] truncate: frame_count=%d, expected 0\n",
-                   tag.c_str(), out.frame_count());
+    if (out.frameCount() != 0) {
+      std::fprintf(stderr, "FAIL: [%s] truncate: frameCount=%d, expected 0\n",
+                   tag.c_str(), out.frameCount());
       ++failures;
     }
     out.write(2.0);
@@ -454,70 +454,70 @@ void scenario_sequence(const std::string& root,
   MPI_Barrier(MPI_COMM_WORLD);
   if (rank == 0) {
     const std::vector<CollectorEntry> entries =
-        read_collector(collector, format);
+        readCollector(collector, format);
     const std::string what = "[" + tag + "] truncate collector";
-    expect_times(entries, {2.0}, what, failures);
-    expect_file_token(entries, 0, "seq_000000", what, failures);
+    expectTimes(entries, {2.0}, what, failures);
+    expectFileToken(entries, 0, "seq_000000", what, failures);
   }
   MPI_Barrier(MPI_COMM_WORLD);
 }
 
 // A missing collector with append=true starts a new series at frame zero.
-void scenario_missing(const std::string& root,
+void scenarioMissing(const std::string& root,
                       alouette::StabilizedSemiImplicit& solver,
                       alouette::OutputFormat format, int rank, int& failures) {
-  const std::string tag = alouette::output_format_name(format);
+  const std::string tag = alouette::outputFormatName(format);
   const std::string dir = root + "/missing";
   const std::string label = "miss";
-  const std::string collector = collector_file_path(dir, label, format);
-  const alouette::OutputGrid grid = alouette::output_grid(solver.grid());
-  void* comm = alouette::Runtime::mpi_comm();
+  const std::string collector = collectorFilePath(dir, label, format);
+  const alouette::OutputGrid grid = alouette::outputGrid(solver.grid());
+  void* comm = alouette::Runtime::mpiComm();
 
   {
     alouette::OutputSeries out(dir, label, grid, comm, format, true, kNan);
     out.add("phi", solver.field(0));
-    if (out.frame_count() != 0) {
+    if (out.frameCount() != 0) {
       std::fprintf(stderr,
-                   "FAIL: [%s] missing collector: frame_count=%d, expected 0\n",
-                   tag.c_str(), out.frame_count());
+                   "FAIL: [%s] missing collector: frameCount=%d, expected 0\n",
+                   tag.c_str(), out.frameCount());
       ++failures;
     }
     out.write(0.25);
-    if (rank == 0 && !std::filesystem::exists(out.frame_path(0))) {
+    if (rank == 0 && !std::filesystem::exists(out.framePath(0))) {
       std::fprintf(stderr, "FAIL: [%s] missing collector: %s was not written\n",
-                   tag.c_str(), out.frame_path(0).c_str());
+                   tag.c_str(), out.framePath(0).c_str());
       ++failures;
     }
   }
   MPI_Barrier(MPI_COMM_WORLD);
   if (rank == 0) {
     const std::vector<CollectorEntry> entries =
-        read_collector(collector, format);
+        readCollector(collector, format);
     const std::string what = "[" + tag + "] missing collector";
-    expect_times(entries, {0.25}, what, failures);
-    expect_file_token(entries, 0, "miss_000000", what, failures);
+    expectTimes(entries, {0.25}, what, failures);
+    expectFileToken(entries, 0, "miss_000000", what, failures);
   }
   MPI_Barrier(MPI_COMM_WORLD);
 }
 
 // A valid empty collector (created without writes) stays appendable at frame
 // zero.
-void scenario_empty(const std::string& root,
+void scenarioEmpty(const std::string& root,
                     alouette::StabilizedSemiImplicit& solver,
                     alouette::OutputFormat format, int rank, int& failures) {
-  const std::string tag = alouette::output_format_name(format);
+  const std::string tag = alouette::outputFormatName(format);
   const std::string dir = root + "/empty";
   const std::string label = "empty";
-  const std::string collector = collector_file_path(dir, label, format);
-  const alouette::OutputGrid grid = alouette::output_grid(solver.grid());
-  void* comm = alouette::Runtime::mpi_comm();
+  const std::string collector = collectorFilePath(dir, label, format);
+  const alouette::OutputGrid grid = alouette::outputGrid(solver.grid());
+  void* comm = alouette::Runtime::mpiComm();
 
   {
     alouette::OutputSeries out(dir, label, grid, comm, format, false, kNan);
     out.add("phi", solver.field(0));
-    if (out.frame_count() != 0) {
-      std::fprintf(stderr, "FAIL: [%s] empty: frame_count=%d, expected 0\n",
-                   tag.c_str(), out.frame_count());
+    if (out.frameCount() != 0) {
+      std::fprintf(stderr, "FAIL: [%s] empty: frameCount=%d, expected 0\n",
+                   tag.c_str(), out.frameCount());
       ++failures;
     }
     // No write(): the collector on disk is a valid, empty document.
@@ -560,32 +560,32 @@ void scenario_empty(const std::string& root,
   {
     alouette::OutputSeries out(dir, label, grid, comm, format, true, kNan);
     out.add("phi", solver.field(0));
-    if (out.frame_count() != 0) {
+    if (out.frameCount() != 0) {
       std::fprintf(stderr,
                    "FAIL: [%s] empty collector did not resume at frame zero "
-                   "(frame_count=%d)\n",
-                   tag.c_str(), out.frame_count());
+                   "(frameCount=%d)\n",
+                   tag.c_str(), out.frameCount());
       ++failures;
     }
     out.write(0.5);
-    if (rank == 0 && !std::filesystem::exists(out.frame_path(0))) {
+    if (rank == 0 && !std::filesystem::exists(out.framePath(0))) {
       std::fprintf(stderr, "FAIL: [%s] empty collector: %s was not written\n",
-                   tag.c_str(), out.frame_path(0).c_str());
+                   tag.c_str(), out.framePath(0).c_str());
       ++failures;
     }
   }
   MPI_Barrier(MPI_COMM_WORLD);
   if (rank == 0) {
     const std::vector<CollectorEntry> entries =
-        read_collector(collector, format);
+        readCollector(collector, format);
     const std::string what = "[" + tag + "] empty collector";
-    expect_times(entries, {0.5}, what, failures);
-    expect_file_token(entries, 0, "empty_000000", what, failures);
+    expectTimes(entries, {0.5}, what, failures);
+    expectFileToken(entries, 0, "empty_000000", what, failures);
   }
   MPI_Barrier(MPI_COMM_WORLD);
 }
 
-int run_pvd(const std::string& root) {
+int runPvd(const std::string& root) {
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -608,20 +608,20 @@ int run_pvd(const std::string& root) {
   for (const alouette::OutputFormat format :
        {alouette::OutputFormat::VtiAscii, alouette::OutputFormat::VtiBinary}) {
     const std::string root_format =
-        root + "/" + alouette::output_format_name(format);
-    scenario_sequence(root_format, solver, format, rank, failures);
-    scenario_missing(root_format, solver, format, rank, failures);
-    scenario_empty(root_format, solver, format, rank, failures);
+        root + "/" + alouette::outputFormatName(format);
+    scenarioSequence(root_format, solver, format, rank, failures);
+    scenarioMissing(root_format, solver, format, rank, failures);
+    scenarioEmpty(root_format, solver, format, rank, failures);
     // Arbitrary text: refused before truncation, bytes unchanged. This is
     // the defect case and fails before the parser is hardened.
-    scenario_malformed(root_format, solver, format, rank, "arbitrary", "bad",
+    scenarioMalformed(root_format, solver, format, rank, "arbitrary", "bad",
                        kArbitraryText, true, false, failures);
     // Truncated entry: already refused before the fix (characterization).
-    scenario_malformed(root_format, solver, format, rank, "truncated", "trunc",
+    scenarioMalformed(root_format, solver, format, rank, "truncated", "trunc",
                        kTruncatedText, false, false, failures);
     // On np=2 the malformed file is planted on rank 0 and EVERY rank must
     // refuse collectively.
-    scenario_malformed(root_format, solver, format, rank, "collective", "col",
+    scenarioMalformed(root_format, solver, format, rank, "collective", "col",
                        kArbitraryText, true, true, failures);
   }
 
@@ -635,7 +635,7 @@ int run_pvd(const std::string& root) {
   return total == 0 ? 0 : 1;
 }
 
-int run_xdmf(const std::string& root) {
+int runXdmf(const std::string& root) {
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -656,7 +656,7 @@ int run_xdmf(const std::string& root) {
 
   // Task 2 brief: the xdmf mode runs on an explicit, valid OutputGrid. The
   // scenarios derive the same grid from the solver's own copy.
-  const alouette::OutputGrid out_grid = alouette::output_grid(solver.grid());
+  const alouette::OutputGrid out_grid = alouette::outputGrid(solver.grid());
   if (out_grid.global_nx != kN || out_grid.global_ny != kN ||
       out_grid.global_nz != 1 || !(out_grid.lx > 0.0) ||
       !(out_grid.ly > 0.0) || !(out_grid.lz > 0.0)) {
@@ -666,26 +666,26 @@ int run_xdmf(const std::string& root) {
 
   const alouette::OutputFormat format = alouette::OutputFormat::Hdf5Xdmf;
   const std::string root_format =
-      root + "/" + alouette::output_format_name(format);
-  scenario_sequence(root_format, solver, format, rank, failures);
-  scenario_missing(root_format, solver, format, rank, failures);
-  scenario_empty(root_format, solver, format, rank, failures);
+      root + "/" + alouette::outputFormatName(format);
+  scenarioSequence(root_format, solver, format, rank, failures);
+  scenarioMissing(root_format, solver, format, rank, failures);
+  scenarioEmpty(root_format, solver, format, rank, failures);
   // Arbitrary text: refused before truncation, bytes unchanged. This is the
   // defect case and fails before the parser is hardened.
-  scenario_malformed(root_format, solver, format, rank, "arbitrary", "bad",
+  scenarioMalformed(root_format, solver, format, rank, "arbitrary", "bad",
                      kXdmfArbitraryText, true, false, failures);
   // Truncated temporal collection: the unfixed parser accepts it as zero
   // entries and truncates too; the hardened parser must refuse it.
-  scenario_malformed(root_format, solver, format, rank, "truncated_collection",
+  scenarioMalformed(root_format, solver, format, rank, "truncated_collection",
                      "trunc_col", kXdmfTruncatedCollection, false, false,
                      failures);
   // Unclosed Uniform grid: already refused before the fix (characterization).
-  scenario_malformed(root_format, solver, format, rank, "truncated_entry",
+  scenarioMalformed(root_format, solver, format, rank, "truncated_entry",
                      "trunc_entry", kXdmfTruncatedEntry, false, false,
                      failures);
   // On np=2 the malformed file is planted on rank 0 and EVERY rank must
   // refuse collectively.
-  scenario_malformed(root_format, solver, format, rank, "collective", "col",
+  scenarioMalformed(root_format, solver, format, rank, "collective", "col",
                      kXdmfArbitraryText, true, true, failures);
 
   int total = 0;
@@ -713,9 +713,9 @@ int main(int argc, char** argv) {
   const std::string dir = (argc > 2) ? argv[2] : "out_io_resume";
   int rc = 1;
   if (mode == "pvd") {
-    rc = run_pvd(dir);
+    rc = runPvd(dir);
   } else if (mode == "xdmf") {
-    rc = run_xdmf(dir);
+    rc = runXdmf(dir);
   } else {
     std::fprintf(stderr, "FAIL: unknown mode '%s' (expected 'pvd' or 'xdmf')\n",
                  mode.c_str());

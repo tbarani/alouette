@@ -54,7 +54,7 @@ struct MatrixParam {
 class Parameters {
  public:
   /**
-   * \brief Default tolerance for `require_symmetric_zero_diag()`.
+   * \brief Default tolerance for `requireSymmetricZeroDiag()`.
    */
   static constexpr double kDefaultSymmetryTolerance = 1e-12;
 
@@ -189,7 +189,7 @@ class Parameters {
      * \brief Return a human-readable name for the active value type.
      * \return Type name string (e.g. `"double"`, `"MatrixParam"`, `"Parameters"`).
      */
-    std::string type_name() const;
+    std::string typeName() const;
 
     /**
      * \brief Check whether the active alternative has type `T`.
@@ -198,7 +198,7 @@ class Parameters {
      */
     template <typename T>
     bool is() const noexcept {
-      check_supported_type<T>();
+      checkSupportedType<T>();
       if constexpr (std::is_same_v<T, Parameters>) {
         return std::holds_alternative<std::unique_ptr<Parameters>>(storage_);
       } else {
@@ -214,23 +214,23 @@ class Parameters {
      * \throws std::invalid_argument If the stored type does not match `T`.
      */
     template <typename T>
-    const T& get_or_throw(const std::string& key) const {
-      check_supported_type<T>();
+    const T& getOrThrow(const std::string& key) const {
+      checkSupportedType<T>();
       if constexpr (std::is_same_v<T, Parameters>) {
         const auto* ptr =
             std::get_if<std::unique_ptr<Parameters>>(&storage_);
         if (ptr == nullptr || *ptr == nullptr) {
           throw std::invalid_argument(
-              "Parameters: key '" + key + "' has type " + type_name() +
-              ", expected " + expected_type_name<T>());
+              "Parameters: key '" + key + "' has type " + typeName() +
+              ", expected " + expectedTypeName<T>());
         }
         return **ptr;
       } else {
         const auto* ptr = std::get_if<T>(&storage_);
         if (ptr == nullptr) {
           throw std::invalid_argument(
-              "Parameters: key '" + key + "' has type " + type_name() +
-              ", expected " + expected_type_name<T>());
+              "Parameters: key '" + key + "' has type " + typeName() +
+              ", expected " + expectedTypeName<T>());
         }
         return *ptr;
       }
@@ -240,13 +240,13 @@ class Parameters {
      * \brief Extract a mutable pointer to nested `Parameters`, or nullptr.
      * \return Pointer to nested `Parameters` if active, otherwise `nullptr`.
      */
-    Parameters* try_mutable_parameters() noexcept;
+    Parameters* tryMutableParameters() noexcept;
 
     /**
      * \brief Extract a const pointer to nested `Parameters`, or nullptr.
      * \return Pointer to nested `Parameters` if active, otherwise `nullptr`.
      */
-    const Parameters* try_parameters() const noexcept;
+    const Parameters* tryParameters() const noexcept;
 
    private:
     using Storage = std::variant<double, int, bool, std::string,
@@ -256,7 +256,7 @@ class Parameters {
                                  std::unique_ptr<Parameters>>;
 
     template <typename T>
-    static constexpr void check_supported_type() noexcept {
+    static constexpr void checkSupportedType() noexcept {
       static_assert(
           std::is_same_v<T, double> || std::is_same_v<T, int> ||
               std::is_same_v<T, bool> || std::is_same_v<T, std::string> ||
@@ -268,7 +268,7 @@ class Parameters {
     }
 
     template <typename T>
-    static const char* expected_type_name() noexcept {
+    static const char* expectedTypeName() noexcept {
       if constexpr (std::is_same_v<T, double>) {
         return "double";
       } else if constexpr (std::is_same_v<T, int>) {
@@ -392,7 +392,7 @@ class Parameters {
   /**
    * \brief Retrieve a parameter with strict type checking.
    *
-   * Does not implicitly convert `int` to `double`; use `get_double()` when
+   * Does not implicitly convert `int` to `double`; use `getDouble()` when
    * accepting either numeric representation.
    *
    * \tparam T Expected value type.
@@ -406,7 +406,7 @@ class Parameters {
     if (it == values_.end()) {
       throw std::invalid_argument("Parameters: missing key '" + key + "'");
     }
-    return it->second.template get_or_throw<T>(key);
+    return it->second.template getOrThrow<T>(key);
   }
 
   /**
@@ -421,12 +421,12 @@ class Parameters {
    * \throws std::invalid_argument If `key` is present with another type.
    */
   template <typename T>
-  T get_or(const std::string& key, const T& fallback) const {
+  T getOr(const std::string& key, const T& fallback) const {
     const auto it = values_.find(key);
     if (it == values_.end()) {
       return fallback;
     }
-    return it->second.template get_or_throw<T>(key);
+    return it->second.template getOrThrow<T>(key);
   }
 
   /**
@@ -435,7 +435,7 @@ class Parameters {
    * \return Stored numeric value converted to `double`.
    * \throws std::invalid_argument If `key` is missing or non-numeric.
    */
-  double get_double(const std::string& key) const;
+  double getDouble(const std::string& key) const;
 
   /**
    * \brief Retrieve a numeric parameter as `double`, or `fallback` if absent.
@@ -447,7 +447,7 @@ class Parameters {
    * \return Stored numeric value as `double`, or `fallback`.
    * \throws std::invalid_argument If `key` is present with a non-numeric type.
    */
-  double get_double_or(const std::string& key, double fallback) const;
+  double getDoubleOr(const std::string& key, double fallback) const;
 
   /**
    * \brief Retrieve a nested `Parameters` sub-container.
@@ -473,14 +473,14 @@ class Parameters {
    * \param key Parameter key (`double` or `int`).
    * \throws std::invalid_argument If missing, non-numeric, non-finite, or `<= 0`.
    */
-  void require_positive(const std::string& key) const;
+  void requirePositive(const std::string& key) const;
 
   /**
    * \brief Verify that a numeric parameter is finite and non-negative.
    * \param key Parameter key (`double` or `int`).
    * \throws std::invalid_argument If missing, non-numeric, non-finite, or `< 0`.
    */
-  void require_non_negative(const std::string& key) const;
+  void requireNonNegative(const std::string& key) const;
 
   /**
    * \brief Verify that a scalar, vector, or matrix parameter contains only finite values.
@@ -491,7 +491,7 @@ class Parameters {
    * \param key Parameter key to validate.
    * \throws std::invalid_argument If missing, wrong type, malformed matrix, or non-finite.
    */
-  void require_finite(const std::string& key) const;
+  void requireFinite(const std::string& key) const;
 
   /**
    * \brief Verify that a numeric parameter is finite and lies in `[lo, hi]`.
@@ -501,7 +501,7 @@ class Parameters {
    * \throws std::invalid_argument If bounds are invalid, or value is missing,
    *         non-numeric, non-finite, or outside `[lo, hi]`.
    */
-  void require_in_range(const std::string& key, double lo, double hi) const;
+  void requireInRange(const std::string& key, double lo, double hi) const;
 
   /**
    * \brief Verify that a `MatrixParam` is square, finite, symmetric, and zero-diagonal.
@@ -514,7 +514,7 @@ class Parameters {
    * \throws std::invalid_argument If tolerance is invalid, or the matrix is missing,
    *         malformed, non-finite, non-square, asymmetric, or has non-zero diagonal.
    */
-  void require_symmetric_zero_diag(
+  void requireSymmetricZeroDiag(
       const std::string& key, double tol = kDefaultSymmetryTolerance) const;
 
   /**
@@ -522,14 +522,14 @@ class Parameters {
    * \param allowed List of permitted key names.
    * \throws std::invalid_argument If any key is not in `allowed`.
    */
-  void require_known_keys(const std::vector<std::string>& allowed) const;
+  void requireKnownKeys(const std::vector<std::string>& allowed) const;
 
   /**
    * \brief Collectively verify that all MPI ranks hold identical parameters.
    *
-   * Serializes `*this` to canonical sorted JSON inside `core::collective_guard`,
+   * Serializes `*this` to canonical sorted JSON inside `core::collectiveGuard`,
    * broadcasts rank 0's payload, and compares every rank against it via
-   * `core::collective_failure`.
+   * `core::collectiveFailure`.
    *
    * COLLECTIVE: every rank of `mpi_comm` must call this method.
    *
@@ -537,7 +537,7 @@ class Parameters {
    * \throws std::invalid_argument If `mpi_comm` is null or any rank disagrees with rank 0.
    * \throws std::runtime_error If serialization fails on any rank.
    */
-  void verify_rank_agreement(void* mpi_comm) const;
+  void verifyRankAgreement(void* mpi_comm) const;
 
   /**
    * \brief Apply a dotted-path CLI override such as `"solver.tol"` = `"1e-8"`.
@@ -554,7 +554,7 @@ class Parameters {
    * \throws std::invalid_argument If the path is malformed, traverses a non-nested
    *         key, or `raw_value` cannot be parsed into the existing key's type.
    */
-  void apply_override(const std::string& dotted_key,
+  void applyOverride(const std::string& dotted_key,
                       const std::string& raw_value);
 
   /**
@@ -568,7 +568,7 @@ class Parameters {
    * \throws std::invalid_argument If any numeric value is non-finite or a
    *         `MatrixParam` has mismatched dimensions.
    */
-  std::string to_json_string() const;
+  std::string toJsonString() const;
 
   /**
    * \brief Deserialize parameters from a JSON object string.
@@ -582,7 +582,7 @@ class Parameters {
    * \throws std::invalid_argument If JSON is invalid, not an object, or contains
    *         unsupported types, non-finite numbers, or malformed matrices.
    */
-  static Parameters from_json_string(const std::string& json_text);
+  static Parameters fromJsonString(const std::string& json_text);
 
  private:
   std::map<std::string, Value> values_;

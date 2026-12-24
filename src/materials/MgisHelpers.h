@@ -85,7 +85,7 @@ inline constexpr double kInvSqrt2 = 0.5 * std::numbers::sqrt2;
  * \return Validated extent `value`.
  * \throws std::invalid_argument If `value <= 0`.
  */
-inline int checked_extent(int value, const char* name, const char* context) {
+inline int checkedExtent(int value, const char* name, const char* context) {
   if (value <= 0) {
     throw std::invalid_argument(std::string(context) +
                                 ": non-positive slab extent " + name + " = " +
@@ -99,7 +99,7 @@ inline int checked_extent(int value, const char* name, const char* context) {
  * \param dt Candidate time step.
  * \return True iff `dt` is finite and `dt > 0`.
  */
-inline bool is_physical_time_step(double dt) noexcept {
+inline bool isPhysicalTimeStep(double dt) noexcept {
   return std::isfinite(dt) && (dt > 0.0);
 }
 
@@ -109,7 +109,7 @@ inline bool is_physical_time_step(double dt) noexcept {
  * \return Matching `mgis::behaviour::Hypothesis`.
  * \throws std::runtime_error If `hypothesis` holds an unknown enumerator.
  */
-inline mgis::behaviour::Hypothesis to_mgis_hypothesis(
+inline mgis::behaviour::Hypothesis toMgisHypothesis(
     MgisHypothesis hypothesis) {
   switch (hypothesis) {
     case MgisHypothesis::Tridimensional:
@@ -125,7 +125,7 @@ inline mgis::behaviour::Hypothesis to_mgis_hypothesis(
  * \param hypothesis Public hypothesis enum.
  * \return 6 for Tridimensional, 4 for PlaneStrain.
  */
-inline int mgis_component_count(MgisHypothesis hypothesis) noexcept {
+inline int mgisComponentCount(MgisHypothesis hypothesis) noexcept {
   return hypothesis == MgisHypothesis::Tridimensional
              ? kTridimensionalComponentCount
              : kPlaneStrainComponentCount;
@@ -136,7 +136,7 @@ inline int mgis_component_count(MgisHypothesis hypothesis) noexcept {
  * \param hypothesis MGIS hypothesis.
  * \return 9 for TRIDIMENSIONAL, 5 for PLANESTRAIN.
  */
-inline int mgis_finite_tensor_count(
+inline int mgisFiniteTensorCount(
     mgis::behaviour::Hypothesis hypothesis) noexcept {
   return hypothesis == mgis::behaviour::Hypothesis::TRIDIMENSIONAL
              ? kTensorComponentCount
@@ -150,7 +150,7 @@ inline int mgis_finite_tensor_count(
  * \throws std::invalid_argument If `stress_measure` is unknown.
  */
 inline mgis::behaviour::FiniteStrainBehaviourOptions
-to_mgis_finite_strain_options(MgisFiniteStrainStress stress_measure) {
+toMgisFiniteStrainOptions(MgisFiniteStrainStress stress_measure) {
   mgis::behaviour::FiniteStrainBehaviourOptions opts;
   switch (stress_measure) {
     case MgisFiniteStrainStress::Cauchy:
@@ -184,14 +184,14 @@ to_mgis_finite_strain_options(MgisFiniteStrainStress stress_measure) {
  * \return Loaded `mgis::behaviour::Behaviour`.
  * \throws std::runtime_error If MGIS fails to load the description or behaviour.
  */
-inline mgis::behaviour::Behaviour load_behaviour_or_throw(
+inline mgis::behaviour::Behaviour loadBehaviourOrThrow(
     const std::string& library_path, const std::string& behaviour_name,
     mgis::behaviour::Hypothesis hypothesis, MgisFiniteStrainStress fs_stress,
     const char* context) {
   try {
     if (mgis::behaviour::isStandardFiniteStrainBehaviour(library_path,
                                                          behaviour_name)) {
-      return mgis::behaviour::load(to_mgis_finite_strain_options(fs_stress),
+      return mgis::behaviour::load(toMgisFiniteStrainOptions(fs_stress),
                                    library_path, behaviour_name, hypothesis);
     }
     return mgis::behaviour::load(library_path, behaviour_name, hypothesis);
@@ -208,7 +208,7 @@ inline mgis::behaviour::Behaviour load_behaviour_or_throw(
  * \param field Field to describe.
  * \return Formatted extent string.
  */
-inline std::string field_shape_text(const Field<double>& field) {
+inline std::string fieldShapeText(const Field<double>& field) {
   const auto shape = field.shape3();
   return "(" + std::to_string(shape[0]) + ", " + std::to_string(shape[1]) +
          ", " + std::to_string(shape[2]) + ")";
@@ -224,7 +224,7 @@ inline std::string field_shape_text(const Field<double>& field) {
  * \param context Calling prefix for diagnostics.
  * \throws std::invalid_argument On non-Host residency or extent mismatch.
  */
-inline void require_host_slab_shape(const Field<double>& field, int nx, int ny,
+inline void requireHostSlabShape(const Field<double>& field, int nx, int ny,
                                     int nz, const std::string& what,
                                     const char* context) {
   if (field.residency() != FieldResidency::Host) {
@@ -234,7 +234,7 @@ inline void require_host_slab_shape(const Field<double>& field, int nx, int ny,
   const auto shape = field.shape3();
   if (shape[0] != nx || shape[1] != ny || shape[2] != nz) {
     throw std::invalid_argument(std::string(context) + ": " + what +
-                                " has extents " + field_shape_text(field) +
+                                " has extents " + fieldShapeText(field) +
                                 ", expected (" + std::to_string(nx) + ", " +
                                 std::to_string(ny) + ", " +
                                 std::to_string(nz) + ")");
@@ -246,7 +246,7 @@ inline void require_host_slab_shape(const Field<double>& field, int nx, int ny,
  * \param variables MGIS variable list.
  * \return Joined string or `"(none)"` when empty.
  */
-inline std::string declared_names(
+inline std::string declaredNames(
     const std::vector<mgis::behaviour::Variable>& variables) {
   std::string names;
   for (const auto& variable : variables) {
@@ -272,7 +272,7 @@ inline std::string declared_names(
  * \param where          Calling method name.
  * \throws std::invalid_argument On count mismatch, non-Host residency, or extent mismatch.
  */
-inline void require_component_buffers(const std::vector<Field<double>>& inputs,
+inline void requireComponentBuffers(const std::vector<Field<double>>& inputs,
                                       const std::vector<Field<double>>& outputs,
                                       int expected_in, int expected_out,
                                       const char* in_label,
@@ -289,12 +289,12 @@ inline void require_component_buffers(const std::vector<Field<double>>& inputs,
         " " + out_label + " components, got " + std::to_string(outputs.size()));
   }
   for (std::size_t c = 0; c != inputs.size(); ++c) {
-    require_host_slab_shape(
+    requireHostSlabShape(
         inputs[c], nx, ny, nz,
         std::string(in_label) + " component " + std::to_string(c), where);
   }
   for (std::size_t c = 0; c != outputs.size(); ++c) {
-    require_host_slab_shape(
+    requireHostSlabShape(
         outputs[c], nx, ny, nz,
         std::string(out_label) + " component " + std::to_string(c), where);
   }
@@ -310,7 +310,7 @@ inline void require_component_buffers(const std::vector<Field<double>>& inputs,
  * \param where      Calling method name.
  * \throws std::runtime_error At the first non-finite entry.
  */
-inline void require_finite_components(
+inline void requireFiniteComponents(
     const std::vector<Field<double>>& components, int nx, int ny, int nz,
     const char* label, const char* where) {
   for (std::size_t c = 0; c != components.size(); ++c) {
@@ -338,7 +338,7 @@ inline void require_finite_components(
  * \param context Calling method name for error messages.
  * \throws std::invalid_argument If any validation check fails.
  */
-inline void validate_rotation_matrix(const std::array<double, 9>& r,
+inline void validateRotationMatrix(const std::array<double, 9>& r,
                                      const char* context) {
   for (std::size_t idx = 0; idx != 9; ++idx) {
     if (!std::isfinite(r[idx])) {
@@ -381,7 +381,7 @@ inline void validate_rotation_matrix(const std::array<double, 9>& r,
  * \param context Calling method name.
  * \throws std::invalid_argument If the rotation couples in-plane and out-of-plane axes.
  */
-inline void check_plane_strain_rotation(const std::array<double, 9>& r,
+inline void checkPlaneStrainRotation(const std::array<double, 9>& r,
                                         const char* context) {
   if (std::abs(r[2]) > kPlaneStrainOrthoTol ||
       std::abs(r[5]) > kPlaneStrainOrthoTol ||
@@ -405,7 +405,7 @@ inline void check_plane_strain_rotation(const std::array<double, 9>& r,
  * \return Compact vector of validated 3x3 rotation matrices in `(k, j, i)` order.
  * \throws std::invalid_argument On wrong count, shape mismatch, non-orthogonality, improper det, or PlaneStrain violation.
  */
-inline std::vector<std::array<double, 9>> validate_and_pack_rotation_fields(
+inline std::vector<std::array<double, 9>> validateAndPackRotationFields(
     const std::vector<Field<double>>& r9_fields, int nx, int ny, int nz,
     bool plane_strain, const char* context) {
   if (r9_fields.size() != 9) {
@@ -414,7 +414,7 @@ inline std::vector<std::array<double, 9>> validate_and_pack_rotation_fields(
         std::to_string(r9_fields.size()));
   }
   for (std::size_t c = 0; c != 9; ++c) {
-    require_host_slab_shape(r9_fields[c], nx, ny, nz,
+    requireHostSlabShape(r9_fields[c], nx, ny, nz,
                             "rotation field " + std::to_string(c), context);
   }
   const std::size_t npoints = static_cast<std::size_t>(nx) *
@@ -429,9 +429,9 @@ inline std::vector<std::array<double, 9>> validate_and_pack_rotation_fields(
         for (std::size_t c = 0; c != 9; ++c) {
           r[c] = r9_fields[c].host(i, j, k);
         }
-        validate_rotation_matrix(r, context);
+        validateRotationMatrix(r, context);
         if (plane_strain) {
-          check_plane_strain_rotation(r, context);
+          checkPlaneStrainRotation(r, context);
         }
         packed[point] = r;
       }
@@ -446,7 +446,7 @@ inline std::vector<std::array<double, 9>> validate_and_pack_rotation_fields(
  * \param g   Global true-shear 6-vector `(xx, yy, zz, xy, xz, yz)`.
  * \param out OUT: material true-shear 6-vector `(xx, yy, zz, xy, xz, yz)`.
  */
-inline void rotate_sym_global_to_material(const std::array<double, 9>& r,
+inline void rotateSymGlobalToMaterial(const std::array<double, 9>& r,
                                           const double g[6], double out[6]) {
   const double a[3][3] = {
       {g[0], g[3], g[4]},
@@ -481,11 +481,11 @@ inline void rotate_sym_global_to_material(const std::array<double, 9>& r,
  * \param m_v Material true-shear 6-vector `(xx, yy, zz, xy, xz, yz)`.
  * \param out OUT: global true-shear 6-vector `(xx, yy, zz, xy, xz, yz)`.
  */
-inline void rotate_sym_material_to_global(const std::array<double, 9>& r,
+inline void rotateSymMaterialToGlobal(const std::array<double, 9>& r,
                                           const double m_v[6], double out[6]) {
   const std::array<double, 9> rt = {r[0], r[3], r[6], r[1], r[4],
                                     r[7], r[2], r[5], r[8]};
-  rotate_sym_global_to_material(rt, m_v, out);
+  rotateSymGlobalToMaterial(rt, m_v, out);
 }
 
 /**
@@ -500,7 +500,7 @@ inline void rotate_sym_material_to_global(const std::array<double, 9>& r,
  * \param k_m Material-frame 6x6 tangent `K_m[a*6 + b]`.
  * \param k_g OUT: global-frame 6x6 tangent `K_g[a*6 + b]`.
  */
-inline void rotate_sym_tangent_material_to_global(
+inline void rotateSymTangentMaterialToGlobal(
     const std::array<double, 9>& r, const double k_m[36], double k_g[36]) {
   constexpr int p_idx[6] = {0, 1, 2, 0, 0, 1};
   constexpr int q_idx[6] = {0, 1, 2, 1, 2, 2};
@@ -549,7 +549,7 @@ inline void rotate_sym_tangent_material_to_global(
  * \param g   Global 9-component tensor.
  * \param out OUT: material 9-component tensor.
  */
-inline void rotate_tensor_global_to_material(const std::array<double, 9>& r,
+inline void rotateTensorGlobalToMaterial(const std::array<double, 9>& r,
                                              const double g[9], double out[9]) {
   const double a[3][3] = {
       {g[0], g[3], g[5]},
@@ -587,12 +587,12 @@ inline void rotate_tensor_global_to_material(const std::array<double, 9>& r,
  * \param m_v Material 9-component tensor.
  * \param out OUT: global 9-component tensor.
  */
-inline void rotate_tensor_material_to_global(const std::array<double, 9>& r,
+inline void rotateTensorMaterialToGlobal(const std::array<double, 9>& r,
                                              const double m_v[9],
                                              double out[9]) {
   const std::array<double, 9> rt = {r[0], r[3], r[6], r[1], r[4],
                                     r[7], r[2], r[5], r[8]};
-  rotate_tensor_global_to_material(rt, m_v, out);
+  rotateTensorGlobalToMaterial(rt, m_v, out);
 }
 
 /**
@@ -601,7 +601,7 @@ inline void rotate_tensor_material_to_global(const std::array<double, 9>& r,
  * \param k_m Material-frame 9x9 tangent `K_m[a*9 + b]`.
  * \param k_g OUT: global-frame 9x9 tangent `K_g[a*9 + b]`.
  */
-inline void rotate_tensor_tangent_material_to_global(
+inline void rotateTensorTangentMaterialToGlobal(
     const std::array<double, 9>& r, const double k_m[81], double k_g[81]) {
   constexpr int p_idx[9] = {0, 1, 2, 0, 1, 0, 2, 1, 2};
   constexpr int q_idx[9] = {0, 1, 2, 1, 0, 2, 0, 2, 1};
@@ -640,13 +640,13 @@ inline void rotate_tensor_tangent_material_to_global(
  * \throws std::runtime_error If `name` is not declared in `behaviour.esvs`.
  * \throws std::invalid_argument If the ESV is not scalar.
  */
-inline void validate_scalar_esv(const mgis::behaviour::Behaviour& behaviour,
+inline void validateScalarEsv(const mgis::behaviour::Behaviour& behaviour,
                                 const std::string& name, const char* context) {
   if (!mgis::behaviour::contains(behaviour.esvs, name)) {
     throw std::runtime_error(
         std::string(context) + ": behaviour '" + behaviour.behaviour +
         "' declares no '" + name + "' external state variable; declared: " +
-        declared_names(behaviour.esvs));
+        declaredNames(behaviour.esvs));
   }
   if (mgis::behaviour::getVariable(behaviour.esvs, name).type !=
       mgis::behaviour::Variable::SCALAR) {
@@ -667,7 +667,7 @@ inline void validate_scalar_esv(const mgis::behaviour::Behaviour& behaviour,
  * \throws std::invalid_argument If `name` is not declared in `behaviour.isvs`.
  * \throws std::out_of_range If `component >= 0` and out of `[0, n_components)`.
  */
-inline std::pair<std::size_t, int> resolve_isv(
+inline std::pair<std::size_t, int> resolveIsv(
     const mgis::behaviour::Behaviour& behaviour,
     mgis::behaviour::Hypothesis hyp, const std::string& name, int component,
     const char* context) {
@@ -675,7 +675,7 @@ inline std::pair<std::size_t, int> resolve_isv(
     throw std::invalid_argument(
         std::string(context) + ": behaviour '" + behaviour.behaviour +
         "' declares no internal state variable '" + name + "'; declared: " +
-        declared_names(behaviour.isvs));
+        declaredNames(behaviour.isvs));
   }
   const auto& var = mgis::behaviour::getVariable(behaviour.isvs, name);
   const int ncomp = static_cast<int>(mgis::behaviour::getVariableSize(var, hyp));
@@ -699,7 +699,7 @@ inline std::pair<std::size_t, int> resolve_isv(
  * \param where     Calling method name.
  * \throws std::runtime_error If MGIS returns an exit status != 1.
  */
-inline void integrate_from_s0(mgis::behaviour::MaterialDataManager& manager,
+inline void integrateFromS0(mgis::behaviour::MaterialDataManager& manager,
                               const mgis::behaviour::Behaviour& behaviour,
                               mgis::behaviour::IntegrationType type, double dt,
                               const char* where) {
@@ -736,7 +736,7 @@ inline void integrate_from_s0(mgis::behaviour::MaterialDataManager& manager,
  * \throws std::runtime_error On unknown property name.
  * \throws std::invalid_argument On missing required property, shape mismatch, non-scalar property, or non-finite values.
  */
-inline void write_material_properties(
+inline void writeMaterialProperties(
     mgis::behaviour::MaterialStateManager& state,
     const mgis::behaviour::Behaviour& behaviour, int nx, int ny, int nz,
     const std::map<std::string, Field<double>>& properties,
@@ -744,13 +744,13 @@ inline void write_material_properties(
   for (const auto& entry : properties) {
     const std::string& name = entry.first;
     const Field<double>& field = entry.second;
-    require_host_slab_shape(field, nx, ny, nz,
+    requireHostSlabShape(field, nx, ny, nz,
                             "material property '" + name + "'", context);
     if (!mgis::behaviour::contains(behaviour.mps, name)) {
       throw std::runtime_error(
           std::string(context) + ": behaviour '" + behaviour.behaviour +
           "' declares no material property '" + name + "'; declared: " +
-          declared_names(behaviour.mps));
+          declaredNames(behaviour.mps));
     }
     if (mgis::behaviour::getVariable(behaviour.mps, name).type !=
         mgis::behaviour::Variable::SCALAR) {
@@ -760,7 +760,7 @@ inline void write_material_properties(
           "' is not scalar; a Field can only carry a scalar property (v1)");
     }
     const std::size_t full_size = field.size();
-    const double* const raw = field.host_data();
+    const double* const raw = field.hostData();
     std::vector<mgis::real> values;
     if (voxel_indices != nullptr) {
       values.resize(voxel_indices->size());
@@ -806,7 +806,7 @@ inline void write_material_properties(
       throw std::invalid_argument(
           std::string(context) + ": missing required material property '" +
           mp.name + "' for behaviour '" + behaviour.behaviour +
-          "'; declared: " + declared_names(behaviour.mps));
+          "'; declared: " + declaredNames(behaviour.mps));
     }
   }
 }

@@ -89,15 +89,15 @@ constexpr double kDiskLam2 = 100.0;
  *
  * \return The radius, in cells.
  */
-static double disk_radius() {
+static double diskRadius() {
   return static_cast<double>(kNx) * std::sqrt(kDiskAreaFraction / kPi);
 }
 
 /**
  * \brief A single boolean check: print on failure, count it in the caller.
  *
- * Every numeric check in this test goes through gold::check / check_abs /
- * check_le / record (computed AND reference printed); this helper carries
+ * Every numeric check in this test goes through gold::check / checkAbs /
+ * checkLe / record (computed AND reference printed); this helper carries
  * only the conditions that have no reference value, e.g. "the solve
  * converged".
  *
@@ -119,7 +119,7 @@ static int check(bool ok, const char* what) {
  * \param lam1 Conductivity of the first layer.
  * \param lam2 Conductivity of the second layer.
  */
-static void fill_two_layer(alouette::Field<double>& f, double lam1,
+static void fillTwoLayer(alouette::Field<double>& f, double lam1,
                            double lam2) {
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -138,8 +138,8 @@ static void fill_two_layer(alouette::Field<double>& f, double lam1,
  *
  * \param f The voxel conductivity field (2D, kNx x kNy).
  */
-static void fill_disk(alouette::Field<double>& f) {
-  const double r = disk_radius();
+static void fillDisk(alouette::Field<double>& f) {
+  const double r = diskRadius();
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
       const double cx = static_cast<double>(i) - kDiskCenter;
@@ -161,7 +161,7 @@ static void fill_disk(alouette::Field<double>& f) {
  * \param lambda The voxel conductivity field.
  * \return `N / Sum(1 / lambda_voxel)` over all cells of the field.
  */
-static double harmonic_mean(const alouette::Field<double>& lambda) {
+static double harmonicMean(const alouette::Field<double>& lambda) {
   double inv_sum = 0.0;
   for (int j = 0; j < lambda.extent(1); ++j) {
     for (int i = 0; i < lambda.extent(0); ++i) {
@@ -183,7 +183,7 @@ static double harmonic_mean(const alouette::Field<double>& lambda) {
  * \param lambda The voxel conductivity field.
  * \return `Sum(lambda_voxel) / N` over all cells of the field.
  */
-static double arithmetic_mean(const alouette::Field<double>& lambda) {
+static double arithmeticMean(const alouette::Field<double>& lambda) {
   double sum = 0.0;
   for (int j = 0; j < lambda.extent(1); ++j) {
     for (int i = 0; i < lambda.extent(0); ++i) {
@@ -200,7 +200,7 @@ static double arithmetic_mean(const alouette::Field<double>& lambda) {
  * \param f The field (a local slab).
  * \return The arithmetic mean of the local entries.
  */
-static double mean_of(const alouette::Field<double>& f) {
+static double meanOf(const alouette::Field<double>& f) {
   double sum = 0.0;
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
@@ -218,11 +218,11 @@ static double mean_of(const alouette::Field<double>& f) {
  * `gradient(a).host(i,j) += A sin(2 pi i / Nx) cos(2 pi j / Ny)` with
  * A = kNoiseAmplitude. Zero mean and periodic, so it moves the iterate OFF
  * the answer without confounding the k = 0 bookkeeping measured separately.
- * Call AFTER set_applied_gradient, which resets the iterate to eps = E.
+ * Call AFTER setAppliedGradient, which resets the iterate to eps = E.
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
+static void perturbIterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -242,7 +242,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * \brief Apply a unit load, perturb the iterate, solve to tolerance, and
  *        record the outcome.
  *
- * Order matters: set_applied_gradient resets eps to E and clears the Anderson
+ * Order matters: setAppliedGradient resets eps to E and clears the Anderson
  * history, so the noise must follow it. The noisy-start discipline is the
  * point here too: a solve that never iterated would not exercise the monitor,
  * and the budget check below is what cuts the pixel-unit regression on the
@@ -256,11 +256,11 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  *              failure messages.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
+static int loadSolveNoisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E,
                             const std::string& label) {
-  cell.set_applied_gradient(E);
-  perturb_iterate(cell);
+  cell.setAppliedGradient(E);
+  perturbIterate(cell);
   const bool converged = cell.solve(kMaxIter, kEtaTol);
   std::printf("   %-28s iterations=%-5d eta=%.3e converged=%s\n",
               label.c_str(), cell.iterations(), cell.residual(),
@@ -296,17 +296,17 @@ static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell
  * \param expected_y The applied load's y component.
  * \return Number of failed checks.
  */
-static int check_mean_gradient(const std::string& label,
+static int checkMeanGradient(const std::string& label,
                                const alouette::homogenization::thermal::ThermalCell& cell,
                                double expected_x, double expected_y) {
-  const double mean_x = mean_of(cell.gradient(0));
-  const double mean_y = mean_of(cell.gradient(1));
+  const double mean_x = meanOf(cell.gradient(0));
+  const double mean_y = meanOf(cell.gradient(1));
   std::printf("   %-28s mean-gradient: <eps_0>=%.17g <eps_1>=%.17g\n",
               label.c_str(), mean_x, mean_y);
   int fails = 0;
-  fails += gold::check_abs((label + ".mean_eps_x").c_str(), mean_x,
+  fails += gold::checkAbs((label + ".mean_eps_x").c_str(), mean_x,
                            expected_x, kMeanGradientTol);
-  fails += gold::check_abs((label + ".mean_eps_y").c_str(), mean_y,
+  fails += gold::checkAbs((label + ".mean_eps_y").c_str(), mean_y,
                            expected_y, kMeanGradientTol);
   return fails;
 }
@@ -323,16 +323,16 @@ static int run() {
   std::printf("m4.anisotropic_monitor: %dx%d, Nz = 1, dx = %.17g, dy = "
               "%.17g (a 2:1 pair), np = 1\n",
               kNx, kNy, grid.dx, grid.dy);
-  failures += gold::check_abs("aniso.grid_dx", grid.dx, kDx, kPitchTol);
-  failures += gold::check_abs("aniso.grid_dy", grid.dy, kDy, kPitchTol);
+  failures += gold::checkAbs("aniso.grid_dx", grid.dx, kDx, kPitchTol);
+  failures += gold::checkAbs("aniso.grid_dy", grid.dy, kDy, kPitchTol);
 
   // ------------- fixture A: two-layer laminate (2 contrasts) --------------
   for (int c = 0; c < kTwoLayerCount; ++c) {
     const double lam2 = kTwoLayerLam2[c];
     alouette::Field<double> lambda("lambda_2layer", kNx, kNy);
-    fill_two_layer(lambda, kLam1, lam2);
-    const double ref_harmonic = harmonic_mean(lambda);
-    const double ref_arithmetic = arithmetic_mean(lambda);
+    fillTwoLayer(lambda, kLam1, lam2);
+    const double ref_harmonic = harmonicMean(lambda);
+    const double ref_arithmetic = arithmeticMean(lambda);
 
     char fixture[64];
     std::snprintf(fixture, sizeof(fixture), "two-layer lam2=%g", lam2);
@@ -347,11 +347,11 @@ static int run() {
                 "pitch-independent): harmonic=%.17g arithmetic=%.17g\n",
                 ref_harmonic, ref_arithmetic);
 
-    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                         lambda);
 
     // SERIES: layers normal to x, load along x -> the harmonic mean.
-    failures += load_solve_noisy(cell, {1.0, 0.0, 0.0}, tag + ".series");
+    failures += loadSolveNoisy(cell, {1.0, 0.0, 0.0}, tag + ".series");
     failures += gold::check((tag + ".series_lamxx").c_str(),
                             cell.effective(0, 0), ref_harmonic, kRelTol);
 
@@ -359,11 +359,11 @@ static int run() {
     // in miniature), after the first solve: the mean of eps_i is E_i to
     // roundoff. E = e_x here.
     if (c == 0) {
-      failures += check_mean_gradient(tag, cell, 1.0, 0.0);
+      failures += checkMeanGradient(tag, cell, 1.0, 0.0);
     }
 
     // PARALLEL: layers tangent to the load, load along y -> arithmetic mean.
-    failures += load_solve_noisy(cell, {0.0, 1.0, 0.0}, tag + ".parallel");
+    failures += loadSolveNoisy(cell, {0.0, 1.0, 0.0}, tag + ".parallel");
     failures += gold::check((tag + ".parallel_lamyy").c_str(),
                             cell.effective(1, 1), ref_arithmetic, kRelTol);
   }
@@ -371,7 +371,7 @@ static int run() {
   // ------------- fixture B: the Willot disk (the regression teeth) --------
   {
     alouette::Field<double> lambda("lambda_disk", kNx, kNy);
-    fill_disk(lambda);
+    fillDisk(lambda);
     int n_incl = 0;
     for (int j = 0; j < kNy; ++j) {
       for (int i = 0; i < kNx; ++i) {
@@ -380,12 +380,12 @@ static int run() {
         }
       }
     }
-    const double ref_harmonic = harmonic_mean(lambda);
-    const double ref_arithmetic = arithmetic_mean(lambda);
+    const double ref_harmonic = harmonicMean(lambda);
+    const double ref_arithmetic = arithmeticMean(lambda);
 
     std::printf("\n-- Willot disk, r = %.6f cells at (%.0f, %.0f), lam1 = %g, "
                 "lam2 = %g (contrast %g)\n",
-                disk_radius(), kDiskCenter, kDiskCenter, kDiskLam1, kDiskLam2,
+                diskRadius(), kDiskCenter, kDiskCenter, kDiskLam1, kDiskLam2,
                 kDiskLam2 / kDiskLam1);
     std::printf("   inclusions %d / %d (fraction %.17g); Wiener bracket from "
                 "the voxel array: harmonic=%.17g arithmetic=%.17g\n",
@@ -396,7 +396,7 @@ static int run() {
     std::printf("   the teeth: with the OLD pixel-unit symbols these two "
                 "solves stall (~9.4e-2 / ~4.7e-2) and fail the budget\n");
 
-    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpiComm(),
                                         lambda);
 
     // Load along x. The disk's fixed point carries currents in BOTH
@@ -409,19 +409,19 @@ static int run() {
     // lambda*_yy sits just under the isotropic HS-). The Wiener bracket holds
     // for any geometry, and both references are recomputed from the same
     // array the solve consumed.
-    failures += load_solve_noisy(cell, {1.0, 0.0, 0.0}, "disk.ex");
-    failures += check_mean_gradient("disk.ex", cell, 1.0, 0.0);
-    failures += gold::check_le("disk.lamxx_le_wiener_hi", cell.effective(0, 0),
+    failures += loadSolveNoisy(cell, {1.0, 0.0, 0.0}, "disk.ex");
+    failures += checkMeanGradient("disk.ex", cell, 1.0, 0.0);
+    failures += gold::checkLe("disk.lamxx_le_wiener_hi", cell.effective(0, 0),
                                ref_arithmetic);
-    failures += gold::check_le("disk.wiener_lo_le_lamxx", ref_harmonic,
+    failures += gold::checkLe("disk.wiener_lo_le_lamxx", ref_harmonic,
                                cell.effective(0, 0));
 
     // Load along y.
-    failures += load_solve_noisy(cell, {0.0, 1.0, 0.0}, "disk.ey");
-    failures += check_mean_gradient("disk.ey", cell, 0.0, 1.0);
-    failures += gold::check_le("disk.lamyy_le_wiener_hi", cell.effective(1, 1),
+    failures += loadSolveNoisy(cell, {0.0, 1.0, 0.0}, "disk.ey");
+    failures += checkMeanGradient("disk.ey", cell, 0.0, 1.0);
+    failures += gold::checkLe("disk.lamyy_le_wiener_hi", cell.effective(1, 1),
                                ref_arithmetic);
-    failures += gold::check_le("disk.wiener_lo_le_lamyy", ref_harmonic,
+    failures += gold::checkLe("disk.wiener_lo_le_lamyy", ref_harmonic,
                                cell.effective(1, 1));
   }
 

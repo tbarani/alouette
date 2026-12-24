@@ -38,7 +38,7 @@ struct FieldTransfers {
 };
 
 /// \return Transfer counters for explicit Field copies and staging, not backend traffic.
-FieldTransfers field_transfers() noexcept;
+FieldTransfers fieldTransfers() noexcept;
 
 /// Live, process-wide Field payload bytes, excluding allocator and scratch overhead.
 struct FieldStorageBytes {
@@ -48,7 +48,7 @@ struct FieldStorageBytes {
 };
 
 /// \return Current logical storage bytes; excludes leases and conversion scratch.
-FieldStorageBytes field_storage_bytes() noexcept;
+FieldStorageBytes fieldStorageBytes() noexcept;
 
 namespace detail {
 struct FieldImpl;  // opaque; defined in Field.cxx
@@ -131,7 +131,7 @@ class Field {
    * \throws std::invalid_argument On a shape mismatch.
    * \throws std::logic_error If either field is moved from.
    */
-  void copy_from(const Field& other);
+  void copyFrom(const Field& other);
 
   /// Exclusive scoped read of CUDA host staging. The span expires with the lease.
   /// Leases borrow an allocation, not a Field handle; release before Runtime finalization.
@@ -169,11 +169,11 @@ class Field {
   };
 
   /// \return A scoped read of current values for a CUDA field.
-  HostRead read_host() const;
+  HostRead readHost() const;
   /// \return An exclusive edit initialized from current values for a CUDA field.
-  HostEdit edit_host();
+  HostEdit editHost();
   /// \return An exclusive zero-initialized edit without downloading old CUDA values.
-  HostEdit overwrite_host();
+  HostEdit overwriteHost();
 
   /**
    * \brief Release any cached host mirror for a device-resident field.
@@ -182,7 +182,7 @@ class Field {
    * host-resident fields.
    * \throws std::logic_error If moved-from or a host staging lease is active.
    */
-  void release_host_staging();
+  void releaseHostStaging();
 
   /**
    * \brief Element access on host storage, 2D form.
@@ -216,9 +216,9 @@ class Field {
   const T& host(int i, int j, int k) const;
 
    /// Legacy synchronization hook; no-op for Host, refuses CUDA.
-  void sync_host();
+  void syncHost();
    /// Legacy synchronization hook; no-op for Host, refuses CUDA.
-  void sync_device();
+  void syncDevice();
 
   /**
    * \brief Extent along one axis.
@@ -251,9 +251,9 @@ class Field {
    * \see tests/test_field_contract.cxx (ctest `field.access_contract`)
    *      for the check on this contract.
    */
-  T* host_data();
-  /// \copydoc host_data()
-  const T* host_data() const;
+  T* hostData();
+  /// \copydoc hostData()
+  const T* hostData() const;
 
   /**
    * \brief Shape introspection for backend plumbing.
@@ -286,12 +286,12 @@ class Field {
    *
    * \return The total number of Field backing-store allocations.
    */
-  static std::size_t total_allocations();
+  static std::size_t totalAllocations();
   /**
    * \brief Process-wide count of currently live Field backing stores.
    * \return The live allocation count.
    */
-  static std::size_t live_allocations();
+  static std::size_t liveAllocations();
 
  private:
   friend struct detail::FieldAccess;
@@ -300,11 +300,11 @@ class Field {
   /// This is a programming error, not a recoverable condition -- but an
   /// `assert` would be compiled out in the Release build that is actually
   /// tested, which is the whole reason the hazard survived this long.
-  void require_2d() const;
+  void require2d() const;
 
    /// Refuses CUDA and moved-from storage.
-  void check_host_accessible() const;
-  void require_cuda_staging() const;
+  void checkHostAccessible() const;
+  void requireCudaStaging() const;
 
   int Nx_{0};
   int Ny_{0};

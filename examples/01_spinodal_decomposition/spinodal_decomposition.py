@@ -33,7 +33,7 @@ def _global_mean_and_max_abs(state, name, grid):
     \\param grid  Global Grid defining total cell count.
     \\return Tuple `(mean, max_abs)` identical on every rank.
     """
-    slab = state.field_snapshot(name)
+    slab = state.fieldSnapshot(name)
     local_sum = float(np.sum(slab))
     local_max = float(np.max(np.abs(slab))) if slab.size > 0 else 0.0
     if alouette.size() == 1:
@@ -60,20 +60,20 @@ def _run_body(steps):
     # ---- 1. grid and decomposition-matched FieldState ----------------------
     grid = alouette.Grid(nx=KN, ny=KN, lx=KL, ly=KL)
     state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
-    state.add_field("phi", with_history=True)
+    state.addField("phi", with_history=True)
 
     # ---- 2. initial state --------------------------------------------------
     # NoiseCoefficient hashes the GLOBAL index, so the IC is MPI-invariant.
     ic = alouette.NoiseCoefficient(KMEAN_PHI, KNOISE_AMP, KSEED)
-    state.initialize_field("phi", ic)
+    state.initializeField("phi", ic)
 
     # ---- 3. model and SpectralEvolutionProblem -----------------------------
     model = alouette.Model("spinodal_ch")
     problem = alouette.SpectralEvolutionProblem("spinodal_ch", grid)
-    problem.set_model(model, ["phi"])
+    problem.setModel(model, ["phi"])
     integrator_params = alouette.Parameters()
-    integrator_params.set_str("fft", "r2c")
-    problem.set_time_integrator("StabilizedSemiImplicit", integrator_params)
+    integrator_params.setStr("fft", "r2c")
+    problem.setTimeIntegrator("StabilizedSemiImplicit", integrator_params)
 
     # ---- 4. post-processing observers --------------------------------------
     csv_path = f"{OUT_DIR}/diagnostics.csv"
@@ -83,8 +83,8 @@ def _run_body(steps):
     csv_pp = alouette.CsvDiagnosticsPostProcessing(
         csv_path, ["phi"], every=KSNAP_EVERY
     )
-    problem.add_post_processing(vti_pp)
-    problem.add_post_processing(csv_pp)
+    problem.addPostProcessing(vti_pp)
+    problem.addPostProcessing(csv_pp)
 
     problem.initialize(state)
 
@@ -102,9 +102,9 @@ def _run_body(steps):
         report = problem.solve(state, t, KDT)
         state.update()
         t += KDT
-        problem.execute_post_processings(state, t, KDT)
+        problem.executePostProcessings(state, t, KDT)
         if n % KSNAP_EVERY == 0:
-            F_now = report.metrics.get_double("lyapunov")
+            F_now = report.metrics.getDouble("lyapunov")
             _, vmax = _global_mean_and_max_abs(state, "phi", grid)
             if alouette.rank() == 0:
                 print(f"  t={t:7.3f}  F={F_now:.10g}  max|phi|={vmax:.4f}")

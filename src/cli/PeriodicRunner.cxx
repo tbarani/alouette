@@ -20,19 +20,19 @@
 namespace alouette::cli {
 namespace {
 
-void* resolve_opaque_comm(void* explicit_comm, void* fallback_comm = nullptr) {
+void* resolveOpaqueComm(void* explicit_comm, void* fallback_comm = nullptr) {
   if (explicit_comm != nullptr) {
     return explicit_comm;
   }
   if (fallback_comm != nullptr) {
     return fallback_comm;
   }
-  return alouette::Runtime::mpi_comm();
+  return alouette::Runtime::mpiComm();
 }
 
 }  // namespace
 
-alouette::FftKind parse_fft_kind(const std::string& value) {
+alouette::FftKind parseFftKind(const std::string& value) {
   if (value == "r2c") {
     return alouette::FftKind::R2C;
   }
@@ -43,17 +43,17 @@ alouette::FftKind parse_fft_kind(const std::string& value) {
                               "' (expected c2c or r2c)");
 }
 
-nlohmann::json collective_read_json(const std::string& path, void* comm) {
-  void* active_comm = resolve_opaque_comm(comm);
+nlohmann::json collectiveReadJson(const std::string& path, void* comm) {
+  void* active_comm = resolveOpaqueComm(comm);
   std::ifstream in(path);
-  const std::string open_error = alouette::core::collective_failure(
+  const std::string open_error = alouette::core::collectiveFailure(
       static_cast<bool>(in), "cannot open JSON file '" + path + "'", active_comm);
   if (!open_error.empty()) {
     throw std::invalid_argument(open_error);
   }
   nlohmann::json spec;
   try {
-    alouette::core::collective_guard(active_comm, "read JSON", [&] {
+    alouette::core::collectiveGuard(active_comm, "read JSON", [&] {
       in >> spec;
     });
   } catch (const std::runtime_error& e) {
@@ -62,10 +62,10 @@ nlohmann::json collective_read_json(const std::string& path, void* comm) {
   return spec;
 }
 
-std::vector<double> compute_field_means(
+std::vector<double> computeFieldMeans(
     const alouette::StabilizedSemiImplicit& solver, int count, void* comm) {
-  if (count < 0 || count > solver.n_fields()) {
-    throw std::invalid_argument("compute_field_means: invalid field count");
+  if (count < 0 || count > solver.nFields()) {
+    throw std::invalid_argument("computeFieldMeans: invalid field count");
   }
   std::vector<double> means(static_cast<std::size_t>(count), 0.0);
   if (count == 0) {
@@ -76,14 +76,14 @@ std::vector<double> compute_field_means(
     const double volume = grid.Lx * grid.Ly * grid.Lz;
     for (int a = 0; a < count; ++a) {
       means[static_cast<std::size_t>(a)] =
-          solver.state_diagnostics(a).mass / volume;
+          solver.stateDiagnostics(a).mass / volume;
     }
     return means;
   }
   std::vector<double> local_sums(static_cast<std::size_t>(count), 0.0);
   for (int a = 0; a < count; ++a) {
     const auto& f = solver.field(a);
-    const double* data = f.host_data();
+    const double* data = f.hostData();
     const std::size_t size = f.size();
     double sum = 0.0;
     for (std::size_t idx = 0; idx < size; ++idx) {
@@ -93,7 +93,7 @@ std::vector<double> compute_field_means(
   }
   std::vector<double> total_sums(static_cast<std::size_t>(count), 0.0);
   const MPI_Comm mpi_comm =
-      alouette::core::to_mpi_comm(resolve_opaque_comm(comm, solver.mpi_comm()));
+      alouette::core::toMpiComm(resolveOpaqueComm(comm, solver.mpiComm()));
   MPI_Allreduce(local_sums.data(), total_sums.data(), count, MPI_DOUBLE,
                 MPI_SUM, mpi_comm);
   const double total_cells = static_cast<double>(grid.Nx) *
@@ -106,7 +106,7 @@ std::vector<double> compute_field_means(
   return means;
 }
 
-void record_cuda_field_io(nlohmann::json& driver_json,
+void recordCudaFieldIo(nlohmann::json& driver_json,
                           const alouette::StabilizedSemiImplicit& solver,
                           const alouette::OutputSeries& series,
                           const alouette::FieldTransfers& transfers_before_io,
@@ -114,14 +114,14 @@ void record_cuda_field_io(nlohmann::json& driver_json,
   if (solver.execution() != alouette::ExecutionKind::Cuda) {
     return;
   }
-  const auto transfers = alouette::field_transfers();
+  const auto transfers = alouette::fieldTransfers();
   const std::array<unsigned long long, 3> local_io = {
-      series.staging_bytes(),
+      series.stagingBytes(),
       transfers.host_to_device_bytes - transfers_before_io.host_to_device_bytes,
       transfers.device_to_host_bytes - transfers_before_io.device_to_host_bytes};
   auto global_io = local_io;
   const MPI_Comm mpi_comm =
-      alouette::core::to_mpi_comm(resolve_opaque_comm(comm, solver.mpi_comm()));
+      alouette::core::toMpiComm(resolveOpaqueComm(comm, solver.mpiComm()));
   MPI_Allreduce(local_io.data(), global_io.data(),
                 static_cast<int>(local_io.size()), MPI_UNSIGNED_LONG_LONG,
                 MPI_SUM, mpi_comm);
@@ -131,10 +131,10 @@ void record_cuda_field_io(nlohmann::json& driver_json,
       {"device_to_host_bytes", global_io[2]}};
 }
 
-alouette::ConstFields solver_state_views(
+alouette::ConstFields solverStateViews(
     const alouette::StabilizedSemiImplicit& solver) {
   alouette::ConstFields views;
-  const int n_fields = solver.n_fields();
+  const int n_fields = solver.nFields();
   views.reserve(static_cast<std::size_t>(n_fields));
   for (int a = 0; a < n_fields; ++a) {
     views.push_back(std::cref(solver.field(a)));
@@ -142,7 +142,7 @@ alouette::ConstFields solver_state_views(
   return views;
 }
 
-std::vector<std::string> register_derived_fields(
+std::vector<std::string> registerDerivedFields(
     alouette::OutputSeries& series,
     const alouette::StabilizedSemiImplicit& solver,
     const alouette::Model& model,
@@ -158,13 +158,13 @@ std::vector<std::string> register_derived_fields(
   std::vector<alouette::Field<double>> host_state;
   alouette::ConstFields host_views;
   if (device) {
-    const int n_fields = solver.n_fields();
+    const int n_fields = solver.nFields();
     host_state.reserve(static_cast<std::size_t>(n_fields));
     host_views.reserve(static_cast<std::size_t>(n_fields));
     for (int a = 0; a < n_fields; ++a) {
       host_state.emplace_back("probe_state", nx, ny, nz);
       if (copy_state_for_probe) {
-        host_state.back().copy_from(solver.field(a));
+        host_state.back().copyFrom(solver.field(a));
       }
       host_views.push_back(std::cref(host_state.back()));
     }
@@ -172,15 +172,15 @@ std::vector<std::string> register_derived_fields(
   const alouette::ConstFields& probe_views = device ? host_views : state_views;
   for (const char* derived : candidates) {
     alouette::Field<double> probe(derived, nx, ny, nz);
-    if (model.derived_field(derived, probe_views, probe)) {
-      series.add_derived(derived, model, state_views);
+    if (model.derivedField(derived, probe_views, probe)) {
+      series.addDerived(derived, model, state_views);
       registered.emplace_back(derived);
     }
   }
   return registered;
 }
 
-long run_periodic_loop(alouette::StabilizedSemiImplicit& solver,
+long runPeriodicLoop(alouette::StabilizedSemiImplicit& solver,
                        alouette::OutputSeries& series,
                        const PeriodicLoopOptions& options) {
   long completed_steps = 0;
@@ -192,11 +192,11 @@ long run_periodic_loop(alouette::StabilizedSemiImplicit& solver,
     }
     if (!options.checkpoint_path.empty() && options.checkpoint_every > 0 &&
         (n + 1) % options.checkpoint_every == 0) {
-      solver.save_checkpoint(options.checkpoint_path);
+      solver.saveCheckpoint(options.checkpoint_path);
     }
   }
   if (!options.checkpoint_path.empty() && options.checkpoint_every <= 0) {
-    solver.save_checkpoint(options.checkpoint_path);
+    solver.saveCheckpoint(options.checkpoint_path);
   }
   return completed_steps;
 }

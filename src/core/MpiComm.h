@@ -22,7 +22,7 @@ namespace alouette::core {
  * \return The decoded MPI_Comm.
  */
 template <typename Comm = MPI_Comm>
-inline Comm to_mpi_comm(void* opaque,
+inline Comm toMpiComm(void* opaque,
                         Comm fallback = MPI_COMM_WORLD) noexcept {
   if (opaque == nullptr) {
     return fallback;
@@ -41,7 +41,7 @@ inline Comm to_mpi_comm(void* opaque,
  * \return Opaque void* representation.
  */
 template <typename Comm = MPI_Comm>
-inline void* from_mpi_comm(Comm comm) noexcept {
+inline void* fromMpiComm(Comm comm) noexcept {
   if constexpr (std::is_pointer_v<Comm>) {
     return reinterpret_cast<void*>(comm);
   } else {
@@ -56,7 +56,7 @@ inline void* from_mpi_comm(Comm comm) noexcept {
  * \return Decoded MPI_Comm.
  */
 template <typename Comm = MPI_Comm>
-inline Comm mpi_comm_from_handle(std::int64_t handle) noexcept {
+inline Comm mpiCommFromHandle(std::int64_t handle) noexcept {
   if constexpr (std::is_pointer_v<Comm>) {
     return reinterpret_cast<Comm>(static_cast<std::uintptr_t>(handle));
   } else {

@@ -30,9 +30,9 @@ void check(int rank, bool three_d, FftKind fft) {
   const std::array n{24, 20, three_d ? 4 : 1};
   const std::array h{0.5, 1.75, 2.0};
   const SpectralGrid grid(n[0], n[1], n[2], n[0]*h[0], n[1]*h[1], n[2]*h[2]);
-  void* comm = Runtime::mpi_comm();
-  const auto layout = make_heffte_backend(fft, n[0], n[1], n[2], comm);
-  const auto lo = layout->inbox_low(), hi = layout->inbox_high();
+  void* comm = Runtime::mpiComm();
+  const auto layout = makeHeffteBackend(fft, n[0], n[1], n[2], comm);
+  const auto lo = layout->inboxLow(), hi = layout->inboxHigh();
   const std::array local{hi[0]-lo[0]+1, hi[1]-lo[1]+1, hi[2]-lo[2]+1};
   const auto property = [three_d](int i, int j, int k) {
     if (three_d) return k < 2 ? 1.0 : 1e4;
@@ -45,7 +45,7 @@ void check(int rank, bool three_d, FftKind fft) {
         voxels.host(i,j,k) = property(i+lo[0],j+lo[1],k+lo[2]);
   constexpr auto cuda = FieldResidency::Cuda;
   Field<double> device("device conductivity", local[0], local[1], local[2], cuda);
-  device.copy_from(voxels);
+  device.copyFrom(voxels);
   ThermalCell gpu(grid, comm, device, GreenOperatorKind::WillotFD,
       FaceRule::HarmonicMean, NAN, true, fft, ExecutionKind::Cuda);
   ThermalCell cpu(grid, comm, voxels, GreenOperatorKind::WillotFD,
@@ -57,8 +57,8 @@ void check(int rank, bool three_d, FftKind fft) {
   for (int load = 0; load < d; ++load) {
     std::array<double, 3> e{};
     e[load] = 1.0;
-    gpu.set_applied_gradient(e);
-    cpu.set_applied_gradient(e);
+    gpu.setAppliedGradient(e);
+    cpu.setAppliedGradient(e);
     for (int a = 0; a < d; ++a) {
       auto& x = cpu.gradient(a);
       for (int k = 0; k < local[2]; ++k)
@@ -66,18 +66,18 @@ void check(int rank, bool three_d, FftKind fft) {
           for (int i = 0; i < local[0]; ++i)
             x.host(i,j,k) = e[a] + 0.003 * (a + 1) *
                 std::sin(0.53*(i+lo[0])+0.37*(j+lo[1])+0.91*(k+lo[2]));
-      gpu.gradient(a).copy_from(x);
+      gpu.gradient(a).copyFrom(x);
     }
-    const auto before = field_transfers();
+    const auto before = fieldTransfers();
     require(gpu.solve(4000, tol), "CUDA thermal solve did not converge");
-    const auto after = field_transfers();
+    const auto after = fieldTransfers();
     require(before.host_to_device_calls == after.host_to_device_calls &&
             before.device_to_host_calls == after.device_to_host_calls,
             "CUDA thermal solve staged a Field");
     require(cpu.solve(4000, tol), "Host thermal reference did not converge");
     std::vector<std::vector<double>> x(d, std::vector<double>(count));
     for (int a = 0; a < d; ++a) {
-      auto field = gpu.gradient(a).read_host();
+      auto field = gpu.gradient(a).readHost();
       int p = 0;
       for (int k = 0; k < local[2]; ++k)
         for (int j = 0; j < local[1]; ++j)
@@ -133,7 +133,7 @@ void check(int rank, bool three_d, FftKind fft) {
     ThermalCell control(grid, comm, device, GreenOperatorKind::Classical,
         FaceRule::HarmonicMean, NAN, false, fft, ExecutionKind::Cuda);
     const std::array<double,3> load{1,0,0};
-    control.set_applied_gradient(load);
+    control.setAppliedGradient(load);
     require(!control.solve(350, tol), "classical negative control met discrete tolerance");
     if (rank == 0) std::printf("thermal classical control: eta %.3g after %d steps\n",
                               control.residual(), control.iterations());
@@ -150,13 +150,13 @@ void check(int rank, bool three_d, FftKind fft) {
           FaceRule::HarmonicMean, NAN, false, fft, ExecutionKind::Cuda);
       constexpr int steps = 7;
       for (auto* cell : {&serial, &distributed}) {
-        cell->set_applied_gradient(load);
+        cell->setAppliedGradient(load);
         require(!cell->solve(steps, 0.0) && cell->iterations() == steps,
                 "plain rank comparison did not run its fixed schedule");
       }
       for (int a = 0; a < 2; ++a) {
-        auto s = serial.gradient(a).read_host();
-        auto p = distributed.gradient(a).read_host();
+        auto s = serial.gradient(a).readHost();
+        auto p = distributed.gradient(a).readHost();
         for (int j = 0; j < local[1]; ++j)
           for (int i = 0; i < local[0]; ++i)
             require(std::abs(s.values()[flat(i+lo[0],j+lo[1],0)]-p.values()[j*local[0]+i]) < 1e-12,
@@ -177,7 +177,7 @@ int main(int argc, char** argv) {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   try {
-    Runtime::configure_cuda(Runtime::mpi_comm(), true);
+    Runtime::configureCuda(Runtime::mpiComm(), true);
     Runtime::init(argc, argv);
     for (auto kind : {FftKind::R2C, FftKind::C2C}) check(rank, three_d, kind);
     Runtime::finalize();

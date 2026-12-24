@@ -53,9 +53,9 @@ constexpr double kTol = 1e-12;
  * \param comm  MPI communicator for global reduction.
  * \return Global volume integral of `field`.
  */
-double global_mass(const alouette::Field<double>& field,
+double globalMass(const alouette::Field<double>& field,
                    const alouette::CoefficientGrid& geom, MPI_Comm comm) {
-  const double* data = field.host_data();
+  const double* data = field.hostData();
   double local_sum = 0.0;
   for (std::size_t i = 0; i < field.size(); ++i) {
     local_sum += data[i];
@@ -89,37 +89,37 @@ int main(int argc, char** argv) {
           "provide plugin path via argv[1] or ALOUETTE_CUSTOM_CH_PLUGIN");
     }
 
-    void* comm = alouette::Runtime::mpi_comm();
+    void* comm = alouette::Runtime::mpiComm();
     const alouette::SpectralGrid2D grid(kNx, kNy, kLx, kLy);
-    const auto fft_layout = alouette::make_heffte_backend(
+    const auto fft_layout = alouette::makeHeffteBackend(
         alouette::FftKind::R2C, grid.Nx, grid.Ny, grid.Nz, comm);
-    const auto lo = fft_layout->inbox_low();
-    const auto hi = fft_layout->inbox_high();
+    const auto lo = fft_layout->inboxLow();
+    const auto hi = fft_layout->inboxHigh();
 
     alouette::FieldState state(grid, alouette::ExecutionKind::Host,
                                hi[0] - lo[0] + 1, hi[1] - lo[1] + 1,
                                hi[2] - lo[2] + 1, lo[0], lo[1], lo[2]);
-    state.add_field("phi", true);
+    state.addField("phi", true);
     const alouette::TanhCircleCoefficient ic(0.5 * kLx, 0.5 * kLy, 8.0, 1.5,
                                              1.0, -1.0);
-    state.initialize_field("phi", ic, 0.0);
+    state.initializeField("phi", ic, 0.0);
 
     // Load default plugin parameters first.
-    auto default_model = alouette::load_physics(plugin_path, "custom_ch");
-    const double default_kappa = default_model->gradient_coeff(0);
+    auto default_model = alouette::loadPhysics(plugin_path, "custom_ch");
+    const double default_kappa = default_model->gradientCoeff(0);
 
     // Reload the exact same .so with runtime parameter overrides.
     const alouette::Parameters overrides{
         {"M", kOverrideM}, {"kappa", kOverrideKappa}, {"W", kOverrideW}};
     std::shared_ptr<alouette::Model> model =
-        alouette::load_physics(plugin_path, "custom_ch", overrides);
-    if (std::fabs(model->gradient_coeff(0) - kOverrideKappa) > kTol) {
+        alouette::loadPhysics(plugin_path, "custom_ch", overrides);
+    if (std::fabs(model->gradientCoeff(0) - kOverrideKappa) > kTol) {
       throw std::runtime_error("runtime kappa override did not take effect");
     }
 
     alouette::SpectralEvolutionProblem evo(
         "custom_ch_evo", grid, alouette::ExecutionKind::Host, comm);
-    evo.set_model(model, {"phi"});
+    evo.setModel(model, {"phi"});
     evo.initialize(state);
 
     double t = 0.0;
@@ -129,13 +129,13 @@ int main(int argc, char** argv) {
       t += kDt;
     }
 
-    const double mass = global_mass(state.current("phi"), state.geometry(),
+    const double mass = globalMass(state.current("phi"), state.geometry(),
                                     MPI_COMM_WORLD);
     const double lyap = evo.lyapunov();
     if (rank == 0) {
       std::printf("out_of_tree_app: loaded %s\n", plugin_path.c_str());
       std::printf("  kappa default=%.6g -> override=%.6g (verified)\n",
-                  default_kappa, model->gradient_coeff(0));
+                  default_kappa, model->gradientCoeff(0));
       std::printf("  final mass     = %.12g\n", mass);
       std::printf("  final lyapunov = %.10g\n", lyap);
     }

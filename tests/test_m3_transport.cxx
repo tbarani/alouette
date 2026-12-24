@@ -33,20 +33,20 @@ constexpr double kChi = 0.5;
 constexpr double kCa = 0.2;
 constexpr double kCb = 0.8;
 
-/// The interpolation h_alpha(phi) the JSON declares.
-double h_alpha(double phi) {
+/// The interpolation hAlpha(phi) the JSON declares.
+double hAlpha(double phi) {
   return phi * phi * phi * (10.0 - 15.0 * phi + 6.0 * phi * phi);
 }
 
 /// c_eq(phi) = h_a ca + h_b cb. phi and c are the FIELDS; mu is recovered as
 /// (c - c_eq)/chi, so seeding a uniform mu means seeding c = c_eq + chi*mu.
-double c_of(double phi, double mu) {
-  return h_alpha(phi) * kCa + (1.0 - h_alpha(phi)) * kCb + kChi * mu;
+double cOf(double phi, double mu) {
+  return hAlpha(phi) * kCa + (1.0 - hAlpha(phi)) * kCb + kChi * mu;
 }
 
 /// The k of the seeded mode, and D = M/chi for this declaration (M = 1,
 /// chi = 1/2).
-double mode_k() { return 2.0 * M_PI * kMode / kL; }
+double modeK() { return 2.0 * M_PI * kMode / kL; }
 double diffusivity() { return 1.0 / 0.5; }
 
 /// The exact equilibrium of the declaration: mu* = (Ka - Kb)/(ca - cb) = 1/2.
@@ -55,8 +55,8 @@ constexpr double kAmplitude = 0.1;
 
 
 /// The CLI's deterministic hash noise, reproduced exactly (src/cli/main.cxx
-/// noise_at) so that "noisy" here means the same thing it meant in the audit.
-double noise_at(int i, int j, unsigned seed) {
+/// noiseAt) so that "noisy" here means the same thing it meant in the audit.
+double noiseAt(int i, int j, unsigned seed) {
   unsigned int h = 0x9E3779B9u ^ (seed * 0x85EBCA6Bu);
   h ^= static_cast<unsigned int>(i) * 0x85EBCA6Bu;
   h ^= static_cast<unsigned int>(j) * 0xC2B2AE35u;
@@ -74,7 +74,7 @@ void check(const char* what, double got, double want, double tol) {
   }
 }
 
-void check_true(const char* what, bool ok) {
+void checkTrue(const char* what, bool ok) {
   std::printf("  %-62s %s\n", what, ok ? "ok" : "FAIL");
   if (!ok) {
     ++failures;
@@ -88,7 +88,7 @@ struct Stats {
   double hi{0.0};
 };
 
-Stats stats_of(const alouette::Field<double>& f) {
+Stats statsOf(const alouette::Field<double>& f) {
   Stats s;
   s.lo = 1e300;
   s.hi = -1e300;
@@ -133,27 +133,27 @@ struct RunResult {
 ///        noise instead of a smooth mode. That is the configuration the audit
 ///        measured, and the ONLY difference between it and this test.
 /// \return Composition integrals and mu amplitudes before and after.
-RunResult run_case(double uniform_phi, int steps, double dt,
+RunResult runCase(double uniform_phi, int steps, double dt,
                    bool noisy = false) {
   alouette::generated::FreeEnergy_kks_two_phase model;
   alouette::SpectralGrid grid(kN, kN, kL, kL);
   alouette::StabilizedSemiImplicit solver(grid, model, dt);
 
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
+  const int x0 = solver.localX0();
+  const int y0 = solver.localY0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
-  const double k = mode_k();
+  const double k = modeK();
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
       const double x = (static_cast<double>(x0 + i) + 0.5) * (kL / kN);
       if (noisy) {
-        const double ph = uniform_phi + noise_at(x0 + i, y0 + j, 1u);
+        const double ph = uniform_phi + noiseAt(x0 + i, y0 + j, 1u);
         solver.field(0).host(i, j) = ph;
-        solver.field(1).host(i, j) = c_of(ph, kMuStar + noise_at(x0 + i, y0 + j, 2u));
+        solver.field(1).host(i, j) = cOf(ph, kMuStar + noiseAt(x0 + i, y0 + j, 2u));
       } else {
         solver.field(0).host(i, j) = uniform_phi;
-        solver.field(1).host(i, j) = c_of(uniform_phi, kMuStar + kAmplitude * std::cos(k * x));
+        solver.field(1).host(i, j) = cOf(uniform_phi, kMuStar + kAmplitude * std::cos(k * x));
       }
     }
   }
@@ -162,8 +162,8 @@ RunResult run_case(double uniform_phi, int steps, double dt,
   const alouette::Field<double>& c = solver.field(1);
   alouette::Field<double> mu_f("mu", nx, ny, 1);
   alouette::ConstFields us{std::cref(solver.field(0)), std::cref(solver.field(1))};
-  if (!model.derived_field("mu", us, mu_f)) {
-    throw std::runtime_error("the model does not provide derived_field(\"mu\")");
+  if (!model.derivedField("mu", us, mu_f)) {
+    throw std::runtime_error("the model does not provide derivedField(\"mu\")");
   }
 
   RunResult r;
@@ -172,18 +172,18 @@ RunResult run_case(double uniform_phi, int steps, double dt,
     alouette::Field<double> n0("n0", nx, ny, 1);
     alouette::Field<double> n1("n1", nx, ny, 1);
     alouette::Fields rhs{std::ref(n0), std::ref(n1)};
-    model.explicit_rhs(us, rhs);
-    const Stats s0 = stats_of(n0);
-    const Stats smu = stats_of(mu_f);
+    model.explicitRhs(us, rhs);
+    const Stats s0 = statsOf(n0);
+    const Stats smu = statsOf(mu_f);
     int rk = 0; MPI_Comm_rank(MPI_COMM_WORLD, &rk);
     if (rk == 0 && uniform_phi == 0.5) {
       std::printf("  [diag] N[phi] range = [%.9g, %.9g]  mu range = [%.9g, %.9g]\n",
                   s0.lo, s0.hi, smu.lo, smu.hi);
     }
   }
-  const Stats cs0 = stats_of(c);
-  const Stats ms0 = stats_of(mu_f);
-  const Stats ps0 = stats_of(solver.field(0));
+  const Stats cs0 = statsOf(c);
+  const Stats ms0 = statsOf(mu_f);
+  const Stats ps0 = statsOf(solver.field(0));
   r.c0 = cs0.sum;
   r.mu_amp0 = 0.5 * (ms0.hi - ms0.lo);
   r.phi_spread0 = ps0.hi - ps0.lo;
@@ -192,12 +192,12 @@ RunResult run_case(double uniform_phi, int steps, double dt,
     solver.step();
   }
 
-  if (!model.derived_field("mu", us, mu_f)) {
-    throw std::runtime_error("the model does not provide derived_field(\"mu\")");
+  if (!model.derivedField("mu", us, mu_f)) {
+    throw std::runtime_error("the model does not provide derivedField(\"mu\")");
   }
-  const Stats cs1 = stats_of(c);
-  const Stats ms1 = stats_of(mu_f);
-  const Stats ps1 = stats_of(solver.field(0));
+  const Stats cs1 = statsOf(c);
+  const Stats ms1 = statsOf(mu_f);
+  const Stats ps1 = statsOf(solver.field(0));
   r.c1 = cs1.sum;
   r.mu_amp1 = 0.5 * (ms1.hi - ms1.lo);
   r.phi_spread1 = ps1.hi - ps1.lo;
@@ -216,7 +216,7 @@ int run() {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
-  const double k = mode_k();
+  const double k = modeK();
   const double D = diffusivity();
   const double rate_exact = D * k * k;
 
@@ -233,7 +233,7 @@ int run() {
     std::printf("\nCASE 1  single-phase diffusion (phi = 0, no coupling)\n");
   }
   const int steps1 = 100;
-  const RunResult a1 = run_case(0.0, steps1, 0.05);
+  const RunResult a1 = runCase(0.0, steps1, 0.05);
   const double rel_mass_1 =
       std::abs(a1.c1 - a1.c0) / std::max(std::abs(a1.c0), 1e-300);
   check("mass drift, single phase, 100 steps", rel_mass_1, 0.0, 1e-13);
@@ -245,7 +245,7 @@ int run() {
   // correct first-order scheme.
   const double t1 = steps1 * 0.05;
   const double rate_1 = -std::log(a1.mu_amp1 / a1.mu_amp0) / t1;
-  const RunResult a2 = run_case(0.0, 2 * steps1, 0.025);
+  const RunResult a2 = runCase(0.0, 2 * steps1, 0.025);
   const double rate_2 = -std::log(a2.mu_amp1 / a2.mu_amp0) / t1;
   const double err_1 = std::abs(rate_1 - rate_exact);
   const double err_2 = std::abs(rate_2 - rate_exact);
@@ -255,7 +255,7 @@ int run() {
     std::printf("  error ratio (first order predicts ~0.5) = %.3f\n",
                 err_2 / err_1);
   }
-  check_true("decay rate converges to D k^2 at first order",
+  checkTrue("decay rate converges to D k^2 at first order",
              err_2 / err_1 > 0.4 && err_2 / err_1 < 0.75);
 
   // ---- CASE 2: coupled ---------------------------------------------------
@@ -265,7 +265,7 @@ int run() {
   if (rank == 0) {
     std::printf("\nCASE 2  coupled (phi = 1/2, coupling active)\n");
   }
-  const RunResult b1 = run_case(0.5, steps1, 0.05);
+  const RunResult b1 = runCase(0.5, steps1, 0.05);
   const double rel_mass_c = std::abs(b1.c1 - b1.c0) / std::max(std::abs(b1.c0), 1e-300);
   if (rank == 0) {
     std::printf("  coupled mass drift (relative), dt=0.05  = %.6e\n", rel_mass_c);
@@ -276,10 +276,10 @@ int run() {
   // proves the phase driving force acted, i.e. that the coupling term
   // c_phi*dphi/dt was active. Without this the case would pass trivially if
   // nothing moved.
-  check_true("phi moved, so the coupling term was active",
+  checkTrue("phi moved, so the coupling term was active",
              b1.phi_spread1 > 1e-6);
 
-  const RunResult b2 = run_case(0.5, 2 * steps1, 0.025);
+  const RunResult b2 = runCase(0.5, 2 * steps1, 0.025);
   const double rel_mass_c2 =
       std::abs(b2.c1 - b2.c0) / std::max(std::abs(b2.c0), 1e-300);
   if (rank == 0) {
@@ -288,7 +288,7 @@ int run() {
   // Both are at machine precision (0.0 and 1.5e-16), so a RATIO test is
   // meaningless -- dividing by a value that is rounding noise. Check against an
   // absolute floor instead: this is the claim, and it is the strong one.
-  check_true("coupled composition conserved to machine precision at both dt",
+  checkTrue("coupled composition conserved to machine precision at both dt",
              rel_mass_c <= 1e-13 && rel_mass_c2 <= 1e-13);
 
   // ---- CASE 3: the audit's configuration, with the noise it used ----------
@@ -299,14 +299,14 @@ int run() {
   if (rank == 0) {
     std::printf("\nCASE 3  coupled, NOISY IC (the audit's configuration)\n");
   }
-  const RunResult d1 = run_case(0.5, steps1, 0.05, true);
+  const RunResult d1 = runCase(0.5, steps1, 0.05, true);
   const double rel_mass_n1 =
       std::abs(d1.c1 - d1.c0) / std::max(std::abs(d1.c0), 1e-300);
   if (rank == 0) {
     std::printf("  noisy mass drift (relative), dt=0.05  = %.6e\n", rel_mass_n1);
     std::printf("  smooth coupled drift for comparison   = %.6e\n", rel_mass_c);
   }
-  check_true("a smooth state conserves composition far better than a noisy one",
+  checkTrue("a smooth state conserves composition far better than a noisy one",
              rel_mass_c < rel_mass_n1 || rel_mass_n1 == 0.0);
 
   if (rank == 0 && failures == 0) {

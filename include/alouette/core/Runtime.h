@@ -46,7 +46,7 @@ using Kernel3D = void (*)(int, int, int, void*);
  * \param kernel Type-erased kernel invoked at every (i, j, k).
  * \param ctx    Opaque context forwarded to `kernel` unchanged.
  */
-void run_3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx);
+void run3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx);
 
 }  // namespace detail
 
@@ -56,7 +56,7 @@ void run_3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx);
  *
  * Tests and user code never include the backend headers: they call
  * `Runtime::init` instead of `MPI_Init` plus the backend initialiser, and
- * `Runtime::for_each_3d` instead of a raw backend parallel loop. The backend
+ * `Runtime::forEach3d` instead of a raw backend parallel loop. The backend
  * and MPI dependencies live entirely in Runtime.cxx.
  */
 class Runtime {
@@ -77,10 +77,10 @@ class Runtime {
    * \param allow_shared Allow ranks on a node to select the same GPU (correctness testing).
    * \return This rank's selection, also used by the subsequent Kokkos initialization.
    */
-  static DevicePlacement configure_device(void* mpi_comm, bool allow_shared = false);
+  static DevicePlacement configureDevice(void* mpi_comm, bool allow_shared = false);
 
   /// \return True after explicit rank-to-device placement.
-  static bool device_configured() noexcept;
+  static bool deviceConfigured() noexcept;
 
   /**
    * \brief Number of visible GPU devices, for capability queries.
@@ -91,29 +91,29 @@ class Runtime {
    *
    * \return Visible device count, 0 without GPU support, or -1 on query error.
    */
-  static int device_count();
+  static int deviceCount();
 
   /// \return Actual device ordinal and UUID; local rank is -1 without explicit placement.
-  static DevicePlacement device_placement();
+  static DevicePlacement devicePlacement();
 
   /**
-   * \brief Compatibility alias for configure_device().
+   * \brief Compatibility alias for configureDevice().
    * \param mpi_comm Live opaque MPI communicator; MPI must already be initialized.
    * \param allow_shared Allow ranks on a node to select the same GPU (correctness testing).
    * \return This rank's selection, also used by the subsequent Kokkos initialization.
    */
-  static CudaPlacement configure_cuda(void* mpi_comm, bool allow_shared = false) {
-    return configure_device(mpi_comm, allow_shared);
+  static CudaPlacement configureCuda(void* mpi_comm, bool allow_shared = false) {
+    return configureDevice(mpi_comm, allow_shared);
   }
 
-  /// \return Compatibility alias for device_configured().
-  static bool cuda_configured() noexcept { return device_configured(); }
+  /// \return Compatibility alias for deviceConfigured().
+  static bool cudaConfigured() noexcept { return deviceConfigured(); }
 
-  /// \return Compatibility alias for device_count().
-  static int cuda_device_count() { return device_count(); }
+  /// \return Compatibility alias for deviceCount().
+  static int cudaDeviceCount() { return deviceCount(); }
 
-  /// \return Compatibility alias for device_placement().
-  static CudaPlacement cuda_placement() { return device_placement(); }
+  /// \return Compatibility alias for devicePlacement().
+  static CudaPlacement cudaPlacement() { return devicePlacement(); }
 
   /**
    * \brief Initialise MPI, then the backend. Safe to call once per process.
@@ -166,7 +166,7 @@ class Runtime {
    * foreign MPI plus our Kokkos, torn down by us) the backend cannot come
    * back, because Kokkos 4.7 refuses re-initialisation. Callers use this
    * to refuse with a clear error instead of entering MPI or Kokkos in a
-   * dead runtime (the M8 `require_init` guard; F11 of the 2026-10-18
+   * dead runtime (the M8 `requireInit` guard; F11 of the 2026-10-18
    * audit).
    *
    * \return True when `MPI_Initialized && !MPI_Finalized && Kokkos
@@ -183,12 +183,12 @@ class Runtime {
    *
    * \return The communicator, as an opaque `void*`.
    */
-  static void* mpi_comm();
+  static void* mpiComm();
 
   /**
    * \brief Apply a 3D kernel over a grid.
    *
-   * Same contract as `detail::run_3d`, with the callable receiving an
+   * Same contract as `detail::run3d`, with the callable receiving an
    * `Index3D` instead of three ints and a non-positive extent on any axis
    * being a no-op.
    *
@@ -199,7 +199,7 @@ class Runtime {
    * \param f   Kernel to apply at every grid point.
    */
   template <class F>
-  static void for_each_3d(int Nx, int Ny, int Nz, F&& f);
+  static void forEach3d(int Nx, int Ny, int Nz, F&& f);
 };
 
 }  // namespace alouette

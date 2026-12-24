@@ -176,17 +176,17 @@ bool contains(const std::string& text, const char* needle) {
 
 /// The SELF communicator as the house's opaque `void*` (the sanctioned cast).
 /// \return MPI_COMM_SELF, type-erased.
-void* self_comm() { return reinterpret_cast<void*>(MPI_COMM_SELF); }
+void* selfComm() { return reinterpret_cast<void*>(MPI_COMM_SELF); }
 
 /**
  * \brief Read the handle's last recorded refusal.
  * \param handle The handle.
  * \return The message, or a marker when even the read was refused.
  */
-std::string last_error_of(alouette_micro* handle) {
+std::string lastErrorOf(alouette_micro* handle) {
   char buffer[1024] = {0};
-  if (alouette_micro_last_error(handle, buffer, sizeof buffer) != AL_MICRO_OK) {
-    return std::string("<alouette_micro_last_error was refused>");
+  if (alouetteMicroLastError(handle, buffer, sizeof buffer) != AL_MICRO_OK) {
+    return std::string("<alouetteMicroLastError was refused>");
   }
   return std::string(buffer);
 }
@@ -204,11 +204,11 @@ void expect(const char* label, int code, int expected, alouette_micro* handle,
   check(code == expected, std::string(label) + ": expected code " +
                               std::to_string(expected) + ", got " +
                               std::to_string(code) + " (" +
-                              last_error_of(handle) + ")");
+                              lastErrorOf(handle) + ")");
   if (needle != nullptr) {
-    check(contains(last_error_of(handle), needle),
+    check(contains(lastErrorOf(handle), needle),
           std::string(label) + ": the message lacks '" + needle + "': " +
-              last_error_of(handle));
+              lastErrorOf(handle));
   }
 }
 
@@ -218,17 +218,17 @@ void expect(const char* label, int code, int expected, alouette_micro* handle,
  * \param config The configuration to try.
  * \param needle The distinguishing substring the message must carry.
  */
-void expect_create_refused(const char* label,
+void expectCreateRefused(const char* label,
                            const alouette_micro_config& config,
                            const char* needle) {
   char err[1024] = {0};
   alouette_micro* handle =
-      alouette_micro_create(&config, self_comm(), err, sizeof err);
+      alouetteMicroCreate(&config, selfComm(), err, sizeof err);
   check(handle == nullptr,
         std::string("create accepted a configuration that must be refused: ") +
             label);
   if (handle != nullptr) {
-    alouette_micro_destroy(handle);
+    alouetteMicroDestroy(handle);
   }
   const std::string message(err);
   check(contains(message, needle),
@@ -242,11 +242,11 @@ void expect_create_refused(const char* label,
  * \param label  What the create is for, for the failure message.
  * \return The handle, or NULL when create refused (already reported).
  */
-alouette_micro* create_handle(const alouette_micro_config& config,
+alouette_micro* createHandle(const alouette_micro_config& config,
                               const char* label) {
   char err[1024] = {0};
   alouette_micro* handle =
-      alouette_micro_create(&config, self_comm(), err, sizeof err);
+      alouetteMicroCreate(&config, selfComm(), err, sizeof err);
   check(handle != nullptr, std::string(label) + ": " + err);
   return handle;
 }
@@ -258,13 +258,13 @@ alouette_micro* create_handle(const alouette_micro_config& config,
  * \param time        The macro clock (s).
  * \param dt          The macro step (s).
  */
-void accept_state(alouette_micro* handle, double temperature, double time,
+void acceptState(alouette_micro* handle, double temperature, double time,
                   double dt) {
   alouette_macro_state macro{};
   macro.temperature = temperature;
   macro.time = time;
   macro.dt = dt;
-  expect("macro state accepted", alouette_micro_set_macro_state(handle, &macro),
+  expect("macro state accepted", alouetteMicroSetMacroState(handle, &macro),
          AL_MICRO_OK, handle, nullptr);
 }
 
@@ -274,8 +274,8 @@ void accept_state(alouette_micro* handle, double temperature, double time,
  * \param handle The handle.
  * \param label  What the check means, for the failure message.
  */
-void expect_no_macro_state(alouette_micro* handle, const char* label) {
-  expect(label, alouette_micro_advance(handle), AL_MICRO_ESTATE, handle,
+void expectNoMacroState(alouette_micro* handle, const char* label) {
+  expect(label, alouetteMicroAdvance(handle), AL_MICRO_ESTATE, handle,
          "no macro state");
 }
 
@@ -285,8 +285,8 @@ void expect_no_macro_state(alouette_micro* handle, const char* label) {
  * \param out    The destination, nz*ny*nx doubles, x fastest.
  * \param dims   Output: {nz, ny, nx}.
  */
-void read_u0(alouette_micro* handle, double* out, int* dims) {
-  expect("field(u0)", alouette_micro_field(handle, "u0", out, dims),
+void readU0(alouette_micro* handle, double* out, int* dims) {
+  expect("field(u0)", alouetteMicroField(handle, "u0", out, dims),
          AL_MICRO_OK, handle, nullptr);
 }
 
@@ -295,9 +295,9 @@ void read_u0(alouette_micro* handle, double* out, int* dims) {
  * \param handle The phase-field handle.
  * \return The clock (micro time), or -1 when the readback was refused.
  */
-double read_tau(alouette_micro* handle) {
+double readTau(alouette_micro* handle) {
   double tau = -1.0;
-  expect("tau readback", alouette_micro_tau(handle, &tau), AL_MICRO_OK, handle,
+  expect("tau readback", alouetteMicroTau(handle, &tau), AL_MICRO_OK, handle,
          nullptr);
   return tau;
 }
@@ -310,7 +310,7 @@ double read_tau(alouette_micro* handle) {
  * \param clock_scale The handle's clock scale.
  * \return The effective micro increment.
  */
-double feedback_increment(double temperature, double dt, double clock_scale) {
+double feedbackIncrement(double temperature, double dt, double clock_scale) {
   const double rate =
       std::exp(-kArrhenius * (1.0 / temperature - 1.0 / kTRef));
   return clock_scale * rate * dt;
@@ -322,14 +322,14 @@ double feedback_increment(double temperature, double dt, double clock_scale) {
  * \param buffer The destination.
  * \param size   Its capacity in bytes.
  */
-void scratch_checkpoint_path(char* buffer, std::size_t size) {
+void scratchCheckpointPath(char* buffer, std::size_t size) {
   std::snprintf(buffer, size, "%s/alouette_coupling_abi_v2_%ld.h5",
                 kScratchDirectory, static_cast<long>(::getpid()));
 }
 
 /// The T0 thermal fixture: a 16 x 16 cell of uniform lambda.
 /// \return The configuration.
-alouette_micro_config thermal_config() {
+alouette_micro_config thermalConfig() {
   alouette_micro_config config{};
   config.kind = AL_MICRO_THERMAL;
   config.dim = 2;
@@ -353,7 +353,7 @@ alouette_micro_config thermal_config() {
 
 /// The T0 phase-field fixture: spinodal_ch on a 16 x 16 periodic cell.
 /// \return The configuration.
-alouette_micro_config phase_field_config() {
+alouette_micro_config phaseFieldConfig() {
   alouette_micro_config config{};
   config.kind = AL_MICRO_PHASE_FIELD;
   config.dim = 2;
@@ -381,8 +381,8 @@ alouette_micro_config phase_field_config() {
  * \return The configuration (the feedback-only fields are filled only for
  *         T_FEEDBACK, so T-lambda's neutral zeros are the accepted form).
  */
-alouette_micro_config temperature_config(int case_id) {
-  alouette_micro_config config = phase_field_config();
+alouette_micro_config temperatureConfig(int case_id) {
+  alouette_micro_config config = phaseFieldConfig();
   config.case_selector = case_id;
   config.lambda_1_ref = kLambda1Ref;
   config.lambda_2_ref = kLambda2Ref;
@@ -403,15 +403,15 @@ alouette_micro_config temperature_config(int case_id) {
 /**
  * \brief A temperature-case configuration on the THERMAL kind (a refusal case).
  *
- * The thermal branch of validate_config requires exactly two parameters and no
+ * The thermal branch of validateConfig requires exactly two parameters and no
  * model name, so those are supplied: the ONLY remaining defect is the case's
  * own kind requirement, which is what the refusal must name.
  *
  * \param case_id AL_MICRO_CASE_T_LAMBDA or AL_MICRO_CASE_T_FEEDBACK.
  * \return The configuration.
  */
-alouette_micro_config thermal_temperature_config(int case_id) {
-  alouette_micro_config config = temperature_config(case_id);
+alouette_micro_config thermalTemperatureConfig(int case_id) {
+  alouette_micro_config config = temperatureConfig(case_id);
   config.kind = AL_MICRO_THERMAL;
   config.model = nullptr;
   config.parameters = g_thermal_parameters;
@@ -426,9 +426,9 @@ alouette_micro_config thermal_temperature_config(int case_id) {
  * \param fields The state, one field per block, x fastest.
  * \return The call's code.
  */
-int install_state(alouette_micro* handle, const std::vector<double>& fields) {
+int installState(alouette_micro* handle, const std::vector<double>& fields) {
   const int dims[2] = {kN, kN};
-  return alouette_micro_set_microstructure(handle, fields.data(), 2, dims);
+  return alouetteMicroSetMicrostructure(handle, fields.data(), 2, dims);
 }
 
 /**
@@ -437,7 +437,7 @@ int install_state(alouette_micro* handle, const std::vector<double>& fields) {
  *        band.
  * \return kN*kN values, C order with x fastest.
  */
-std::vector<double> planted_field() {
+std::vector<double> plantedField() {
   std::vector<double> phi(static_cast<std::size_t>(kN) * kN, 0.0);
   for (int j = 0; j < kN; ++j) {
     for (int i = 0; i < kN; ++i) {
@@ -458,7 +458,7 @@ std::vector<double> planted_field() {
  * \param field The source field.
  * \param out   The destination, nz*ny*nx doubles, x fastest.
  */
-void export_field(const Field<double>& field, double* out) {
+void exportField(const Field<double>& field, double* out) {
   const int nx = field.extent(0);
   const int ny = field.extent(1);
   const int nz = field.extent(2);
@@ -477,7 +477,7 @@ void export_field(const Field<double>& field, double* out) {
 /// \param b   The second array.
 /// \param n   The number of entries.
 /// \return max |a - b| / max(1, |b|) over the entries.
-double max_relative_difference(const double* a, const double* b,
+double maxRelativeDifference(const double* a, const double* b,
                                std::size_t n) {
   double worst = 0.0;
   for (std::size_t e = 0; e < n; ++e) {
@@ -495,18 +495,18 @@ double max_relative_difference(const double* a, const double* b,
  *        temperature cases refused off `spinodal_ch` and off the phase-field
  *        kind.
  */
-void run_selector_matrix() {
+void runSelectorMatrix() {
   {
     // A zero-initialized configuration carries AL_MICRO_CASE_UNSET: there is
     // no implicit T0, and the message names both the selector and T0's id.
     alouette_micro_config config{};
-    expect_create_refused("zero-initialized config", config,
+    expectCreateRefused("zero-initialized config", config,
                           "AL_MICRO_CASE_UNSET");
     char err[1024] = {0};
     alouette_micro* handle =
-        alouette_micro_create(&config, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&config, selfComm(), err, sizeof err);
     check(handle == nullptr, "a zero-initialized config was accepted");
-    alouette_micro_destroy(handle);
+    alouetteMicroDestroy(handle);
     check(contains(std::string(err), "AL_MICRO_CASE_T0"),
           std::string("the unset-selector message does not name T0's explicit "
                       "id: ") +
@@ -514,39 +514,39 @@ void run_selector_matrix() {
   }
   {
     // An out-of-range integer is not a case.
-    alouette_micro_config config = phase_field_config();
+    alouette_micro_config config = phaseFieldConfig();
     config.case_selector = 7;
-    expect_create_refused("selector 7", config, "case selector");
+    expectCreateRefused("selector 7", config, "case selector");
   }
   {
     // T0 is accepted on both kinds.
-    alouette_micro_config config = thermal_config();
+    alouette_micro_config config = thermalConfig();
     char err[1024] = {0};
     alouette_micro* thermal =
-        alouette_micro_create(&config, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&config, selfComm(), err, sizeof err);
     check(thermal != nullptr,
           std::string("T0 was refused on the thermal kind: ") + err);
-    alouette_micro_destroy(thermal);
-    config = phase_field_config();
+    alouetteMicroDestroy(thermal);
+    config = phaseFieldConfig();
     alouette_micro* phase =
-        alouette_micro_create(&config, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&config, selfComm(), err, sizeof err);
     check(phase != nullptr,
           std::string("T0 was refused on the phase-field kind: ") + err);
-    alouette_micro_destroy(phase);
+    alouetteMicroDestroy(phase);
   }
   const int temperature_cases[2] = {AL_MICRO_CASE_T_LAMBDA,
                                     AL_MICRO_CASE_T_FEEDBACK};
   for (const int case_id : temperature_cases) {
     {
-      alouette_micro_config config = thermal_temperature_config(case_id);
-      expect_create_refused("temperature case on the thermal kind", config,
+      alouette_micro_config config = thermalTemperatureConfig(case_id);
+      expectCreateRefused("temperature case on the thermal kind", config,
                             "AL_MICRO_PHASE_FIELD");
     }
     {
-      alouette_micro_config config = temperature_config(case_id);
+      alouette_micro_config config = temperatureConfig(case_id);
       config.model = "fission_gas";
       config.phases = 2;
-      expect_create_refused("temperature case on fission_gas", config,
+      expectCreateRefused("temperature case on fission_gas", config,
                             "spinodal_ch");
     }
   }
@@ -555,128 +555,128 @@ void run_selector_matrix() {
 /**
  * \brief The law/interval matrix: one refusal per defect, all at create.
  */
-void run_law_matrix() {
+void runLawMatrix() {
   const int lambda = AL_MICRO_CASE_T_LAMBDA;
   const int feedback = AL_MICRO_CASE_T_FEEDBACK;
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.lambda_1_ref = 0.0;
-    expect_create_refused("zero lambda_1_ref", config,
+    expectCreateRefused("zero lambda_1_ref", config,
                           "lambda_1_ref must be finite and positive");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.lambda_2_ref = -kLambda2Ref;
-    expect_create_refused("negative lambda_2_ref", config,
+    expectCreateRefused("negative lambda_2_ref", config,
                           "lambda_2_ref must be finite and positive");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.b_1 = std::numeric_limits<double>::quiet_NaN();
-    expect_create_refused("NaN b_1", config, "b_1 must be finite");
+    expectCreateRefused("NaN b_1", config, "b_1 must be finite");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.b_2 = std::numeric_limits<double>::infinity();
-    expect_create_refused("infinite b_2", config, "b_2 must be finite");
+    expectCreateRefused("infinite b_2", config, "b_2 must be finite");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.t_min = 0.0;
-    expect_create_refused("zero t_min", config,
+    expectCreateRefused("zero t_min", config,
                           "t_min must be finite and positive");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.t_min = kTMax;
-    expect_create_refused("t_min >= t_max", config, "t_min must be < t_max");
+    expectCreateRefused("t_min >= t_max", config, "t_min must be < t_max");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.t_ref = kTMin;
-    expect_create_refused("t_ref on the lower endpoint", config,
+    expectCreateRefused("t_ref on the lower endpoint", config,
                           "t_ref must be strictly inside");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.t_ref = kTMax;
-    expect_create_refused("t_ref on the upper endpoint", config,
+    expectCreateRefused("t_ref on the upper endpoint", config,
                           "t_ref must be strictly inside");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.t_ref = 2.0 * kTMax;
-    expect_create_refused("t_ref outside the interval", config,
+    expectCreateRefused("t_ref outside the interval", config,
                           "t_ref must be strictly inside");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.map_id = AL_MICRO_MAP_VOIGT_MIXTURE + 1;
-    expect_create_refused("map_id above the range", config, "map_id");
+    expectCreateRefused("map_id above the range", config, "map_id");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.map_id = -1;
-    expect_create_refused("negative map_id", config, "map_id");
+    expectCreateRefused("negative map_id", config, "map_id");
   }
   {
     // The full-interval check, not just the reference point: a huge but
     // FINITE b_1 drives lambda_1 to zero at the hot endpoint.
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.b_1 = 1.0e5;
-    expect_create_refused("pathological b_1", config, "declared interval");
+    expectCreateRefused("pathological b_1", config, "declared interval");
   }
   {
     // T-lambda refuses the feedback-only fields outright, so a configuration
     // cannot look like it asks for feedback and silently get T-lambda.
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.arrhenius_a = kArrhenius;
-    expect_create_refused("T-lambda with A != 0", config, "arrhenius_a");
+    expectCreateRefused("T-lambda with A != 0", config, "arrhenius_a");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.h_tau_max = kHtauMax;
-    expect_create_refused("T-lambda with h_tau_max != 0", config, "h_tau_max");
+    expectCreateRefused("T-lambda with h_tau_max != 0", config, "h_tau_max");
   }
   {
-    alouette_micro_config config = temperature_config(lambda);
+    alouette_micro_config config = temperatureConfig(lambda);
     config.n_sub_max = kSubMax;
-    expect_create_refused("T-lambda with n_sub_max != 0", config, "n_sub_max");
+    expectCreateRefused("T-lambda with n_sub_max != 0", config, "n_sub_max");
   }
   {
-    alouette_micro_config config = temperature_config(feedback);
+    alouette_micro_config config = temperatureConfig(feedback);
     config.h_tau_max = 0.0;
-    expect_create_refused("T-feedback with zero h_tau_max", config,
+    expectCreateRefused("T-feedback with zero h_tau_max", config,
                           "h_tau_max must be finite and positive");
   }
   {
-    alouette_micro_config config = temperature_config(feedback);
+    alouette_micro_config config = temperatureConfig(feedback);
     config.h_tau_max = -kHtauMax;
-    expect_create_refused("T-feedback with negative h_tau_max", config,
+    expectCreateRefused("T-feedback with negative h_tau_max", config,
                           "h_tau_max must be finite and positive");
   }
   {
-    alouette_micro_config config = temperature_config(feedback);
+    alouette_micro_config config = temperatureConfig(feedback);
     config.n_sub_max = 0;
-    expect_create_refused("T-feedback with n_sub_max < 1", config,
+    expectCreateRefused("T-feedback with n_sub_max < 1", config,
                           "n_sub_max");
   }
   {
-    alouette_micro_config config = temperature_config(feedback);
+    alouette_micro_config config = temperatureConfig(feedback);
     config.arrhenius_a = -1.0;
-    expect_create_refused("T-feedback with negative A", config, "arrhenius_a");
+    expectCreateRefused("T-feedback with negative A", config, "arrhenius_a");
   }
   {
-    alouette_micro_config config = temperature_config(feedback);
+    alouette_micro_config config = temperatureConfig(feedback);
     config.arrhenius_a = std::numeric_limits<double>::quiet_NaN();
-    expect_create_refused("T-feedback with NaN A", config, "arrhenius_a");
+    expectCreateRefused("T-feedback with NaN A", config, "arrhenius_a");
   }
   {
     // The r(T) endpoint check: a huge A drives r to zero at the cold endpoint
     // and to infinity at the hot one.
-    alouette_micro_config config = temperature_config(feedback);
+    alouette_micro_config config = temperatureConfig(feedback);
     config.arrhenius_a = 1.0e7;
-    expect_create_refused("pathological A (r off the interval)", config,
+    expectCreateRefused("pathological A (r off the interval)", config,
                           "r(T) is not finite and positive");
   }
 }
@@ -684,13 +684,13 @@ void run_law_matrix() {
 /**
  * \brief Case 3 with A = 0 is valid and advances with r identically 1.
  */
-void run_zero_arrhenius() {
-  alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+void runZeroArrhenius() {
+  alouette_micro_config config = temperatureConfig(AL_MICRO_CASE_T_FEEDBACK);
   config.arrhenius_a = 0.0;
   config.n_sub_max = kSubMaxLoose;
   char err[1024] = {0};
   alouette_micro* handle =
-      alouette_micro_create(&config, self_comm(), err, sizeof err);
+      alouetteMicroCreate(&config, selfComm(), err, sizeof err);
   check(handle != nullptr,
         std::string("T-feedback with A = 0 was refused: ") + err);
   if (handle == nullptr) {
@@ -699,51 +699,51 @@ void run_zero_arrhenius() {
   alouette_macro_state macro{};
   macro.temperature = kTRef;
   macro.dt = kFeedbackDt;
-  expect("A = 0 macro state", alouette_micro_set_macro_state(handle, &macro),
+  expect("A = 0 macro state", alouetteMicroSetMacroState(handle, &macro),
          AL_MICRO_OK, handle, nullptr);
-  expect("A = 0 advance", alouette_micro_advance(handle), AL_MICRO_OK, handle,
+  expect("A = 0 advance", alouetteMicroAdvance(handle), AL_MICRO_OK, handle,
          nullptr);
   double tau = -1.0;
-  expect("A = 0 tau", alouette_micro_tau(handle, &tau), AL_MICRO_OK, handle,
+  expect("A = 0 tau", alouetteMicroTau(handle, &tau), AL_MICRO_OK, handle,
          nullptr);
   check(tau == kClockScale * kFeedbackDt,
         "A = 0 must recover clock_scale * dt exactly (r is identically 1); got " +
             std::to_string(tau));
-  alouette_micro_destroy(handle);
+  alouetteMicroDestroy(handle);
 }
 
 /**
  * \brief The per-case set_macro_state contract, including the transactional
  *        property of every refusal.
  */
-void run_macro_state_matrix() {
+void runMacroStateMatrix() {
   {
     // T0 keeps the v1 refusal, code and substring.
-    alouette_micro_config config = phase_field_config();
+    alouette_micro_config config = phaseFieldConfig();
     char err[1024] = {0};
     alouette_micro* handle =
-        alouette_micro_create(&config, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&config, selfComm(), err, sizeof err);
     check(handle != nullptr, std::string("the T0 create failed: ") + err);
     if (handle != nullptr) {
       alouette_macro_state macro{};
       macro.temperature = 300.0;
       macro.dt = kMacroDt;
       expect("T0 non-zero temperature",
-             alouette_micro_set_macro_state(handle, &macro), AL_MICRO_ESTATE,
+             alouetteMicroSetMacroState(handle, &macro), AL_MICRO_ESTATE,
              handle, "non-zero macro temperature");
       // Usable after the refusal: a zero-temperature state is accepted.
       macro.temperature = 0.0;
-      expect("T0 valid state", alouette_micro_set_macro_state(handle, &macro),
+      expect("T0 valid state", alouetteMicroSetMacroState(handle, &macro),
              AL_MICRO_OK, handle, nullptr);
-      alouette_micro_destroy(handle);
+      alouetteMicroDestroy(handle);
     }
   }
   {
     // T-lambda: zero, outside, and the INCLUDING endpoints of the interval.
-    alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_LAMBDA);
+    alouette_micro_config config = temperatureConfig(AL_MICRO_CASE_T_LAMBDA);
     char err[1024] = {0};
     alouette_micro* handle =
-        alouette_micro_create(&config, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&config, selfComm(), err, sizeof err);
     check(handle != nullptr,
           std::string("the T-lambda create failed: ") + err);
     if (handle == nullptr) {
@@ -753,39 +753,39 @@ void run_macro_state_matrix() {
     macro.dt = kMacroDt;
     macro.temperature = 0.0;
     expect("T-lambda zero temperature",
-           alouette_micro_set_macro_state(handle, &macro), AL_MICRO_EINVAL,
+           alouetteMicroSetMacroState(handle, &macro), AL_MICRO_EINVAL,
            handle, "macro temperature is unset (zero)");
     macro.temperature = kTMin - 1.0;
     expect("T-lambda below the interval",
-           alouette_micro_set_macro_state(handle, &macro), AL_MICRO_EINVAL,
+           alouetteMicroSetMacroState(handle, &macro), AL_MICRO_EINVAL,
            handle, "outside the declared interval");
     macro.temperature = kTMax + 1.0;
     expect("T-lambda above the interval",
-           alouette_micro_set_macro_state(handle, &macro), AL_MICRO_EINVAL,
+           alouetteMicroSetMacroState(handle, &macro), AL_MICRO_EINVAL,
            handle, "outside the declared interval");
     macro.temperature = kTMin;
-    expect("T-lambda at t_min", alouette_micro_set_macro_state(handle, &macro),
+    expect("T-lambda at t_min", alouetteMicroSetMacroState(handle, &macro),
            AL_MICRO_OK, handle, nullptr);
     macro.temperature = kTMax;
-    expect("T-lambda at t_max", alouette_micro_set_macro_state(handle, &macro),
+    expect("T-lambda at t_max", alouetteMicroSetMacroState(handle, &macro),
            AL_MICRO_OK, handle, nullptr);
     macro.temperature = kRescaleTemperature;
     expect("T-lambda mid-interval",
-           alouette_micro_set_macro_state(handle, &macro), AL_MICRO_OK, handle,
+           alouetteMicroSetMacroState(handle, &macro), AL_MICRO_OK, handle,
            nullptr);
-    expect("T-lambda advance", alouette_micro_advance(handle), AL_MICRO_OK,
+    expect("T-lambda advance", alouetteMicroAdvance(handle), AL_MICRO_OK,
            handle, nullptr);
-    alouette_micro_destroy(handle);
+    alouetteMicroDestroy(handle);
   }
   {
     // T-feedback: the resource cap is refused AT set_macro_state, the handle
     // stays usable, and a smaller macro step succeeds.
-    alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+    alouette_micro_config config = temperatureConfig(AL_MICRO_CASE_T_FEEDBACK);
     config.h_tau_max = kHtauMax;
     config.n_sub_max = kSubMax;
     char err[1024] = {0};
     alouette_micro* handle =
-        alouette_micro_create(&config, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&config, selfComm(), err, sizeof err);
     check(handle != nullptr,
           std::string("the T-feedback create failed: ") + err);
     if (handle == nullptr) {
@@ -795,31 +795,31 @@ void run_macro_state_matrix() {
     macro.temperature = kTRef;
     macro.dt = kMacroDt;
     expect("T-feedback resource cap",
-           alouette_micro_set_macro_state(handle, &macro), AL_MICRO_EINVAL,
+           alouetteMicroSetMacroState(handle, &macro), AL_MICRO_EINVAL,
            handle, "n_sub_max");
-    check(contains(last_error_of(handle), "smaller macro step"),
+    check(contains(lastErrorOf(handle), "smaller macro step"),
           "the resource-cap refusal does not request a smaller macro step: " +
-              last_error_of(handle));
+              lastErrorOf(handle));
     // Pin 6: the refused call stored NOTHING. The v1 pattern is the proof: the
     // advance must be the "no macro state" refusal, not a run on a partially
     // written or previously stored state.
-    expect_no_macro_state(handle, "advance after the resource-cap refusal");
+    expectNoMacroState(handle, "advance after the resource-cap refusal");
     macro.dt = kHtauMax;
     expect("T-feedback valid state after the cap refusal",
-           alouette_micro_set_macro_state(handle, &macro), AL_MICRO_OK, handle,
+           alouetteMicroSetMacroState(handle, &macro), AL_MICRO_OK, handle,
            nullptr);
-    expect("T-feedback advance", alouette_micro_advance(handle), AL_MICRO_OK,
+    expect("T-feedback advance", alouetteMicroAdvance(handle), AL_MICRO_OK,
            handle, nullptr);
-    alouette_micro_destroy(handle);
+    alouetteMicroDestroy(handle);
   }
   {
     // T-feedback: an effective increment that underflows to zero is refused,
     // never silently accepted.
-    alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+    alouette_micro_config config = temperatureConfig(AL_MICRO_CASE_T_FEEDBACK);
     config.clock_scale = kUnderflowClockScale;
     char err[1024] = {0};
     alouette_micro* handle =
-        alouette_micro_create(&config, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&config, selfComm(), err, sizeof err);
     check(handle != nullptr,
           std::string("the underflow-fixture create failed: ") + err);
     if (handle == nullptr) {
@@ -829,15 +829,15 @@ void run_macro_state_matrix() {
     macro.temperature = kTRef;
     macro.dt = kUnderflowDt;
     expect("T-feedback underflow",
-           alouette_micro_set_macro_state(handle, &macro), AL_MICRO_EINVAL,
+           alouetteMicroSetMacroState(handle, &macro), AL_MICRO_EINVAL,
            handle, "underflow");
     macro.dt = 1.0;
     expect("T-feedback valid state after the underflow refusal",
-           alouette_micro_set_macro_state(handle, &macro), AL_MICRO_OK, handle,
+           alouetteMicroSetMacroState(handle, &macro), AL_MICRO_OK, handle,
            nullptr);
     expect("T-feedback advance after the underflow refusal",
-           alouette_micro_advance(handle), AL_MICRO_OK, handle, nullptr);
-    alouette_micro_destroy(handle);
+           alouetteMicroAdvance(handle), AL_MICRO_OK, handle, nullptr);
+    alouetteMicroDestroy(handle);
   }
 }
 
@@ -846,50 +846,50 @@ void run_macro_state_matrix() {
  *        an independently transcribed law under T-feedback, and reset by
  *        set_microstructure.
  */
-void run_tau_readback() {
+void runTauReadback() {
   {
-    alouette_micro_config config = phase_field_config();
+    alouette_micro_config config = phaseFieldConfig();
     char err[1024] = {0};
     alouette_micro* handle =
-        alouette_micro_create(&config, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&config, selfComm(), err, sizeof err);
     check(handle != nullptr, std::string("the T0 create failed: ") + err);
     if (handle == nullptr) {
       return;
     }
     const std::vector<double> initial =
         std::vector<double>(static_cast<std::size_t>(kN) * kN, 0.0);
-    expect("T0 set_microstructure", install_state(handle, initial), AL_MICRO_OK,
+    expect("T0 set_microstructure", installState(handle, initial), AL_MICRO_OK,
            handle, nullptr);
     double tau = -1.0;
-    expect("tau after set_microstructure", alouette_micro_tau(handle, &tau),
+    expect("tau after set_microstructure", alouetteMicroTau(handle, &tau),
            AL_MICRO_OK, handle, nullptr);
     check(tau == 0.0, "the clock was not reset to 0 by set_microstructure");
     alouette_macro_state macro{};
     macro.dt = kMacroDt;
-    expect("T0 state", alouette_micro_set_macro_state(handle, &macro),
+    expect("T0 state", alouetteMicroSetMacroState(handle, &macro),
            AL_MICRO_OK, handle, nullptr);
-    expect("T0 advance", alouette_micro_advance(handle), AL_MICRO_OK, handle,
+    expect("T0 advance", alouetteMicroAdvance(handle), AL_MICRO_OK, handle,
            nullptr);
-    expect("tau after the advance", alouette_micro_tau(handle, &tau),
+    expect("tau after the advance", alouetteMicroTau(handle, &tau),
            AL_MICRO_OK, handle, nullptr);
     check(tau == kClockScale * kMacroDt,
           "the T0 tau is not exactly clock_scale * dt: got " +
               std::to_string(tau) + ", expected " +
               std::to_string(kClockScale * kMacroDt));
-    expect("T0 set_microstructure again", install_state(handle, initial),
+    expect("T0 set_microstructure again", installState(handle, initial),
            AL_MICRO_OK, handle, nullptr);
     expect("tau after the second set_microstructure",
-           alouette_micro_tau(handle, &tau), AL_MICRO_OK, handle, nullptr);
+           alouetteMicroTau(handle, &tau), AL_MICRO_OK, handle, nullptr);
     check(tau == 0.0, "the second set_microstructure did not reset the clock");
-    alouette_micro_destroy(handle);
+    alouetteMicroDestroy(handle);
   }
   {
     // T-feedback: tau equals an INDEPENDENTLY transcribed clock law.
-    alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+    alouette_micro_config config = temperatureConfig(AL_MICRO_CASE_T_FEEDBACK);
     config.n_sub_max = kSubMaxLoose;
     char err[1024] = {0};
     alouette_micro* handle =
-        alouette_micro_create(&config, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&config, selfComm(), err, sizeof err);
     check(handle != nullptr,
           std::string("the T-feedback create failed: ") + err);
     if (handle == nullptr) {
@@ -898,12 +898,12 @@ void run_tau_readback() {
     alouette_macro_state macro{};
     macro.temperature = kRescaleTemperature;
     macro.dt = kFeedbackDt;
-    expect("T-feedback state", alouette_micro_set_macro_state(handle, &macro),
+    expect("T-feedback state", alouetteMicroSetMacroState(handle, &macro),
            AL_MICRO_OK, handle, nullptr);
-    expect("T-feedback advance", alouette_micro_advance(handle), AL_MICRO_OK,
+    expect("T-feedback advance", alouetteMicroAdvance(handle), AL_MICRO_OK,
            handle, nullptr);
     double tau = -1.0;
-    expect("T-feedback tau", alouette_micro_tau(handle, &tau), AL_MICRO_OK,
+    expect("T-feedback tau", alouetteMicroTau(handle, &tau), AL_MICRO_OK,
            handle, nullptr);
     const double rate = std::exp(
         -kArrhenius * (1.0 / kRescaleTemperature - 1.0 / kTRef));
@@ -911,34 +911,34 @@ void run_tau_readback() {
     check(tau == expected,
           "the T-feedback tau is not clock_scale * r(T) * dt: got " +
               std::to_string(tau) + ", expected " + std::to_string(expected));
-    alouette_micro_destroy(handle);
+    alouetteMicroDestroy(handle);
   }
   {
     // The thermal kind has no micro clock.
-    alouette_micro_config config = thermal_config();
+    alouette_micro_config config = thermalConfig();
     char err[1024] = {0};
     alouette_micro* handle =
-        alouette_micro_create(&config, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&config, selfComm(), err, sizeof err);
     check(handle != nullptr, std::string("the thermal create failed: ") + err);
     if (handle != nullptr) {
       double tau = -1.0;
-      expect("thermal tau", alouette_micro_tau(handle, &tau), AL_MICRO_ESTATE,
+      expect("thermal tau", alouetteMicroTau(handle, &tau), AL_MICRO_ESTATE,
              handle, "thermal kind");
       check(tau == -1.0, "the refused tau readback wrote its output");
-      alouette_micro_destroy(handle);
+      alouetteMicroDestroy(handle);
     }
   }
   {
     // The NULL output is an input refusal (and the handle stays usable).
-    alouette_micro_config config = phase_field_config();
+    alouette_micro_config config = phaseFieldConfig();
     char err[1024] = {0};
     alouette_micro* handle =
-        alouette_micro_create(&config, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&config, selfComm(), err, sizeof err);
     check(handle != nullptr, std::string("the T0 create failed: ") + err);
     if (handle != nullptr) {
-      expect("NULL tau output", alouette_micro_tau(handle, nullptr),
+      expect("NULL tau output", alouetteMicroTau(handle, nullptr),
              AL_MICRO_EINVAL, handle, "must not be NULL");
-      alouette_micro_destroy(handle);
+      alouetteMicroDestroy(handle);
     }
   }
 }
@@ -947,15 +947,15 @@ void run_tau_readback() {
  * \brief THE ANTI-MIRROR PIN: the property query's field and counts against a
  *        direct M6 call, plus the law rescaling and the case refusal.
  */
-void run_property_pin() {
-  const std::vector<double> phi = planted_field();
+void runPropertyPin() {
+  const std::vector<double> phi = plantedField();
   const std::size_t cells = static_cast<std::size_t>(kN) * kN;
 
   // The direct M6 reference: the SAME coexistence pair, the SAME slab, the
   // same map id, the test's own export loop. The test links alouette_core and
   // calls the production map, which is the point: the ABI must go THROUGH it.
   SpectralGrid grid(kN, kN, kTwoPi, kTwoPi);
-  PhaseFieldMap map(grid, self_comm(), kC1, kC2);
+  PhaseFieldMap map(grid, selfComm(), kC1, kC2);
   Field<double> phi_field("phi", kN, kN);
   for (int j = 0; j < kN; ++j) {
     for (int i = 0; i < kN; ++i) {
@@ -970,21 +970,21 @@ void run_property_pin() {
         "the planted field triggers no sub-floor fallback: the fixture does not "
         "exercise the counted fallback");
   const ScalarMap scalar_map = static_cast<ScalarMap>(kMapId);
-  const Field<double> direct = map.scalar_property(
+  const Field<double> direct = map.scalarProperty(
       geometry, scalar_map, kLambda1Ref, kLambda2Ref);
   std::vector<double> direct_values(cells, 0.0);
-  export_field(direct, direct_values.data());
+  exportField(direct, direct_values.data());
 
-  alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_LAMBDA);
+  alouette_micro_config config = temperatureConfig(AL_MICRO_CASE_T_LAMBDA);
   char err[1024] = {0};
   alouette_micro* handle =
-      alouette_micro_create(&config, self_comm(), err, sizeof err);
+      alouetteMicroCreate(&config, selfComm(), err, sizeof err);
   check(handle != nullptr,
         std::string("the T-lambda create failed: ") + err);
   if (handle == nullptr) {
     return;
   }
-  expect("property fixture set_microstructure", install_state(handle, phi),
+  expect("property fixture set_microstructure", installState(handle, phi),
          AL_MICRO_OK, handle, nullptr);
 
   // No accepted macro state: the query has no temperature to evaluate at.
@@ -994,7 +994,7 @@ void run_property_pin() {
     long long band = 0;
     long long fallback = 0;
     expect("property query without a macro state",
-           alouette_micro_property_field(handle, data.data(), dims, &band,
+           alouetteMicroPropertyField(handle, data.data(), dims, &band,
                                          &fallback),
            AL_MICRO_ESTATE, handle, "no macro state");
   }
@@ -1002,7 +1002,7 @@ void run_property_pin() {
   alouette_macro_state macro{};
   macro.temperature = kAnchorTemperature;
   macro.dt = kMacroDt;
-  expect("property fixture state", alouette_micro_set_macro_state(handle, &macro),
+  expect("property fixture state", alouetteMicroSetMacroState(handle, &macro),
          AL_MICRO_OK, handle, nullptr);
 
   // The query output is NaN-prefilled: a value that survives means the query
@@ -1012,7 +1012,7 @@ void run_property_pin() {
   long long band = 0;
   long long fallback = 0;
   expect("property query",
-         alouette_micro_property_field(handle, data.data(), dims, &band,
+         alouetteMicroPropertyField(handle, data.data(), dims, &band,
                                        &fallback),
          AL_MICRO_OK, handle, nullptr);
   bool all_finite = true;
@@ -1035,38 +1035,38 @@ void run_property_pin() {
         "the fallback count differs from M6's own: got " +
             std::to_string(fallback) + ", expected " +
             std::to_string(geometry.fallback_voxels));
-  gold::record("coupling_abi_v2.band_voxels", static_cast<double>(band));
-  gold::record("coupling_abi_v2.fallback_voxels",
+  gold::record("coupling_abi_v2.bandVoxels", static_cast<double>(band));
+  gold::record("coupling_abi_v2.fallbackVoxels",
                static_cast<double>(fallback));
 
   // A second query at a DIFFERENT in-interval temperature returns the rescaled
   // law: the ABI evaluates lambda_i(T) itself, from ITS accepted temperature.
   macro.temperature = kRescaleTemperature;
   expect("property rescale state",
-         alouette_micro_set_macro_state(handle, &macro), AL_MICRO_OK, handle,
+         alouetteMicroSetMacroState(handle, &macro), AL_MICRO_OK, handle,
          nullptr);
   std::vector<double> rescaled(cells, 0.0);
   int rescaled_dims[3] = {0, 0, 0};
   long long rescaled_band = 0;
   long long rescaled_fallback = 0;
   expect("property rescale query",
-         alouette_micro_property_field(handle, rescaled.data(), rescaled_dims,
+         alouetteMicroPropertyField(handle, rescaled.data(), rescaled_dims,
                                        &rescaled_band, &rescaled_fallback),
          AL_MICRO_OK, handle, nullptr);
   const double lambda_1_2 =
       kLambda1Ref * std::exp(-kB1 * (kRescaleTemperature - kTRef) / kTRef);
   const double lambda_2_2 =
       kLambda2Ref * std::exp(-kB2 * (kRescaleTemperature - kTRef) / kTRef);
-  const Field<double> direct_rescaled = map.scalar_property(
+  const Field<double> direct_rescaled = map.scalarProperty(
       geometry, scalar_map, lambda_1_2, lambda_2_2);
   std::vector<double> direct_rescaled_values(cells, 0.0);
-  export_field(direct_rescaled, direct_rescaled_values.data());
+  exportField(direct_rescaled, direct_rescaled_values.data());
   check(std::memcmp(rescaled.data(), data.data(), cells * sizeof(double)) != 0,
         "the second query at another temperature returned the FIRST law's "
         "field: the rescaling is not wired");
-  g_failures += gold::check_le(
+  g_failures += gold::checkLe(
       "coupling_abi_v2.law_rescale_rel",
-      max_relative_difference(rescaled.data(), direct_rescaled_values.data(),
+      maxRelativeDifference(rescaled.data(), direct_rescaled_values.data(),
                               cells),
       kRescaleRelTol);
   check(rescaled_band == band && rescaled_fallback == fallback,
@@ -1079,25 +1079,25 @@ void run_property_pin() {
     long long scratch_band = 0;
     long long scratch_fallback = 0;
     expect("property query with NULL data",
-           alouette_micro_property_field(handle, nullptr, scratch_dims,
+           alouetteMicroPropertyField(handle, nullptr, scratch_dims,
                                          &scratch_band, &scratch_fallback),
            AL_MICRO_EINVAL, handle, "must not be NULL");
     expect("property query with NULL counts",
-           alouette_micro_property_field(handle, scratch.data(), scratch_dims,
+           alouetteMicroPropertyField(handle, scratch.data(), scratch_dims,
                                          nullptr, nullptr),
            AL_MICRO_EINVAL, handle, "must not be NULL");
     double tau = -1.0;
-    expect("usable after the NULL refusals", alouette_micro_tau(handle, &tau),
+    expect("usable after the NULL refusals", alouetteMicroTau(handle, &tau),
            AL_MICRO_OK, handle, nullptr);
   }
-  alouette_micro_destroy(handle);
+  alouetteMicroDestroy(handle);
 
   // A T0 handle refuses the query and names its case: the SLOTH-side threshold
   // path and the T0 fingerprint stay THE T0 mechanism.
   {
-    alouette_micro_config t0 = phase_field_config();
+    alouette_micro_config t0 = phaseFieldConfig();
     alouette_micro* t0_handle =
-        alouette_micro_create(&t0, self_comm(), err, sizeof err);
+        alouetteMicroCreate(&t0, selfComm(), err, sizeof err);
     check(t0_handle != nullptr,
           std::string("the T0 create failed: ") + err);
     if (t0_handle != nullptr) {
@@ -1106,11 +1106,11 @@ void run_property_pin() {
       long long scratch_band = 0;
       long long scratch_fallback = 0;
       expect("property query on a T0 handle",
-             alouette_micro_property_field(t0_handle, scratch.data(),
+             alouetteMicroPropertyField(t0_handle, scratch.data(),
                                            scratch_dims, &scratch_band,
                                            &scratch_fallback),
              AL_MICRO_ESTATE, t0_handle, "AL_MICRO_CASE_T0");
-      alouette_micro_destroy(t0_handle);
+      alouetteMicroDestroy(t0_handle);
     }
   }
 }
@@ -1125,7 +1125,7 @@ void run_property_pin() {
  * cannot bind (the floor -> 5). Same installed state, same accepted macro
  * state, one advance each: the fields must be BIT-IDENTICAL and both clocks
  * exactly `Delta_tau`. A regression that passed `config.n_sub` to
- * `set_substeps` would make the capped handle take ONE substep of
+ * `setSubsteps` would make the capped handle take ONE substep of
  * `Delta_tau`, and the stabilized update is first order in the substep, so
  * the two fields would differ.
  *
@@ -1134,46 +1134,46 @@ void run_property_pin() {
  * hold for a pair that both ignored the cap; the capped handle must DIFFER
  * from the single-substep one, and that is asserted.
  */
-void run_effective_substeps() {
-  const double delta_tau = feedback_increment(
+void runEffectiveSubsteps() {
+  const double delta_tau = feedbackIncrement(
       kRescaleTemperature, kMacroDt, kClockScale);
 
-  alouette_micro_config capped = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+  alouette_micro_config capped = temperatureConfig(AL_MICRO_CASE_T_FEEDBACK);
   capped.n_sub = kSubstepFloor;
   capped.h_tau_max = delta_tau / kSubstepRatio;
   capped.n_sub_max = kSubMaxLoose;
 
-  alouette_micro_config floored = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+  alouette_micro_config floored = temperatureConfig(AL_MICRO_CASE_T_FEEDBACK);
   floored.n_sub = kSubstepEquivalent;
   floored.h_tau_max = kUnbindingHtauMax;
   floored.n_sub_max = kSubMaxLoose;
 
-  alouette_micro_config single = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+  alouette_micro_config single = temperatureConfig(AL_MICRO_CASE_T_FEEDBACK);
   single.n_sub = kSubstepFloor;
   single.h_tau_max = kUnbindingHtauMax;
   single.n_sub_max = kSubMaxLoose;
 
   alouette_micro* capped_handle =
-      create_handle(capped, "the capped-substep create failed");
+      createHandle(capped, "the capped-substep create failed");
   alouette_micro* floored_handle =
-      create_handle(floored, "the floored-substep create failed");
+      createHandle(floored, "the floored-substep create failed");
   alouette_micro* single_handle =
-      create_handle(single, "the single-substep create failed");
+      createHandle(single, "the single-substep create failed");
   if (capped_handle == nullptr || floored_handle == nullptr ||
       single_handle == nullptr) {
-    alouette_micro_destroy(capped_handle);
-    alouette_micro_destroy(floored_handle);
-    alouette_micro_destroy(single_handle);
+    alouetteMicroDestroy(capped_handle);
+    alouetteMicroDestroy(floored_handle);
+    alouetteMicroDestroy(single_handle);
     return;
   }
 
   const std::size_t cells = static_cast<std::size_t>(kN) * kN;
-  const std::vector<double> initial = planted_field();
-  expect("capped install", install_state(capped_handle, initial), AL_MICRO_OK,
+  const std::vector<double> initial = plantedField();
+  expect("capped install", installState(capped_handle, initial), AL_MICRO_OK,
          capped_handle, nullptr);
-  expect("floored install", install_state(floored_handle, initial),
+  expect("floored install", installState(floored_handle, initial),
          AL_MICRO_OK, floored_handle, nullptr);
-  expect("single install", install_state(single_handle, initial), AL_MICRO_OK,
+  expect("single install", installState(single_handle, initial), AL_MICRO_OK,
          single_handle, nullptr);
 
   // The precondition of the comparison: the two handles START identical.
@@ -1183,26 +1183,26 @@ void run_effective_substeps() {
   std::vector<double> capped_field(cells, 0.0);
   std::vector<double> floored_field(cells, 0.0);
   std::vector<double> single_field(cells, 0.0);
-  read_u0(capped_handle, capped_field.data(), capped_dims);
-  read_u0(floored_handle, floored_field.data(), floored_dims);
+  readU0(capped_handle, capped_field.data(), capped_dims);
+  readU0(floored_handle, floored_field.data(), floored_dims);
   check(std::memcmp(capped_field.data(), floored_field.data(),
                     cells * sizeof(double)) == 0,
         "the two substep fixtures did not start from the same state");
 
   const double temperature = kRescaleTemperature;
-  accept_state(capped_handle, temperature, 0.0, kMacroDt);
-  accept_state(floored_handle, temperature, 0.0, kMacroDt);
-  accept_state(single_handle, temperature, 0.0, kMacroDt);
-  expect("capped advance", alouette_micro_advance(capped_handle), AL_MICRO_OK,
+  acceptState(capped_handle, temperature, 0.0, kMacroDt);
+  acceptState(floored_handle, temperature, 0.0, kMacroDt);
+  acceptState(single_handle, temperature, 0.0, kMacroDt);
+  expect("capped advance", alouetteMicroAdvance(capped_handle), AL_MICRO_OK,
          capped_handle, nullptr);
-  expect("floored advance", alouette_micro_advance(floored_handle),
+  expect("floored advance", alouetteMicroAdvance(floored_handle),
          AL_MICRO_OK, floored_handle, nullptr);
-  expect("single advance", alouette_micro_advance(single_handle), AL_MICRO_OK,
+  expect("single advance", alouetteMicroAdvance(single_handle), AL_MICRO_OK,
          single_handle, nullptr);
 
-  read_u0(capped_handle, capped_field.data(), capped_dims);
-  read_u0(floored_handle, floored_field.data(), floored_dims);
-  read_u0(single_handle, single_field.data(), single_dims);
+  readU0(capped_handle, capped_field.data(), capped_dims);
+  readU0(floored_handle, floored_field.data(), floored_dims);
+  readU0(single_handle, single_field.data(), single_dims);
   check(std::memcmp(capped_field.data(), floored_field.data(),
                     cells * sizeof(double)) == 0,
         "the advance differs between n_sub_effective = 5 reached by ceil and "
@@ -1215,8 +1215,8 @@ void run_effective_substeps() {
   check(capped_dims[0] == 1 && capped_dims[1] == kN && capped_dims[2] == kN,
         "field(u0) reported a shape other than {nz, ny, nx}");
 
-  const double capped_tau = read_tau(capped_handle);
-  const double floored_tau = read_tau(floored_handle);
+  const double capped_tau = readTau(capped_handle);
+  const double floored_tau = readTau(floored_handle);
   check(capped_tau == floored_tau,
         "the two handles' clocks differ after the same effective advance: " +
             std::to_string(capped_tau) + " vs " + std::to_string(floored_tau));
@@ -1226,9 +1226,9 @@ void run_effective_substeps() {
             std::to_string(delta_tau));
   gold::record("coupling_abi_v2.tau_effective_substeps", capped_tau);
 
-  alouette_micro_destroy(capped_handle);
-  alouette_micro_destroy(floored_handle);
-  alouette_micro_destroy(single_handle);
+  alouetteMicroDestroy(capped_handle);
+  alouetteMicroDestroy(floored_handle);
+  alouetteMicroDestroy(single_handle);
 }
 
 /**
@@ -1237,7 +1237,7 @@ void run_effective_substeps() {
  *
  * `h_tau_max = 1e-300` is finite and positive, so create accepts it; a 2 s
  * macro step then gives `Delta_tau ~ 0.35` and a ceiling of ~3.5e299, above
- * LLONG_MAX. `effective_substeps` returns 0 and the call must refuse naming
+ * LLONG_MAX. `effectiveSubsteps` returns 0 and the call must refuse naming
  * what is not representable. The refusal stores NO state: the next advance is
  * the v1 "no macro state" refusal, and the handle stays usable.
  *
@@ -1247,12 +1247,12 @@ void run_effective_substeps() {
  * accept `Delta_tau <= h_tau_max * n_sub_max = 1e-297`. The transactionality
  * is the pin, not the particular valid step.
  */
-void run_substep_overflow_refusal() {
-  alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+void runSubstepOverflowRefusal() {
+  alouette_micro_config config = temperatureConfig(AL_MICRO_CASE_T_FEEDBACK);
   config.h_tau_max = kTinyHtauMax;
   config.n_sub_max = kSubMaxLoose;
   alouette_micro* handle =
-      create_handle(config, "the non-representable-ceiling create failed");
+      createHandle(config, "the non-representable-ceiling create failed");
   if (handle == nullptr) {
     return;
   }
@@ -1261,22 +1261,22 @@ void run_substep_overflow_refusal() {
   macro.temperature = kRescaleTemperature;
   macro.dt = kMacroDt;
   expect("non-representable substep ceiling",
-         alouette_micro_set_macro_state(handle, &macro), AL_MICRO_EINVAL, handle,
+         alouetteMicroSetMacroState(handle, &macro), AL_MICRO_EINVAL, handle,
          "representable");
-  expect_no_macro_state(handle, "advance after the ceiling refusal");
+  expectNoMacroState(handle, "advance after the ceiling refusal");
 
   // The transaction is complete: a state this configuration CAN accept is
   // accepted and advances (see the doc comment for why not 0.1 s).
-  accept_state(handle, kRescaleTemperature, 0.0, kTinyAcceptedDt);
-  expect("advance after the accepted tiny step", alouette_micro_advance(handle),
+  acceptState(handle, kRescaleTemperature, 0.0, kTinyAcceptedDt);
+  expect("advance after the accepted tiny step", alouetteMicroAdvance(handle),
          AL_MICRO_OK, handle, nullptr);
   const double expected =
-      feedback_increment(kRescaleTemperature, kTinyAcceptedDt, kClockScale);
-  const double tau = read_tau(handle);
+      feedbackIncrement(kRescaleTemperature, kTinyAcceptedDt, kClockScale);
+  const double tau = readTau(handle);
   check(tau == expected,
         "the tiny-step clock is not clock_scale * r(T) * dt: got " +
             std::to_string(tau) + ", expected " + std::to_string(expected));
-  alouette_micro_destroy(handle);
+  alouetteMicroDestroy(handle);
 }
 
 /**
@@ -1291,12 +1291,12 @@ void run_substep_overflow_refusal() {
  * is what makes the branch reachable, and it changes nothing else about the
  * fixture.) The refusal stores no state, and the handle stays usable.
  */
-void run_infinite_increment_refusal() {
-  alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+void runInfiniteIncrementRefusal() {
+  alouette_micro_config config = temperatureConfig(AL_MICRO_CASE_T_FEEDBACK);
   config.clock_scale = kOverflowClockScale;
   config.n_sub_max = kSubMaxLoose;
   alouette_micro* handle =
-      create_handle(config, "the +inf-increment create failed");
+      createHandle(config, "the +inf-increment create failed");
   if (handle == nullptr) {
     return;
   }
@@ -1305,21 +1305,21 @@ void run_infinite_increment_refusal() {
   macro.temperature = kRescaleTemperature;
   macro.dt = kOverflowDt;
   expect("+inf effective increment",
-         alouette_micro_set_macro_state(handle, &macro), AL_MICRO_EINVAL, handle,
+         alouetteMicroSetMacroState(handle, &macro), AL_MICRO_EINVAL, handle,
          "not positive and finite");
-  expect_no_macro_state(handle, "advance after the +inf refusal");
+  expectNoMacroState(handle, "advance after the +inf refusal");
 
-  accept_state(handle, kRescaleTemperature, 0.0, kPostOverflowDt);
-  expect("advance after the +inf refusal", alouette_micro_advance(handle),
+  acceptState(handle, kRescaleTemperature, 0.0, kPostOverflowDt);
+  expect("advance after the +inf refusal", alouetteMicroAdvance(handle),
          AL_MICRO_OK, handle, nullptr);
   const double expected =
-      feedback_increment(kRescaleTemperature, kPostOverflowDt,
+      feedbackIncrement(kRescaleTemperature, kPostOverflowDt,
                          kOverflowClockScale);
-  const double tau = read_tau(handle);
+  const double tau = readTau(handle);
   check(tau == expected,
         "the post-refusal clock is not clock_scale * r(T) * dt: got " +
             std::to_string(tau) + ", expected " + std::to_string(expected));
-  alouette_micro_destroy(handle);
+  alouetteMicroDestroy(handle);
 }
 
 /**
@@ -1331,29 +1331,29 @@ void run_infinite_increment_refusal() {
  * state, one per case, accept the same macro state: the returned fields and
  * the band/fallback counts must be bit-identical.
  */
-void run_property_case_invariance() {
-  const std::vector<double> phi = planted_field();
+void runPropertyCaseInvariance() {
+  const std::vector<double> phi = plantedField();
   const std::size_t cells = static_cast<std::size_t>(kN) * kN;
 
-  alouette_micro* feedback_handle = create_handle(
-      temperature_config(AL_MICRO_CASE_T_FEEDBACK),
+  alouette_micro* feedback_handle = createHandle(
+      temperatureConfig(AL_MICRO_CASE_T_FEEDBACK),
       "the case-invariance T-feedback create failed");
   alouette_micro* lambda_handle =
-      create_handle(temperature_config(AL_MICRO_CASE_T_LAMBDA),
+      createHandle(temperatureConfig(AL_MICRO_CASE_T_LAMBDA),
                     "the case-invariance T-lambda create failed");
   if (feedback_handle == nullptr || lambda_handle == nullptr) {
-    alouette_micro_destroy(feedback_handle);
-    alouette_micro_destroy(lambda_handle);
+    alouetteMicroDestroy(feedback_handle);
+    alouetteMicroDestroy(lambda_handle);
     return;
   }
 
   expect("case-invariance feedback install",
-         install_state(feedback_handle, phi), AL_MICRO_OK, feedback_handle,
+         installState(feedback_handle, phi), AL_MICRO_OK, feedback_handle,
          nullptr);
-  expect("case-invariance T-lambda install", install_state(lambda_handle, phi),
+  expect("case-invariance T-lambda install", installState(lambda_handle, phi),
          AL_MICRO_OK, lambda_handle, nullptr);
-  accept_state(feedback_handle, kAnchorTemperature, 0.0, kPropertyDt);
-  accept_state(lambda_handle, kAnchorTemperature, 0.0, kPropertyDt);
+  acceptState(feedback_handle, kAnchorTemperature, 0.0, kPropertyDt);
+  acceptState(lambda_handle, kAnchorTemperature, 0.0, kPropertyDt);
 
   std::vector<double> feedback_data(
       cells, std::numeric_limits<double>::quiet_NaN());
@@ -1366,12 +1366,12 @@ void run_property_case_invariance() {
   long long lambda_band = 0;
   long long lambda_fallback = 0;
   expect("case-invariance feedback query",
-         alouette_micro_property_field(feedback_handle, feedback_data.data(),
+         alouetteMicroPropertyField(feedback_handle, feedback_data.data(),
                                        feedback_dims, &feedback_band,
                                        &feedback_fallback),
          AL_MICRO_OK, feedback_handle, nullptr);
   expect("case-invariance T-lambda query",
-         alouette_micro_property_field(lambda_handle, lambda_data.data(),
+         alouetteMicroPropertyField(lambda_handle, lambda_data.data(),
                                        lambda_dims, &lambda_band,
                                        &lambda_fallback),
          AL_MICRO_OK, lambda_handle, nullptr);
@@ -1411,8 +1411,8 @@ void run_property_case_invariance() {
   gold::record("coupling_abi_v2.property_case_band",
                static_cast<double>(feedback_band));
 
-  alouette_micro_destroy(feedback_handle);
-  alouette_micro_destroy(lambda_handle);
+  alouetteMicroDestroy(feedback_handle);
+  alouetteMicroDestroy(lambda_handle);
 }
 
 /**
@@ -1420,44 +1420,44 @@ void run_property_case_invariance() {
  *
  * Three accepted T-feedback advances from micro time 0 accumulate
  * `3 * Delta_tau`; the save/load pair must restore the ACTUAL clock and the
- * state byte for byte. `alouette_micro_tau` returns the solver's stored time,
+ * state byte for byte. `alouetteMicroTau` returns the solver's stored time,
  * and the solver checkpoint carries it, so a loader that reset the clock (or
  * a checkpoint that dropped it) is exactly the defect this pins.
  */
-void run_checkpoint_tau_round_trip() {
-  alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+void runCheckpointTauRoundTrip() {
+  alouette_micro_config config = temperatureConfig(AL_MICRO_CASE_T_FEEDBACK);
   config.n_sub_max = kSubMaxLoose;
   alouette_micro* handle =
-      create_handle(config, "the tau round-trip create failed");
+      createHandle(config, "the tau round-trip create failed");
   if (handle == nullptr) {
     return;
   }
-  const std::vector<double> initial = planted_field();
-  expect("tau round-trip install", install_state(handle, initial), AL_MICRO_OK,
+  const std::vector<double> initial = plantedField();
+  expect("tau round-trip install", installState(handle, initial), AL_MICRO_OK,
          handle, nullptr);
 
   const double increment =
-      feedback_increment(kRescaleTemperature, kMacroDt, kClockScale);
+      feedbackIncrement(kRescaleTemperature, kMacroDt, kClockScale);
   for (int step = 0; step < kFeedbackAdvances; ++step) {
     // The macro clock advances with the step (0, 2, 4 s); the micro clock is
     // the one under test.
-    accept_state(handle, kRescaleTemperature,
+    acceptState(handle, kRescaleTemperature,
                  static_cast<double>(step) * kMacroDt, kMacroDt);
-    expect("tau round-trip advance", alouette_micro_advance(handle),
+    expect("tau round-trip advance", alouetteMicroAdvance(handle),
            AL_MICRO_OK, handle, nullptr);
-    const double tau = read_tau(handle);
+    const double tau = readTau(handle);
     const double expected = static_cast<double>(step + 1) * increment;
     check(tau == expected,
           "the clock after advance " + std::to_string(step + 1) +
               " is not the accumulated Delta_tau: got " + std::to_string(tau) +
               ", expected " + std::to_string(expected));
   }
-  const double pre_save_tau = read_tau(handle);
+  const double pre_save_tau = readTau(handle);
 
   const std::size_t cells = static_cast<std::size_t>(kN) * kN;
   std::vector<double> pre_save(cells, 0.0);
   int pre_save_dims[3] = {0, 0, 0};
-  read_u0(handle, pre_save.data(), pre_save_dims);
+  readU0(handle, pre_save.data(), pre_save_dims);
   check(std::memcmp(pre_save.data(), initial.data(), cells * sizeof(double)) !=
             0,
         "the three advances left the state unchanged: the checkpoint round "
@@ -1467,23 +1467,23 @@ void run_checkpoint_tau_round_trip() {
   // a clean machine (the expected EEXIST is deliberately ignored).
   ::mkdir(kScratchDirectory, 0700);
   char path[256] = {0};
-  scratch_checkpoint_path(path, sizeof path);
-  expect("tau round-trip save", alouette_micro_save(handle, path), AL_MICRO_OK,
+  scratchCheckpointPath(path, sizeof path);
+  expect("tau round-trip save", alouetteMicroSave(handle, path), AL_MICRO_OK,
          handle, nullptr);
 
   alouette_micro* restored =
-      create_handle(config, "the tau round-trip restore create failed");
+      createHandle(config, "the tau round-trip restore create failed");
   if (restored != nullptr) {
-    expect("tau round-trip load", alouette_micro_load(restored, path),
+    expect("tau round-trip load", alouetteMicroLoad(restored, path),
            AL_MICRO_OK, restored, nullptr);
-    const double restored_tau = read_tau(restored);
+    const double restored_tau = readTau(restored);
     check(restored_tau == pre_save_tau,
           "the checkpoint round trip changed the micro clock: got " +
               std::to_string(restored_tau) + ", expected " +
               std::to_string(pre_save_tau));
     std::vector<double> restored_field(cells, 0.0);
     int restored_dims[3] = {0, 0, 0};
-    read_u0(restored, restored_field.data(), restored_dims);
+    readU0(restored, restored_field.data(), restored_dims);
     check(std::memcmp(restored_field.data(), pre_save.data(),
                       cells * sizeof(double)) == 0,
           "the checkpoint round trip changed the state");
@@ -1491,14 +1491,14 @@ void run_checkpoint_tau_round_trip() {
               restored_dims[1] == pre_save_dims[1] &&
               restored_dims[2] == pre_save_dims[2],
           "the checkpoint round trip changed the field shape");
-    alouette_micro_destroy(restored);
+    alouetteMicroDestroy(restored);
   }
 
   const int removed = std::remove(path);
   check(removed == 0, "the scratch checkpoint was not removed: " +
                           std::string(path));
   gold::record("coupling_abi_v2.tau_three_feedback_advances", pre_save_tau);
-  alouette_micro_destroy(handle);
+  alouetteMicroDestroy(handle);
 }
 
 /**
@@ -1509,31 +1509,31 @@ void run_checkpoint_tau_round_trip() {
  * v1 expression `Delta_tau = clock_scale * dt` is unchanged. The SLOTH-side
  * checks assert this through the manager; this is the ALOUETTE-side pin.
  */
-void run_t_lambda_clock_invariance() {
+void runTLambdaClockInvariance() {
   alouette_micro* handle =
-      create_handle(temperature_config(AL_MICRO_CASE_T_LAMBDA),
+      createHandle(temperatureConfig(AL_MICRO_CASE_T_LAMBDA),
                     "the T-lambda clock create failed");
   if (handle == nullptr) {
     return;
   }
-  const std::vector<double> initial = planted_field();
-  expect("T-lambda clock install", install_state(handle, initial), AL_MICRO_OK,
+  const std::vector<double> initial = plantedField();
+  expect("T-lambda clock install", installState(handle, initial), AL_MICRO_OK,
          handle, nullptr);
 
   const double expected_step = kClockScale * kMacroDt;
-  accept_state(handle, kRescaleTemperature, 0.0, kMacroDt);
-  expect("T-lambda cold advance", alouette_micro_advance(handle), AL_MICRO_OK,
+  acceptState(handle, kRescaleTemperature, 0.0, kMacroDt);
+  expect("T-lambda cold advance", alouetteMicroAdvance(handle), AL_MICRO_OK,
          handle, nullptr);
-  const double cold_tau = read_tau(handle);
+  const double cold_tau = readTau(handle);
   check(cold_tau == expected_step,
         "the T-lambda clock after one advance is not clock_scale * dt: got " +
             std::to_string(cold_tau) + ", expected " +
             std::to_string(expected_step));
 
-  accept_state(handle, kWarmTemperature, kMacroDt, kMacroDt);
-  expect("T-lambda warm advance", alouette_micro_advance(handle), AL_MICRO_OK,
+  acceptState(handle, kWarmTemperature, kMacroDt, kMacroDt);
+  expect("T-lambda warm advance", alouetteMicroAdvance(handle), AL_MICRO_OK,
          handle, nullptr);
-  const double warm_tau = read_tau(handle);
+  const double warm_tau = readTau(handle);
   check(warm_tau - cold_tau == expected_step,
         "the per-advance increment moved with the temperature: case 2 must "
         "ignore T for the clock (cold " +
@@ -1545,7 +1545,7 @@ void run_t_lambda_clock_invariance() {
             std::to_string(warm_tau) + ", expected " +
             std::to_string(2.0 * expected_step));
   gold::record("coupling_abi_v2.tau_lambda_step", cold_tau);
-  alouette_micro_destroy(handle);
+  alouetteMicroDestroy(handle);
 }
 
 /**
@@ -1557,23 +1557,23 @@ void run_t_lambda_clock_invariance() {
  * passing NULL pointers or calling wrong-kind queries must return
  * `AL_MICRO_ESTATE` without overwriting `last_error`.
  */
-void run_terminal_preserves_last_error() {
-  alouette_micro_config config = phase_field_config();
+void runTerminalPreservesLastError() {
+  alouette_micro_config config = phaseFieldConfig();
   config.model = "fission_gas";
   config.phases = 2;
   config.coexistence[0] = 0.0;
   config.coexistence[1] = 1.0;
   config.clock_scale = 1e-6;
   alouette_micro* handle =
-      create_handle(config, "the terminal-check fission_gas create failed");
+      createHandle(config, "the terminal-check fission_gas create failed");
   if (handle == nullptr) {
     return;
   }
 
-  accept_state(handle, 0.0, 0.0, 1.0);
-  expect("Q = 0 advance marks handle terminal", alouette_micro_advance(handle),
+  acceptState(handle, 0.0, 0.0, 1.0);
+  expect("Q = 0 advance marks handle terminal", alouetteMicroAdvance(handle),
          AL_MICRO_ESTATE, handle, "fission-gas");
-  const std::string root_cause = last_error_of(handle);
+  const std::string root_cause = lastErrorOf(handle);
   check(!root_cause.empty(),
         "the terminal fission_gas refusal left an empty last_error");
 
@@ -1582,38 +1582,38 @@ void run_terminal_preserves_last_error() {
           std::string(label) + ": expected AL_MICRO_ESTATE (" +
               std::to_string(AL_MICRO_ESTATE) + "), got " +
               std::to_string(code));
-    check(last_error_of(handle) == root_cause,
+    check(lastErrorOf(handle) == root_cause,
           std::string(label) +
               ": terminal call overwrote root-cause last_error (got '" +
-              last_error_of(handle) + "', expected '" + root_cause + "')");
+              lastErrorOf(handle) + "', expected '" + root_cause + "')");
   };
 
   check_terminal_call("terminal set_macro_state(nullptr)",
-                      alouette_micro_set_macro_state(handle, nullptr));
+                      alouetteMicroSetMacroState(handle, nullptr));
   check_terminal_call(
       "terminal set_microstructure(nullptr)",
-      alouette_micro_set_microstructure(handle, nullptr, 0, nullptr));
+      alouetteMicroSetMicrostructure(handle, nullptr, 0, nullptr));
   check_terminal_call("terminal tau(nullptr)",
-                      alouette_micro_tau(handle, nullptr));
+                      alouetteMicroTau(handle, nullptr));
   check_terminal_call("terminal field(nullptr)",
-                      alouette_micro_field(handle, nullptr, nullptr, nullptr));
+                      alouetteMicroField(handle, nullptr, nullptr, nullptr));
   check_terminal_call("terminal property_field(nullptr)",
-                      alouette_micro_property_field(handle, nullptr, nullptr,
+                      alouetteMicroPropertyField(handle, nullptr, nullptr,
                                                     nullptr, nullptr));
   check_terminal_call("terminal exchange(nullptr)",
-                      alouette_micro_exchange(handle, nullptr));
+                      alouetteMicroExchange(handle, nullptr));
   check_terminal_call("terminal save(nullptr)",
-                      alouette_micro_save(handle, nullptr));
+                      alouetteMicroSave(handle, nullptr));
   check_terminal_call("terminal load(nullptr)",
-                      alouette_micro_load(handle, nullptr));
-  check_terminal_call("terminal solve()", alouette_micro_solve(handle));
+                      alouetteMicroLoad(handle, nullptr));
+  check_terminal_call("terminal solve()", alouetteMicroSolve(handle));
   check_terminal_call("terminal effective(nullptr)",
-                      alouette_micro_effective(handle, nullptr));
+                      alouetteMicroEffective(handle, nullptr));
   check_terminal_call("terminal flux(nullptr)",
-                      alouette_micro_flux(handle, nullptr));
-  check_terminal_call("terminal advance()", alouette_micro_advance(handle));
+                      alouetteMicroFlux(handle, nullptr));
+  check_terminal_call("terminal advance()", alouetteMicroAdvance(handle));
 
-  alouette_micro_destroy(handle);
+  alouetteMicroDestroy(handle);
 }
 
 }  // namespace
@@ -1623,33 +1623,33 @@ void run_terminal_preserves_last_error() {
  * \return 0 when every check passed, non-zero otherwise.
  */
 int main() {
-  // The HOST owns MPI: up before alouette_micro_init, down after finalize.
+  // The HOST owns MPI: up before alouetteMicroInit, down after finalize.
   MPI_Init(nullptr, nullptr);
 
   static_assert(ALOUETTE_MICRO_ABI_VERSION == 2,
                 "this check pins ABI version 2; a bump needs a new check");
-  check(std::string(alouette_micro_version()) == "alouette-micro/2",
+  check(std::string(alouetteMicroVersion()) == "alouette-micro/2",
         std::string("the version string is not the ABI integer's: ") +
-            alouette_micro_version());
+            alouetteMicroVersion());
 
-  check(alouette_micro_init() == AL_MICRO_OK,
-        "alouette_micro_init failed on a live MPI");
+  check(alouetteMicroInit() == AL_MICRO_OK,
+        "alouetteMicroInit failed on a live MPI");
 
-  run_selector_matrix();
-  run_law_matrix();
-  run_zero_arrhenius();
-  run_macro_state_matrix();
-  run_tau_readback();
-  run_property_pin();
-  run_effective_substeps();
-  run_substep_overflow_refusal();
-  run_infinite_increment_refusal();
-  run_property_case_invariance();
-  run_checkpoint_tau_round_trip();
-  run_t_lambda_clock_invariance();
-  run_terminal_preserves_last_error();
+  runSelectorMatrix();
+  runLawMatrix();
+  runZeroArrhenius();
+  runMacroStateMatrix();
+  runTauReadback();
+  runPropertyPin();
+  runEffectiveSubsteps();
+  runSubstepOverflowRefusal();
+  runInfiniteIncrementRefusal();
+  runPropertyCaseInvariance();
+  runCheckpointTauRoundTrip();
+  runTLambdaClockInvariance();
+  runTerminalPreservesLastError();
 
-  check(alouette_micro_finalize() == AL_MICRO_OK,
+  check(alouetteMicroFinalize() == AL_MICRO_OK,
         "finalize with no live handles failed");
   MPI_Finalize();
 

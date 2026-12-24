@@ -50,7 +50,7 @@ namespace core {
  * (docs/HEFFTE_LIMITATION.md records the same hazard in the periodic path).
  * The refusal is decided from GLOBAL inputs that every rank evaluates
  * identically, so a plain `throw` is already uniform: no
- * `core::collective_failure` is needed for it.
+ * `core::collectiveFailure` is needed for it.
  */
 class BoundaryGrid {
  public:
@@ -79,7 +79,7 @@ class BoundaryGrid {
   int ny() const { return ny_; }
   /// Total number of cells in the box, in the form the reductions and means use.
   /// \return `nx * ny`, as a double.
-  double global_cell_count() const;
+  double globalCellCount() const;
 
   /// Domain length along the fast axis.
   /// \return `lx_`.
@@ -95,13 +95,13 @@ class BoundaryGrid {
   double hy() const { return hy_; }
   /// Cell measure `hx * hy` (in 2D: per unit out-of-plane depth).
   /// \return `hx * hy`.
-  double cell_measure() const;
+  double cellMeasure() const;
   /// Left face coordinate.
   /// \return `x0_`, the coordinate of the left face.
-  double x_origin() const { return x0_; }
+  double xOrigin() const { return x0_; }
   /// Bottom face coordinate.
   /// \return `y0_`, the coordinate of the bottom face.
-  double y_origin() const { return y0_; }
+  double yOrigin() const { return y0_; }
 
   /**
    * \brief Coordinate of a cell centre along the fast axis.
@@ -109,14 +109,14 @@ class BoundaryGrid {
    * \return `x_origin + (i + 1/2) hx`.
    * \throws std::out_of_range If `i` is not a global cell index.
    */
-  double x_center(int i) const;
+  double xCenter(int i) const;
   /**
    * \brief Coordinate of a cell centre along the slow axis.
    * \param j GLOBAL cell index, `0 <= j < ny()`.
    * \return `y_origin + (j + 1/2) hy`.
    * \throws std::out_of_range If `j` is not a global cell index.
    */
-  double y_center(int j) const;
+  double yCenter(int j) const;
 
   /// Rank of this process on the grid's communicator.
   /// \return The rank on `communicator()`.
@@ -131,16 +131,16 @@ class BoundaryGrid {
 
   /// First GLOBAL row this rank owns (its own `j = 0`).
   /// \return `local_y0_`.
-  int local_y0() const { return local_y0_; }
+  int localY0() const { return local_y0_; }
   /// Number of rows this rank owns.
   /// \return `local_ny_`.
-  int local_ny() const { return local_ny_; }
+  int localNy() const { return local_ny_; }
   /// First GLOBAL column this rank owns in the column layout (its own `p = 0`).
   /// \return `local_x0_`.
-  int local_x0() const { return local_x0_; }
+  int localX0() const { return local_x0_; }
   /// Number of columns this rank owns in the column layout.
   /// \return `local_nx_`.
-  int local_nx() const { return local_nx_; }
+  int localNx() const { return local_nx_; }
 
   /**
    * \brief Cell count of one rank's contiguous block (the shared partition).
@@ -153,15 +153,15 @@ class BoundaryGrid {
    * \param rank Rank to measure, `0 <= rank < size`.
    * \return `n / size + (rank < n % size ? 1 : 0)`.
    */
-  static int block_count(int n, int size, int rank);
+  static int blockCount(int n, int size, int rank);
   /**
    * \brief First index of one rank's contiguous block (the shared partition).
    * \param n    Total count to partition.
    * \param size Rank count (>= 1).
    * \param rank Rank to measure, `0 <= rank < size`.
-   * \return The sum of `block_count` over the ranks below `rank`.
+   * \return The sum of `blockCount` over the ranks below `rank`.
    */
-  static int block_start(int n, int size, int rank);
+  static int blockStart(int n, int size, int rank);
 
  private:
   int nx_;

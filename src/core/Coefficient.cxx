@@ -30,7 +30,7 @@ using detail::ConstRealView;
 using detail::FieldAccess;
 using detail::RangePolicy;
 using detail::RealView;
-using detail::dispatch_exec;
+using detail::dispatchExec;
 
 constexpr std::size_t kBuiltinVarCount = 7;
 constexpr double kHalf = 0.5;
@@ -47,19 +47,19 @@ constexpr double kNoiseScale = 16777216.0;
 constexpr std::array<const char*, kBuiltinVarCount> kBuiltinVars = {
     "x", "y", "z", "Lx", "Ly", "Lz", "t"};
 
-ExecutionKind exec_kind_of(const Field<double>& field) noexcept {
+ExecutionKind execKindOf(const Field<double>& field) noexcept {
   return field.residency() == FieldResidency::Host ? ExecutionKind::Host
                                                    : ExecutionKind::Device;
 }
 
-void require_finite(double value, const char* context, const char* name) {
+void requireFinite(double value, const char* context, const char* name) {
   if (!std::isfinite(value)) {
     throw std::invalid_argument(std::string(context) + ": '" + name +
                                 "' must be finite");
   }
 }
 
-void validate_grid_and_output(const CoefficientGrid& grid, double t,
+void validateGridAndOutput(const CoefficientGrid& grid, double t,
                               const Field<double>& out, const char* context) {
   if (grid.nx <= 0 || grid.ny <= 0 || grid.nz <= 0) {
     throw std::invalid_argument(std::string(context) +
@@ -90,7 +90,7 @@ void validate_grid_and_output(const CoefficientGrid& grid, double t,
                                 ": output field shape does not match "
                                 "CoefficientGrid local extents");
   }
-  require_finite(t, context, "t");
+  requireFinite(t, context, "t");
 }
 
 struct GridEvalParams {
@@ -112,7 +112,7 @@ struct GridEvalParams {
   double t{0.0};
 };
 
-GridEvalParams make_eval_params(const CoefficientGrid& grid, double t) noexcept {
+GridEvalParams makeEvalParams(const CoefficientGrid& grid, double t) noexcept {
   return GridEvalParams{grid.local_nx,
                         grid.local_ny,
                         grid.ox0,
@@ -159,30 +159,30 @@ struct EvalKernel {
 };
 
 template <class Exec, class Formula>
-void run_eval_in_space(const CoefficientGrid& grid, double t,
+void runEvalInSpace(const CoefficientGrid& grid, double t,
                        Field<double>& out, const char* label, Formula fn) {
   const std::size_t total = out.size();
   if (total == 0) {
     return;
   }
   auto dst = FieldAccess::view<Exec>(out, false);
-  const GridEvalParams g = make_eval_params(grid, t);
+  const GridEvalParams g = makeEvalParams(grid, t);
   Kokkos::parallel_for(label, RangePolicy<Exec>(0, total),
                        EvalKernel<Exec, Formula>{dst, g, fn});
   Exec().fence();
-  FieldAccess::mark_written<Exec>(out);
+  FieldAccess::markWritten<Exec>(out);
 }
 
 template <class Formula>
-void eval_portable(const CoefficientGrid& grid, double t, Field<double>& out,
+void evalPortable(const CoefficientGrid& grid, double t, Field<double>& out,
                    const char* label, Formula fn) {
-  validate_grid_and_output(grid, t, out, label);
+  validateGridAndOutput(grid, t, out, label);
   if (out.size() == 0) {
     return;
   }
-  dispatch_exec(exec_kind_of(out), [&](auto tag) {
+  dispatchExec(execKindOf(out), [&](auto tag) {
     using Exec = typename decltype(tag)::type;
-    run_eval_in_space<Exec>(grid, t, out, label, fn);
+    runEvalInSpace<Exec>(grid, t, out, label, fn);
   });
 }
 
@@ -223,7 +223,7 @@ struct MaskSelectKernel {
 };
 
 template <class Exec>
-void max_into_space(Field<double>& dst_field, const Field<double>& src_field) {
+void maxIntoSpace(Field<double>& dst_field, const Field<double>& src_field) {
   const std::size_t total = dst_field.size();
   if (total == 0) {
     return;
@@ -234,11 +234,11 @@ void max_into_space(Field<double>& dst_field, const Field<double>& src_field) {
                        RangePolicy<Exec>(0, total),
                        MaxIntoKernel<Exec>{dst, src});
   Exec().fence();
-  FieldAccess::mark_written<Exec>(dst_field);
+  FieldAccess::markWritten<Exec>(dst_field);
 }
 
 template <class Exec>
-void add_into_space(Field<double>& dst_field, const Field<double>& src_field) {
+void addIntoSpace(Field<double>& dst_field, const Field<double>& src_field) {
   const std::size_t total = dst_field.size();
   if (total == 0) {
     return;
@@ -249,11 +249,11 @@ void add_into_space(Field<double>& dst_field, const Field<double>& src_field) {
                        RangePolicy<Exec>(0, total),
                        AddIntoKernel<Exec>{dst, src});
   Exec().fence();
-  FieldAccess::mark_written<Exec>(dst_field);
+  FieldAccess::markWritten<Exec>(dst_field);
 }
 
 template <class Exec>
-void mask_select_space(Field<double>& dst_field,
+void maskSelectSpace(Field<double>& dst_field,
                        const Field<double>& base_field,
                        const Field<double>& inside_field, double threshold) {
   const std::size_t total = dst_field.size();
@@ -267,7 +267,7 @@ void mask_select_space(Field<double>& dst_field,
                        RangePolicy<Exec>(0, total),
                        MaskSelectKernel<Exec>{dst, base, inside, threshold});
   Exec().fence();
-  FieldAccess::mark_written<Exec>(dst_field);
+  FieldAccess::markWritten<Exec>(dst_field);
 }
 
 struct ConstantFormula {
@@ -412,25 +412,25 @@ struct ExprFormula {
 
 // --- CoefficientGrid ---
 
-CoefficientGrid CoefficientGrid::from_spectral(const SpectralGrid& grid,
+CoefficientGrid CoefficientGrid::fromSpectral(const SpectralGrid& grid,
                                                int local_nx, int local_ny,
                                                int local_nz, int ox0, int oy0,
                                                int oz0) {
   if (grid.Nx <= 0 || grid.Ny <= 0 || grid.Nz <= 0) {
     throw std::invalid_argument(
-        "CoefficientGrid::from_spectral: global extents must be positive");
+        "CoefficientGrid::fromSpectral: global extents must be positive");
   }
   if (!std::isfinite(grid.Lx) || grid.Lx <= 0.0 || !std::isfinite(grid.Ly) ||
       grid.Ly <= 0.0 || !std::isfinite(grid.Lz) || grid.Lz <= 0.0) {
     throw std::invalid_argument(
-        "CoefficientGrid::from_spectral: domain lengths must be positive and "
+        "CoefficientGrid::fromSpectral: domain lengths must be positive and "
         "finite");
   }
   if (local_nx < 0 || local_ny < 0 || local_nz < 0 || ox0 < 0 || oy0 < 0 ||
       oz0 < 0 || ox0 + local_nx > grid.Nx || oy0 + local_ny > grid.Ny ||
       oz0 + local_nz > grid.Nz) {
     throw std::invalid_argument(
-        "CoefficientGrid::from_spectral: local slab lies outside global grid");
+        "CoefficientGrid::fromSpectral: local slab lies outside global grid");
   }
   CoefficientGrid out;
   out.nx = grid.Nx;
@@ -452,22 +452,22 @@ CoefficientGrid CoefficientGrid::from_spectral(const SpectralGrid& grid,
   return out;
 }
 
-CoefficientGrid CoefficientGrid::from_boundary(const core::BoundaryGrid& grid) {
+CoefficientGrid CoefficientGrid::fromBoundary(const core::BoundaryGrid& grid) {
   CoefficientGrid out;
   out.nx = grid.nx();
   out.ny = grid.ny();
   out.nz = 1;
   out.local_nx = grid.nx();
-  out.local_ny = grid.local_ny();
+  out.local_ny = grid.localNy();
   out.local_nz = 1;
   out.ox0 = 0;
-  out.oy0 = grid.local_y0();
+  out.oy0 = grid.localY0();
   out.oz0 = 0;
   out.lx = grid.lx();
   out.ly = grid.ly();
   out.lz = kOne;
-  out.x_origin = grid.x_origin();
-  out.y_origin = grid.y_origin();
+  out.x_origin = grid.xOrigin();
+  out.y_origin = grid.yOrigin();
   out.z_origin = 0.0;
   out.cell_centered = true;
   return out;
@@ -475,26 +475,26 @@ CoefficientGrid CoefficientGrid::from_boundary(const core::BoundaryGrid& grid) {
 
 // --- Coefficient ---
 
-double Coefficient::eval_point(double, double, double, double, double, double,
+double Coefficient::evalPoint(double, double, double, double, double, double,
                                double) const {
   throw std::logic_error(
-      "Coefficient::eval_point: grid-only coefficient does not support "
+      "Coefficient::evalPoint: grid-only coefficient does not support "
       "pointwise evaluation");
 }
 
 // --- ConstantCoefficient ---
 
 ConstantCoefficient::ConstantCoefficient(double value) : value_(value) {
-  require_finite(value_, "ConstantCoefficient", "value");
+  requireFinite(value_, "ConstantCoefficient", "value");
 }
 
 void ConstantCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                    Field<double>& out) const {
-  eval_portable(grid, t, out, "alouette::ConstantCoefficient",
+  evalPortable(grid, t, out, "alouette::ConstantCoefficient",
                 ConstantFormula{value_});
 }
 
-double ConstantCoefficient::eval_point(double, double, double, double, double,
+double ConstantCoefficient::evalPoint(double, double, double, double, double,
                                        double, double) const {
   return value_;
 }
@@ -523,18 +523,18 @@ FunctionCoefficient::FunctionCoefficient(
 
 void FunctionCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                    Field<double>& out) const {
-  validate_grid_and_output(grid, t, out, "FunctionCoefficient::evaluate");
+  validateGridAndOutput(grid, t, out, "FunctionCoefficient::evaluate");
   if (out.size() == 0) {
     return;
   }
 
   auto fill_host = [&](Field<double>& dst) {
     for (int k = 0; k < grid.local_nz; ++k) {
-      const double z = grid.z_at(grid.oz0 + k);
+      const double z = grid.zAt(grid.oz0 + k);
       for (int j = 0; j < grid.local_ny; ++j) {
-        const double y = grid.y_at(grid.oy0 + j);
+        const double y = grid.yAt(grid.oy0 + j);
         for (int i = 0; i < grid.local_nx; ++i) {
-          const double x = grid.x_at(grid.ox0 + i);
+          const double x = grid.xAt(grid.ox0 + i);
           dst.host(i, j, k) = fn_(x, y, z, t);
         }
       }
@@ -549,10 +549,10 @@ void FunctionCoefficient::evaluate(const CoefficientGrid& grid, double t,
   Field<double> staging("FunctionCoefficient::staging", grid.local_nx,
                         grid.local_ny, grid.local_nz, FieldResidency::Host);
   fill_host(staging);
-  out.copy_from(staging);
+  out.copyFrom(staging);
 }
 
-double FunctionCoefficient::eval_point(double x, double y, double z, double,
+double FunctionCoefficient::evalPoint(double x, double y, double z, double,
                                        double, double, double t) const {
   return fn_(x, y, z, t);
 }
@@ -593,8 +593,8 @@ ExprCoefficient::ExprCoefficient(const std::string& formula,
           "CompiledExpr::kMaxVars (" +
           std::to_string(CompiledExpr::kMaxVars) + ")");
     }
-    const double val = params.get_double(key);
-    require_finite(val, "ExprCoefficient", key.c_str());
+    const double val = params.getDouble(key);
+    requireFinite(val, "ExprCoefficient", key.c_str());
     ef.base_vars[var_names.size()] = val;
     var_names.push_back(key);
   }
@@ -610,10 +610,10 @@ ExprCoefficient::ExprCoefficient(const std::string& formula,
 
 void ExprCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                Field<double>& out) const {
-  eval_portable(grid, t, out, "alouette::ExprCoefficient", impl_->formula);
+  evalPortable(grid, t, out, "alouette::ExprCoefficient", impl_->formula);
 }
 
-double ExprCoefficient::eval_point(double x, double y, double z, double Lx,
+double ExprCoefficient::evalPoint(double x, double y, double z, double Lx,
                                    double Ly, double Lz, double t) const {
   return impl_->formula(0, 0, 0, x, y, z, Lx, Ly, Lz, t);
 }
@@ -629,12 +629,12 @@ TanhCircleCoefficient::TanhCircleCoefficient(double cx, double cy,
       width_(width),
       inside_(inside),
       outside_(outside) {
-  require_finite(cx_, "TanhCircleCoefficient", "cx");
-  require_finite(cy_, "TanhCircleCoefficient", "cy");
-  require_finite(radius_, "TanhCircleCoefficient", "radius");
-  require_finite(width_, "TanhCircleCoefficient", "width");
-  require_finite(inside_, "TanhCircleCoefficient", "inside");
-  require_finite(outside_, "TanhCircleCoefficient", "outside");
+  requireFinite(cx_, "TanhCircleCoefficient", "cx");
+  requireFinite(cy_, "TanhCircleCoefficient", "cy");
+  requireFinite(radius_, "TanhCircleCoefficient", "radius");
+  requireFinite(width_, "TanhCircleCoefficient", "width");
+  requireFinite(inside_, "TanhCircleCoefficient", "inside");
+  requireFinite(outside_, "TanhCircleCoefficient", "outside");
   if (radius_ < 0.0) {
     throw std::invalid_argument("TanhCircleCoefficient: radius must be >= 0");
   }
@@ -645,12 +645,12 @@ TanhCircleCoefficient::TanhCircleCoefficient(double cx, double cy,
 
 void TanhCircleCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                      Field<double>& out) const {
-  eval_portable(grid, t, out, "alouette::TanhCircleCoefficient",
+  evalPortable(grid, t, out, "alouette::TanhCircleCoefficient",
                 TanhCircleFormula{cx_, cy_, radius_, kOne / width_, inside_,
                                   outside_});
 }
 
-double TanhCircleCoefficient::eval_point(double x, double y, double z,
+double TanhCircleCoefficient::evalPoint(double x, double y, double z,
                                          double Lx, double Ly, double Lz,
                                          double t) const {
   return TanhCircleFormula{cx_, cy_, radius_, kOne / width_, inside_, outside_}(
@@ -669,13 +669,13 @@ TanhSphereCoefficient::TanhSphereCoefficient(double cx, double cy, double cz,
       width_(width),
       inside_(inside),
       outside_(outside) {
-  require_finite(cx_, "TanhSphereCoefficient", "cx");
-  require_finite(cy_, "TanhSphereCoefficient", "cy");
-  require_finite(cz_, "TanhSphereCoefficient", "cz");
-  require_finite(radius_, "TanhSphereCoefficient", "radius");
-  require_finite(width_, "TanhSphereCoefficient", "width");
-  require_finite(inside_, "TanhSphereCoefficient", "inside");
-  require_finite(outside_, "TanhSphereCoefficient", "outside");
+  requireFinite(cx_, "TanhSphereCoefficient", "cx");
+  requireFinite(cy_, "TanhSphereCoefficient", "cy");
+  requireFinite(cz_, "TanhSphereCoefficient", "cz");
+  requireFinite(radius_, "TanhSphereCoefficient", "radius");
+  requireFinite(width_, "TanhSphereCoefficient", "width");
+  requireFinite(inside_, "TanhSphereCoefficient", "inside");
+  requireFinite(outside_, "TanhSphereCoefficient", "outside");
   if (radius_ < 0.0) {
     throw std::invalid_argument("TanhSphereCoefficient: radius must be >= 0");
   }
@@ -686,12 +686,12 @@ TanhSphereCoefficient::TanhSphereCoefficient(double cx, double cy, double cz,
 
 void TanhSphereCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                      Field<double>& out) const {
-  eval_portable(grid, t, out, "alouette::TanhSphereCoefficient",
+  evalPortable(grid, t, out, "alouette::TanhSphereCoefficient",
                 TanhSphereFormula{cx_, cy_, cz_, radius_, kOne / width_,
                                   inside_, outside_});
 }
 
-double TanhSphereCoefficient::eval_point(double x, double y, double z,
+double TanhSphereCoefficient::evalPoint(double x, double y, double z,
                                          double Lx, double Ly, double Lz,
                                          double t) const {
   return TanhSphereFormula{cx_, cy_, cz_, radius_, kOne / width_, inside_,
@@ -711,13 +711,13 @@ TanhPlaneCoefficient::TanhPlaneCoefficient(double nx, double ny, double nz,
       width_(width),
       negative_side_(negative_side),
       positive_side_(positive_side) {
-  require_finite(nx_, "TanhPlaneCoefficient", "nx");
-  require_finite(ny_, "TanhPlaneCoefficient", "ny");
-  require_finite(nz_, "TanhPlaneCoefficient", "nz");
-  require_finite(offset_, "TanhPlaneCoefficient", "offset");
-  require_finite(width_, "TanhPlaneCoefficient", "width");
-  require_finite(negative_side_, "TanhPlaneCoefficient", "negative_side");
-  require_finite(positive_side_, "TanhPlaneCoefficient", "positive_side");
+  requireFinite(nx_, "TanhPlaneCoefficient", "nx");
+  requireFinite(ny_, "TanhPlaneCoefficient", "ny");
+  requireFinite(nz_, "TanhPlaneCoefficient", "nz");
+  requireFinite(offset_, "TanhPlaneCoefficient", "offset");
+  requireFinite(width_, "TanhPlaneCoefficient", "width");
+  requireFinite(negative_side_, "TanhPlaneCoefficient", "negative_side");
+  requireFinite(positive_side_, "TanhPlaneCoefficient", "positive_side");
   if (width_ <= 0.0) {
     throw std::invalid_argument("TanhPlaneCoefficient: width must be > 0");
   }
@@ -733,12 +733,12 @@ TanhPlaneCoefficient::TanhPlaneCoefficient(double nx, double ny, double nz,
 
 void TanhPlaneCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                     Field<double>& out) const {
-  eval_portable(grid, t, out, "alouette::TanhPlaneCoefficient",
+  evalPortable(grid, t, out, "alouette::TanhPlaneCoefficient",
                 TanhPlaneFormula{nx_, ny_, nz_, offset_, kOne / width_,
                                  negative_side_, positive_side_});
 }
 
-double TanhPlaneCoefficient::eval_point(double x, double y, double z, double Lx,
+double TanhPlaneCoefficient::evalPoint(double x, double y, double z, double Lx,
                                         double Ly, double Lz, double t) const {
   return TanhPlaneFormula{nx_, ny_, nz_, offset_, kOne / width_, negative_side_,
                           positive_side_}(0, 0, 0, x, y, z, Lx, Ly, Lz, t);
@@ -748,13 +748,13 @@ double TanhPlaneCoefficient::eval_point(double x, double y, double z, double Lx,
 
 NoiseCoefficient::NoiseCoefficient(double mean, double amplitude, unsigned seed)
     : mean_(mean), amplitude_(amplitude), seed_(seed) {
-  require_finite(mean_, "NoiseCoefficient", "mean");
-  require_finite(amplitude_, "NoiseCoefficient", "amplitude");
+  requireFinite(mean_, "NoiseCoefficient", "mean");
+  requireFinite(amplitude_, "NoiseCoefficient", "amplitude");
 }
 
 void NoiseCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                 Field<double>& out) const {
-  eval_portable(grid, t, out, "alouette::NoiseCoefficient",
+  evalPortable(grid, t, out, "alouette::NoiseCoefficient",
                 NoiseFormula{mean_, amplitude_, seed_});
 }
 
@@ -768,21 +768,21 @@ SineCoefficient::SineCoefficient(double mean, double amplitude, double kx,
       ky_(ky),
       kz_(kz),
       phase_(phase) {
-  require_finite(mean_, "SineCoefficient", "mean");
-  require_finite(amplitude_, "SineCoefficient", "amplitude");
-  require_finite(kx_, "SineCoefficient", "kx");
-  require_finite(ky_, "SineCoefficient", "ky");
-  require_finite(kz_, "SineCoefficient", "kz");
-  require_finite(phase_, "SineCoefficient", "phase");
+  requireFinite(mean_, "SineCoefficient", "mean");
+  requireFinite(amplitude_, "SineCoefficient", "amplitude");
+  requireFinite(kx_, "SineCoefficient", "kx");
+  requireFinite(ky_, "SineCoefficient", "ky");
+  requireFinite(kz_, "SineCoefficient", "kz");
+  requireFinite(phase_, "SineCoefficient", "phase");
 }
 
 void SineCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                Field<double>& out) const {
-  eval_portable(grid, t, out, "alouette::SineCoefficient",
+  evalPortable(grid, t, out, "alouette::SineCoefficient",
                 SineFormula{mean_, amplitude_, kx_, ky_, kz_, phase_});
 }
 
-double SineCoefficient::eval_point(double x, double y, double z, double Lx,
+double SineCoefficient::evalPoint(double x, double y, double z, double Lx,
                                    double Ly, double Lz, double t) const {
   return SineFormula{mean_, amplitude_, kx_, ky_, kz_, phase_}(
       0, 0, 0, x, y, z, Lx, Ly, Lz, t);
@@ -796,19 +796,19 @@ RampCoefficient::RampCoefficient(double value0, double slope_x, double slope_y,
       slope_x_(slope_x),
       slope_y_(slope_y),
       slope_z_(slope_z) {
-  require_finite(value0_, "RampCoefficient", "value0");
-  require_finite(slope_x_, "RampCoefficient", "slope_x");
-  require_finite(slope_y_, "RampCoefficient", "slope_y");
-  require_finite(slope_z_, "RampCoefficient", "slope_z");
+  requireFinite(value0_, "RampCoefficient", "value0");
+  requireFinite(slope_x_, "RampCoefficient", "slope_x");
+  requireFinite(slope_y_, "RampCoefficient", "slope_y");
+  requireFinite(slope_z_, "RampCoefficient", "slope_z");
 }
 
 void RampCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                Field<double>& out) const {
-  eval_portable(grid, t, out, "alouette::RampCoefficient",
+  evalPortable(grid, t, out, "alouette::RampCoefficient",
                 RampFormula{value0_, slope_x_, slope_y_, slope_z_});
 }
 
-double RampCoefficient::eval_point(double x, double y, double z, double Lx,
+double RampCoefficient::evalPoint(double x, double y, double z, double Lx,
                                    double Ly, double Lz, double t) const {
   return RampFormula{value0_, slope_x_, slope_y_, slope_z_}(
       0, 0, 0, x, y, z, Lx, Ly, Lz, t);
@@ -833,7 +833,7 @@ UnionMaxCoefficient::UnionMaxCoefficient(
 
 void UnionMaxCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                    Field<double>& out) const {
-  validate_grid_and_output(grid, t, out, "UnionMaxCoefficient::evaluate");
+  validateGridAndOutput(grid, t, out, "UnionMaxCoefficient::evaluate");
   if (out.size() == 0) {
     return;
   }
@@ -845,21 +845,21 @@ void UnionMaxCoefficient::evaluate(const CoefficientGrid& grid, double t,
 
   Field<double> scratch("UnionMaxCoefficient::scratch", grid.local_nx,
                         grid.local_ny, grid.local_nz, out.residency());
-  const ExecutionKind exec = exec_kind_of(out);
+  const ExecutionKind exec = execKindOf(out);
   for (std::size_t c = 1; c < children_.size(); ++c) {
     children_[c]->evaluate(grid, t, scratch);
-    dispatch_exec(exec, [&](auto tag) {
+    dispatchExec(exec, [&](auto tag) {
       using Exec = typename decltype(tag)::type;
-      max_into_space<Exec>(out, scratch);
+      maxIntoSpace<Exec>(out, scratch);
     });
   }
 }
 
-double UnionMaxCoefficient::eval_point(double x, double y, double z, double Lx,
+double UnionMaxCoefficient::evalPoint(double x, double y, double z, double Lx,
                                        double Ly, double Lz, double t) const {
-  double best = children_[0]->eval_point(x, y, z, Lx, Ly, Lz, t);
+  double best = children_[0]->evalPoint(x, y, z, Lx, Ly, Lz, t);
   for (std::size_t c = 1; c < children_.size(); ++c) {
-    best = std::max(best, children_[c]->eval_point(x, y, z, Lx, Ly, Lz, t));
+    best = std::max(best, children_[c]->evalPoint(x, y, z, Lx, Ly, Lz, t));
   }
   return best;
 }
@@ -879,12 +879,12 @@ SumCoefficient::SumCoefficient(
 
 void SumCoefficient::evaluate(const CoefficientGrid& grid, double t,
                               Field<double>& out) const {
-  validate_grid_and_output(grid, t, out, "SumCoefficient::evaluate");
+  validateGridAndOutput(grid, t, out, "SumCoefficient::evaluate");
   if (out.size() == 0) {
     return;
   }
   if (children_.empty()) {
-    eval_portable(grid, t, out, "alouette::SumCoefficient::zero",
+    evalPortable(grid, t, out, "alouette::SumCoefficient::zero",
                   ConstantFormula{0.0});
     return;
   }
@@ -896,21 +896,21 @@ void SumCoefficient::evaluate(const CoefficientGrid& grid, double t,
 
   Field<double> scratch("SumCoefficient::scratch", grid.local_nx,
                         grid.local_ny, grid.local_nz, out.residency());
-  const ExecutionKind exec = exec_kind_of(out);
+  const ExecutionKind exec = execKindOf(out);
   for (std::size_t c = 1; c < children_.size(); ++c) {
     children_[c]->evaluate(grid, t, scratch);
-    dispatch_exec(exec, [&](auto tag) {
+    dispatchExec(exec, [&](auto tag) {
       using Exec = typename decltype(tag)::type;
-      add_into_space<Exec>(out, scratch);
+      addIntoSpace<Exec>(out, scratch);
     });
   }
 }
 
-double SumCoefficient::eval_point(double x, double y, double z, double Lx,
+double SumCoefficient::evalPoint(double x, double y, double z, double Lx,
                                   double Ly, double Lz, double t) const {
   double total = 0.0;
   for (const auto& child : children_) {
-    total += child->eval_point(x, y, z, Lx, Ly, Lz, t);
+    total += child->evalPoint(x, y, z, Lx, Ly, Lz, t);
   }
   return total;
 }
@@ -929,12 +929,12 @@ MaskCoefficient::MaskCoefficient(std::shared_ptr<const Coefficient> base,
     throw std::invalid_argument(
         "MaskCoefficient: base, inside, and outside must not be null");
   }
-  require_finite(threshold_, "MaskCoefficient", "threshold");
+  requireFinite(threshold_, "MaskCoefficient", "threshold");
 }
 
 void MaskCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                Field<double>& out) const {
-  validate_grid_and_output(grid, t, out, "MaskCoefficient::evaluate");
+  validateGridAndOutput(grid, t, out, "MaskCoefficient::evaluate");
   if (out.size() == 0) {
     return;
   }
@@ -947,17 +947,17 @@ void MaskCoefficient::evaluate(const CoefficientGrid& grid, double t,
   inside_->evaluate(grid, t, inside_field);
   outside_->evaluate(grid, t, out);
 
-  dispatch_exec(exec_kind_of(out), [&](auto tag) {
+  dispatchExec(execKindOf(out), [&](auto tag) {
     using Exec = typename decltype(tag)::type;
-    mask_select_space<Exec>(out, base_field, inside_field, threshold_);
+    maskSelectSpace<Exec>(out, base_field, inside_field, threshold_);
   });
 }
 
-double MaskCoefficient::eval_point(double x, double y, double z, double Lx,
+double MaskCoefficient::evalPoint(double x, double y, double z, double Lx,
                                    double Ly, double Lz, double t) const {
-  return base_->eval_point(x, y, z, Lx, Ly, Lz, t) >= threshold_
-             ? inside_->eval_point(x, y, z, Lx, Ly, Lz, t)
-             : outside_->eval_point(x, y, z, Lx, Ly, Lz, t);
+  return base_->evalPoint(x, y, z, Lx, Ly, Lz, t) >= threshold_
+             ? inside_->evalPoint(x, y, z, Lx, Ly, Lz, t)
+             : outside_->evalPoint(x, y, z, Lx, Ly, Lz, t);
 }
 
 // --- VoxelCoefficient ---
@@ -973,7 +973,7 @@ VoxelCoefficient::VoxelCoefficient(
 
 void VoxelCoefficient::evaluate(const CoefficientGrid& grid, double t,
                                 Field<double>& out) const {
-  validate_grid_and_output(grid, t, out, "VoxelCoefficient::evaluate");
+  validateGridAndOutput(grid, t, out, "VoxelCoefficient::evaluate");
   if (local_values_->shape3() != out.shape3()) {
     throw std::invalid_argument(
         "VoxelCoefficient::evaluate: local_values shape does not match output "
@@ -982,7 +982,7 @@ void VoxelCoefficient::evaluate(const CoefficientGrid& grid, double t,
   if (out.size() == 0) {
     return;
   }
-  out.copy_from(*local_values_);
+  out.copyFrom(*local_values_);
 }
 
 }  // namespace alouette

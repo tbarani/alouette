@@ -66,6 +66,6 @@ OMP_NUM_THREADS=1 ./build-out-of-tree/out_of_tree_app
 ```
 
 `external_consumer/physics/custom_ch.json` defines a Schema v2 Cahn-Hilliard model
-with runtime-overridable `M`, `kappa`, `W`, and `S`. `alouette_codegen_physics`
+with runtime-overridable `M`, `kappa`, `W`, and `S`. `alouetteCodegenPhysics`
 compiles it into `custom_ch_plugin`, and `app.cxx` loads the same `.so` twice
-with `load_physics` to verify runtime parameter overrides without recompiling.
+with `loadPhysics` to verify runtime parameter overrides without recompiling.

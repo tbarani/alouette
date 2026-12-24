@@ -36,7 +36,7 @@ class FieldOps {
    * \param field Field to read, with no active staging lease.
    * \return The local sum of squares (zero on an empty slab).
    */
-  static double sum_squares(const Field<double>& field);
+  static double sumSquares(const Field<double>& field);
 
   /// \brief Overwrite y with x + beta*y; aliasing is supported.
   /// \param y Destination and, when beta is nonzero, input.
@@ -55,7 +55,7 @@ class FieldOps {
   /// \param y First right operand.
   /// \param z Second right operand.
   /// \return The two products, without MPI reduction.
-  static std::array<double, 2> dot_pair(const Field<double>& x, const Field<double>& y,
+  static std::array<double, 2> dotPair(const Field<double>& x, const Field<double>& y,
                                         const Field<double>& z);
 
   /// \brief Check all local entries for finiteness.
@@ -66,7 +66,7 @@ class FieldOps {
   /// \brief Rank-local extrema, treating any nonpositive or nonfinite entry as zero.
   /// \param x Field to inspect.
   /// \return Minimum and maximum.
-  static std::array<double, 2> positive_extrema(const Field<double>& x);
+  static std::array<double, 2> positiveExtrema(const Field<double>& x);
 
   /// \brief Sum a field on this rank.
   /// \param x Field to sum.
@@ -76,7 +76,7 @@ class FieldOps {
   /// \brief Overwrite a nonempty spectrum's first value.
   /// \param spectrum Complex spectrum field.
   /// \param dc Real DC coefficient.
-  static void set_dc(Field<std::complex<double>>& spectrum, double dc);
+  static void setDc(Field<std::complex<double>>& spectrum, double dc);
 };
 
 }  // namespace alouette::detail

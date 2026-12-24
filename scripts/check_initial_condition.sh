@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 # \file check_initial_condition.sh
-# \brief The CLI must honour a declaration's `initial_condition`, and REFUSE a bad one.
+# \brief The CLI must honour a declaration's `initialCondition`, and REFUSE a bad one.
 # \author Tommaso Barani
 
 set -euo pipefail
@@ -41,18 +41,18 @@ cat > "$tmp/bad.json" <<'JSON'
   "conserved": ["phi"],
   "parameters": {"kappa": 0.125, "M": 1.0, "S": 2.0},
   "helmholtz": "(phi**2 - 1)**2 / 4",
-  "gradient_coeff": {"phi": "kappa"},
+  "gradientCoeff": {"phi": "kappa"},
   "mobility": {"phi": "M"},
   "stabilization": {"phi": "S"},
-  "initial_condition": {"phi": {"kind": "wat", "value": 1.0}}
+  "initialCondition": {"phi": {"kind": "wat", "value": 1.0}}
 }
 JSON
 if msg="$("$BIN" phase_field_run --model "$tmp/bad.json" --steps 1 --dt 0.05 \
            --out "$tmp/b" 2>&1)"; then
-  bad "a bad initial_condition kind was ACCEPTED"
+  bad "a bad initialCondition kind was ACCEPTED"
 else
   if printf '%s' "$msg" | grep -q "unknown kind"; then
-    ok "a bad initial_condition kind is refused, naming the cause"
+    ok "a bad initialCondition kind is refused, naming the cause"
   else
     bad "refused, but the reason does not mention the kind"
     printf '%s\n' "$msg" | sed 's/^/        /'
@@ -64,7 +64,7 @@ fi
 out="$("$BIN" phase_field_run --model free_energies/spinodal_ch.json \
         --steps 200 --dt 0.05 --out "$tmp/c" 2>/dev/null || true)"
 if printf '%s' "$out" | grep -q "6.27723884696"; then
-  ok "a declaration with no initial_condition is unchanged (F = 6.27723884696)"
+  ok "a declaration with no initialCondition is unchanged (F = 6.27723884696)"
 else
   bad "a declaration with no initial_condition CHANGED"
 fi

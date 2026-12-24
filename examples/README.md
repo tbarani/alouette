@@ -19,8 +19,8 @@ teardown in Python):
 ```
 1. parameters     typed Parameters container (grid, dt, material/solver knobs)
 2. grid & state   SpectralGrid2D/3D (or BoundaryGrid) + decomposition-matched
-                  FieldState (make_periodic_state / FieldState.periodic)
-3. initial state  initialize_field(name, Coefficient) or fill over the local
+                  FieldState (makePeriodicState / FieldState.periodic)
+3. initial state  initializeField(name, Coefficient) or fill over the local
                   slab using GLOBAL coordinates
 4. problems       SpectralEvolutionProblem / HomogenizationProblem /
                   BoundaryEvolutionProblem / SteadyConductionProblem
@@ -38,22 +38,22 @@ Three rules the examples exist to teach, and which bite only under `mpirun`:
   local-index-only coordinate gives every rank the same wave and the run silently
   changes with `np`;
 * **every collective call is called by every rank**: `execute()`, `lyapunov()`,
-  `save_field_state_h5()` / `load_field_state_h5()`, and `VtiPostProcessing`;
+  `saveFieldStateH5()` / `loadFieldStateH5()`, and `VtiPostProcessing`;
   put the `printf` in a rank-0 guard, never the collective;
 * **the writer picks `.vti` vs `.pvti` by itself**: nothing in a driver branches
   on `np` for that.
 
 `support.h` holds the shared example helpers (decomposition-safe noise, global
-reductions, the rank-0 guard, and `make_periodic_state`), each documented with
+reductions, the rank-0 guard, and `makePeriodicState`), each documented with
 the trap it avoids.
 
 ## The suite
 
 | # | Example | Model | Teaches | Python mirror |
 |---|---|---|---|---|
-| 01 | [spinodal_decomposition](01_spinodal_decomposition/README.md) | `spinodal_ch` (CH) | the minimal complete workflow; `add()` and `add_derived()` | `spinodal_decomposition.py` |
+| 01 | [spinodal_decomposition](01_spinodal_decomposition/README.md) | `spinodal_ch` (CH) | the minimal complete workflow; `add()` and `addDerived()` | `spinodal_decomposition.py` |
 | 02 | [grain_growth](02_grain_growth/README.md) | `grain_growth` (4-field AC) | multi-field layouts; a tanh initial condition; why `S > 0` | `grain_growth.py` |
-| 03 | [grand_potential](03_grand_potential/README.md) | `gp_fixture` (KKS) | a derived field (`mu`) in the frames; a two-phase window | `grand_potential.py` |
+| 03 | [grandPotential](03_grand_potential/README.md) | `gp_fixture` (KKS) | a derived field (`mu`) in the frames; a two-phase window | `grandPotential.py` |
 | 04 | [coupled_thermal](04_coupled_thermal/README.md) | `ThermalPhaseField` | two coupled physics; derived `T` and `alpha`; the Gibbs–Thomson radius | `coupled_thermal.py` |
 | 05 | [custom_model](05_custom_model/README.md) | hand-written CH | the whole `Model` contract, for your own physics | `custom_model.py` |
 | 06 | [checkpoint_restart](06_checkpoint_restart/README.md) | `spinodal_ch` | stop and continue the SAME trajectory (HDF5, any np) | `checkpoint_restart.py` |
@@ -64,7 +64,7 @@ the trap it avoids.
 | 11 | [python_bindings](11_python_bindings/README.md) | `gp_fixture` | the Python surface itself: SPMD, views, `gather`, derived frames | `run.py` |
 | 12 | [thermal_cell](12_thermal_cell/README.md) | `spinodal_ch` + disk | the steady cell problem: the two laminate limits, the Hashin–Shtrikman bounds, one frame per load; `--structure` reads a Mérope voxelization OR a grayscale-PNG label image (with a per-phase surface-fraction summary); `--conductivity` evaluates a compiled MFront property per voxel | `thermal_cell.py` |
 | 13 | [mechanics_cell](13_mechanics_cell/README.md) | (a per-voxel stiffness field) | the steady **elastic** tensor cell: the 2D generalized-plane-strain five-load sweep, the 6×6 $C^\*$; `--mgis` drives the same solve through a compiled MFront behaviour (needs `ALOUETTE_WITH_MGIS=ON`) | `mechanics_cell.py` |
-| 14 | [effective_properties](14_effective_properties/README.md) | `spinodal_ch` + the M4/M5 cells | the microstructure → effective-properties pipeline via `FieldState`, `SpectralEvolutionProblem`, `HomogenizationProblem`, `VtiPostProcessing`, and HDF5 `FieldState` checkpoints (`save_field_state_h5` / `load_field_state_h5`); Python adds `PhaseFieldMap` + `LaminateLaw` + `MechanicsCell` | `effective_properties.py` |
+| 14 | [effective_properties](14_effective_properties/README.md) | `spinodal_ch` + the M4/M5 cells | the microstructure → effective-properties pipeline via `FieldState`, `SpectralEvolutionProblem`, `HomogenizationProblem`, `VtiPostProcessing`, and HDF5 `FieldState` checkpoints (`saveFieldStateH5` / `loadFieldStateH5`); Python adds `PhaseFieldMap` + `LaminateLaw` + `MechanicsCell` | `effective_properties.py` |
 | 15 | [fission_gas](15_fission_gas/README.md) | `FissionGas` (hand-written) | the coupled AC/CH grand-potential fission-gas model in SI via `FieldState`, `SpectralEvolutionProblem`, and `VtiPostProcessing`: bubbles on two periodic grain boundaries, the `mu = 0` initial condition, production-driven inventories and their budget | `fission_gas.py` |
 | 16 | [composable_multiphysics](16_composable_multiphysics/README.md) | `spinodal_ch` + `HomogenizationProblem` | end-to-end composable multiphysics (`Parameters`, `Coefficient`, `FieldState`, `StaggeredCoupling`, `CsvDiagnosticsPostProcessing`, `VtiPostProcessing`), declarative `alouette run config.json`, Python `alouette.session()`, and out-of-tree Schema v2 plugin (`external_consumer/`) | `composable_multiphysics.py` |
 
@@ -122,7 +122,7 @@ OMP_NUM_THREADS=1 ./build-out-of-tree/out_of_tree_app
 
 See [16_composable_multiphysics/README.md](16_composable_multiphysics/README.md)
 for details on `external_consumer/physics/custom_ch.json` and runtime parameter
-overrides with `load_physics`.
+overrides with `loadPhysics`.
 
 ## Python mirrors
 

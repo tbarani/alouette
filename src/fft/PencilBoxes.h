@@ -22,5 +22,5 @@ namespace alouette::detail {
  * \return Inbox and outbox, both x-fastest and with equal origins.
  */
 std::pair<heffte::box3d<int>, heffte::box3d<int>>
-pencil_boxes(FftKind kind, std::array<int, 3> shape, void* comm);
+pencilBoxes(FftKind kind, std::array<int, 3> shape, void* comm);
 }

@@ -46,7 +46,7 @@ class LaminateLaw : public homogenization::mechanics::LocalLaw {
   LaminateLaw(const InterfaceGeometry& geometry, double lambda1, double mu1,
               double lambda2, double mu2);
 
-  bool supports_execution(ExecutionKind execution) const noexcept override;
+  bool supportsExecution(ExecutionKind execution) const noexcept override;
 
   /**
    * \brief The pointwise laminate stress: `sigma_a = C*_{ab}(x) eps_b`.
@@ -63,7 +63,7 @@ class LaminateLaw : public homogenization::mechanics::LocalLaw {
 
   /// The composite is linear: the consistent tangent exists by construction.
   /// \return Always true (C* IS the tangent).
-  bool supports_tangent() const override { return true; }
+  bool supportsTangent() const override { return true; }
 
   /**
    * \brief The stress AND the tangent: the tangent IS the assembled C*.
@@ -76,7 +76,7 @@ class LaminateLaw : public homogenization::mechanics::LocalLaw {
    *                a copy of the assembled C* fields).
    * \throws as `stress()`.
    */
-  void stress_and_tangent(const std::vector<Field<double>>& strain,
+  void stressAndTangent(const std::vector<Field<double>>& strain,
                           std::vector<Field<double>>& sigma,
                           std::vector<Field<double>>& tangent) override;
 
@@ -91,7 +91,7 @@ class LaminateLaw : public homogenization::mechanics::LocalLaw {
    *
    * \return The stiffness ratio (>= 1).
    */
-  double stiffness_ratio() const { return stiffness_ratio_; }
+  double stiffnessRatio() const { return stiffness_ratio_; }
 
   /**
    * \brief The band voxel count of the construction (the results-JSON
@@ -100,7 +100,7 @@ class LaminateLaw : public homogenization::mechanics::LocalLaw {
    *         they are interface voxels whose fraction was replaced, the
    *         fb(t) correlate counts them).
    */
-  long band_voxels() const { return band_voxels_; }
+  long bandVoxels() const { return band_voxels_; }
 
  private:
   /// The assembled per-voxel C*: 36 fields, row-major K[a*6+b].

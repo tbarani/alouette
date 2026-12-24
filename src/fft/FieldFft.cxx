@@ -31,7 +31,7 @@
 namespace alouette {
 namespace {
 
-void validate_shape(const std::array<int, 3>& shape) {
+void validateShape(const std::array<int, 3>& shape) {
   int count = 1;
   for (const auto extent : shape) {
     if (extent <= 0 || count > std::numeric_limits<int>::max() / extent) {
@@ -41,7 +41,7 @@ void validate_shape(const std::array<int, 3>& shape) {
   }
 }
 
-bool has_gpu_aware_mpi() {
+bool hasGpuAwareMpi() {
 #if defined(ALOUETTE_GPU_BACKEND_CUDA)
 #if defined(MPIX_CUDA_AWARE_SUPPORT) && MPIX_CUDA_AWARE_SUPPORT
   return MPIX_Query_cuda_support() != 0;
@@ -86,23 +86,23 @@ struct HeffteTraits<detail::HostExec> {
   using ComplexPtr = std::complex<double>*;
   using ConstComplexPtr = const std::complex<double>*;
 
-  static auto make_options(DeviceTransport) {
+  static auto makeOptions(DeviceTransport) {
     return heffte::default_options<Backend>();
   }
 
-  static void emplace_r2c(std::optional<heffte::fft3d_r2c<Backend>>& plan,
+  static void emplaceR2c(std::optional<heffte::fft3d_r2c<Backend>>& plan,
                           const detail::HostExec&, const heffte::box3d<int>& real,
                           const heffte::box3d<int>& spectral, MPI_Comm comm,
                           const heffte::plan_options& opts) {
-    std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
+    std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
     plan.emplace(real, spectral, 0, comm, opts);
   }
 
-  static void emplace_c2c(std::optional<heffte::fft3d<Backend>>& plan,
+  static void emplaceC2c(std::optional<heffte::fft3d<Backend>>& plan,
                           const detail::HostExec&, const heffte::box3d<int>& real,
                           const heffte::box3d<int>& spectral, MPI_Comm comm,
                           const heffte::plan_options& opts) {
-    std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
+    std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
     plan.emplace(real, spectral, comm, opts);
   }
 };
@@ -122,13 +122,13 @@ struct HeffteTraits<detail::DeviceExec> {
   using ComplexPtr = std::complex<double>*;
   using ConstComplexPtr = const std::complex<double>*;
 
-  static auto make_options(DeviceTransport transport) {
+  static auto makeOptions(DeviceTransport transport) {
     auto opts = heffte::default_options<Backend>();
     opts.use_gpu_aware = (transport == DeviceTransport::Aware);
     return opts;
   }
 
-  static void emplace_r2c(std::optional<heffte::fft3d_r2c<Backend>>& plan,
+  static void emplaceR2c(std::optional<heffte::fft3d_r2c<Backend>>& plan,
                           const detail::DeviceExec& exec, const heffte::box3d<int>& real,
                           const heffte::box3d<int>& spectral, MPI_Comm comm,
                           const heffte::plan_options& opts) {
@@ -142,7 +142,7 @@ struct HeffteTraits<detail::DeviceExec> {
 #endif
   }
 
-  static void emplace_c2c(std::optional<heffte::fft3d<Backend>>& plan,
+  static void emplaceC2c(std::optional<heffte::fft3d<Backend>>& plan,
                           const detail::DeviceExec& exec, const heffte::box3d<int>& real,
                           const heffte::box3d<int>& spectral, MPI_Comm comm,
                           const heffte::plan_options& opts) {
@@ -159,7 +159,7 @@ struct HeffteTraits<detail::DeviceExec> {
 #endif
 
 template <class Exec>
-void embed_real(const Exec& exec, const detail::ConstRealView<Exec>& input,
+void embedReal(const Exec& exec, const detail::ConstRealView<Exec>& input,
                 const detail::ComplexView<Exec>& scratch, std::size_t count) {
   Kokkos::parallel_for("field_fft_embed", detail::RangePolicy<Exec>(exec, 0, count),
                        KOKKOS_LAMBDA(std::size_t i) {
@@ -168,7 +168,7 @@ void embed_real(const Exec& exec, const detail::ConstRealView<Exec>& input,
 }
 
 template <class Exec>
-void extract_real(const Exec& exec, const detail::ConstComplexView<Exec>& inverse,
+void extractReal(const Exec& exec, const detail::ConstComplexView<Exec>& inverse,
                   const detail::RealView<Exec>& output, std::size_t count) {
   Kokkos::parallel_for("field_fft_extract", detail::RangePolicy<Exec>(exec, 0, count),
                        KOKKOS_LAMBDA(std::size_t i) { output(i) = inverse(i).real(); });
@@ -179,7 +179,7 @@ void extract_real(const Exec& exec, const detail::ConstComplexView<Exec>& invers
 /// \cond INTERNAL
 struct FieldFft::ImplBase {
   virtual ~ImplBase() = default;
-  virtual std::size_t workspace_bytes() const noexcept = 0;
+  virtual std::size_t workspaceBytes() const noexcept = 0;
   virtual void forward(const Field<double>& in, Field<std::complex<double>>& out,
                        const std::array<int, 3>& real_shape,
                        const std::array<int, 3>& spectral_shape, bool guarded) = 0;
@@ -198,7 +198,7 @@ struct FieldFftImpl final : FieldFft::ImplBase {
   using ComplexPtr = typename Traits::ComplexPtr;
 
   template <class E = Exec, std::enable_if_t<detail::is_device_exec_v<E>, int> = 0>
-  static ComplexPtr as_heffte_complex(Kokkos::complex<double>* ptr) noexcept {
+  static ComplexPtr asHeffteComplex(Kokkos::complex<double>* ptr) noexcept {
     static_assert(sizeof(Kokkos::complex<double>) == sizeof(std::remove_pointer_t<ComplexPtr>));
     static_assert(alignof(Kokkos::complex<double>) >= alignof(std::remove_pointer_t<ComplexPtr>));
     return reinterpret_cast<ComplexPtr>(ptr);
@@ -208,11 +208,11 @@ struct FieldFftImpl final : FieldFft::ImplBase {
                void* mpi_comm, MPI_Comm comm, int ranks, DeviceTransport transport)
       : distributed_comm(ranks > 1 ? mpi_comm : nullptr) {
     preflight("FieldFft plan", [&] {
-      const auto opts = Traits::make_options(transport);
+      const auto opts = Traits::makeOptions(transport);
       if (kind == FftKind::R2C) {
-        Traits::emplace_r2c(r2c, exec, real, spectral, comm, opts);
+        Traits::emplaceR2c(r2c, exec, real, spectral, comm, opts);
       } else {
-        Traits::emplace_c2c(c2c, exec, real, spectral, comm, opts);
+        Traits::emplaceC2c(c2c, exec, real, spectral, comm, opts);
       }
     });
     preflight("FieldFft scratch allocation", [&] {
@@ -239,7 +239,7 @@ struct FieldFftImpl final : FieldFft::ImplBase {
 
   ~FieldFftImpl() override {
     if constexpr (!detail::is_device_exec_v<Exec>) {
-      std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
+      std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
       r2c.reset();
       c2c.reset();
     } else {
@@ -250,13 +250,13 @@ struct FieldFftImpl final : FieldFft::ImplBase {
   template <class Fn>
   void preflight(const char* action, Fn&& local) const {
     if (distributed_comm) {
-      core::collective_guard(distributed_comm, action, std::forward<Fn>(local));
+      core::collectiveGuard(distributed_comm, action, std::forward<Fn>(local));
     } else {
       local();
     }
   }
 
-  std::size_t workspace_bytes() const noexcept override {
+  std::size_t workspaceBytes() const noexcept override {
     if constexpr (!detail::is_device_exec_v<Exec>) {
       return real_scratch.size() * sizeof(double) +
              (host_spectral_scratch.size() + host_inverse_scratch.size() +
@@ -279,9 +279,9 @@ struct FieldFftImpl final : FieldFft::ImplBase {
         detail::FieldAccess::check<Exec>(in);
         detail::FieldAccess::check<Exec>(out);
         if (r2c) {
-          std::copy_n(in.host_data(), in.size(), real_scratch.data());
+          std::copy_n(in.hostData(), in.size(), real_scratch.data());
         } else {
-          const double* src = in.host_data();
+          const double* src = in.hostData();
           const std::size_t n = in.size();
           for (std::size_t i = 0; i < n; ++i) {
             host_spectral_scratch[i] = std::complex<double>(src[i], 0.0);
@@ -292,11 +292,11 @@ struct FieldFftImpl final : FieldFft::ImplBase {
       else prepare();
       exec.fence();
       if (r2c) {
-        r2c->forward(real_scratch.data(), out.host_data(), host_workspace.data());
+        r2c->forward(real_scratch.data(), out.hostData(), host_workspace.data());
       } else {
-        c2c->forward(host_spectral_scratch.data(), out.host_data(), host_workspace.data());
+        c2c->forward(host_spectral_scratch.data(), out.hostData(), host_workspace.data());
       }
-      detail::FieldAccess::mark_written<Exec>(out);
+      detail::FieldAccess::markWritten<Exec>(out);
     } else {
       detail::ComplexView<Exec> output;
       auto prepare = [&] {
@@ -309,19 +309,19 @@ struct FieldFftImpl final : FieldFft::ImplBase {
         if (r2c) {
           Kokkos::deep_copy(exec, real_scratch, input);
         } else {
-          embed_real(exec, input, spectral_scratch, in.size());
+          embedReal(exec, input, spectral_scratch, in.size());
         }
       };
       if (guarded) preflight("FieldFft forward buffers", prepare);
       else prepare();
       if (r2c) {
-        r2c->forward(real_scratch.data(), as_heffte_complex(output.data()),
-                     as_heffte_complex(workspace.data()));
+        r2c->forward(real_scratch.data(), asHeffteComplex(output.data()),
+                     asHeffteComplex(workspace.data()));
       } else {
-        c2c->forward(as_heffte_complex(spectral_scratch.data()), as_heffte_complex(output.data()),
-                     as_heffte_complex(workspace.data()));
+        c2c->forward(asHeffteComplex(spectral_scratch.data()), asHeffteComplex(output.data()),
+                     asHeffteComplex(workspace.data()));
       }
-      detail::FieldAccess::mark_written<Exec>(out);
+      detail::FieldAccess::markWritten<Exec>(out);
     }
   }
 
@@ -334,24 +334,24 @@ struct FieldFftImpl final : FieldFft::ImplBase {
           throw std::invalid_argument("FieldFft::inverse: field shapes do not match plan");
         detail::FieldAccess::check<Exec>(in);
         detail::FieldAccess::check<Exec>(out);
-        std::copy_n(in.host_data(), in.size(), host_spectral_scratch.data());
+        std::copy_n(in.hostData(), in.size(), host_spectral_scratch.data());
       };
       if (guarded) preflight("FieldFft inverse buffers", prepare);
       else prepare();
       exec.fence();
       if (r2c) {
-        r2c->backward(host_spectral_scratch.data(), out.host_data(), host_workspace.data(),
+        r2c->backward(host_spectral_scratch.data(), out.hostData(), host_workspace.data(),
                       heffte::scale::full);
       } else {
         c2c->backward(host_spectral_scratch.data(), host_inverse_scratch.data(),
                       host_workspace.data(), heffte::scale::full);
-        double* dst = out.host_data();
+        double* dst = out.hostData();
         const std::size_t n = out.size();
         for (std::size_t i = 0; i < n; ++i) {
           dst[i] = host_inverse_scratch[i].real();
         }
       }
-      detail::FieldAccess::mark_written<Exec>(out);
+      detail::FieldAccess::markWritten<Exec>(out);
     } else {
       detail::RealView<Exec> output;
       const auto scratch = spectral_scratch;
@@ -367,15 +367,15 @@ struct FieldFftImpl final : FieldFft::ImplBase {
       if (guarded) preflight("FieldFft inverse buffers", prepare);
       else prepare();
       if (r2c) {
-        r2c->backward(as_heffte_complex(scratch.data()), output.data(),
-                      as_heffte_complex(workspace.data()), heffte::scale::full);
+        r2c->backward(asHeffteComplex(scratch.data()), output.data(),
+                      asHeffteComplex(workspace.data()), heffte::scale::full);
       } else {
-        c2c->backward(as_heffte_complex(scratch.data()),
-                      as_heffte_complex(inverse_scratch.data()),
-                      as_heffte_complex(workspace.data()), heffte::scale::full);
-        extract_real(exec, inverse_scratch, output, out.size());
+        c2c->backward(asHeffteComplex(scratch.data()),
+                      asHeffteComplex(inverse_scratch.data()),
+                      asHeffteComplex(workspace.data()), heffte::scale::full);
+        extractReal(exec, inverse_scratch, output, out.size());
       }
-      detail::FieldAccess::mark_written<Exec>(out);
+      detail::FieldAccess::markWritten<Exec>(out);
     }
   }
 
@@ -396,7 +396,7 @@ FieldFft::FieldFft(FftKind kind, std::array<int, 3> shape, void* mpi_comm,
   if (!Runtime::usable() || mpi_comm == nullptr) {
     throw std::invalid_argument("FieldFft: initialize Runtime and provide a communicator");
   }
-  const MPI_Comm comm = core::to_mpi_comm(mpi_comm);
+  const MPI_Comm comm = core::toMpiComm(mpi_comm);
   int ranks = 0;
   MPI_Comm_size(comm, &ranks);
   if (ranks > 1) {
@@ -404,14 +404,14 @@ FieldFft::FieldFft(FftKind kind, std::array<int, 3> shape, void* mpi_comm,
                            static_cast<int>(execution), static_cast<int>(transport)};
     auto root = local;
     MPI_Bcast(root.data(), static_cast<int>(root.size()), MPI_INT, 0, comm);
-    core::collective_guard(mpi_comm, "FieldFft agreement", [&] {
+    core::collectiveGuard(mpi_comm, "FieldFft agreement", [&] {
       if (local != root)
         throw std::invalid_argument("ranks disagree on grid, FFT kind, execution or transport");
     });
   }
   std::optional<std::pair<heffte::box3d<int>, heffte::box3d<int>>> boxes;
   auto prepare = [&] {
-    validate_shape(shape);
+    validateShape(shape);
     if (execution != ExecutionKind::Host && execution != ExecutionKind::Device)
       throw std::invalid_argument("FieldFft: unknown execution kind");
     if (transport != DeviceTransport::Staged && transport != DeviceTransport::Aware)
@@ -420,23 +420,23 @@ FieldFft::FieldFft(FftKind kind, std::array<int, 3> shape, void* mpi_comm,
       if (transport != DeviceTransport::Staged)
         throw std::invalid_argument("FieldFft: device transport requires Device execution");
     } else {
-      if (!device_execution_compiled())
+      if (!deviceExecutionCompiled())
         throw std::invalid_argument("FieldFft: Device execution requires ALOUETTE_WITH_GPU=ON");
-      if (ranks > 1 && !Runtime::device_configured())
+      if (ranks > 1 && !Runtime::deviceConfigured())
         throw std::invalid_argument(
-            "FieldFft: distributed device plans require Runtime::configure_device before Runtime::init");
-      if (ranks > 1 && transport == DeviceTransport::Aware && !has_gpu_aware_mpi())
+            "FieldFft: distributed device plans require Runtime::configureDevice before Runtime::init");
+      if (ranks > 1 && transport == DeviceTransport::Aware && !hasGpuAwareMpi())
         throw std::invalid_argument("GPU-aware MPI unavailable; select staged transport");
     }
-    boxes.emplace(detail::pencil_boxes(kind, shape, mpi_comm));
+    boxes.emplace(detail::pencilBoxes(kind, shape, mpi_comm));
   };
-  if (ranks > 1) core::collective_guard(mpi_comm, "FieldFft preflight", prepare);
+  if (ranks > 1) core::collectiveGuard(mpi_comm, "FieldFft preflight", prepare);
   else prepare();
   const auto& [real, spectral] = *boxes;
   origin_ = real.low;
   real_shape_ = real.size;
   spectral_shape_ = spectral.size;
-  impl_ = detail::dispatch_exec(execution, [&](auto tag) -> std::unique_ptr<ImplBase> {
+  impl_ = detail::dispatchExec(execution, [&](auto tag) -> std::unique_ptr<ImplBase> {
     using Exec = typename decltype(tag)::type;
     return std::make_unique<FieldFftImpl<Exec>>(kind, real, spectral, mpi_comm, comm, ranks,
                                                 transport);
@@ -447,8 +447,8 @@ FieldFft::~FieldFft() = default;
 FieldFft::FieldFft(FieldFft&&) noexcept = default;
 FieldFft& FieldFft::operator=(FieldFft&&) noexcept = default;
 
-std::size_t FieldFft::workspace_bytes() const noexcept {
-  return impl_ ? impl_->workspace_bytes() : 0;
+std::size_t FieldFft::workspaceBytes() const noexcept {
+  return impl_ ? impl_->workspaceBytes() : 0;
 }
 
 void FieldFft::forward(const Field<double>& in, Field<std::complex<double>>& out) {
@@ -461,12 +461,12 @@ void FieldFft::inverse(const Field<std::complex<double>>& in, Field<double>& out
   impl_->inverse(in, out, real_shape_, spectral_shape_, true);
 }
 
-void FieldFft::forward_unchecked(const Field<double>& in, Field<std::complex<double>>& out) {
+void FieldFft::forwardUnchecked(const Field<double>& in, Field<std::complex<double>>& out) {
   if (!impl_) throw std::logic_error("FieldFft: moved-from object");
   impl_->forward(in, out, real_shape_, spectral_shape_, false);
 }
 
-void FieldFft::inverse_unchecked(const Field<std::complex<double>>& in, Field<double>& out) {
+void FieldFft::inverseUnchecked(const Field<std::complex<double>>& in, Field<double>& out) {
   if (!impl_) throw std::logic_error("FieldFft: moved-from object");
   impl_->inverse(in, out, real_shape_, spectral_shape_, false);
 }

@@ -135,7 +135,7 @@ using LaminateStiffness = Stiffness6;
  * \param rel The relative tolerance.
  * \return `true` when the difference is within `rel` of the larger magnitude.
  */
-inline bool approx_equal(double a, double b, double rel) {
+inline bool approxEqual(double a, double b, double rel) {
   const double scale = std::max(std::max(std::fabs(a), std::fabs(b)),
                                 kSelfCheckFloor);
   return std::fabs(a - b) <= rel * scale;
@@ -156,7 +156,7 @@ namespace detail {
  *             pass the nominal design value; the m4 discipline).
  * \return The stiffness, every nonzero entry as derived in the file header.
  */
-inline Stiffness6 laminate_x1_entries(double lam1, double mu1, double lam2,
+inline Stiffness6 laminateX1Entries(double lam1, double mu1, double lam2,
                                       double mu2, double f2) {
   const double f1 = 1.0 - f2;
   const double inv1 = 1.0 / (lam1 + 2.0 * mu1);
@@ -208,7 +208,7 @@ inline Stiffness6 laminate_x1_entries(double lam1, double mu1, double lam2,
  * \param mu  The phase's shear modulus.
  * \return The expected homogeneous entry.
  */
-inline double isotropic_entry(int ij, int kl, double lam, double mu) {
+inline double isotropicEntry(int ij, int kl, double lam, double mu) {
   if (ij < kCompXY && kl < kCompXY) {
     return (ij == kl) ? lam + 2.0 * mu : lam;
   }
@@ -239,23 +239,23 @@ inline double isotropic_entry(int ij, int kl, double lam, double mu) {
  * \param f2   The MEASURED volume fraction of phase 2, in `[0, 1]`.
  * \return The 6x6 stiffness in the TFEL order with true shear components.
  */
-inline Stiffness6 laminate_stiffness_x1(double lam1, double mu1, double lam2,
+inline Stiffness6 laminateStiffnessX1(double lam1, double mu1, double lam2,
                                         double mu2, double f2) {
-  const Stiffness6 c = detail::laminate_x1_entries(lam1, mu1, lam2, mu2, f2);
+  const Stiffness6 c = detail::laminateX1Entries(lam1, mu1, lam2, mu2, f2);
 #ifndef NDEBUG
   // The homogeneous collapses: all phase 1 and all phase 2.
-  const Stiffness6 c1 = detail::laminate_x1_entries(lam1, mu1, lam2, mu2, 0.0);
-  const Stiffness6 c2 = detail::laminate_x1_entries(lam1, mu1, lam2, mu2, 1.0);
+  const Stiffness6 c1 = detail::laminateX1Entries(lam1, mu1, lam2, mu2, 0.0);
+  const Stiffness6 c2 = detail::laminateX1Entries(lam1, mu1, lam2, mu2, 1.0);
   for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
     for (int kl = 0; kl < alouette::homogenization::mechanics::kStrainComponents; ++kl) {
-      assert(approx_equal(c1.at(ij, kl),
-                          detail::isotropic_entry(ij, kl, lam1, mu1),
+      assert(approxEqual(c1.at(ij, kl),
+                          detail::isotropicEntry(ij, kl, lam1, mu1),
                           kSelfCheckRel));
-      assert(approx_equal(c2.at(ij, kl),
-                          detail::isotropic_entry(ij, kl, lam2, mu2),
+      assert(approxEqual(c2.at(ij, kl),
+                          detail::isotropicEntry(ij, kl, lam2, mu2),
                           kSelfCheckRel));
       // The major symmetry on the assembled entries.
-      assert(approx_equal(c.at(ij, kl), c.at(kl, ij), kSelfCheckRel));
+      assert(approxEqual(c.at(ij, kl), c.at(kl, ij), kSelfCheckRel));
     }
   }
 #endif

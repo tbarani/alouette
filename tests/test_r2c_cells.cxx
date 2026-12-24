@@ -181,7 +181,7 @@ static int check(bool ok, const char* what) {
  * \param use_anderson  Whether to mix with AA(5).
  * \return The constructed cell (guaranteed elision: no move is required).
  */
-static ThermalCell make_cell(const SpectralGrid& grid, void* comm,
+static ThermalCell makeCell(const SpectralGrid& grid, void* comm,
                              const Field<double>& lambda,
                              alouette::FftKind kind, bool use_anderson) {
   return ThermalCell(grid, comm, lambda, GreenOperatorKind::WillotFD,
@@ -196,7 +196,7 @@ static ThermalCell make_cell(const SpectralGrid& grid, void* comm,
  * \param lam1 Conductivity of the first layer.
  * \param lam2 Conductivity of the second layer.
  */
-static void fill_two_layer(Field<double>& f, double lam1, double lam2) {
+static void fillTwoLayer(Field<double>& f, double lam1, double lam2) {
   for (int j = 0; j < f.extent(1); ++j) {
     for (int i = 0; i < f.extent(0); ++i) {
       f.host(i, j) = (i < kTwoLayerSplit) ? lam1 : lam2;
@@ -208,7 +208,7 @@ static void fill_two_layer(Field<double>& f, double lam1, double lam2) {
  * \brief Fill the five-layer laminate from the width/lambda tables.
  * \param f The voxel conductivity field (2D, kNx x kNy).
  */
-static void fill_five_layer(Field<double>& f) {
+static void fillFiveLayer(Field<double>& f) {
   int x0 = 0;
   for (int layer = 0; layer < kFiveLayerCount; ++layer) {
     const int x1 = x0 + kFiveLayerWidths[layer];
@@ -237,7 +237,7 @@ static void fill_five_layer(Field<double>& f) {
  * \param lam_inside  Conductivity of the disk.
  * \param lam_outside Conductivity of the matrix.
  */
-static void fill_disk_local(Field<double>& f, const std::array<int, 3>& low,
+static void fillDiskLocal(Field<double>& f, const std::array<int, 3>& low,
                             double lam_inside, double lam_outside) {
   for (int j = 0; j < f.extent(1); ++j) {
     const double dj = static_cast<double>(low[1] + j) - kDiskCentre;
@@ -260,7 +260,7 @@ static void fill_disk_local(Field<double>& f, const std::array<int, 3>& low,
  * \param lambda The voxel conductivity field.
  * \return `N / Sum(1 / lambda_voxel)` over the field's cells.
  */
-static double harmonic_mean(const Field<double>& lambda) {
+static double harmonicMean(const Field<double>& lambda) {
   double inv_sum = 0.0;
   for (int j = 0; j < lambda.extent(1); ++j) {
     for (int i = 0; i < lambda.extent(0); ++i) {
@@ -276,12 +276,12 @@ static double harmonic_mean(const Field<double>& lambda) {
  * \brief Voxel-weighted arithmetic mean `Sum(lambda_voxel) / N`, recomputed
  *        independently from the fixture array (the exact parallel reference).
  *
- * SERIAL ONLY, for the same reason as `harmonic_mean`.
+ * SERIAL ONLY, for the same reason as `harmonicMean`.
  *
  * \param lambda The voxel conductivity field.
  * \return `Sum(lambda_voxel) / N` over the field's cells.
  */
-static double arithmetic_mean(const Field<double>& lambda) {
+static double arithmeticMean(const Field<double>& lambda) {
   double sum = 0.0;
   for (int j = 0; j < lambda.extent(1); ++j) {
     for (int i = 0; i < lambda.extent(0); ++i) {
@@ -299,14 +299,14 @@ static double arithmetic_mean(const Field<double>& lambda) {
  * `gradient(a).host(i,j) += A sin(2 pi i / Nx) cos(2 pi j / Ny)` with
  * A = `kNoiseAmplitude`. Zero mean and periodic, so it moves the iterate OFF
  * the answer without confounding the k = 0 bookkeeping. Call AFTER
- * `set_applied_gradient`, which resets the iterate to eps = E.
+ * `setAppliedGradient`, which resets the iterate to eps = E.
  *
  * At np greater than 1 the index is the LOCAL slab index: the noise only has
  * to move the iterate off the answer, and the mean is re-pinned afterwards.
  *
  * \param cell The solver; its non-const `gradient(axis)` views are perturbed.
  */
-static void perturb_iterate(ThermalCell& cell) {
+static void perturbIterate(ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -325,7 +325,7 @@ static void perturb_iterate(ThermalCell& cell) {
 /**
  * \brief Apply a unit load, perturb the iterate, and solve.
  *
- * Order matters: `set_applied_gradient` resets eps to E and clears the
+ * Order matters: `setAppliedGradient` resets eps to E and clears the
  * Anderson history, so the noise must follow it.
  *
  * \param cell     The solver (constructed; the load column is written).
@@ -335,11 +335,11 @@ static void perturb_iterate(ThermalCell& cell) {
  * \param eta_tol  Convergence tolerance on the monitor eta.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(ThermalCell& cell,
+static int loadSolveNoisy(ThermalCell& cell,
                             const std::array<double, 3>& E, const char* label,
                             int max_iter, double eta_tol) {
-  cell.set_applied_gradient(E);
-  perturb_iterate(cell);
+  cell.setAppliedGradient(E);
+  perturbIterate(cell);
   const bool converged = cell.solve(max_iter, eta_tol);
   std::printf("   %-24s iterations=%-6d eta=%.3e converged=%s\n", label,
               cell.iterations(), cell.residual(), converged ? "yes" : "no");
@@ -375,14 +375,14 @@ static int load_solve_noisy(ThermalCell& cell,
  * \param exact The exact discrete reference for this load.
  * \return The number of failed checks.
  */
-static int compare_load(ThermalCell& c2c, ThermalCell& r2c,
+static int compareLoad(ThermalCell& c2c, ThermalCell& r2c,
                         const std::array<double, 3>& E, int row,
                         const char* tag, const char* load, double exact) {
   int failures = 0;
   const std::string base = std::string(tag) + "." + load;
-  failures += load_solve_noisy(c2c, E, (base + " c2c").c_str(), kMaxIter,
+  failures += loadSolveNoisy(c2c, E, (base + " c2c").c_str(), kMaxIter,
                                kEtaTol);
-  failures += load_solve_noisy(r2c, E, (base + " r2c").c_str(), kMaxIter,
+  failures += loadSolveNoisy(r2c, E, (base + " r2c").c_str(), kMaxIter,
                                kEtaTol);
   const double c2c_value = c2c.effective(row, row);
   const double r2c_value = r2c.effective(row, row);
@@ -405,22 +405,22 @@ static int compare_load(ThermalCell& c2c, ThermalCell& r2c,
  * \param ref_parallel  The exact arithmetic reference (load along y).
  * \return The number of failed checks.
  */
-static int run_laminate_case(const SpectralGrid& grid,
+static int runLaminateCase(const SpectralGrid& grid,
                              const Field<double>& lambda, const char* tag,
                              double ref_series, double ref_parallel) {
-  void* comm = alouette::Runtime::mpi_comm();
-  ThermalCell c2c = make_cell(grid, comm, lambda, alouette::FftKind::C2C,
+  void* comm = alouette::Runtime::mpiComm();
+  ThermalCell c2c = makeCell(grid, comm, lambda, alouette::FftKind::C2C,
                               true);
-  ThermalCell r2c = make_cell(grid, comm, lambda, alouette::FftKind::R2C,
+  ThermalCell r2c = makeCell(grid, comm, lambda, alouette::FftKind::R2C,
                               true);
   int failures = 0;
   // SERIES: layers normal to x, load along x -> the harmonic mean.
-  failures += compare_load(c2c, r2c, {1.0, 0.0, 0.0}, 0, tag, "series",
+  failures += compareLoad(c2c, r2c, {1.0, 0.0, 0.0}, 0, tag, "series",
                            ref_series);
   // PARALLEL: layers tangent to the load, load along y -> the arithmetic
   // mean. The noisy start is what forces the iteration to FIND eps = E
   // rather than sit on it (the exemplar's reasoning).
-  failures += compare_load(c2c, r2c, {0.0, 1.0, 0.0}, 1, tag, "parallel",
+  failures += compareLoad(c2c, r2c, {0.0, 1.0, 0.0}, 1, tag, "parallel",
                            ref_parallel);
   return failures;
 }
@@ -430,7 +430,7 @@ static int run_laminate_case(const SpectralGrid& grid,
  *        backends.
  * \return The number of failed checks.
  */
-static int run_laminate() {
+static int runLaminate() {
   int failures = 0;
   const SpectralGrid grid(kNx, kNy, kLx, kLy);
   std::printf("-- m4.r2c_laminate: the m4.laminate_2d fixtures through the "
@@ -439,27 +439,27 @@ static int run_laminate() {
   for (int c = 0; c < kTwoLayerCount; ++c) {
     const double lam2 = kTwoLayerLam2[c];
     Field<double> lambda("lambda_2layer", kNx, kNy);
-    fill_two_layer(lambda, kLam1, lam2);
-    const double exact_series = harmonic_mean(lambda);
-    const double exact_parallel = arithmetic_mean(lambda);
+    fillTwoLayer(lambda, kLam1, lam2);
+    const double exact_series = harmonicMean(lambda);
+    const double exact_parallel = arithmeticMean(lambda);
     char tag[32];
     std::snprintf(tag, sizeof(tag), "lam2x%g", lam2);
     std::printf("-- two-layer 50/50, lam1=%g lam2=%g: exact series=%.17g "
                 "parallel=%.17g\n",
                 kLam1, lam2, exact_series, exact_parallel);
-    failures += run_laminate_case(grid, lambda, tag, exact_series,
+    failures += runLaminateCase(grid, lambda, tag, exact_series,
                                   exact_parallel);
   }
 
   {
     Field<double> lambda("lambda_5layer", kNx, kNy);
-    fill_five_layer(lambda);
-    const double exact_series = harmonic_mean(lambda);
-    const double exact_parallel = arithmetic_mean(lambda);
+    fillFiveLayer(lambda);
+    const double exact_series = harmonicMean(lambda);
+    const double exact_parallel = arithmeticMean(lambda);
     std::printf("-- five-layer widths (8,16,8,16,16), lambdas "
                 "(1,10,1,1000,1): exact series=%.17g parallel=%.17g\n",
                 exact_series, exact_parallel);
-    failures += run_laminate_case(grid, lambda, "lam5", exact_series,
+    failures += runLaminateCase(grid, lambda, "lam5", exact_series,
                                   exact_parallel);
   }
   return failures;
@@ -489,19 +489,19 @@ static int run_laminate() {
  *
  * \return The number of failed checks.
  */
-static int run_residual() {
+static int runResidual() {
   int failures = 0;
   const SpectralGrid grid(kNx, kNy, kLx, kLy);
   Field<double> lambda("lambda_5layer", kNx, kNy);
-  fill_five_layer(lambda);
-  void* comm = alouette::Runtime::mpi_comm();
-  ThermalCell c2c = make_cell(grid, comm, lambda, alouette::FftKind::C2C,
+  fillFiveLayer(lambda);
+  void* comm = alouette::Runtime::mpiComm();
+  ThermalCell c2c = makeCell(grid, comm, lambda, alouette::FftKind::C2C,
                               false);
-  ThermalCell r2c = make_cell(grid, comm, lambda, alouette::FftKind::R2C,
+  ThermalCell r2c = makeCell(grid, comm, lambda, alouette::FftKind::R2C,
                               false);
   const std::array<double, 3> E = {1.0, 0.0, 0.0};
-  c2c.set_applied_gradient(E);
-  r2c.set_applied_gradient(E);
+  c2c.setAppliedGradient(E);
+  r2c.setAppliedGradient(E);
   const bool converged_c2c = c2c.solve(kResidualIterations, 0.0);
   const bool converged_r2c = r2c.solve(kResidualIterations, 0.0);
   std::printf("-- r2c.residual_parity: five-layer fixture, plain scheme, %d "
@@ -532,7 +532,7 @@ static int run_residual() {
     }
   }
   std::printf("   worst per-component iterate difference: %.3e\n", worst);
-  failures += gold::check_le("residual_parity.iterate", worst,
+  failures += gold::checkLe("residual_parity.iterate", worst,
                              kResidualFieldTol);
   return failures;
 }
@@ -560,27 +560,27 @@ static int run_residual() {
  *
  * \return The number of failed checks.
  */
-static int run_mean_gradient() {
+static int runMeanGradient() {
   int failures = 0;
   const SpectralGrid grid(kNx, kNy, kLx, kLy);
-  void* comm = alouette::Runtime::mpi_comm();
+  void* comm = alouette::Runtime::mpiComm();
 
   // The probe backend of the SAME kind as the cell (A5): its inbox is the
   // only authority on this rank's real slab. It is destroyed before the
   // cell's plan is built so only one plan is alive at a time.
-  std::unique_ptr<alouette::FftBackend> probe = alouette::make_heffte_backend(
+  std::unique_ptr<alouette::FftBackend> probe = alouette::makeHeffteBackend(
       alouette::FftKind::R2C, kNx, kNy, 1, comm);
-  const std::array<int, 3> low = probe->inbox_low();
-  const std::array<int, 3> high = probe->inbox_high();
+  const std::array<int, 3> low = probe->inboxLow();
+  const std::array<int, 3> high = probe->inboxHigh();
   probe.reset();
   Field<double> lambda("lambda_disk", high[0] - low[0] + 1,
                        high[1] - low[1] + 1, high[2] - low[2] + 1);
-  fill_disk_local(lambda, low, kDiskInclusion, kDiskMatrix);
+  fillDiskLocal(lambda, low, kDiskInclusion, kDiskMatrix);
   std::printf("   local real slab: %d x %d x %d at global (%d, %d, %d)\n",
               lambda.extent(0), lambda.extent(1), lambda.extent(2), low[0],
               low[1], low[2]);
 
-  ThermalCell cell = make_cell(grid, comm, lambda, alouette::FftKind::R2C,
+  ThermalCell cell = makeCell(grid, comm, lambda, alouette::FftKind::R2C,
                                true);
   const double ntot = static_cast<double>(kNx) * static_cast<double>(kNy);
   std::printf("-- m4.r2c_mean_gradient_np4: disk inclusion (contrast %g), "
@@ -595,17 +595,17 @@ static int run_mean_gradient() {
   const int loaded[2] = {0, 1};
 
   for (int l = 0; l < 2; ++l) {
-    failures += load_solve_noisy(cell, loads[static_cast<std::size_t>(l)],
+    failures += loadSolveNoisy(cell, loads[static_cast<std::size_t>(l)],
                                  labels[l], kMeanMaxIter, kMeanEtaTol);
     for (int a = 0; a < 2; ++a) {
-      const double mean = alouette::core::cell::global_mean(cell.gradient(a),
+      const double mean = alouette::core::cell::globalMean(cell.gradient(a),
                                                             comm, ntot);
       const double reference = (a == loaded[l]) ? 1.0 : 0.0;
       const std::string name = std::string(tag[l]) + ".mean_eps_" +
                                (a == 0 ? "x" : "y");
       std::printf("   %-12s <eps_%d> = %.17g  (E_%d = %.17g)\n", labels[l], a,
                   mean, a, reference);
-      failures += gold::check_abs(name.c_str(), mean, reference,
+      failures += gold::checkAbs(name.c_str(), mean, reference,
                                   kMeanGradientTol);
     }
   }
@@ -629,7 +629,7 @@ static int run_mean_gradient() {
  * \param tag  GOLD sample prefix.
  * \return The number of failed checks.
  */
-static int compare_geometries(const InterfaceGeometry& c2c,
+static int compareGeometries(const InterfaceGeometry& c2c,
                               const InterfaceGeometry& r2c, const char* tag) {
   int failures = 0;
   double worst = 0.0;
@@ -655,11 +655,11 @@ static int compare_geometries(const InterfaceGeometry& c2c,
   std::printf("   %-16s c2c-vs-r2c normal worst %.3e, f2 mismatches %ld, "
               "band mismatches %ld\n",
               tag, worst, f2_mismatch, band_mismatch);
-  failures += gold::check_le((std::string(tag) + ".normal_c2c_worst").c_str(),
+  failures += gold::checkLe((std::string(tag) + ".normal_c2c_worst").c_str(),
                              worst, kNormalParityTol);
-  failures += gold::check_abs((std::string(tag) + ".f2_mismatches").c_str(),
+  failures += gold::checkAbs((std::string(tag) + ".f2_mismatches").c_str(),
                               static_cast<double>(f2_mismatch), 0.0, 0.5);
-  failures += gold::check_abs(
+  failures += gold::checkAbs(
       (std::string(tag) + ".band_mismatches").c_str(),
       static_cast<double>(band_mismatch), 0.0, 0.5);
   failures += check(c2c.band_voxels == r2c.band_voxels,
@@ -697,7 +697,7 @@ static int compare_geometries(const InterfaceGeometry& c2c,
  * \param wells    The coexistence pair (the fallback's nearest-well split).
  * \return The number of failed checks.
  */
-static int check_analytic_normal(const InterfaceGeometry& geometry,
+static int checkAnalyticNormal(const InterfaceGeometry& geometry,
                                  const Field<double>& phi, const char* tag,
                                  double kx1, double ky1, double a1, double kx2,
                                  double ky2, double a2, double h,
@@ -737,7 +737,7 @@ static int check_analytic_normal(const InterfaceGeometry& geometry,
   std::printf("   %-16s r2c-vs-analytic worst %.3e, stationary %ld, "
               "fallbacks %ld, nz!=0 %ld\n",
               tag, worst, stationary, geometry.fallback_voxels, nz_nonzero);
-  failures += gold::check_le((std::string(tag) + ".analytic_worst").c_str(),
+  failures += gold::checkLe((std::string(tag) + ".analytic_worst").c_str(),
                              worst, kNormalAnalyticTol);
   failures += check(geometry.fallback_voxels == stationary,
                     (std::string(tag) +
@@ -761,7 +761,7 @@ static int check_analytic_normal(const InterfaceGeometry& geometry,
  * \return The wave number, with the upper half mapped to negative
  *         frequencies (the house convention).
  */
-static double wave_number(const SpectralGrid& grid, int image) {
+static double waveNumber(const SpectralGrid& grid, int image) {
   return kTwoPi / grid.Lx *
          static_cast<double>((image <= grid.Nx / 2) ? image
                                                     : image - grid.Nx);
@@ -779,10 +779,10 @@ static double wave_number(const SpectralGrid& grid, int image) {
  *
  * \return The number of failed checks.
  */
-static int run_normal() {
+static int runNormal() {
   int failures = 0;
   const SpectralGrid grid(kNx, kNy, kLx, kLy);
-  void* comm = alouette::Runtime::mpi_comm();
+  void* comm = alouette::Runtime::mpiComm();
   const m6ref::KnownWells wells{};
   PhaseFieldMap map_c2c(grid, comm, wells.c1, wells.c2,
                         alouette::FftKind::C2C);
@@ -796,8 +796,8 @@ static int run_normal() {
   {
     const int image_x = 3;
     const int image_y = 1;
-    const double kx = wave_number(grid, image_x);
-    const double ky = wave_number(grid, image_y);
+    const double kx = waveNumber(grid, image_x);
+    const double ky = waveNumber(grid, image_y);
     const double amplitude = 0.15;
     Field<double> phi("phi", kNx, kNy);
     for (int j = 0; j < grid.Ny; ++j) {
@@ -809,17 +809,17 @@ static int run_normal() {
     }
     const InterfaceGeometry geometry_c2c = map_c2c.compute(phi);
     const InterfaceGeometry geometry_r2c = map_r2c.compute(phi);
-    failures += compare_geometries(geometry_c2c, geometry_r2c, "single_mode");
-    failures += check_analytic_normal(geometry_r2c, phi, "single_mode", kx, ky,
+    failures += compareGeometries(geometry_c2c, geometry_r2c, "single_mode");
+    failures += checkAnalyticNormal(geometry_r2c, phi, "single_mode", kx, ky,
                                       amplitude, 0.0, 0.0, 0.0, h, wells);
   }
 
   // ---- the two modes: no stationary voxel on the 64-grid -------------------
   {
-    const double kx1 = wave_number(grid, 3);
-    const double ky1 = wave_number(grid, 1);
-    const double kx2 = wave_number(grid, 1);
-    const double ky2 = wave_number(grid, 2);
+    const double kx1 = waveNumber(grid, 3);
+    const double ky1 = waveNumber(grid, 1);
+    const double kx2 = waveNumber(grid, 1);
+    const double ky2 = waveNumber(grid, 2);
     const double a1 = 0.06;
     const double a2 = 0.05;
     Field<double> phi("phi", kNx, kNy);
@@ -833,8 +833,8 @@ static int run_normal() {
     }
     const InterfaceGeometry geometry_c2c = map_c2c.compute(phi);
     const InterfaceGeometry geometry_r2c = map_r2c.compute(phi);
-    failures += compare_geometries(geometry_c2c, geometry_r2c, "two_modes");
-    failures += check_analytic_normal(geometry_r2c, phi, "two_modes", kx1, ky1,
+    failures += compareGeometries(geometry_c2c, geometry_r2c, "two_modes");
+    failures += checkAnalyticNormal(geometry_r2c, phi, "two_modes", kx1, ky1,
                                       a1, kx2, ky2, a2, h, wells);
     failures += check(geometry_r2c.fallback_voxels == 0,
                       "the two-mode fixture took an r2c fallback (it has no "
@@ -843,12 +843,12 @@ static int run_normal() {
 
   // ---- the default tilted tanh: parity and the counted monitors only -------
   {
-    const m6ref::TanhFixture tanh = m6ref::make_tilted_tanh();
+    const m6ref::TanhFixture tanh = m6ref::makeTiltedTanh();
     Field<double> phi("phi", kNx, kNy);
-    m6ref::fill_phi(phi, tanh.field);
+    m6ref::fillPhi(phi, tanh.field);
     const InterfaceGeometry geometry_c2c = map_c2c.compute(phi);
     const InterfaceGeometry geometry_r2c = map_r2c.compute(phi);
-    failures += compare_geometries(geometry_c2c, geometry_r2c, "tanh_default");
+    failures += compareGeometries(geometry_c2c, geometry_r2c, "tanh_default");
     failures += check(geometry_r2c.band_voxels == tanh.band_count,
                       "the r2c tanh band disagrees with the m6ref fixture");
   }
@@ -861,18 +861,18 @@ static int run_normal() {
  *             `normal`).
  * \return The number of failed checks, or 2 on an unknown mode.
  */
-static int run_mode(const std::string& mode) {
+static int runMode(const std::string& mode) {
   if (mode == "laminate") {
-    return run_laminate();
+    return runLaminate();
   }
   if (mode == "residual") {
-    return run_residual();
+    return runResidual();
   }
   if (mode == "mean_gradient") {
-    return run_mean_gradient();
+    return runMeanGradient();
   }
   if (mode == "normal") {
-    return run_normal();
+    return runNormal();
   }
   return 2;
 }
@@ -899,7 +899,7 @@ int main(int argc, char** argv) {
   const std::string mode = argv[1];
   int failures = 2;
   try {
-    failures = run_mode(mode);
+    failures = runMode(mode);
   } catch (const std::exception& error) {
     std::fprintf(stderr, "FAIL: %s: %s\n", mode.c_str(), error.what());
     failures = 1;

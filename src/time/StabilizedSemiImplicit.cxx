@@ -49,7 +49,7 @@ struct AbmSourceCacheState {
   std::unordered_map<const StabilizedSemiImplicit*, AbmSourceCacheEntry> entries;
 };
 
-AbmSourceCacheState& abm_source_cache_state() {
+AbmSourceCacheState& abmSourceCacheState() {
   static AbmSourceCacheState state;
   return state;
 }
@@ -64,8 +64,8 @@ thread_local double tls_source_cache_time = 0.0;
  * \param solver Solver instance entering its corrector loop.
  * \param t Stage-end physical time at which the source is cached.
  */
-void begin_abm_source_cache(const StabilizedSemiImplicit* solver, double t) {
-  auto& state = abm_source_cache_state();
+void beginAbmSourceCache(const StabilizedSemiImplicit* solver, double t) {
+  auto& state = abmSourceCacheState();
   std::lock_guard<std::mutex> lock(state.mutex);
   auto& entry = state.entries[solver];
   entry.time = t;
@@ -75,7 +75,7 @@ void begin_abm_source_cache(const StabilizedSemiImplicit* solver, double t) {
 }
 
 /// \brief Deactivate the thread-local ABM corrector source cache scope.
-void end_abm_source_cache() noexcept {
+void endAbmSourceCache() noexcept {
   tls_source_cache_solver = nullptr;
 }
 
@@ -83,8 +83,8 @@ void end_abm_source_cache() noexcept {
  * \brief Release any ABM source cache owned by `solver` on destruction.
  * \param solver Solver instance being destroyed.
  */
-void erase_abm_source_cache(const StabilizedSemiImplicit* solver) noexcept {
-  auto& state = abm_source_cache_state();
+void eraseAbmSourceCache(const StabilizedSemiImplicit* solver) noexcept {
+  auto& state = abmSourceCacheState();
   std::lock_guard<std::mutex> lock(state.mutex);
   state.entries.erase(solver);
 }
@@ -93,7 +93,7 @@ void erase_abm_source_cache(const StabilizedSemiImplicit* solver) noexcept {
 
 namespace {
 
-void validate_step_args(void* mpi_comm, bool distributed_cuda,
+void validateStepArgs(void* mpi_comm, bool distributed_cuda,
                         const detail::StepOpsBase& step_ops,
                         const std::vector<Field<double>>& u, double h,
                         double t) {
@@ -106,10 +106,10 @@ void validate_step_args(void* mpi_comm, bool distributed_cuda,
       throw std::invalid_argument(
           "StabilizedSemiImplicit::advance: t must be finite");
     }
-    for (const auto& f : u) step_ops.check_restart_field(f);
+    for (const auto& f : u) step_ops.checkRestartField(f);
   };
   if (distributed_cuda) {
-    core::collective_guard(mpi_comm, "CUDA step preflight", check);
+    core::collectiveGuard(mpi_comm, "CUDA step preflight", check);
   } else {
     check();
   }
@@ -129,23 +129,23 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     : grid_(grid), model_(&model), dt_(dt), cuda_transport_(transport) {
   // Resolve the communicator ONCE. nullptr is the documented default and means
   // "today's world behaviour", so every existing caller is byte-identical: the
-  // same Runtime::mpi_comm() value is used, at the same points, as before this
+  // same Runtime::mpiComm() value is used, at the same points, as before this
   // parameter existed. A serial micro handle passes MPI_COMM_SELF instead
   // (docs/DESIGN_SLOTH_COUPLING.md 2.2, 3.9), and every collective below --
   // the FFT backend, lyapunov()'s reductions and both checkpoint paths --
   // follows this member rather than re-reading the world communicator.
-  mpi_comm_ = (mpi_comm != nullptr) ? mpi_comm : Runtime::mpi_comm();
+  mpi_comm_ = (mpi_comm != nullptr) ? mpi_comm : Runtime::mpiComm();
   // Check execution before branching into mutually incompatible plan collectives.
   // Sanctioned opaque MPI boundary.
-  const auto comm = core::to_mpi_comm(mpi_comm_);
+  const auto comm = core::toMpiComm(mpi_comm_);
   int ranks = 1;
-  if (cuda_execution_compiled()) {
+  if (cudaExecutionCompiled()) {
     MPI_Comm_size(comm, &ranks);
     if (ranks > 1) {
       const std::array local{static_cast<int>(exec), static_cast<int>(transport)};
       auto root = local;
       MPI_Bcast(root.data(), static_cast<int>(root.size()), MPI_INT, 0, comm);
-      core::collective_guard(mpi_comm_, "solver execution agreement", [&] {
+      core::collectiveGuard(mpi_comm_, "solver execution agreement", [&] {
         if (local != root) throw std::invalid_argument("ranks disagree on execution or transport");
       });
       distributed_cuda_ = exec == ExecutionKind::Cuda;
@@ -157,7 +157,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   bool any_grad = false;
   bool any_lap = false;
   bool any_flux = false;
-  cuda_guard("solver model preflight", [&] {
+  cudaGuard("solver model preflight", [&] {
   // `dt <= 0` alone accepts +inf, and `!(dt > 0)` alone accepts NaN (all NaN
   // comparisons are false); either degenerates every update silently, so
   // finiteness is checked explicitly (audit "Additional concerns" 1).
@@ -165,7 +165,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     throw std::invalid_argument(
         "StabilizedSemiImplicit: dt must be positive and finite");
   }
-  nf = model.n_fields();
+  nf = model.nFields();
   if (nf <= 0) {
     throw std::invalid_argument("StabilizedSemiImplicit: model has no fields");
   }
@@ -173,27 +173,27 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   caps_.clear();
   caps_.reserve(static_cast<std::size_t>(nf));
   for (int a = 0; a < nf; ++a) {
-    const FieldCapabilities cap = model.field_capabilities(a);
+    const FieldCapabilities cap = model.fieldCapabilities(a);
     caps_.push_back(cap);
     any_grad = any_grad || cap.needs_gradient;
     any_lap = any_lap || cap.needs_laplacian;
     any_flux = any_flux || cap.has_flux;
   }
-  need_derivs_ = model.needs_gradients() || any_grad || any_lap;
+  need_derivs_ = model.needsGradients() || any_grad || any_lap;
 
   // D2 (docs/DESIGN_THERMAL_FLUX_TRANSPORT.md): the flux is built from the
-  // derivative view, so `has_flux(a)` when neither `needs_gradients()` nor any
+  // derivative view, so `hasFlux(a)` when neither `needsGradients()` nor any
   // field's `needs_gradient` is set would assemble the flux from absent
   // derivatives. Refuse the combination HERE, loudly, rather than throwing
   // mid-stage or -- worse -- treating whatever the derivative views hold as
   // physics.
-  if (!model.needs_gradients() && !any_grad) {
+  if (!model.needsGradients() && !any_grad) {
     for (int a = 0; a < nf; ++a) {
       if (caps_[static_cast<std::size_t>(a)].has_flux) {
         throw std::invalid_argument(
             "StabilizedSemiImplicit: field " + std::to_string(a) +
-            " declares has_flux() but the model does not declare "
-            "needs_gradients(); the flux needs at least the first derivatives");
+            " declares hasFlux() but the model does not declare "
+            "needsGradients(); the flux needs at least the first derivatives");
       }
     }
   }
@@ -202,7 +202,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   if (exec != ExecutionKind::Host && exec != ExecutionKind::Cuda) {
     throw std::invalid_argument("StabilizedSemiImplicit: unknown execution kind");
   }
-  if (exec == ExecutionKind::Cuda && !cuda_execution_compiled()) {
+  if (exec == ExecutionKind::Cuda && !cudaExecutionCompiled()) {
     throw std::invalid_argument("StabilizedSemiImplicit: CUDA requires ALOUETTE_WITH_GPU=ON");
   }
 
@@ -211,7 +211,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   // box sits in the global index space so that wavenumbers and dealiasing use
   // GLOBAL modes (a rank holding local j owns global mode oy0 + j). The
   // communicator is the solver's own: on the default path it is exactly
-  // Runtime::mpi_comm(), so the decomposition is unchanged; a micro handle
+  // Runtime::mpiComm(), so the decomposition is unchanged; a micro handle
   // passes MPI_COMM_SELF and the cell decomposes over itself (one rank).
   //
   // The kind is the caller's choice (docs/DESIGN_R2C.md D7/A5) and selects
@@ -221,26 +221,26 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
 #ifdef ALOUETTE_HAVE_GPU
   if (exec == ExecutionKind::Cuda) {
     std::string physics;
-    cuda_guard("CUDA model preflight", [&] {
+    cudaGuard("CUDA model preflight", [&] {
       // Hand-written families first: their factory is the one that can carry a
       // runtime parameter pack. The generated registry is the loud fallback.
-      hooks = detail::device_handwritten(model);
-      if (!hooks) hooks = detail::device_thermodynamics(model);
+      hooks = detail::deviceHandwritten(model);
+      if (!hooks) hooks = detail::deviceThermodynamics(model);
       if (need_derivs_ ? hooks->density3 == nullptr : hooks->density == nullptr)
         throw std::invalid_argument("CUDA thermodynamics: missing required density hook");
-      for (int a = 0; a < model.n_fields(); ++a)
+      for (int a = 0; a < model.nFields(); ++a)
         if (caps_[static_cast<std::size_t>(a)].has_flux && hooks->flux == nullptr)
           throw std::invalid_argument("CUDA thermodynamics: missing required flux hook");
-      if (model.has_source() && hooks->source == nullptr)
+      if (model.hasSource() && hooks->source == nullptr)
         throw std::invalid_argument("CUDA thermodynamics: missing required source hook");
-      if (distributed_cuda_) physics = canonical_physics_definition(model.physics_definition());
+      if (distributed_cuda_) physics = canonicalPhysicsDefinition(model.physicsDefinition());
     });
     if (distributed_cuda_) {
       const std::array local{grid_.Lx, grid_.Ly, grid_.Lz, dt_};
       auto reference = local;
       MPI_Bcast(reference.data(), static_cast<int>(reference.size()), MPI_DOUBLE, 0, comm);
       int length = 0;
-      cuda_guard("CUDA model agreement", [&] {
+      cudaGuard("CUDA model agreement", [&] {
         if (physics.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
           throw std::invalid_argument("physics definition exceeds MPI count limit");
         length = static_cast<int>(physics.size());
@@ -248,12 +248,12 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
       });
       MPI_Bcast(&length, 1, MPI_INT, 0, comm);
       auto root = std::string{};
-      cuda_guard("CUDA model agreement buffer", [&] {
+      cudaGuard("CUDA model agreement buffer", [&] {
         root = physics;
         root.resize(static_cast<std::size_t>(length));
       });
       MPI_Bcast(root.data(), length, MPI_CHAR, 0, comm);
-      cuda_guard("CUDA model agreement", [&] {
+      cudaGuard("CUDA model agreement", [&] {
         if (physics != root) throw std::invalid_argument("physics differs between ranks");
       });
     }
@@ -261,21 +261,21 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
 #endif
 
   FieldFft plan(kind, {grid_.Nx, grid_.Ny, grid_.Nz}, mpi_comm_, exec, transport);
-  const auto real_shape = plan.real_shape();
-  const auto spectral_shape = plan.spectral_shape();
+  const auto real_shape = plan.realShape();
+  const auto spectral_shape = plan.spectralShape();
   const auto out_low = plan.origin();
   // Under r2c the outbox and inbox origins coincide (checked by the plan).
   grid_.ox0 = out_low[0];
   grid_.oy0 = out_low[1];
   grid_.oz0 = out_low[2];
-  cuda_guard("CUDA spectral metadata allocation", [&] {
-    step_ops_ = detail::make_step_ops(exec, grid_, std::move(hooks), kind, std::move(plan));
+  cudaGuard("CUDA spectral metadata allocation", [&] {
+    step_ops_ = detail::makeStepOps(exec, grid_, std::move(hooks), kind, std::move(plan));
   });
   const FieldResidency residency = step_ops_->residency();
   const auto [nx, ny, nz] = real_shape;
   const auto [snx, sny, snz] = spectral_shape;
 
-  cuda_guard("CUDA solver buffers", [&] {
+  cudaGuard("CUDA solver buffers", [&] {
   u_.reserve(static_cast<std::size_t>(nf));
   ubl_.reserve(static_cast<std::size_t>(nf));
   nloc_.reserve(static_cast<std::size_t>(nf));
@@ -304,13 +304,13 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
       std::make_unique<Spectrum>("work_hat", snx, sny, snz, residency);
   in_cplx_ =
       std::make_unique<Spectrum>("in_cplx", snx, sny, snz, residency);
-  step_ops_->zero_spectrum(*work_hat_);
-  step_ops_->zero_spectrum(*in_cplx_);
+  step_ops_->zeroSpectrum(*work_hat_);
+  step_ops_->zeroSpectrum(*in_cplx_);
 
   derivs_.n_fields = nf;
   derivs_.dim = (grid_.Nz > 1) ? 3 : 2;
   // Derivatives, allocated ONLY for fields that requested them via
-  // field_capabilities(): non-requesting fields get 0x0x0 placeholders to
+  // fieldCapabilities(): non-requesting fields get 0x0x0 placeholders to
   // preserve flat `a * dim + c` indexing while saving 100% of slab bytes.
   // 2D is Nz == 1, and the z-derivative of anything is then identically zero.
   // The GLOBAL Nz decides, NOT this rank's slab depth: `nz` is the plan's
@@ -352,7 +352,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   }
 
   // Flux buffers (F02), allocated ONLY when some field opts in via
-  // field_capabilities().has_flux: the layout is the FULL n_fields * dim,
+  // fieldCapabilities().has_flux: the layout is the FULL n_fields * dim,
   // indexed a * dim + c (D3's buffer contract -- uniform indexing), with 0-size
   // (0, 0, 0) placeholder slabs for non-opting fields so only opting fields
   // allocate dim * real_bytes. A model without the hook allocates nothing and
@@ -374,8 +374,8 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     }
   }
 
-  step_ops_->band = ubl_view();
-  step_ops_->density = nloc_view();
+  step_ops_->band = ublView();
+  step_ops_->density = nlocView();
   step_ops_->grad = derivs_.grad;
   step_ops_->lap = derivs_.lap;
   for (int a = 0; a < nf; ++a) {
@@ -383,33 +383,33 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     detail::StepOpsBase::zero(ubl_[a]);
     detail::StepOpsBase::zero(nloc_[a]);
     detail::StepOpsBase::zero(src_[a]);
-    step_ops_->zero_spectrum(uhat_[a]);
-    step_ops_->zero_spectrum(nhat_[a]);
-    step_ops_->zero_spectrum(Lhat_[a]);
-    step_ops_->zero_spectrum(Phat_[a]);
+    step_ops_->zeroSpectrum(uhat_[a]);
+    step_ops_->zeroSpectrum(nhat_[a]);
+    step_ops_->zeroSpectrum(Lhat_[a]);
+    step_ops_->zeroSpectrum(Phat_[a]);
     step_ops_->state.emplace_back(std::cref(u_[a]));
     if (step_ops_->model.has_value()) {
       step_ops_->model->symbols(step_ops_->model->parameters.get(), a,
                                 step_ops_->k2, Lhat_[a], Phat_[a]);
     } else {
-      model_->linear_symbol(a, grid_, Lhat_[a]);
-      model_->nonlinear_symbol(a, grid_, Phat_[a]);
+      model_->linearSymbol(a, grid_, Lhat_[a]);
+      model_->nonlinearSymbol(a, grid_, Phat_[a]);
     }
   }
   });
 }
 
 StabilizedSemiImplicit::~StabilizedSemiImplicit() {
-  detail::erase_abm_source_cache(this);
+  detail::eraseAbmSourceCache(this);
 }
 
-SolverWorkload StabilizedSemiImplicit::workload_report() const {
+SolverWorkload StabilizedSemiImplicit::workloadReport() const {
   SolverWorkload report;
-  const CheckpointIntegration integration = integration_metadata();
+  const CheckpointIntegration integration = integrationMetadata();
   report.scheme = integration.scheme;
   report.corrector_steps = integration.corrector_steps;
   report.substeps = (substeps_ > 0) ? substeps_ : 1;
-  report.n_fields = n_fields();
+  report.n_fields = nFields();
   report.derivative_dim = derivs_.dim;
   report.needs_gradients = need_derivs_;
   std::size_t evolving_fields = 0;
@@ -450,10 +450,10 @@ SolverWorkload StabilizedSemiImplicit::workload_report() const {
   report.state_real_bytes = 4 * nf * real_bytes;
   report.state_spectral_bytes = 4 * nf * spectral_bytes;
   report.shared_spectral_bytes = (1 + static_cast<int>(in_cplx_ != nullptr)) * spectral_bytes;
-  if (cuda_execution()) {
-    report.shared_spectral_bytes += step_ops_->metadata_bytes();
+  if (cudaExecution()) {
+    report.shared_spectral_bytes += step_ops_->metadataBytes();
     report.execution = "cuda";
-    report.cuda_fft_workspace_bytes = step_ops_->fft.workspace_bytes();
+    report.cuda_fft_workspace_bytes = step_ops_->fft.workspaceBytes();
     report.cuda_restart_host_staging_bytes = 2 * report.state_payload_bytes;
     report.cuda_restart_candidate_bytes = report.state_payload_bytes;
   }
@@ -468,7 +468,7 @@ SolverWorkload StabilizedSemiImplicit::workload_report() const {
   for (const Field<double>& f : flux_) {
     report.flux_bytes += f.size() * sizeof(double);
   }
-  report.scheme_history_bytes = scheme_history_bytes();
+  report.scheme_history_bytes = schemeHistoryBytes();
 
   // One advance(): state forward, band-limited inverse, nonlinear forward,
   // state inverse, plus the derivative and flux transforms the model asked
@@ -481,11 +481,11 @@ SolverWorkload StabilizedSemiImplicit::workload_report() const {
   report.derivative_inverse = deriv_inverses;
   report.flux_forward = active_flux_fields *
                         static_cast<std::size_t>(derivs_.dim);
-  report.source_forward = model_->has_source() ? evolving_fields : 0;
+  report.source_forward = model_->hasSource() ? evolving_fields : 0;
   return report;
 }
 
-ConstFields StabilizedSemiImplicit::ubl_view() const {
+ConstFields StabilizedSemiImplicit::ublView() const {
   ConstFields v;
   v.reserve(ubl_.size());
   for (const auto& f : ubl_) {
@@ -494,7 +494,7 @@ ConstFields StabilizedSemiImplicit::ubl_view() const {
   return v;
 }
 
-Fields StabilizedSemiImplicit::nloc_view() {
+Fields StabilizedSemiImplicit::nlocView() {
   Fields v;
   v.reserve(nloc_.size());
   for (auto& f : nloc_) {
@@ -503,7 +503,7 @@ Fields StabilizedSemiImplicit::nloc_view() {
   return v;
 }
 
-Fields StabilizedSemiImplicit::flux_view() {
+Fields StabilizedSemiImplicit::fluxView() {
   Fields v;
   v.reserve(flux_.size());
   for (auto& f : flux_) {
@@ -512,12 +512,12 @@ Fields StabilizedSemiImplicit::flux_view() {
   return v;
 }
 
-void StabilizedSemiImplicit::apply_dealias(
+void StabilizedSemiImplicit::applyDealias(
     Field<std::complex<double>>& f) const {
   if (!dealias_) {
     return;
   }
-  step_ops_->copy_filtered(f, f, true);
+  step_ops_->copyFiltered(f, f, true);
 }
 
 void StabilizedSemiImplicit::step() {
@@ -529,26 +529,26 @@ void StabilizedSemiImplicit::step() {
     // unhoisted so byte-stable MONO-1 schedules (FftKind::C2C under
     // ALOUETTE_MONOTONE_STRICT=1) preserve exact FNV1a roundoff, while still
     // hoisting step-argument validation out of the substep loop.
-    validate_step_args(mpi_comm_, distributed_cuda_, *step_ops_, u_, h,
+    validateStepArgs(mpi_comm_, distributed_cuda_, *step_ops_, u_, h,
                        time_ + static_cast<double>(nsub - 1) * h);
-    if (fft_kind() == FftKind::R2C) {
-      forward_state();
+    if (fftKind() == FftKind::R2C) {
+      forwardState();
       for (int s = 0; s < nsub; ++s) {
         const double t = time_ + static_cast<double>(s) * h;
-        compute_nhat(t);
-        apply_update(h, t);
+        computeNhat(t);
+        applyUpdate(h, t);
       }
-      inverse_state();
+      inverseState();
     } else {
       for (int s = 0; s < nsub; ++s) {
         const double t = time_ + static_cast<double>(s) * h;
-        forward_state();
-        compute_nhat(t);
-        apply_update(h, t);
-        inverse_state();
+        forwardState();
+        computeNhat(t);
+        applyUpdate(h, t);
+        inverseState();
       }
     }
-    if (cuda_execution()) step_ops_->fence();
+    if (cudaExecution()) step_ops_->fence();
     time_ += dt_;
     return;
   }
@@ -558,56 +558,56 @@ void StabilizedSemiImplicit::step() {
 
 void StabilizedSemiImplicit::advance(double h, double t) {
   // A06 (the 2026-11-09 audit): the same predicate as the constructor and
-  // set_dt. `h <= 0` alone accepts +inf, and `!(h > 0)` alone accepts NaN
+  // setDt. `h <= 0` alone accepts +inf, and `!(h > 0)` alone accepts NaN
   // (all NaN comparisons are false). `h` scales every update and `t` feeds
   // the manufactured source, so one bad call silently corrupts every field.
   // The clock is NOT touched here: advance is the low-level stage primitive,
   // step() is the clock-advancing one.
-  validate_step_args(mpi_comm_, distributed_cuda_, *step_ops_, u_, h, t);
-  forward_state();
-  compute_nhat(t);
-  // t is the stage START. apply_update also receives it so a corrector can
+  validateStepArgs(mpi_comm_, distributed_cuda_, *step_ops_, u_, h, t);
+  forwardState();
+  computeNhat(t);
+  // t is the stage START. applyUpdate also receives it so a corrector can
   // evaluate time-dependent terms at the stage END t + h, which the outer
   // clock time_ cannot give during substeps (audit F06).
-  apply_update(h, t);
-  inverse_state();
-  if (cuda_execution()) step_ops_->fence();
+  applyUpdate(h, t);
+  inverseState();
+  if (cudaExecution()) step_ops_->fence();
 }
 
-void StabilizedSemiImplicit::forward_state() {
-  const int nf = n_fields();
+void StabilizedSemiImplicit::forwardState() {
+  const int nf = nFields();
   for (int a = 0; a < nf; ++a) {
-    // The LIVE state goes in directly: FieldFft::forward_unchecked is read-only
+    // The LIVE state goes in directly: FieldFft::forwardUnchecked is read-only
     // on its real input (stages into scratch for r2c and embeds for c2c).
     forward(u_[a], uhat_[a]);
   }
 }
 
 void StabilizedSemiImplicit::forward(const Field<double>& in, Spectrum& out) const {
-  step_ops_->fft.forward_unchecked(in, out);
+  step_ops_->fft.forwardUnchecked(in, out);
 }
 
 void StabilizedSemiImplicit::inverse(const Spectrum& in, Field<double>& out) const {
-  step_ops_->fft.inverse_unchecked(in, out);
+  step_ops_->fft.inverseUnchecked(in, out);
 }
 
-void StabilizedSemiImplicit::compute_derivs(
+void StabilizedSemiImplicit::computeDerivs(
     int a, const Field<std::complex<double>>& src_hat) {
   const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
   if (cap.needs_laplacian) {
-    step_ops_->laplacian_symbol(src_hat, *in_cplx_);
+    step_ops_->laplacianSymbol(src_hat, *in_cplx_);
     inverse(*in_cplx_, lap_[static_cast<std::size_t>(a)]);
   }
   if (cap.needs_gradient) {
     for (int c = 0; c < derivs_.dim; ++c) {
-      step_ops_->derivative_symbol(c, src_hat, *in_cplx_);
+      step_ops_->derivativeSymbol(c, src_hat, *in_cplx_);
       inverse(*in_cplx_, grad_[static_cast<std::size_t>(a) * derivs_.dim + c]);
     }
   }
 }
 
-void StabilizedSemiImplicit::compute_nhat(double t) {
-  const int nf = n_fields();
+void StabilizedSemiImplicit::computeNhat(double t) {
+  const int nf = nFields();
   // Every buffer touched in this function is spectral except the inverse
   // targets (ubl_, nloc_ are written by the plan / the model): the copy
   // from uhat_, the dealiasing, the P_a multiply, the flux accumulation and
@@ -618,7 +618,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
 
   // Band-limited copies used to evaluate the nonlinear term.
   for (int a = 0; a < nf; ++a) {
-    step_ops_->copy_filtered(uhat_[a], *work_hat_, dealias_);
+    step_ops_->copyFiltered(uhat_[a], *work_hat_, dealias_);
     inverse(*work_hat_, ubl_[a]);
 
     // Derivatives of the SAME band-limited field the model is shown, taken from
@@ -626,7 +626,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
     // them from ubl_ instead would reintroduce the aliasing that the filter
     // just removed.
     if (need_derivs_) {
-      compute_derivs(a, *work_hat_);
+      computeDerivs(a, *work_hat_);
     }
   }
 
@@ -644,14 +644,14 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       }
     };
     if (dev_model.can_fail_locally) {
-      cuda_guard("CUDA nonlinear density", eval_density);
+      cudaGuard("CUDA nonlinear density", eval_density);
     } else {
       eval_density();
     }
   } else if (need_derivs_) {
-    model_->explicit_rhs(ubl_view(), derivs_, nloc_view());
+    model_->explicitRhs(ublView(), derivs_, nlocView());
   } else {
-    model_->explicit_rhs(ubl_view(), nloc_view());
+    model_->explicitRhs(ublView(), nlocView());
   }
 
   // Spectral explicit term Nhat_a = P_a . FFT(n_a).
@@ -660,18 +660,18 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       continue;
     }
     forward(nloc_[a], nhat_[a]);
-    apply_dealias(nhat_[a]);
+    applyDealias(nhat_[a]);
     step_ops_->multiply(nhat_[a], Phat_[a]);
   }
 
   // Flux-divergence terms (audit F02, D3). Added AFTER the P_a multiply above
   // and NOT subject to P_a: the transport is one divergence of a pointwise
   // flux, not a density. The k = 0 coefficient of sum_c i k_c FT(J_c) vanishes
-  // identically, so a field with has_flux() cannot change its total on ANY
+  // identically, so a field with hasFlux() cannot change its total on ANY
   // grid, whatever the aliasing in the flux samples -- the structural
   // conservation the expanded pointwise form `a lap v + grad a . grad v`
   // cannot have. Evaluated from the same band-limited fields the density saw
-  // (ubl_view), and a model with no opting field never reaches this block
+  // (ublView), and a model with no opting field never reaches this block
   // (flux_ is empty: no buffers, no transforms, byte-identical path).
   bool any_active_flux = false;
   if (!flux_.empty()) {
@@ -684,22 +684,22 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
     }
   }
   if (any_active_flux) {
-    Fields J = flux_view();
+    Fields J = fluxView();
     if (step_ops_->model.has_value()) {
       const auto& dev_model = *step_ops_->model;
       auto eval_flux = [&] {
         if (dev_model.flux == nullptr) {
-          throw std::logic_error("CUDA model declares has_flux but has no device flux hook");
+          throw std::logic_error("CUDA model declares hasFlux but has no device flux hook");
         }
         dev_model.flux(dev_model.parameters.get(), step_ops_->band, derivs_.grad, J);
       };
       if (dev_model.can_fail_locally) {
-        cuda_guard("CUDA flux density", eval_flux);
+        cudaGuard("CUDA flux density", eval_flux);
       } else {
         eval_flux();
       }
     } else {
-      model_->flux_density(ubl_view(), derivs_, J);
+      model_->fluxDensity(ublView(), derivs_, J);
     }
     for (int a = 0; a < nf; ++a) {
       const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
@@ -713,18 +713,18 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
         // Per-component dealias BEFORE the i k_c multiply (D3); the k=0
         // coefficient of i*k_c is exactly zero, so the assembled divergence
         // conserves structurally on any grid (audit F02).
-        step_ops_->copy_filtered(*work_hat_, *work_hat_, dealias_);
-        step_ops_->multiply_ik_inplace(c, *work_hat_);
+        step_ops_->copyFiltered(*work_hat_, *work_hat_, dealias_);
+        step_ops_->multiplyIkInplace(c, *work_hat_);
         step_ops_->add(nhat_[a], *work_hat_);
       }
     }
   }
 
-  if (model_->has_source()) {
+  if (model_->hasSource()) {
     detail::AbmSourceCacheEntry* cache_entry = nullptr;
     if (detail::tls_source_cache_solver == this &&
         detail::tls_source_cache_time == t) {
-      auto& state = detail::abm_source_cache_state();
+      auto& state = detail::abmSourceCacheState();
       std::lock_guard<std::mutex> lock(state.mutex);
       auto it = state.entries.find(this);
       if (it != state.entries.end()) {
@@ -764,7 +764,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
         }
       };
       if (dev_model.can_fail_locally) {
-        cuda_guard("CUDA source", eval_sources);
+        cudaGuard("CUDA source", eval_sources);
       } else {
         eval_sources();
       }
@@ -782,7 +782,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       }
       forward(src_[a], *work_hat_);
       if (cache_entry != nullptr) {
-        step_ops_->copy_spectrum(*work_hat_, cache_entry->hat[static_cast<std::size_t>(a)]);
+        step_ops_->copySpectrum(*work_hat_, cache_entry->hat[static_cast<std::size_t>(a)]);
       }
       step_ops_->add(nhat_[a], *work_hat_);
     }
@@ -792,8 +792,8 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
   }
 }
 
-void StabilizedSemiImplicit::inverse_state() {
-  const int nf = n_fields();
+void StabilizedSemiImplicit::inverseState() {
+  const int nf = nFields();
   for (int a = 0; a < nf; ++a) {
     if (caps_[static_cast<std::size_t>(a)].frozen) {
       continue;
@@ -802,15 +802,15 @@ void StabilizedSemiImplicit::inverse_state() {
   }
 }
 
-detail::StepOpsBase* StabilizedSemiImplicit::step_ops() noexcept {
+detail::StepOpsBase* StabilizedSemiImplicit::stepOps() noexcept {
   return step_ops_.get();
 }
 
-const detail::StepOpsBase* StabilizedSemiImplicit::step_ops() const noexcept {
+const detail::StepOpsBase* StabilizedSemiImplicit::stepOps() const noexcept {
   return step_ops_.get();
 }
 
-detail::DeviceStep* StabilizedSemiImplicit::cuda_step() noexcept {
+detail::DeviceStep* StabilizedSemiImplicit::cudaStep() noexcept {
 #ifdef ALOUETTE_HAVE_GPU
   return dynamic_cast<detail::DeviceStep*>(step_ops_.get());
 #else
@@ -818,16 +818,16 @@ detail::DeviceStep* StabilizedSemiImplicit::cuda_step() noexcept {
 #endif
 }
 
-bool StabilizedSemiImplicit::cuda_execution() const noexcept {
+bool StabilizedSemiImplicit::cudaExecution() const noexcept {
   return step_ops_ != nullptr && step_ops_->residency() == FieldResidency::Device;
 }
 
-void StabilizedSemiImplicit::apply_update(double h, double) {
+void StabilizedSemiImplicit::applyUpdate(double h, double) {
   // The stage time is unused by the base rule: the manufactured source was
-  // already folded into nhat_ by compute_nhat(t). It is in the signature for
+  // already folded into nhat_ by computeNhat(t). It is in the signature for
   // subclasses whose corrector evaluates the source at the stage END t + h
   // (audit F06). Named parameters live in the header.
-  const int nf = n_fields();
+  const int nf = nFields();
   for (int a = 0; a < nf; ++a) {
     if (caps_[static_cast<std::size_t>(a)].frozen) {
       continue;
@@ -836,7 +836,7 @@ void StabilizedSemiImplicit::apply_update(double h, double) {
   }
 }
 
-void StabilizedSemiImplicit::ensure_lyapunov_scratch() const {
+void StabilizedSemiImplicit::ensureLyapunovScratch() const {
   // The bulk density is REAL (inbox extents); the transform buffer is
   // SPECTRAL (outbox extents -- halved along x under r2c).
   const int nx = lnx();
@@ -872,39 +872,39 @@ double StabilizedSemiImplicit::lyapunov() const {
   //
   // Everything is a GLOBAL reduction over the local slabs, so the value does
   // not depend on the decomposition (AGENTS.md rule 8). The communicator is
-  // the solver's: the default path resolves to exactly Runtime::mpi_comm(),
+  // the solver's: the default path resolves to exactly Runtime::mpiComm(),
   // while a serial micro handle (MPI_COMM_SELF) reduces over itself and never
   // touches the macro communicator.
   if (!lyap_bulk_ || !lyap_hat_) {
-    cuda_guard("CUDA Lyapunov buffers", [&] { ensure_lyapunov_scratch(); });
+    cudaGuard("CUDA Lyapunov buffers", [&] { ensureLyapunovScratch(); });
   }
 
   // Reinterpreting because this is the documented void* <-> MPI_Comm boundary
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+  MPI_Comm comm = core::toMpiComm(mpi_comm_);
   double local_bulk = 0.0;
   double local_grad = 0.0;
   if (step_ops_->model.has_value()) {
     const auto& dev_model = *step_ops_->model;
-    cuda_guard("CUDA Lyapunov bulk", [&] {
+    cudaGuard("CUDA Lyapunov bulk", [&] {
       dev_model.bulk(dev_model.parameters.get(), step_ops_->state, *lyap_bulk_);
-      const auto [bulk, finite] = step_ops_->sum_finite(*lyap_bulk_);
+      const auto [bulk, finite] = step_ops_->sumFinite(*lyap_bulk_);
       local_bulk = finite ? bulk : std::numeric_limits<double>::quiet_NaN();
     });
-    for (int a = 0; a < n_fields(); ++a) {
+    for (int a = 0; a < nFields(); ++a) {
       const auto kappa = dev_model.kappa[a];
       if (kappa == 0.0) continue;
       forward(u_[a], *lyap_hat_);
-      local_grad += step_ops_->gradient_sum(grid_, *lyap_hat_, kappa);
+      local_grad += step_ops_->gradientSum(grid_, *lyap_hat_, kappa);
     }
   } else {
-    model_->bulk_density(step_ops_->state, *lyap_bulk_);
-    const auto [bulk, finite] = step_ops_->sum_finite(*lyap_bulk_);
+    model_->bulkDensity(step_ops_->state, *lyap_bulk_);
+    const auto [bulk, finite] = step_ops_->sumFinite(*lyap_bulk_);
     local_bulk = finite ? bulk : std::numeric_limits<double>::quiet_NaN();
-    for (int a = 0; a < n_fields(); ++a) {
-      const double kappa = model_->gradient_coeff(a);
+    for (int a = 0; a < nFields(); ++a) {
+      const double kappa = model_->gradientCoeff(a);
       if (kappa == 0.0) continue;
       forward(u_[a], *lyap_hat_);
-      local_grad += step_ops_->gradient_sum(grid_, *lyap_hat_, kappa);
+      local_grad += step_ops_->gradientSum(grid_, *lyap_hat_, kappa);
     }
   }
 
@@ -922,14 +922,14 @@ double StabilizedSemiImplicit::lyapunov() const {
   return bulk * dV + grad * (dV / cells);
 }
 
-StateDiagnostics StabilizedSemiImplicit::state_diagnostics(int a) const {
+StateDiagnostics StabilizedSemiImplicit::stateDiagnostics(int a) const {
   double sum = 0.0;
   bool finite = true;
   bool ok = true;
   std::string message;
   try {
     const auto& state = field(a);
-    const auto local = step_ops_->sum_finite(state);
+    const auto local = step_ops_->sumFinite(state);
     sum = local.first;
     finite = local.second;
   } catch (const std::exception& error) {
@@ -939,83 +939,83 @@ StateDiagnostics StabilizedSemiImplicit::state_diagnostics(int a) const {
   const double local[] = {ok ? sum : 0.0, finite ? 0.0 : 1.0, ok ? 0.0 : 1.0};
   double global[3]{};
   // Sanctioned opaque MPI boundary, consistent with lyapunov().
-  MPI_Allreduce(local, global, 3, MPI_DOUBLE, MPI_SUM, core::to_mpi_comm(mpi_comm_));
+  MPI_Allreduce(local, global, 3, MPI_DOUBLE, MPI_SUM, core::toMpiComm(mpi_comm_));
   if (global[2] != 0.0) {
-    throw std::runtime_error(core::collective_failure(ok, message, mpi_comm_));
+    throw std::runtime_error(core::collectiveFailure(ok, message, mpi_comm_));
   }
   finite = global[1] == 0.0;
   return {finite ? global[0] * (grid_.dx * grid_.dy * grid_.dz)
                  : std::numeric_limits<double>::quiet_NaN(), finite};
 }
 
-FftKind StabilizedSemiImplicit::fft_kind() const noexcept {
+FftKind StabilizedSemiImplicit::fftKind() const noexcept {
   return step_ops_->hermitian ? FftKind::R2C : FftKind::C2C;
 }
 
-std::vector<Field<double>> StabilizedSemiImplicit::stage_host_state() const {
+std::vector<Field<double>> StabilizedSemiImplicit::stageHostState() const {
   std::vector<Field<double>> staging;
-  core::collective_guard(mpi_comm_, "checkpoint write buffers", [&] {
+  core::collectiveGuard(mpi_comm_, "checkpoint write buffers", [&] {
     staging.reserve(u_.size());
     for (std::size_t a = 0; a < u_.size(); ++a) {
       const auto name = "u" + std::to_string(a);
-      step_ops_->check_restart_field(u_[a]);
+      step_ops_->checkRestartField(u_[a]);
       staging.emplace_back(name, lnx(), lny(), lnz());
-      staging.back().copy_from(u_[a]);
+      staging.back().copyFrom(u_[a]);
     }
   });
   return staging;
 }
 
-void StabilizedSemiImplicit::check_restart_target() const {
-  core::collective_guard(mpi_comm_, "checkpoint read buffers", [&] {
+void StabilizedSemiImplicit::checkRestartTarget() const {
+  core::collectiveGuard(mpi_comm_, "checkpoint read buffers", [&] {
     for (const auto& f : u_) {
-      step_ops_->check_restart_field(f);
+      step_ops_->checkRestartField(f);
     }
   });
 }
 
-void StabilizedSemiImplicit::restore_host_state(
+void StabilizedSemiImplicit::restoreHostState(
     const std::vector<Field<double>>& host_fields, double time,
     const std::string& path, const CheckpointInfo& info,
     const CheckpointRestartOptions& options) {
-  core::collective_guard(mpi_comm_, "restore_host_state preflight", [&] {
+  core::collectiveGuard(mpi_comm_, "restoreHostState preflight", [&] {
     if (host_fields.size() != u_.size()) {
       throw std::invalid_argument(
-          "restore_host_state: field count does not match solver");
+          "restoreHostState: field count does not match solver");
     }
     for (std::size_t a = 0; a < u_.size(); ++a) {
       if (host_fields[a].residency() != FieldResidency::Host) {
         throw std::invalid_argument(
-            "restore_host_state: staged fields must be Host-resident");
+            "restoreHostState: staged fields must be Host-resident");
       }
       if (host_fields[a].shape3() != u_[a].shape3()) {
         throw std::invalid_argument(
-            "restore_host_state: staged field shape does not match solver");
+            "restoreHostState: staged field shape does not match solver");
       }
     }
   });
-  if (cuda_execution()) {
+  if (cudaExecution()) {
     // Validation, device allocations, uploads, and all metadata allocations
     // must finish before publishing any state. The Device stage caches references
     // to these Field handles; keep their addresses stable.
-    cuda_guard("CUDA restart payload", [&] {
+    cudaGuard("CUDA restart payload", [&] {
       for (const auto& f : host_fields) {
         if (!std::all_of(f.data(), f.data() + f.size(),
                          [](double x) { return std::isfinite(x); })) {
           throw std::runtime_error(
-              "read_checkpoint: nonfinite CUDA restart payload");
+              "readCheckpoint: nonfinite CUDA restart payload");
         }
       }
     });
     std::vector<Field<double>> candidates;
     CheckpointInfo recorded;
     std::string recorded_path;
-    cuda_guard("CUDA restart candidates", [&] {
+    cudaGuard("CUDA restart candidates", [&] {
       candidates.reserve(u_.size());
       for (std::size_t a = 0; a < u_.size(); ++a) {
         candidates.emplace_back("u_" + std::to_string(a), lnx(), lny(), lnz(),
                                 FieldResidency::Device);
-        candidates.back().copy_from(host_fields[a]);
+        candidates.back().copyFrom(host_fields[a]);
       }
       recorded = info;
       recorded_path = path;
@@ -1024,7 +1024,7 @@ void StabilizedSemiImplicit::restore_host_state(
     static_assert(std::is_nothrow_move_assignable_v<CheckpointInfo>);
     for (std::size_t a = 0; a < u_.size(); ++a) std::swap(u_[a], candidates[a]);
     time_ = time;
-    reset_checkpoint_history();
+    resetCheckpointHistory();
     restart_info_ = std::move(recorded);
     restart_options_ = options;
     restart_path_ = std::move(recorded_path);
@@ -1032,30 +1032,30 @@ void StabilizedSemiImplicit::restore_host_state(
   }
   CheckpointInfo recorded;
   std::string recorded_path;
-  core::collective_guard(mpi_comm_, "restore_host_state metadata", [&] {
+  core::collectiveGuard(mpi_comm_, "restoreHostState metadata", [&] {
     recorded = info;
     recorded_path = path;
   });
   static_assert(std::is_nothrow_move_assignable_v<CheckpointInfo>);
   for (std::size_t a = 0; a < u_.size(); ++a) {
-    u_[a].copy_from(host_fields[a]);
+    u_[a].copyFrom(host_fields[a]);
   }
   time_ = time;
-  reset_checkpoint_history();
+  resetCheckpointHistory();
   restart_info_ = std::move(recorded);
   restart_options_ = options;
   restart_path_ = std::move(recorded_path);
 }
 
-void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
-  save_solver_checkpoint(*this, path);
+void StabilizedSemiImplicit::saveCheckpoint(const std::string& path) const {
+  saveSolverCheckpoint(*this, path);
 }
 
-void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
-  load_solver_checkpoint(*this, path, CheckpointRestartOptions{});
+void StabilizedSemiImplicit::loadCheckpoint(const std::string& path) {
+  loadSolverCheckpoint(*this, path, CheckpointRestartOptions{});
 }
 
-IntegrationMetadata StabilizedSemiImplicit::integration_metadata() const {
+IntegrationMetadata StabilizedSemiImplicit::integrationMetadata() const {
   IntegrationMetadata data;
   data.version = IntegrationMetadata::kCurrentVersion;
   data.scheme = "stabilized_semi_implicit";
@@ -1066,28 +1066,28 @@ IntegrationMetadata StabilizedSemiImplicit::integration_metadata() const {
   return data;
 }
 
-void StabilizedSemiImplicit::reset_checkpoint_history() noexcept {}
+void StabilizedSemiImplicit::resetCheckpointHistory() noexcept {}
 
-CheckpointHistoryPayload StabilizedSemiImplicit::stage_checkpoint_history() const {
+CheckpointHistoryPayload StabilizedSemiImplicit::stageCheckpointHistory() const {
   return {};
 }
 
-void StabilizedSemiImplicit::restore_checkpoint_history(
+void StabilizedSemiImplicit::restoreCheckpointHistory(
     const CheckpointHistoryPayload& /*payload*/) {}
 
-CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
+CheckpointInfo StabilizedSemiImplicit::loadCheckpoint(
     const std::string& path, const CheckpointRestartOptions& options) {
-  return load_solver_checkpoint(*this, path, options);
+  return loadSolverCheckpoint(*this, path, options);
 }
 
-std::string StabilizedSemiImplicit::run_manifest(
+std::string StabilizedSemiImplicit::runManifest(
     const std::string& driver_json) const {
-  return build_run_manifest(*this, driver_json);
+  return buildRunManifest(*this, driver_json);
 }
 
-void StabilizedSemiImplicit::write_run_manifest(
+void StabilizedSemiImplicit::writeRunManifest(
     const std::string& path, const std::string& driver_json) const {
-  alouette::write_run_manifest(*this, path, driver_json);
+  alouette::writeRunManifest(*this, path, driver_json);
 }
 
 }  // namespace alouette

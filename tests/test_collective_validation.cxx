@@ -81,11 +81,11 @@ struct Slab {
  * \param comm The communicator (the house's opaque `void*`).
  * \return The local slab.
  */
-Slab local_slab(const SpectralGrid& grid, void* comm) {
+Slab localSlab(const SpectralGrid& grid, void* comm) {
   const std::unique_ptr<alouette::FftBackend> backend =
-      alouette::make_heffte_backend_c2c(grid.Nx, grid.Ny, grid.Nz, comm);
-  const std::array<int, 3> low = backend->inbox_low();
-  const std::array<int, 3> high = backend->inbox_high();
+      alouette::makeHeffteBackendC2c(grid.Nx, grid.Ny, grid.Nz, comm);
+  const std::array<int, 3> low = backend->inboxLow();
+  const std::array<int, 3> high = backend->inboxHigh();
   Slab slab;
   slab.nx = high[0] - low[0] + 1;
   slab.ny = high[1] - low[1] + 1;
@@ -102,7 +102,7 @@ Slab local_slab(const SpectralGrid& grid, void* comm) {
  *
  * \param phi The field (overwritten; any local shape).
  */
-void fill_fixture(Field<double>& phi) {
+void fillFixture(Field<double>& phi) {
   const double h = kL / kN;
   for (int k = 0; k < phi.extent(2); ++k) {
     for (int j = 0; j < phi.extent(1); ++j) {
@@ -123,7 +123,7 @@ void fill_fixture(Field<double>& phi) {
  * \param phi The field.
  * \return The number of voxels with `c1 < phi < c2`.
  */
-long count_band(const Field<double>& phi) {
+long countBand(const Field<double>& phi) {
   long count = 0;
   for (int k = 0; k < phi.extent(2); ++k) {
     for (int j = 0; j < phi.extent(1); ++j) {
@@ -148,7 +148,7 @@ long count_band(const Field<double>& phi) {
  *
  * \return The minimum over the columns whose value lies in the strict band.
  */
-double min_band_gradient() {
+double minBandGradient() {
   const double h = kL / kN;
   double minimum = std::numeric_limits<double>::max();
   for (int i = 0; i < kN; ++i) {
@@ -239,7 +239,7 @@ bool contains(const std::string& haystack, const std::string& needle) {
  * \param text The message.
  * \return Its 64-bit hash.
  */
-unsigned long long message_hash(const std::string& text) {
+unsigned long long messageHash(const std::string& text) {
   unsigned long long hash = 1469598103934665603ull;
   for (const char raw : text) {
     hash ^= static_cast<unsigned char>(raw);
@@ -258,8 +258,8 @@ unsigned long long message_hash(const std::string& text) {
  * \param text The locally caught message.
  * \return 1 when the ranks disagree, 0 otherwise.
  */
-int ranks_disagree(const std::string& text) {
-  const unsigned long long local = message_hash(text);
+int ranksDisagree(const std::string& text) {
+  const unsigned long long local = messageHash(text);
   unsigned long long minimum = 0;
   unsigned long long maximum = 0;
   MPI_Allreduce(&local, &minimum, 1, MPI_UNSIGNED_LONG_LONG, MPI_MIN,
@@ -278,10 +278,10 @@ int ranks_disagree(const std::string& text) {
  * \param slab This rank's slab.
  * \return The number of failed checks on this rank.
  */
-int case_positive(int rank, int np, PhaseFieldMap& map, const Slab& slab) {
+int casePositive(int rank, int np, PhaseFieldMap& map, const Slab& slab) {
   int failures = 0;
   Field<double> phi("phi", slab.nx, slab.ny, slab.nz);
-  fill_fixture(phi);
+  fillFixture(phi);
 
   std::optional<InterfaceGeometry> geometry;
   const Refusal outcome = capture([&] { geometry.emplace(map.compute(phi)); });
@@ -304,15 +304,15 @@ int case_positive(int rank, int np, PhaseFieldMap& map, const Slab& slab) {
                       rank);
   }
 
-  const long local_band = count_band(phi);
+  const long local_band = countBand(phi);
   long global_band = 0;
   MPI_Allreduce(&local_band, &global_band, 1, MPI_LONG, MPI_SUM,
                 MPI_COMM_WORLD);
   failures += check(g.band_voxels == global_band,
-                    "band_voxels is not the global band count", rank);
+                    "bandVoxels is not the global band count", rank);
   if (np > 1) {
     failures += check(g.band_voxels != local_band,
-                      "band_voxels equals THIS rank's local count (the monitor "
+                      "bandVoxels equals THIS rank's local count (the monitor "
                       "is not a global reduction)",
                       rank);
   }
@@ -320,10 +320,10 @@ int case_positive(int rank, int np, PhaseFieldMap& map, const Slab& slab) {
                     "the band is not a proper subset of the grid", rank);
   failures += check(g.fallback_voxels == 0,
                     "the fixture took a sub-floor fallback", rank);
-  const double floor_min = min_band_gradient();
+  const double floor_min = minBandGradient();
   failures += check(floor_min > kGradFloor,
                     "the fixture's analytic minimum |grad| is below the floor "
-                    "(fallback_voxels == 0 is no longer defended)",
+                    "(fallbackVoxels == 0 is no longer defended)",
                     rank);
 
   say(rank, "CASE 1 positive: no throw; band=" + std::to_string(g.band_voxels) +
@@ -349,11 +349,11 @@ int case_positive(int rank, int np, PhaseFieldMap& map, const Slab& slab) {
  * \param slab        This rank's slab.
  * \return The number of failed checks on this rank.
  */
-int case_nan(int rank, int inject_rank, PhaseFieldMap& map,
+int caseNan(int rank, int inject_rank, PhaseFieldMap& map,
              const Slab& slab) {
   int failures = 0;
   Field<double> phi("phi", slab.nx, slab.ny, slab.nz);
-  fill_fixture(phi);
+  fillFixture(phi);
   if (rank == inject_rank) {
     phi.host(1, 1, 0) = std::numeric_limits<double>::quiet_NaN();
   }
@@ -376,7 +376,7 @@ int case_nan(int rank, int inject_rank, PhaseFieldMap& map,
   failures += check(contains(outcome.message, "is not finite"),
                     label + ": the message is not the non-finite refusal",
                     rank);
-  failures += ranks_disagree(outcome.message);
+  failures += ranksDisagree(outcome.message);
   say(rank, label +
                 (outcome.threw ? ": caught std::invalid_argument: "
                                : ": DID NOT THROW: ") +
@@ -396,7 +396,7 @@ int case_nan(int rank, int inject_rank, PhaseFieldMap& map,
  * \param comm The communicator.
  * \return The number of failed checks on this rank.
  */
-int case_constructor(int rank, const SpectralGrid& grid, void* comm) {
+int caseConstructor(int rank, const SpectralGrid& grid, void* comm) {
   int failures = 0;
   std::unique_ptr<PhaseFieldMap> map;
   const Refusal outcome = capture([&] {
@@ -432,7 +432,7 @@ int case_constructor(int rank, const SpectralGrid& grid, void* comm) {
  * \param slab This rank's slab.
  * \return The number of failed checks on this rank.
  */
-int case_extent(int rank, PhaseFieldMap& map, const Slab& slab) {
+int caseExtent(int rank, PhaseFieldMap& map, const Slab& slab) {
   int failures = 0;
   const bool buildable = slab.ny >= 2;
   failures += check(buildable, "CASE 5 needs a slab at least 2 rows deep",
@@ -442,7 +442,7 @@ int case_extent(int rank, PhaseFieldMap& map, const Slab& slab) {
   }
   Field<double> phi("phi", slab.nx, rank == 0 ? slab.ny - 1 : slab.ny,
                     slab.nz);
-  fill_fixture(phi);
+  fillFixture(phi);
 
   const Refusal outcome = capture([&] { map.compute(phi); });
   failures += check(outcome.threw && outcome.invalid,
@@ -476,12 +476,12 @@ int case_extent(int rank, PhaseFieldMap& map, const Slab& slab) {
  * \param comm The communicator.
  * \return The number of failed checks on this rank.
  */
-int case_output_dir(int rank, const SpectralGrid& grid, void* comm) {
+int caseOutputDir(int rank, const SpectralGrid& grid, void* comm) {
   int failures = 0;
   const std::string bad_dir = "/dev/null/alouette_output_series";
   std::optional<alouette::OutputSeries> series;
   const Refusal outcome = capture([&] {
-    series.emplace(bad_dir, "collective6", alouette::output_grid(grid), comm);
+    series.emplace(bad_dir, "collective6", alouette::outputGrid(grid), comm);
   });
   failures += check(outcome.threw && !outcome.invalid,
                     "CASE 6: an unwritable output directory did not refuse on "
@@ -490,7 +490,7 @@ int case_output_dir(int rank, const SpectralGrid& grid, void* comm) {
   failures += check(
       contains(outcome.message, "rank 0: OutputSeries: cannot create " + bad_dir),
       "CASE 6: the message is not rank 0's directory refusal", rank);
-  failures += ranks_disagree(outcome.message);
+  failures += ranksDisagree(outcome.message);
   say(rank, "CASE 6 rank-0-only mkdir (" + bad_dir + "): " +
                 std::string(outcome.threw ? "caught: " : "DID NOT THROW: ") +
                 outcome.message);
@@ -500,7 +500,7 @@ int case_output_dir(int rank, const SpectralGrid& grid, void* comm) {
 /**
  * \brief Case 7 (F07b): a derived-refresh provider refusing on ONE rank only.
  *
- * The providers registered with `add_derived` run per rank and return a
+ * The providers registered with `addDerived` run per rank and return a
  * data-dependent Boolean, so pre-fix the refusing rank unwound while its
  * peers entered the .pvti writer's collective exchange (this check runs at
  * np = 2). Post-fix the verdict is collected BEFORE the writer is entered:
@@ -513,7 +513,7 @@ int case_output_dir(int rank, const SpectralGrid& grid, void* comm) {
  * \param slab This rank's slab.
  * \return The number of failed checks on this rank.
  */
-int case_derived(int rank, const SpectralGrid& grid, void* comm,
+int caseDerived(int rank, const SpectralGrid& grid, void* comm,
                  const Slab& slab) {
   int failures = 0;
   constexpr int kFailRank = 0;
@@ -534,7 +534,7 @@ int case_derived(int rank, const SpectralGrid& grid, void* comm,
     // exception.
     std::optional<alouette::OutputSeries> series;
     const Refusal opened = capture([&] {
-      series.emplace(scratch, "collective7", alouette::output_grid(grid), comm);
+      series.emplace(scratch, "collective7", alouette::outputGrid(grid), comm);
     });
     failures +=
         check(!opened.threw,
@@ -543,9 +543,9 @@ int case_derived(int rank, const SpectralGrid& grid, void* comm,
               rank);
     if (!opened.threw) {
       Field<double> phi("phi", slab.nx, slab.ny, slab.nz);
-      fill_fixture(phi);
+      fillFixture(phi);
       series->add("phi", phi);
-      series->add_derived("refusing", [rank](Field<double>& out) {
+      series->addDerived("refusing", [rank](Field<double>& out) {
         if (rank == kFailRank) {
           return false;
         }
@@ -558,7 +558,7 @@ int case_derived(int rank, const SpectralGrid& grid, void* comm,
         }
         return true;
       });
-      frame0_path = series->frame_path(0);
+      frame0_path = series->framePath(0);
 
       const Refusal outcome = capture([&] { series->write(0.0); });
       failures += check(outcome.threw && !outcome.invalid,
@@ -570,8 +570,8 @@ int case_derived(int rank, const SpectralGrid& grid, void* comm,
                    "rank 0: OutputSeries::write: the derived field 'refusing' "
                    "is no longer provided"),
           "CASE 7: the message is not rank 0's derived refusal", rank);
-      failures += ranks_disagree(outcome.message);
-      failures += check(series->frame_count() == 0,
+      failures += ranksDisagree(outcome.message);
+      failures += check(series->frameCount() == 0,
                         "CASE 7: the frame counter advanced despite the refusal "
                         "(a frame was written)",
                         rank);
@@ -598,7 +598,7 @@ int case_derived(int rank, const SpectralGrid& grid, void* comm,
  * The built-in `IsotropicLaw` refuses a non-finite strain where the bad datum
  * is, i.e. on ONE rank. Pre-fix that rank unwound while its peer entered the
  * forward FFT, then the monitor's `MPI_Allreduce`: a hang, not an error.
- * Post-fix `assemble_polarisation` reduces the refusal before the FFT, so
+ * Post-fix `assemblePolarisation` reduces the refusal before the FFT, so
  * every rank throws the SAME message. `runtime.mechanics_nan_coordinated`
  * runs this mode under a bounded ctest timeout: a deadlock is a FAIL.
  *
@@ -606,7 +606,7 @@ int case_derived(int rank, const SpectralGrid& grid, void* comm,
  * \param np   The rank count.
  * \return The number of failed checks on this rank.
  */
-int case_mechanics_nan(int rank, int np) {
+int caseMechanicsNan(int rank, int np) {
   int failures = 0;
   if (np < 2) {
     say(rank, "CASE 8 skipped: needs np >= 2 (the rank-local fault)");
@@ -614,8 +614,8 @@ int case_mechanics_nan(int rank, int np) {
   }
   constexpr int kFailRank = 1;
   const SpectralGrid grid(kN, kN, kL, kL);
-  void* const comm = alouette::Runtime::mpi_comm();
-  const Slab slab = local_slab(grid, comm);
+  void* const comm = alouette::Runtime::mpiComm();
+  const Slab slab = localSlab(grid, comm);
 
   Field<double> lambda("lambda", slab.nx, slab.ny, slab.nz);
   Field<double> mu("mu", slab.nx, slab.ny, slab.nz);
@@ -644,7 +644,7 @@ int case_mechanics_nan(int rank, int np) {
     return failures;
   }
 
-  cell->set_applied_strain({1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+  cell->setAppliedStrain({1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
   if (rank == kFailRank) {
     cell->strain(0).host(0, 0, 0) =
         std::numeric_limits<double>::quiet_NaN();
@@ -658,12 +658,12 @@ int case_mechanics_nan(int rank, int np) {
                     rank);
   failures += check(
       contains(outcome.message,
-               "rank 1: MechanicsCell::assemble_polarisation: IsotropicLaw"),
+               "rank 1: MechanicsCell::assemblePolarisation: IsotropicLaw"),
       "CASE 8: the message does not name rank 1's constitutive refusal", rank);
   failures += check(contains(outcome.message, "is not finite"),
                     "CASE 8: the message is not the non-finite strain refusal",
                     rank);
-  failures += ranks_disagree(outcome.message);
+  failures += ranksDisagree(outcome.message);
   say(rank, "CASE 8 rank-1 NaN strain: " +
                 std::string(outcome.threw ? "caught: " : "DID NOT THROW: ") +
                 outcome.message);
@@ -682,7 +682,7 @@ int case_mechanics_nan(int rank, int np) {
  * \param np   The rank count.
  * \return The number of failed checks on this rank.
  */
-int case_mechanics_property(int rank, int np) {
+int caseMechanicsProperty(int rank, int np) {
   int failures = 0;
   if (np < 2) {
     say(rank, "CASE 9 skipped: needs np >= 2 (the rank-local fault)");
@@ -690,8 +690,8 @@ int case_mechanics_property(int rank, int np) {
   }
   constexpr int kFailRank = 1;
   const SpectralGrid grid(kN, kN, kL, kL);
-  void* const comm = alouette::Runtime::mpi_comm();
-  const Slab slab = local_slab(grid, comm);
+  void* const comm = alouette::Runtime::mpiComm();
+  const Slab slab = localSlab(grid, comm);
 
   Field<double> lambda("lambda", slab.nx, slab.ny, slab.nz);
   Field<double> mu("mu", slab.nx, slab.ny, slab.nz);
@@ -728,7 +728,7 @@ int case_mechanics_property(int rank, int np) {
       "CASE 9: the message does not name rank 1's non-physical voxel", rank);
   failures += check(contains(outcome.message, "is not positive and finite"),
                     "CASE 9: the message is not the Lamé-value refusal", rank);
-  failures += ranks_disagree(outcome.message);
+  failures += ranksDisagree(outcome.message);
   say(rank, "CASE 9 rank-1 mu = -1: " +
                 std::string(outcome.threw ? "caught: " : "DID NOT THROW: ") +
                 outcome.message);
@@ -750,7 +750,7 @@ int case_mechanics_property(int rank, int np) {
  * \param slab This rank's slab.
  * \return The number of failed checks on this rank.
  */
-int case_provider_throw(int rank, int np, const SpectralGrid& grid,
+int caseProviderThrow(int rank, int np, const SpectralGrid& grid,
                         void* comm, const Slab& slab) {
   int failures = 0;
   if (np < 2) {
@@ -768,7 +768,7 @@ int case_provider_throw(int rank, int np, const SpectralGrid& grid,
   {
     std::optional<alouette::OutputSeries> series;
     const Refusal opened = capture([&] {
-      series.emplace(scratch, "collective10", alouette::output_grid(grid), comm);
+      series.emplace(scratch, "collective10", alouette::outputGrid(grid), comm);
     });
     failures +=
         check(!opened.threw,
@@ -777,9 +777,9 @@ int case_provider_throw(int rank, int np, const SpectralGrid& grid,
               rank);
     if (!opened.threw) {
       Field<double> phi("phi", slab.nx, slab.ny, slab.nz);
-      fill_fixture(phi);
+      fillFixture(phi);
       series->add("phi", phi);
-      series->add_derived("throwing", [rank](Field<double>& out) -> bool {
+      series->addDerived("throwing", [rank](Field<double>& out) -> bool {
         if (rank == kFailRank) {
           throw std::runtime_error("provider exploded");
         }
@@ -792,7 +792,7 @@ int case_provider_throw(int rank, int np, const SpectralGrid& grid,
         }
         return true;
       });
-      frame0_path = series->frame_path(0);
+      frame0_path = series->framePath(0);
 
       // A deadlock here is the pre-fix signature (peer in the halo
       // exchange); ctest's TIMEOUT on runtime.output_provider_throw bounds it.
@@ -807,8 +807,8 @@ int case_provider_throw(int rank, int np, const SpectralGrid& grid,
                    "threw: provider exploded"),
           "CASE 10: the message does not name rank 1 and the derived field",
           rank);
-      failures += ranks_disagree(outcome.message);
-      failures += check(series->frame_count() == 0,
+      failures += ranksDisagree(outcome.message);
+      failures += check(series->frameCount() == 0,
                         "CASE 10: the frame counter advanced despite the "
                         "refusal (a frame was written)",
                         rank);
@@ -866,8 +866,8 @@ int main(int argc, char** argv) {
   }
 
   const SpectralGrid grid(kN, kN, kL, kL);
-  void* const comm = alouette::Runtime::mpi_comm();
-  const Slab slab = local_slab(grid, comm);
+  void* const comm = alouette::Runtime::mpiComm();
+  const Slab slab = localSlab(grid, comm);
   say(rank, "slab " + std::to_string(slab.nx) + "x" + std::to_string(slab.ny) +
                 "x" + std::to_string(slab.nz) +
                 ", y0=" + std::to_string(slab.y0));
@@ -875,29 +875,29 @@ int main(int argc, char** argv) {
   int failures = 0;
   if (mode == "nan") {
     PhaseFieldMap map(grid, comm, kC1, kC2);
-    failures += case_nan(rank, 0, map, slab);
+    failures += caseNan(rank, 0, map, slab);
   } else if (mode == "mechanics_nan_coordinated") {
-    failures += case_mechanics_nan(rank, np);
+    failures += caseMechanicsNan(rank, np);
   } else if (mode == "mechanics_property_coordinated") {
-    failures += case_mechanics_property(rank, np);
+    failures += caseMechanicsProperty(rank, np);
   } else if (mode == "output_provider_throw") {
-    failures += case_provider_throw(rank, np, grid, comm, slab);
+    failures += caseProviderThrow(rank, np, grid, comm, slab);
   } else {
     PhaseFieldMap map(grid, comm, kC1, kC2);
-    failures += case_positive(rank, np, map, slab);
-    failures += case_nan(rank, 0, map, slab);
+    failures += casePositive(rank, np, map, slab);
+    failures += caseNan(rank, 0, map, slab);
     if (np > 1) {
-      failures += case_nan(rank, 1, map, slab);
+      failures += caseNan(rank, 1, map, slab);
     } else {
       say(rank, "CASE 3 skipped: needs np >= 2");
     }
-    failures += case_constructor(rank, grid, comm);
-    failures += case_extent(rank, map, slab);
-    failures += case_output_dir(rank, grid, comm);
-    failures += case_derived(rank, grid, comm, slab);
-    failures += case_mechanics_nan(rank, np);
-    failures += case_mechanics_property(rank, np);
-    failures += case_provider_throw(rank, np, grid, comm, slab);
+    failures += caseConstructor(rank, grid, comm);
+    failures += caseExtent(rank, map, slab);
+    failures += caseOutputDir(rank, grid, comm);
+    failures += caseDerived(rank, grid, comm, slab);
+    failures += caseMechanicsNan(rank, np);
+    failures += caseMechanicsProperty(rank, np);
+    failures += caseProviderThrow(rank, np, grid, comm, slab);
   }
 
   int total = 0;

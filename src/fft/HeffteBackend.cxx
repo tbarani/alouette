@@ -51,7 +51,7 @@ using pencil_r2c_fft_t = HeffteBackendR2C::r2c_fft_t;
 // {4,1,1}.
 //
 // `what` names the calling backend in the refusal message.
-std::array<int, 3> choose_proc_grid(const heffte::box3d<int>& world, int np,
+std::array<int, 3> chooseProcGrid(const heffte::box3d<int>& world, int np,
                                     bool is_2d, const char* what) {
   if (is_2d) {
     return {1, np, 1};
@@ -79,14 +79,14 @@ std::array<int, 3> choose_proc_grid(const heffte::box3d<int>& world, int np,
 //
 // The plan is built with the same box for inbox and outbox, so the spectral
 // buffer keeps the real-space shape and no transpose is exposed to callers.
-auto c2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
+auto c2cBoxes(int Nx, int Ny, int Nz, void* mpi_comm) {
   if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
     throw std::invalid_argument(
         "HeffteBackendC2C: Nx, Ny and Nz must be positive");
   }
 
   // Documented void* <-> MPI_Comm boundary (keeps mpi.h out of public headers).
-  const MPI_Comm comm = core::to_mpi_comm(mpi_comm);
+  const MPI_Comm comm = core::toMpiComm(mpi_comm);
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(comm, &rank);
@@ -116,7 +116,7 @@ auto c2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
   // side can REPRESENT an empty rank (Field accepts a zero extent, for_each_*
   // is a no-op on an empty slab, the writers and the checkpoint skip it, and
   // lyapunov() reduces zero contributions), but the transform is collective,
-  // so an idle rank cannot simply skip it. choose_proc_grid() therefore never
+  // so an idle rank cannot simply skip it. chooseProcGrid() therefore never
   // creates one -- that is what the two-axis fallback is for.
   const int max_ranks = std::min({Ny * Nz, Nx * Nz, Nx * Ny});
   if (np > max_ranks) {
@@ -131,7 +131,7 @@ auto c2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
   }
 
   const std::array<int, 3> pgrid =
-      choose_proc_grid(world, np, Nz == 1, "HeffteBackendC2C");
+      chooseProcGrid(world, np, Nz == 1, "HeffteBackendC2C");
 
   // make_pencils(..., dimension, source, order) short-circuits to a
   // plain reorder for these sources, so it is a no-op here and we call
@@ -156,13 +156,13 @@ auto c2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
 // piece would move the low corner and disagree with heFFTe's
 // `world_in.r2c(dir) == world_out` plan assertion (which is an `assert`, so in
 // Release a wrong outbox is a wrong answer, not a diagnostic).
-auto r2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
+auto r2cBoxes(int Nx, int Ny, int Nz, void* mpi_comm) {
   if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
     throw std::invalid_argument(
         "HeffteBackendR2C: Nx, Ny and Nz must be positive");
   }
 
-  const MPI_Comm comm = core::to_mpi_comm(mpi_comm);
+  const MPI_Comm comm = core::toMpiComm(mpi_comm);
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(comm, &rank);
@@ -193,7 +193,7 @@ auto r2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
   }
 
   const std::array<int, 3> pgrid =
-      choose_proc_grid(world, np, Nz == 1, "HeffteBackendR2C");
+      chooseProcGrid(world, np, Nz == 1, "HeffteBackendR2C");
 
   // The D2 invariant, made structural: the r2c half spectrum is along x, so a
   // process grid that split x would both break the outbox low-corner rule and
@@ -244,70 +244,70 @@ auto r2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
       complex_boxes[static_cast<std::size_t>(rank)];
   if (complex_box.low != real_box.low) {
     throw std::invalid_argument(
-        "HeffteBackendR2C: r2c requires outbox_low == inbox_low; x must never "
+        "HeffteBackendR2C: r2c requires outboxLow == inboxLow; x must never "
         "be split");
   }
 
   return std::pair{real_box, complex_box};
 }
 
-std::unique_ptr<pencil_fft_t> make_pencil_fft(int nx, int ny, int nz,
+std::unique_ptr<pencil_fft_t> makePencilFft(int nx, int ny, int nz,
                                               void* comm) {
-  const auto [in, out] = c2c_boxes(nx, ny, nz, comm);
-  std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
+  const auto [in, out] = c2cBoxes(nx, ny, nz, comm);
+  std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
   // Opaque MPI boundary.
-  return std::make_unique<pencil_fft_t>(in, out, core::to_mpi_comm(comm));
+  return std::make_unique<pencil_fft_t>(in, out, core::toMpiComm(comm));
 }
 
-std::unique_ptr<pencil_r2c_fft_t> make_pencil_r2c_fft(int nx, int ny, int nz,
+std::unique_ptr<pencil_r2c_fft_t> makePencilR2cFft(int nx, int ny, int nz,
                                                       void* comm) {
-  const auto [in, out] = r2c_boxes(nx, ny, nz, comm);
-  std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
+  const auto [in, out] = r2cBoxes(nx, ny, nz, comm);
+  std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
   // Opaque MPI boundary.
-  return std::make_unique<pencil_r2c_fft_t>(in, out, 0, core::to_mpi_comm(comm));
+  return std::make_unique<pencil_r2c_fft_t>(in, out, 0, core::toMpiComm(comm));
 }
 }  // namespace
 
 std::pair<heffte::box3d<int>, heffte::box3d<int>>
-detail::pencil_boxes(FftKind kind, std::array<int, 3> shape, void* comm) {
+detail::pencilBoxes(FftKind kind, std::array<int, 3> shape, void* comm) {
   const auto [nx, ny, nz] = shape;
-  if (kind == FftKind::R2C) return r2c_boxes(nx, ny, nz, comm);
-  if (kind == FftKind::C2C) return c2c_boxes(nx, ny, nz, comm);
+  if (kind == FftKind::R2C) return r2cBoxes(nx, ny, nz, comm);
+  if (kind == FftKind::C2C) return c2cBoxes(nx, ny, nz, comm);
   throw std::invalid_argument("unknown FFT kind");
 }
 
 HeffteBackendC2C::HeffteBackendC2C(int Nx, int Ny, int Nz, void* mpi_comm)
-    : Nx_(Nx), Ny_(Ny), Nz_(Nz), fft_(make_pencil_fft(Nx, Ny, Nz, mpi_comm)) {
-  const std::size_t local = static_cast<std::size_t>(size_inbox());
+    : Nx_(Nx), Ny_(Ny), Nz_(Nz), fft_(makePencilFft(Nx, Ny, Nz, mpi_comm)) {
+  const std::size_t local = static_cast<std::size_t>(sizeInbox());
   forward_scratch_.assign(local, std::complex<double>(0.0, 0.0));
   real_scratch_.assign(local, std::complex<double>(0.0, 0.0));
   workspace_.assign(fft_->size_workspace(), std::complex<double>(0.0, 0.0));
 }
 
 HeffteBackendC2C::~HeffteBackendC2C() noexcept {
-  std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
+  std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
   fft_.reset();
 }
 
-int HeffteBackendC2C::half_axis() const { return -1; }
+int HeffteBackendC2C::halfAxis() const { return -1; }
 
-std::array<int, 3> HeffteBackendC2C::inbox_low() const {
+std::array<int, 3> HeffteBackendC2C::inboxLow() const {
   return {fft_->inbox().low[0], fft_->inbox().low[1], fft_->inbox().low[2]};
 }
-std::array<int, 3> HeffteBackendC2C::inbox_high() const {
+std::array<int, 3> HeffteBackendC2C::inboxHigh() const {
   return {fft_->inbox().high[0], fft_->inbox().high[1], fft_->inbox().high[2]};
 }
-int HeffteBackendC2C::size_inbox() const {
+int HeffteBackendC2C::sizeInbox() const {
   return static_cast<int>(fft_->inbox().count());
 }
 
-std::array<int, 3> HeffteBackendC2C::outbox_low() const {
+std::array<int, 3> HeffteBackendC2C::outboxLow() const {
   return {fft_->outbox().low[0], fft_->outbox().low[1], fft_->outbox().low[2]};
 }
-std::array<int, 3> HeffteBackendC2C::outbox_high() const {
+std::array<int, 3> HeffteBackendC2C::outboxHigh() const {
   return {fft_->outbox().high[0], fft_->outbox().high[1], fft_->outbox().high[2]};
 }
-int HeffteBackendC2C::size_outbox() const {
+int HeffteBackendC2C::sizeOutbox() const {
   return static_cast<int>(fft_->outbox().count());
 }
 
@@ -335,41 +335,41 @@ HeffteBackendR2C::HeffteBackendR2C(int Nx, int Ny, int Nz, void* mpi_comm)
     : Nx_(Nx),
       Ny_(Ny),
       Nz_(Nz),
-      fft_(make_pencil_r2c_fft(Nx, Ny, Nz, mpi_comm)) {
+      fft_(makePencilR2cFft(Nx, Ny, Nz, mpi_comm)) {
   // Forward staging: heFFTe's FFTW r2c executor overwrites the real input it
   // is handed when it performs no reshape of its own (the single-pencil line
   // case, np == 1 and Ny == Nz == 1; measured 2026-11-09, 2048/2048 elements
   // rewritten). The public contract is that `forward` reads its input, so it
   // is given this copy instead of the caller's array. See forward().
-  const std::size_t local = static_cast<std::size_t>(size_inbox());
+  const std::size_t local = static_cast<std::size_t>(sizeInbox());
   real_in_scratch_.assign(local, 0.0);
   workspace_.assign(fft_->size_workspace(), std::complex<double>(0.0, 0.0));
 }
 
 HeffteBackendR2C::~HeffteBackendR2C() noexcept {
-  std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
+  std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
   fft_.reset();
 }
 
-int HeffteBackendR2C::half_axis() const { return 0; }
+int HeffteBackendR2C::halfAxis() const { return 0; }
 
-std::array<int, 3> HeffteBackendR2C::inbox_low() const {
+std::array<int, 3> HeffteBackendR2C::inboxLow() const {
   return {fft_->inbox().low[0], fft_->inbox().low[1], fft_->inbox().low[2]};
 }
-std::array<int, 3> HeffteBackendR2C::inbox_high() const {
+std::array<int, 3> HeffteBackendR2C::inboxHigh() const {
   return {fft_->inbox().high[0], fft_->inbox().high[1], fft_->inbox().high[2]};
 }
-int HeffteBackendR2C::size_inbox() const {
+int HeffteBackendR2C::sizeInbox() const {
   return static_cast<int>(fft_->inbox().count());
 }
 
-std::array<int, 3> HeffteBackendR2C::outbox_low() const {
+std::array<int, 3> HeffteBackendR2C::outboxLow() const {
   return {fft_->outbox().low[0], fft_->outbox().low[1], fft_->outbox().low[2]};
 }
-std::array<int, 3> HeffteBackendR2C::outbox_high() const {
+std::array<int, 3> HeffteBackendR2C::outboxHigh() const {
   return {fft_->outbox().high[0], fft_->outbox().high[1], fft_->outbox().high[2]};
 }
-int HeffteBackendR2C::size_outbox() const {
+int HeffteBackendR2C::sizeOutbox() const {
   return static_cast<int>(fft_->outbox().count());
 }
 
@@ -392,36 +392,36 @@ void HeffteBackendR2C::inverse(const std::complex<double>* in, double* out) {
   fft_->backward(in, out, workspace_.data(), heffte::scale::full);
 }
 
-std::unique_ptr<FftBackend> make_heffte_backend_c2c(int Nx, int Ny, int Nz,
+std::unique_ptr<FftBackend> makeHeffteBackendC2c(int Nx, int Ny, int Nz,
                                                      void* mpi_comm) {
   return std::make_unique<HeffteBackendC2C>(Nx, Ny, Nz, mpi_comm);
 }
 
-std::unique_ptr<FftBackend> make_heffte_backend_2d_c2c(int Nx, int Ny,
+std::unique_ptr<FftBackend> makeHeffteBackend2dC2c(int Nx, int Ny,
                                                         void* mpi_comm) {
-  return make_heffte_backend_c2c(Nx, Ny, 1, mpi_comm);
+  return makeHeffteBackendC2c(Nx, Ny, 1, mpi_comm);
 }
 
-std::unique_ptr<FftBackend> make_heffte_backend_r2c(int Nx, int Ny, int Nz,
+std::unique_ptr<FftBackend> makeHeffteBackendR2c(int Nx, int Ny, int Nz,
                                                      void* mpi_comm) {
   return std::make_unique<HeffteBackendR2C>(Nx, Ny, Nz, mpi_comm);
 }
 
-std::unique_ptr<FftBackend> make_heffte_backend_2d_r2c(int Nx, int Ny,
+std::unique_ptr<FftBackend> makeHeffteBackend2dR2c(int Nx, int Ny,
                                                         void* mpi_comm) {
-  return make_heffte_backend_r2c(Nx, Ny, 1, mpi_comm);
+  return makeHeffteBackendR2c(Nx, Ny, 1, mpi_comm);
 }
 
-std::unique_ptr<FftBackend> make_heffte_backend(FftKind kind, int Nx, int Ny,
+std::unique_ptr<FftBackend> makeHeffteBackend(FftKind kind, int Nx, int Ny,
                                                 int Nz, void* mpi_comm) {
   switch (kind) {
     case FftKind::C2C:
-      return make_heffte_backend_c2c(Nx, Ny, Nz, mpi_comm);
+      return makeHeffteBackendC2c(Nx, Ny, Nz, mpi_comm);
     case FftKind::R2C:
-      return make_heffte_backend_r2c(Nx, Ny, Nz, mpi_comm);
+      return makeHeffteBackendR2c(Nx, Ny, Nz, mpi_comm);
   }
   throw std::invalid_argument(
-      "make_heffte_backend: unknown FftKind value");
+      "makeHeffteBackend: unknown FftKind value");
 }
 
 }  // namespace alouette

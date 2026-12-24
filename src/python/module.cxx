@@ -31,7 +31,7 @@ namespace {
 
 }  // namespace
 
-void require_init(const char* what) {
+void requireInit(const char* what) {
   int up = 0;
   MPI_Initialized(&up);
   if (up == 0) {
@@ -70,7 +70,7 @@ namespace {
 // boundary, the mirror of Runtime::mpi_comm's cast in the other
 // direction.
 MPI_Comm world() {
-  return alouette::core::to_mpi_comm(alouette::Runtime::mpi_comm());
+  return alouette::core::toMpiComm(alouette::Runtime::mpiComm());
 }
 
 }  // namespace
@@ -87,7 +87,7 @@ PYBIND11_MODULE(_alouette, m) {
       "rank.\n"
       "\n"
       "Every rank runs the SAME calls. A collective -- step(), lyapunov(), "
-      "write(), save_checkpoint(), ThermalCell.solve(), and the runtime "
+      "write(), saveCheckpoint(), ThermalCell.solve(), and the runtime "
       "calls here -- must be "
       "called by every rank, idle ranks included: branching around a "
       "collective deadlocks, and no binding can detect that. Branch only "
@@ -104,31 +104,31 @@ PYBIND11_MODULE(_alouette, m) {
       "rank, which thrashes instead of scaling.\n"
       "\n"
       "M8.1: the full surface -- Grid, Model, Solver, OutputSeries, plus "
-      "the voxel input (read_structure, PhaseMap) and ThermalCell -- is "
+      "the voxel input (readStructure, PhaseMap) and ThermalCell -- is "
       "in this build. See docs/DESIGN_M8_PYTHON.md and "
       "docs/DESIGN_VOXEL_INPUT.md (sec 10).";
 
   m.def(
-      "device_available", []() { return alouette::Runtime::device_count() > 0; },
+      "deviceAvailable", []() { return alouette::Runtime::deviceCount() > 0; },
       "True when this build has GPU support and at least one GPU device is "
       "visible. Query-only: safe before init() and selects no device.");
 
   m.def(
-      "cuda_available", []() { return alouette::Runtime::device_count() > 0; },
-      "Compatibility alias for device_available().");
+      "cuda_available", []() { return alouette::Runtime::deviceCount() > 0; },
+      "Compatibility alias for deviceAvailable().");
 
   const auto capabilities_fn = []() {
     py::dict result;
-    const int count = alouette::Runtime::device_count();
+    const int count = alouette::Runtime::deviceCount();
 #ifdef ALOUETTE_HAVE_GPU
     result["compiled"] = true;
 #else
     result["compiled"] = false;
 #endif
-    result["device_count"] = count;
-    result["configured"] = alouette::Runtime::device_configured();
-    if (alouette::Runtime::device_configured()) {
-      const auto placement = alouette::Runtime::device_placement();
+    result["deviceCount"] = count;
+    result["configured"] = alouette::Runtime::deviceConfigured();
+    if (alouette::Runtime::deviceConfigured()) {
+      const auto placement = alouette::Runtime::devicePlacement();
       py::dict p;
       p["ordinal"] = placement.ordinal;
       p["local_rank"] = placement.local_rank;
@@ -145,11 +145,11 @@ PYBIND11_MODULE(_alouette, m) {
     }
     return result;
   };
-  m.def("device_capabilities", capabilities_fn,
+  m.def("deviceCapabilities", capabilities_fn,
         "Capability report: compiled-in GPU support, visible device count, and "
-        "the explicit placement when configure_device() has run. Query-only.");
+        "the explicit placement when configureDevice() has run. Query-only.");
   m.def("cuda_capabilities", capabilities_fn,
-        "Compatibility alias for device_capabilities().");
+        "Compatibility alias for deviceCapabilities().");
 
   const auto configure_device_fn = [](bool allow_shared) {
     int mpi_up = 0;
@@ -158,11 +158,11 @@ PYBIND11_MODULE(_alouette, m) {
     MPI_Finalized(&mpi_down);
     if (!mpi_up || mpi_down) {
       throw std::runtime_error(
-          "alouette.configure_device requires MPI to be initialized and not "
+          "alouette.configureDevice requires MPI to be initialized and not "
           "finalized (e.g. via mpi4py.MPI before alouette.init() installs "
           "the backend)");
     }
-    const auto placement = alouette::Runtime::configure_device(world(), allow_shared);
+    const auto placement = alouette::Runtime::configureDevice(world(), allow_shared);
     py::dict result;
     result["ordinal"] = placement.ordinal;
     result["local_rank"] = placement.local_rank;
@@ -175,12 +175,12 @@ PYBIND11_MODULE(_alouette, m) {
     result["uuid"] = uuid;
     return result;
   };
-  m.def("configure_device", configure_device_fn, py::arg("allow_shared") = false,
+  m.def("configureDevice", configure_device_fn, py::arg("allow_shared") = false,
         "Select and verify this rank's GPU device COLLECTIVELY. Must run after "
         "MPI is up and before alouette.init(); allow_shared=True permits the "
         "single-device shared-GPU correctness mode used by the GPU tests.");
-  m.def("configure_cuda", configure_device_fn, py::arg("allow_shared") = false,
-        "Compatibility alias for configure_device().");
+  m.def("configureCuda", configure_device_fn, py::arg("allow_shared") = false,
+        "Compatibility alias for configureDevice().");
 
   m.def(
       "init", []() { alouette::Runtime::init(); },
@@ -196,7 +196,7 @@ PYBIND11_MODULE(_alouette, m) {
         // visible rather than papering over it. Foreign MPI (mpi4py, a
         // scheduler) is never torn down -- the ownership is tracked in
         // Runtime::init/finalize, not here.
-        const int live = alouette::python::live_object_count();
+        const int live = alouette::python::liveObjectCount();
         if (live > 0) {
           throw std::runtime_error(
               "alouette.finalize() refused: " + std::to_string(live) +
@@ -216,7 +216,7 @@ PYBIND11_MODULE(_alouette, m) {
   m.def(
       "rank",
       []() {
-        alouette::python::require_init("rank");
+        alouette::python::requireInit("rank");
         int r = 0;
         MPI_Comm_rank(world(), &r);
         return r;
@@ -229,7 +229,7 @@ PYBIND11_MODULE(_alouette, m) {
   m.def(
       "size",
       []() {
-        alouette::python::require_init("size");
+        alouette::python::requireInit("size");
         int s = 0;
         MPI_Comm_size(world(), &s);
         return s;
@@ -240,9 +240,9 @@ PYBIND11_MODULE(_alouette, m) {
       "fresh process is required.");
 
   m.def(
-      "model_names",
+      "modelNames",
       []() -> std::vector<std::string> {
-        return alouette::generated::model_names();
+        return alouette::generated::modelNames();
       },
       "Every free-energy model this build can construct, sorted -- one per "
       "declaration in free_energies/, from the generated registry.");
@@ -252,20 +252,20 @@ PYBIND11_MODULE(_alouette, m) {
   // pybind11 class_<> bindings; including the headers here is enough to
   // register them with the module. This keeps each TU focused on one
   // class and avoids a single 1500-line PYBIND11_MODULE.
-  // register_py_solver runs BEFORE bind_model because Model::derived_field
+  // registerPySolver runs BEFORE bindModel because Model::derivedField
   // takes PySolver& in its signature and pybind11 needs the type
   // registered before any .def() can reference it.
-  alouette::python::register_py_solver(m);
-  alouette::python::bind_grid(m);
-  alouette::python::bind_voxel(m);         // the Merope input path (no deps)
-  alouette::python::bind_thermal_cell(m);  // after Grid: __init__ takes a Grid
-  alouette::python::bind_model(m);
-  alouette::python::bind_thermal_phase_field(m);  // after Model
-  alouette::python::bind_fission_gas(m);          // after Model
-  alouette::python::bind_solver(m);
-  alouette::python::bind_output_series(m);
-  alouette::python::bind_mechanics(m);  // after Grid
-  alouette::python::bind_problems(m);   // after Grid, Model, mechanics (ScalarMap)
+  alouette::python::registerPySolver(m);
+  alouette::python::bindGrid(m);
+  alouette::python::bindVoxel(m);         // the Merope input path (no deps)
+  alouette::python::bindThermalCell(m);  // after Grid: __init__ takes a Grid
+  alouette::python::bindModel(m);
+  alouette::python::bindThermalPhaseField(m);  // after Model
+  alouette::python::bindFissionGas(m);          // after Model
+  alouette::python::bindSolver(m);
+  alouette::python::bindOutputSeries(m);
+  alouette::python::bindMechanics(m);  // after Grid
+  alouette::python::bindProblems(m);   // after Grid, Model, mechanics (ScalarMap)
 
   // Best-effort shutdown hook (docs/DESIGN_M8_PYTHON.md sec 4.4 rule 2).
   // Runs at interpreter exit. Finalises only when nothing is live:
@@ -278,7 +278,7 @@ PYBIND11_MODULE(_alouette, m) {
   // launcher) is never touched.
   py::module_::import("atexit")
       .attr("register")(py::cpp_function([]() {
-        const int live = alouette::python::live_object_count();
+        const int live = alouette::python::liveObjectCount();
         if (live > 0) {
           std::fprintf(
               stderr,

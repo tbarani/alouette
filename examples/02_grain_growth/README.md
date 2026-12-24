@@ -44,14 +44,14 @@ is `S = 0.10`; the declaration's `4.0` sits comfortably above it.
 ## The workflow in `grain_growth.cxx`
 
 1. **grid & state**: `SpectralGrid2D(128, 128, 64, 64)` with
-   `alouette_examples::make_periodic_state(...)`. Register `phi0..phi3` with
+   `alouette_examples::makePeriodicState(...)`. Register `phi0..phi3` with
    history and `sumsq` without history (derived indicator).
 2. **initial state**: four `alouette::TanhCircleCoefficient` grains (radius
    `0.18 L`, width `sqrt(2)`) at the quadrant centres, applied via
-   `state.initialize_field(...)` — evaluated at global coordinates automatically.
+   `state.initializeField(...)` — evaluated at global coordinates automatically.
 3. **model & problem**: `FreeEnergy_grain_growth` bound to
    `SpectralEvolutionProblem("grain_growth", grid, ...)` with
-   `set_model(model, {"phi0", "phi1", "phi2", "phi3"})`. Note that `sumsq` is
+   `setModel(model, {"phi0", "phi1", "phi2", "phi3"})`. Note that `sumsq` is
    not passed to the problem and is left untouched by `solve()`.
 4. **post-processing**: `VtiPostProcessing` writes `phi0..phi3` and `sumsq`
    (`every = 1`, called every 30 steps right after refreshing `sumsq`).

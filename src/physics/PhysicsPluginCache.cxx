@@ -78,7 +78,7 @@ struct TempDirGuard {
   }
 };
 
-std::string default_abi_stamp(const std::string& cxx_override = {}) {
+std::string defaultAbiStamp(const std::string& cxx_override = {}) {
   std::ostringstream out;
   out << "plugin_abi=" << ALOUETTE_PHYSICS_PLUGIN_ABI;
   out << ";ptr=" << sizeof(void*);
@@ -96,7 +96,7 @@ std::string default_abi_stamp(const std::string& cxx_override = {}) {
   return out.str();
 }
 
-nlohmann::json canonicalize_parameter_value(const nlohmann::json& node) {
+nlohmann::json canonicalizeParameterValue(const nlohmann::json& node) {
   if (node.is_number()) {
     // Strip runtime numeric values while preserving parameter presence/type.
     return nlohmann::json{{"$num", true}};
@@ -104,24 +104,24 @@ nlohmann::json canonicalize_parameter_value(const nlohmann::json& node) {
   if (node.is_array()) {
     nlohmann::json arr = nlohmann::json::array();
     for (const auto& elem : node) {
-      arr.push_back(canonicalize_parameter_value(elem));
+      arr.push_back(canonicalizeParameterValue(elem));
     }
     return arr;
   }
   if (node.is_object()) {
     nlohmann::json obj = nlohmann::json::object();
     for (auto it = node.begin(); it != node.end(); ++it) {
-      obj[it.key()] = canonicalize_parameter_value(it.value());
+      obj[it.key()] = canonicalizeParameterValue(it.value());
     }
     return obj;
   }
   return node;
 }
 
-nlohmann::json canonicalize_spec_root(const nlohmann::json& node) {
+nlohmann::json canonicalizeSpecRoot(const nlohmann::json& node) {
   if (!node.is_object()) {
     throw std::invalid_argument(
-        "compute_physics_cache_key: physics JSON specification must be an "
+        "computePhysicsCacheKey: physics JSON specification must be an "
         "object");
   }
   nlohmann::json obj = nlohmann::json::object();
@@ -129,7 +129,7 @@ nlohmann::json canonicalize_spec_root(const nlohmann::json& node) {
     if (it.key() == "parameters" && it.value().is_object()) {
       nlohmann::json params = nlohmann::json::object();
       for (auto pit = it.value().begin(); pit != it.value().end(); ++pit) {
-        params[pit.key()] = canonicalize_parameter_value(pit.value());
+        params[pit.key()] = canonicalizeParameterValue(pit.value());
       }
       obj[it.key()] = std::move(params);
     } else {
@@ -139,7 +139,7 @@ nlohmann::json canonicalize_spec_root(const nlohmann::json& node) {
   return obj;
 }
 
-std::string hash_128_hex(const std::string& payload) {
+std::string hash128Hex(const std::string& payload) {
   std::uint64_t h0 = kFnvOffset0;
   for (const char ch : payload) {
     h0 ^= static_cast<std::uint64_t>(static_cast<unsigned char>(ch));
@@ -163,7 +163,7 @@ std::string hash_128_hex(const std::string& payload) {
   return out.str();
 }
 
-std::string resolve_option(const std::string& override_val,
+std::string resolveOption(const std::string& override_val,
                            const char* default_val, const char* option_name,
                            const char* define_name) {
   if (!override_val.empty()) {
@@ -173,48 +173,48 @@ std::string resolve_option(const std::string& override_val,
     return std::string(default_val);
   }
   throw std::runtime_error(
-      std::string("compile_physics: missing required JIT option '") +
+      std::string("compilePhysics: missing required JIT option '") +
       option_name + "' (and compile-time default '" + define_name +
       "' is empty)");
 }
 
-void write_text_file(const std::filesystem::path& path,
+void writeTextFile(const std::filesystem::path& path,
                      const std::string& content) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out) {
-    throw std::runtime_error("compile_physics: failed to open '" +
+    throw std::runtime_error("compilePhysics: failed to open '" +
                              path.string() + "' for writing");
   }
   out.write(content.data(), static_cast<std::streamsize>(content.size()));
   if (!out) {
-    throw std::runtime_error("compile_physics: failed to write '" +
+    throw std::runtime_error("compilePhysics: failed to write '" +
                              path.string() + "'");
   }
 }
 
-std::filesystem::path make_temp_dir_in(const std::filesystem::path& parent) {
+std::filesystem::path makeTempDirIn(const std::filesystem::path& parent) {
   std::string tmpl = (parent / ".tmp_jit_XXXXXX").string();
   std::vector<char> buf(tmpl.begin(), tmpl.end());
   buf.push_back('\0');
   char* created = ::mkdtemp(buf.data());
   if (created == nullptr) {
-    throw std::runtime_error("compile_physics: mkdtemp failed in '" +
+    throw std::runtime_error("compilePhysics: mkdtemp failed in '" +
                              parent.string() + "': " + std::strerror(errno));
   }
   return std::filesystem::path(created);
 }
 
-int run_process_captured(const std::vector<std::string>& args,
+int runProcessCaptured(const std::vector<std::string>& args,
                          std::string& output) {
   output.clear();
   if (args.empty()) {
-    throw std::invalid_argument("run_process_captured: args must not be empty");
+    throw std::invalid_argument("runProcessCaptured: args must not be empty");
   }
 
   std::array<int, 2> pipe_fds{-1, -1};
   if (::pipe(pipe_fds.data()) != 0) {
     throw std::runtime_error(
-        std::string("compile_physics: pipe() failed: ") + std::strerror(errno));
+        std::string("compilePhysics: pipe() failed: ") + std::strerror(errno));
   }
 
   posix_spawn_file_actions_t actions;
@@ -222,7 +222,7 @@ int run_process_captured(const std::vector<std::string>& args,
     ::close(pipe_fds[0]);
     ::close(pipe_fds[1]);
     throw std::runtime_error(
-        "compile_physics: posix_spawn_file_actions_init() failed");
+        "compilePhysics: posix_spawn_file_actions_init() failed");
   }
 
   const int add_close_r = ::posix_spawn_file_actions_addclose(&actions, pipe_fds[0]);
@@ -237,7 +237,7 @@ int run_process_captured(const std::vector<std::string>& args,
     ::close(pipe_fds[0]);
     ::close(pipe_fds[1]);
     throw std::runtime_error(
-        "compile_physics: failed to configure spawn file actions");
+        "compilePhysics: failed to configure spawn file actions");
   }
 
   std::vector<std::string> storage = args;
@@ -256,7 +256,7 @@ int run_process_captured(const std::vector<std::string>& args,
 
   if (spawn_rc != 0) {
     ::close(pipe_fds[0]);
-    throw std::runtime_error("compile_physics: failed to spawn '" + args[0] +
+    throw std::runtime_error("compilePhysics: failed to spawn '" + args[0] +
                              "': " + std::strerror(spawn_rc));
   }
 
@@ -277,7 +277,7 @@ int run_process_captured(const std::vector<std::string>& args,
   while (::waitpid(pid, &status, 0) < 0) {
     if (errno != EINTR) {
       throw std::runtime_error(
-          std::string("compile_physics: waitpid() failed: ") +
+          std::string("compilePhysics: waitpid() failed: ") +
           std::strerror(errno));
     }
   }
@@ -291,13 +291,13 @@ int run_process_captured(const std::vector<std::string>& args,
   return -1;
 }
 
-void bcast_string(std::string& value, int root, MPI_Comm comm) {
+void bcastString(std::string& value, int root, MPI_Comm comm) {
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
   int length = 0;
   if (rank == root) {
     if (value.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-      throw std::runtime_error("compile_physics: broadcast string too large");
+      throw std::runtime_error("compilePhysics: broadcast string too large");
     }
     length = static_cast<int>(value.size());
   }
@@ -310,7 +310,7 @@ void bcast_string(std::string& value, int root, MPI_Comm comm) {
   }
 }
 
-void ensure_compiled_plugin_on_builder(const std::string& json_spec,
+void ensureCompiledPluginOnBuilder(const std::string& json_spec,
                                        const JitCompileOptions& options,
                                        std::string& out_so_path,
                                        std::string& out_expected_name) {
@@ -319,11 +319,11 @@ void ensure_compiled_plugin_on_builder(const std::string& json_spec,
     parsed = nlohmann::json::parse(json_spec);
   } catch (const nlohmann::json::parse_error& err) {
     throw std::invalid_argument(
-        std::string("compile_physics: invalid JSON spec: ") + err.what());
+        std::string("compilePhysics: invalid JSON spec: ") + err.what());
   }
   if (!parsed.is_object()) {
     throw std::invalid_argument(
-        "compile_physics: physics JSON specification must be an object");
+        "compilePhysics: physics JSON specification must be an object");
   }
 
   if (const auto name_it = parsed.find("name");
@@ -333,10 +333,10 @@ void ensure_compiled_plugin_on_builder(const std::string& json_spec,
     out_expected_name.clear();
   }
 
-  const std::string abi_stamp = default_abi_stamp(options.cxx_compiler);
-  const std::string key = compute_physics_cache_key(json_spec, abi_stamp);
+  const std::string abi_stamp = defaultAbiStamp(options.cxx_compiler);
+  const std::string key = computePhysicsCacheKey(json_spec, abi_stamp);
   const std::filesystem::path cache_dir =
-      options.cache_dir.empty() ? std::filesystem::path(physics_plugin_cache_dir())
+      options.cache_dir.empty() ? std::filesystem::path(physicsPluginCacheDir())
                                 : std::filesystem::path(options.cache_dir);
   std::filesystem::create_directories(cache_dir);
 
@@ -350,38 +350,38 @@ void ensure_compiled_plugin_on_builder(const std::string& json_spec,
   }
 
   const std::string codegen_python =
-      resolve_option(options.codegen_python, ALOUETTE_JIT_PYTHON,
+      resolveOption(options.codegen_python, ALOUETTE_JIT_PYTHON,
                      "codegen_python", "ALOUETTE_JIT_PYTHON");
   const std::string codegen_script =
-      resolve_option(options.codegen_script, ALOUETTE_JIT_CODEGEN_SCRIPT,
+      resolveOption(options.codegen_script, ALOUETTE_JIT_CODEGEN_SCRIPT,
                      "codegen_script", "ALOUETTE_JIT_CODEGEN_SCRIPT");
   const std::string cxx_compiler =
-      resolve_option(options.cxx_compiler, ALOUETTE_JIT_CXX, "cxx_compiler",
+      resolveOption(options.cxx_compiler, ALOUETTE_JIT_CXX, "cxx_compiler",
                      "ALOUETTE_JIT_CXX");
   const std::string include_dir =
-      resolve_option(options.include_dir, ALOUETTE_JIT_INCLUDE_DIR,
+      resolveOption(options.include_dir, ALOUETTE_JIT_INCLUDE_DIR,
                      "include_dir", "ALOUETTE_JIT_INCLUDE_DIR");
 
   if (!std::filesystem::exists(codegen_script)) {
-    throw std::runtime_error("compile_physics: codegen script not found: '" +
+    throw std::runtime_error("compilePhysics: codegen script not found: '" +
                              codegen_script + "'");
   }
   if (!std::filesystem::is_directory(include_dir)) {
-    throw std::runtime_error("compile_physics: include directory not found: '" +
+    throw std::runtime_error("compilePhysics: include directory not found: '" +
                              include_dir + "'");
   }
 
-  TempDirGuard temp_dir{make_temp_dir_in(cache_dir)};
+  TempDirGuard temp_dir{makeTempDirIn(cache_dir)};
   const std::filesystem::path spec_path = temp_dir.path / "spec.json";
-  write_text_file(spec_path, json_spec);
+  writeTextFile(spec_path, json_spec);
 
   std::string codegen_out;
   const std::vector<std::string> codegen_args = {
       codegen_python, codegen_script, spec_path.string(),
       temp_dir.path.string(), "--plugin"};
-  const int codegen_rc = run_process_captured(codegen_args, codegen_out);
+  const int codegen_rc = runProcessCaptured(codegen_args, codegen_out);
   if (codegen_rc != 0) {
-    throw std::runtime_error("compile_physics: codegen failed (exit " +
+    throw std::runtime_error("compilePhysics: codegen failed (exit " +
                              std::to_string(codegen_rc) + "):\n" + codegen_out);
   }
 
@@ -394,7 +394,7 @@ void ensure_compiled_plugin_on_builder(const std::string& json_spec,
   std::sort(cxx_sources.begin(), cxx_sources.end());
   if (cxx_sources.empty()) {
     throw std::runtime_error(
-        "compile_physics: codegen produced no .cxx plugin source in '" +
+        "compilePhysics: codegen produced no .cxx plugin source in '" +
         temp_dir.path.string() + "'. Output:\n" + codegen_out);
   }
 
@@ -426,14 +426,14 @@ void ensure_compiled_plugin_on_builder(const std::string& json_spec,
   compile_args.push_back(temp_so.string());
 
   std::string compile_out;
-  const int compile_rc = run_process_captured(compile_args, compile_out);
+  const int compile_rc = runProcessCaptured(compile_args, compile_out);
   if (compile_rc != 0) {
-    throw std::runtime_error("compile_physics: compilation failed (exit " +
+    throw std::runtime_error("compilePhysics: compilation failed (exit " +
                              std::to_string(compile_rc) + "):\n" + compile_out);
   }
 
   if (::rename(temp_so.c_str(), final_so.c_str()) != 0) {
-    throw std::runtime_error("compile_physics: atomic rename '" +
+    throw std::runtime_error("compilePhysics: atomic rename '" +
                              temp_so.string() + "' -> '" + final_so.string() +
                              "' failed: " + std::strerror(errno));
   }
@@ -441,7 +441,7 @@ void ensure_compiled_plugin_on_builder(const std::string& json_spec,
 
 }  // namespace
 
-std::string physics_plugin_cache_dir() {
+std::string physicsPluginCacheDir() {
   if (const char* env_cache = std::getenv("ALOUETTE_CACHE_DIR");
       env_cache != nullptr && *env_cache != '\0') {
     return (std::filesystem::path(env_cache) / "plugins").string();
@@ -455,19 +455,19 @@ std::string physics_plugin_cache_dir() {
       .string();
 }
 
-std::string compute_physics_cache_key(const std::string& json_spec,
+std::string computePhysicsCacheKey(const std::string& json_spec,
                                       const std::string& abi_stamp) {
   nlohmann::json parsed;
   try {
     parsed = nlohmann::json::parse(json_spec);
   } catch (const nlohmann::json::parse_error& err) {
     throw std::invalid_argument(
-        std::string("compute_physics_cache_key: invalid JSON: ") + err.what());
+        std::string("computePhysicsCacheKey: invalid JSON: ") + err.what());
   }
 
-  const nlohmann::json canonical = canonicalize_spec_root(parsed);
+  const nlohmann::json canonical = canonicalizeSpecRoot(parsed);
   const std::string effective_stamp =
-      abi_stamp.empty() ? default_abi_stamp() : abi_stamp;
+      abi_stamp.empty() ? defaultAbiStamp() : abi_stamp;
 
   std::string payload;
   payload.reserve(64 + effective_stamp.size() + json_spec.size());
@@ -477,10 +477,10 @@ std::string compute_physics_cache_key(const std::string& json_spec,
   payload += effective_stamp;
   payload += "\nspec=";
   payload += canonical.dump();
-  return hash_128_hex(payload);
+  return hash128Hex(payload);
 }
 
-std::unique_ptr<Model> compile_physics(const std::string& json_spec,
+std::unique_ptr<Model> compilePhysics(const std::string& json_spec,
                                        const Parameters& overrides,
                                        void* mpi_comm,
                                        const JitCompileOptions& options) {
@@ -488,22 +488,22 @@ std::unique_ptr<Model> compile_physics(const std::string& json_spec,
   std::string expected_name;
 
   if (mpi_comm == nullptr) {
-    ensure_compiled_plugin_on_builder(json_spec, options, so_path,
+    ensureCompiledPluginOnBuilder(json_spec, options, so_path,
                                       expected_name);
-    return load_physics(so_path, expected_name, overrides);
+    return loadPhysics(so_path, expected_name, overrides);
   }
 
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
+  MPI_Comm comm = core::toMpiComm(mpi_comm);
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
 
   // Verify every rank supplied the same physics specification before rank 0
   // builds or loads from cache.
   std::string root_spec = json_spec;
-  bcast_string(root_spec, 0, comm);
-  const std::string agree_failure = core::collective_failure(
+  bcastString(root_spec, 0, comm);
+  const std::string agree_failure = core::collectiveFailure(
       json_spec == root_spec,
-      "compile_physics: MPI ranks disagree on physics JSON specification",
+      "compilePhysics: MPI ranks disagree on physics JSON specification",
       mpi_comm);
   if (!agree_failure.empty()) {
     throw std::runtime_error(agree_failure);
@@ -513,7 +513,7 @@ std::unique_ptr<Model> compile_physics(const std::string& json_spec,
   std::string local_err;
   if (rank == 0) {
     try {
-      ensure_compiled_plugin_on_builder(json_spec, options, so_path,
+      ensureCompiledPluginOnBuilder(json_spec, options, so_path,
                                         expected_name);
     } catch (const std::exception& err) {
       local_ok = false;
@@ -522,17 +522,17 @@ std::unique_ptr<Model> compile_physics(const std::string& json_spec,
   }
 
   const std::string failure =
-      core::collective_failure(local_ok, local_err, mpi_comm);
+      core::collectiveFailure(local_ok, local_err, mpi_comm);
   if (!failure.empty()) {
     throw std::runtime_error(failure);
   }
 
-  bcast_string(so_path, 0, comm);
-  bcast_string(expected_name, 0, comm);
+  bcastString(so_path, 0, comm);
+  bcastString(expected_name, 0, comm);
 
   std::unique_ptr<Model> model;
-  core::collective_guard(mpi_comm, "compile_physics", [&]() {
-    model = load_physics(so_path, expected_name, overrides);
+  core::collectiveGuard(mpi_comm, "compilePhysics", [&]() {
+    model = loadPhysics(so_path, expected_name, overrides);
   });
   return model;
 }

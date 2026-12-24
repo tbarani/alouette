@@ -3,7 +3,7 @@
 /**
  * \file checkpoint_restart.cxx
  * \brief Example 06: FieldState HDF5 checkpoint and restart using
- *        SpectralEvolutionProblem and save_field_state_h5 / load_field_state_h5.
+ *        SpectralEvolutionProblem and saveFieldStateH5 / loadFieldStateH5.
  * \author Tommaso Barani
  */
 
@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    void* comm = alouette::Runtime::mpi_comm();
+    void* comm = alouette::Runtime::mpiComm();
 
     // ---- 1. model, grid, and initial-condition coefficient -----------------
     auto model = std::make_shared<alouette::generated::FreeEnergy_spinodal_ch>();
@@ -64,15 +64,15 @@ int main(int argc, char** argv) {
     const alouette::Parameters int_params{{"fft", "r2c"}, {"dt", kDt}};
 
     // ---- 2. run A: uninterrupted reference trajectory ----------------------
-    alouette::FieldState state_a = alouette_examples::make_periodic_state(
+    alouette::FieldState state_a = alouette_examples::makePeriodicState(
         grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
-    state_a.add_field("phi", true);
-    state_a.initialize_field("phi", ic, 0.0);
+    state_a.addField("phi", true);
+    state_a.initializeField("phi", ic, 0.0);
 
     alouette::SpectralEvolutionProblem run_a(
         "spinodal_ch_a", grid, alouette::ExecutionKind::Host, comm);
-    run_a.set_model(model, {"phi"});
-    run_a.set_time_integrator("StabilizedSemiImplicit", int_params);
+    run_a.setModel(model, {"phi"});
+    run_a.setTimeIntegrator("StabilizedSemiImplicit", int_params);
     run_a.initialize(state_a);
 
     double t_a = 0.0;
@@ -85,15 +85,15 @@ int main(int argc, char** argv) {
     // Everything for the first half lives in its own scope, so after the save
     // the state exists ONLY in the HDF5 checkpoint file.
     {
-      alouette::FieldState first_state = alouette_examples::make_periodic_state(
+      alouette::FieldState first_state = alouette_examples::makePeriodicState(
           grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
-      first_state.add_field("phi", true);
-      first_state.initialize_field("phi", ic, 0.0);
+      first_state.addField("phi", true);
+      first_state.initializeField("phi", ic, 0.0);
 
       alouette::SpectralEvolutionProblem first_half(
           "spinodal_ch_b", grid, alouette::ExecutionKind::Host, comm);
-      first_half.set_model(model, {"phi"});
-      first_half.set_time_integrator("StabilizedSemiImplicit", int_params);
+      first_half.setModel(model, {"phi"});
+      first_half.setTimeIntegrator("StabilizedSemiImplicit", int_params);
       first_half.initialize(first_state);
 
       double t_half = 0.0;
@@ -102,28 +102,28 @@ int main(int argc, char** argv) {
         last_report = first_half.solve(first_state, t_half, kDt);
         t_half += kDt;
       }
-      // Collective: every rank must call save_field_state_h5. The writer
+      // Collective: every rank must call saveFieldStateH5. The writer
       // creates the parent directory automatically and writes atomically.
-      alouette::save_field_state_h5(ckpt, first_state, t_half, kDt,
+      alouette::saveFieldStateH5(ckpt, first_state, t_half, kDt,
                                     last_report.metrics, comm);
-      if (alouette_examples::is_rank0()) {
+      if (alouette_examples::isRank0()) {
         std::printf("checkpoint_restart: saved %s at t=%g (%ld steps)\n",
                     ckpt.c_str(), t_half, half);
       }
     }
 
     // ---- 4. run B (second half): load FieldState from HDF5 and continue ----
-    alouette::FieldState state_b = alouette_examples::make_periodic_state(
+    alouette::FieldState state_b = alouette_examples::makePeriodicState(
         grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
-    state_b.add_field("phi", true);
+    state_b.addField("phi", true);
     // NOT initialized from `ic`: the HDF5 checkpoint IS the initial condition.
     const alouette::FieldStateCheckpointInfo info =
-        alouette::load_field_state_h5(ckpt, state_b, comm);
+        alouette::loadFieldStateH5(ckpt, state_b, comm);
 
     alouette::SpectralEvolutionProblem run_b(
         "spinodal_ch_b", grid, alouette::ExecutionKind::Host, comm);
-    run_b.set_model(model, {"phi"});
-    run_b.set_time_integrator("StabilizedSemiImplicit", int_params);
+    run_b.setModel(model, {"phi"});
+    run_b.setTimeIntegrator("StabilizedSemiImplicit", int_params);
     run_b.initialize(state_b);
 
     double t_b = info.time;
@@ -149,11 +149,11 @@ int main(int argc, char** argv) {
         }
       }
     }
-    const double max_diff = alouette_examples::global_max_abs(diff_field);
+    const double max_diff = alouette_examples::globalMaxAbs(diff_field);
     const double fa = run_a.lyapunov();  // collective
     const double fb = run_b.lyapunov();  // collective
 
-    if (alouette_examples::is_rank0()) {
+    if (alouette_examples::isRank0()) {
       std::printf("  t: uninterrupted %.17g  restarted %.17g\n", t_a, t_b);
       std::printf("  F: uninterrupted %.17g  restarted %.17g\n", fa, fb);
       std::printf("  max |phi_A - phi_B| = %.3g  -> %s\n", max_diff,

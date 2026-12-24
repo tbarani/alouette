@@ -15,7 +15,7 @@
 
 namespace alouette::cli {
 
-const Subcommand* find_subcommand(std::span<const Subcommand> commands,
+const Subcommand* findSubcommand(std::span<const Subcommand> commands,
                                   std::string_view name) noexcept {
   for (const auto& cmd : commands) {
     if (cmd.name != nullptr && name == cmd.name) {
@@ -25,7 +25,7 @@ const Subcommand* find_subcommand(std::span<const Subcommand> commands,
   return nullptr;
 }
 
-bool has_help_flag(int argc, char** argv, int start_index) noexcept {
+bool hasHelpFlag(int argc, char** argv, int start_index) noexcept {
   for (int k = start_index; k < argc; ++k) {
     if (argv[k] == nullptr) continue;
     const std::string_view arg(argv[k]);
@@ -36,7 +36,7 @@ bool has_help_flag(int argc, char** argv, int start_index) noexcept {
   return false;
 }
 
-int cli_mpi_rank() noexcept {
+int cliMpiRank() noexcept {
   int mpi_up = 0;
   int mpi_done = 0;
   MPI_Initialized(&mpi_up);
@@ -45,16 +45,16 @@ int cli_mpi_rank() noexcept {
     return 0;
   }
   const MPI_Comm comm = alouette::Runtime::usable()
-      ? alouette::core::to_mpi_comm(alouette::Runtime::mpi_comm())
+      ? alouette::core::toMpiComm(alouette::Runtime::mpiComm())
       : MPI_COMM_WORLD;
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
   return rank;
 }
 
-void report_cli_error(const char* cmd_name, const char* message,
+void reportCliError(const char* cmd_name, const char* message,
                       void (*usage_fn)()) noexcept {
-  if (cli_mpi_rank() != 0) {
+  if (cliMpiRank() != 0) {
     return;
   }
   const char* text = message != nullptr ? message : "";

@@ -45,7 +45,7 @@ constexpr int kHalf = kSteps / 2;
 
 // Deterministic, decomposition-independent IC: the value at global (i, j)
 // depends only on (i, j), so any pencil layout fills the same global field.
-double noise_at(int i, int j) {
+double noiseAt(int i, int j) {
   unsigned int h = 0x9E3779B9u;
   h ^= static_cast<unsigned int>(i) * 0x85EBCA6Bu;
   h ^= static_cast<unsigned int>(j) * 0xC2B2AE35u;
@@ -54,14 +54,14 @@ double noise_at(int i, int j) {
   return -0.05 + 0.10 * (static_cast<double>(h & 0xFFFFFFu) / 16777216.0);
 }
 
-void init_ic(alouette::StabilizedSemiImplicit& s) {
-  const int y0 = s.local_y0();
-  const int x0 = s.local_x0();
+void initIc(alouette::StabilizedSemiImplicit& s) {
+  const int y0 = s.localY0();
+  const int x0 = s.localX0();
   const int nx = s.field(0).extent(0);
   const int ny = s.field(0).extent(1);
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
-      s.field(0).host(i, j) = noise_at(x0 + i, y0 + j);
+      s.field(0).host(i, j) = noiseAt(x0 + i, y0 + j);
     }
   }
 }
@@ -80,8 +80,8 @@ Sig measure(alouette::StabilizedSemiImplicit& s) {
   const alouette::Field<double>& phi = s.field(0);
   const int nx = phi.extent(0);
   const int ny = phi.extent(1);
-  const int x0 = s.local_x0();
-  const int y0 = s.local_y0();
+  const int x0 = s.localX0();
+  const int y0 = s.localY0();
 
   double l_sum = 0.0, l_l2 = 0.0, l_mom = 0.0;
   for (int j = 0; j < ny; ++j) {
@@ -113,7 +113,7 @@ Sig measure(alouette::StabilizedSemiImplicit& s) {
 }
 
 // Largest relative difference between two signatures.
-double sig_diff(const Sig& a, const Sig& b) {
+double sigDiff(const Sig& a, const Sig& b) {
   const double d[] = {std::abs(a.mean - b.mean), std::abs(a.l2 - b.l2),
                       std::abs(a.moment - b.moment),
                       std::abs(a.energy - b.energy),
@@ -140,7 +140,7 @@ double sig_diff(const Sig& a, const Sig& b) {
  * \param label The scenario, for the message.
  * \return 0 when the destination exists and no `.tmp` remains, 1 otherwise.
  */
-int check_atomic_artifacts(const std::string& path, const char* label) {
+int checkAtomicArtifacts(const std::string& path, const char* label) {
   const std::string tmp = path + ".tmp";
   bool ok = true;
   if (!std::filesystem::exists(path)) {
@@ -162,8 +162,8 @@ int check_atomic_artifacts(const std::string& path, const char* label) {
 }
 
 // Advance `s` from the deterministic IC by `steps` steps.
-void advance_from_ic(alouette::StabilizedSemiImplicit& s, int steps) {
-  init_ic(s);
+void advanceFromIc(alouette::StabilizedSemiImplicit& s, int steps) {
+  initIc(s);
   for (int n = 0; n < steps; ++n) {
     s.step();
   }
@@ -182,13 +182,13 @@ int rank0() {
 }
 
 // A byte-exact copy of one field's local slab.
-std::vector<double> slab_copy(const alouette::Field<double>& f) {
+std::vector<double> slabCopy(const alouette::Field<double>& f) {
   const std::size_t cells = static_cast<std::size_t>(f.extent(0)) *
                             static_cast<std::size_t>(f.extent(1)) *
                             static_cast<std::size_t>(f.extent(2));
   std::vector<double> slab(cells);
   if (cells > 0) {
-    std::memcpy(slab.data(), f.host_data(), cells * sizeof(double));
+    std::memcpy(slab.data(), f.hostData(), cells * sizeof(double));
   }
   return slab;
 }
@@ -203,23 +203,23 @@ struct StateSnapshot {
 StateSnapshot snapshot(const alouette::StabilizedSemiImplicit& s) {
   StateSnapshot snap;
   snap.time = s.time();
-  for (int a = 0; a < s.n_fields(); ++a) {
-    snap.slabs.push_back(slab_copy(s.field(a)));
+  for (int a = 0; a < s.nFields(); ++a) {
+    snap.slabs.push_back(slabCopy(s.field(a)));
   }
   return snap;
 }
 
 // Bytes in which two solvers' local slabs differ, summed over every field.
 // Negative means "not comparable" (different field counts or slab shapes).
-long long slab_byte_diff(const alouette::StabilizedSemiImplicit& a,
+long long slabByteDiff(const alouette::StabilizedSemiImplicit& a,
                          const alouette::StabilizedSemiImplicit& b) {
-  if (a.n_fields() != b.n_fields()) {
+  if (a.nFields() != b.nFields()) {
     return -1;
   }
   long long bad = 0;
-  for (int f = 0; f < a.n_fields(); ++f) {
-    const std::vector<double> va = slab_copy(a.field(f));
-    const std::vector<double> vb = slab_copy(b.field(f));
+  for (int f = 0; f < a.nFields(); ++f) {
+    const std::vector<double> va = slabCopy(a.field(f));
+    const std::vector<double> vb = slabCopy(b.field(f));
     if (va.size() != vb.size()) {
       return -1;
     }
@@ -251,14 +251,14 @@ struct StateDiff {
   }
 };
 
-StateDiff diff_state(const alouette::StabilizedSemiImplicit& s,
+StateDiff diffState(const alouette::StabilizedSemiImplicit& s,
                      const StateSnapshot& snap) {
   StateDiff d;
   d.time_same = (s.time() == snap.time);
   const std::size_t n =
-      std::min(static_cast<std::size_t>(s.n_fields()), snap.slabs.size());
+      std::min(static_cast<std::size_t>(s.nFields()), snap.slabs.size());
   for (std::size_t a = 0; a < n; ++a) {
-    const std::vector<double> now = slab_copy(s.field(static_cast<int>(a)));
+    const std::vector<double> now = slabCopy(s.field(static_cast<int>(a)));
     const std::vector<double>& was = snap.slabs[a];
     long long bad = 0;
     if (now.size() != was.size()) {
@@ -281,17 +281,17 @@ StateDiff diff_state(const alouette::StabilizedSemiImplicit& s,
 
 // The shared comparison tail: aggregate signatures AND raw-slab bytes between
 // an uninterrupted reference solver and a restarted one.
-int report_restart_match(alouette::StabilizedSemiImplicit& ref,
+int reportRestartMatch(alouette::StabilizedSemiImplicit& ref,
                          alouette::StabilizedSemiImplicit& restarted,
                          const char* label, const char* signature_gold,
                          const char* bytes_gold) {
   const Sig a = measure(ref);
   const Sig b = measure(restarted);
-  const double diff = sig_diff(a, b);
+  const double diff = sigDiff(a, b);
 
   // Per-rank local slabs, ALL fields: sum the differing bytes over the
   // communicator (rule 8: global reduction, never a per-rank sum).
-  long long bad_local = slab_byte_diff(ref, restarted);
+  long long bad_local = slabByteDiff(ref, restarted);
   long long bad = 0;
   MPI_Allreduce(&bad_local, &bad, 1, MPI_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
 
@@ -300,8 +300,8 @@ int report_restart_match(alouette::StabilizedSemiImplicit& ref,
     std::printf("  %s: t=%.17g  uninterrupted l2=%.17g  restart l2=%.17g  "
                 "maxdiff=%.3e  bytes_differing=%lld\n",
                 label, a.time, a.l2, b.l2, diff, bad);
-    rc |= gold::check_abs(signature_gold, diff, 0.0, 1e-12);
-    rc |= gold::check_abs(bytes_gold, static_cast<double>(bad), 0.0, 0.0);
+    rc |= gold::checkAbs(signature_gold, diff, 0.0, 1e-12);
+    rc |= gold::checkAbs(bytes_gold, static_cast<double>(bad), 0.0, 0.0);
     if (diff > 1e-12 || bad != 0) {
       std::fprintf(stderr,
                    "FAIL: %s restart differs (maxdiff=%.3e, %lld bytes)\n",
@@ -316,48 +316,48 @@ int report_restart_match(alouette::StabilizedSemiImplicit& ref,
 
 // Scenario: uninterrupted vs checkpoint-restart, at THIS rank count. Both the
 // aggregate signatures AND every local slab byte are compared.
-int worker_self(const std::string& path) {
+int workerSelf(const std::string& path) {
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
 
   alouette::StabilizedSemiImplicit ref(grid, model, kDt);
-  advance_from_ic(ref, kSteps);
+  advanceFromIc(ref, kSteps);
 
   alouette::StabilizedSemiImplicit restarted(grid, model, kDt);
   {
     alouette::StabilizedSemiImplicit half(grid, model, kDt);
-    advance_from_ic(half, kHalf);
-    half.save_checkpoint(path);
+    advanceFromIc(half, kHalf);
+    half.saveCheckpoint(path);
     // A09: the save lands at `path` and leaves no temporary behind.
-    const int atomic = check_atomic_artifacts(path, "self");
+    const int atomic = checkAtomicArtifacts(path, "self");
     if (atomic != 0) {
       return 1;
     }
   }
-  restarted.load_checkpoint(path);
+  restarted.loadCheckpoint(path);
   for (int n = 0; n < kSteps - kHalf; ++n) {
     restarted.step();
   }
-  return report_restart_match(ref, restarted, "self",
+  return reportRestartMatch(ref, restarted, "self",
                               "checkpoint.self.maxdiff",
                               "checkpoint.self.byte_equal");
 }
 
 // Scenario: finish a run from a checkpoint that was written by a DIFFERENT
 // rank count.
-int worker_read(const std::string& path) {
+int workerRead(const std::string& path) {
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
 
   alouette::StabilizedSemiImplicit ref(grid, model, kDt);
-  advance_from_ic(ref, kSteps);
+  advanceFromIc(ref, kSteps);
 
   alouette::StabilizedSemiImplicit restarted(grid, model, kDt);
-  restarted.load_checkpoint(path);
+  restarted.loadCheckpoint(path);
   for (int n = 0; n < kSteps - kHalf; ++n) {
     restarted.step();
   }
-  return report_restart_match(ref, restarted, "cross-np read",
+  return reportRestartMatch(ref, restarted, "cross-np read",
                               "checkpoint.crossnp.maxdiff",
                               "checkpoint.crossnp.byte_equal");
 }
@@ -365,27 +365,27 @@ int worker_read(const std::string& path) {
 // Scenario (A09 of the 2026-11-09 audit): save over an existing valid file.
 // The second save must replace the destination atomically (no .tmp left), and
 // loading it must reproduce the SECOND state, not the first.
-int worker_overwrite(const std::string& path) {
+int workerOverwrite(const std::string& path) {
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
   alouette::StabilizedSemiImplicit s(grid, model, kDt);
-  advance_from_ic(s, kHalf);
-  s.save_checkpoint(path);
+  advanceFromIc(s, kHalf);
+  s.saveCheckpoint(path);
   const Sig first = measure(s);
-  int rc = check_atomic_artifacts(path, "first save");
+  int rc = checkAtomicArtifacts(path, "first save");
 
   for (int n = 0; n < kHalf; ++n) {
     s.step();
   }
-  s.save_checkpoint(path);
+  s.saveCheckpoint(path);
   const Sig second = measure(s);
-  rc |= check_atomic_artifacts(path, "overwrite");
+  rc |= checkAtomicArtifacts(path, "overwrite");
 
   alouette::StabilizedSemiImplicit loaded(grid, model, kDt);
-  loaded.load_checkpoint(path);
+  loaded.loadCheckpoint(path);
   const Sig reloaded = measure(loaded);
-  const double diff = sig_diff(second, reloaded);
-  const long long bad = slab_byte_diff(s, loaded);
+  const double diff = sigDiff(second, reloaded);
+  const long long bad = slabByteDiff(s, loaded);
 
   int rc_all = 0;
   MPI_Allreduce(&rc, &rc_all, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
@@ -398,8 +398,8 @@ int worker_overwrite(const std::string& path) {
   if (rank0() == 0) {
     verdict |= gold::check("overwrite.second_time", second.time,
                            static_cast<double>(2 * kHalf) * kDt, 1e-12);
-    verdict |= gold::check_abs("overwrite.reload_maxdiff", diff, 0.0, 1e-12);
-    verdict |= gold::check_abs("overwrite.reload_byte_equal",
+    verdict |= gold::checkAbs("overwrite.reload_maxdiff", diff, 0.0, 1e-12);
+    verdict |= gold::checkAbs("overwrite.reload_byte_equal",
                                static_cast<double>(bad), 0.0, 0.0);
     if (!(second.time > first.time)) {
       std::fprintf(stderr,
@@ -412,17 +412,17 @@ int worker_overwrite(const std::string& path) {
   return rc_all | verdict_all;
 }
 
-// Scenario: write a checkpoint at the halfway point (used to feed worker_read
+// Scenario: write a checkpoint at the halfway point (used to feed workerRead
 // at a different np).
-int worker_write(const std::string& path) {
+int workerWrite(const std::string& path) {
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
   alouette::StabilizedSemiImplicit s(grid, model, kDt);
-  init_ic(s);
+  initIc(s);
   for (int n = 0; n < kHalf; ++n) {
     s.step();
   }
-  s.save_checkpoint(path);
+  s.saveCheckpoint(path);
   if (rank0() == 0) {
     std::printf("  wrote %s at t=%.17g\n", path.c_str(), s.time());
   }
@@ -431,7 +431,7 @@ int worker_write(const std::string& path) {
 
 // Negative control: a checkpoint whose global grid does not match the running
 // grid must be refused.
-int worker_badgrid(const std::string& path) {
+int workerBadgrid(const std::string& path) {
   int rc = 0;
   if (rank0() == 0) {
     std::printf("  badgrid: expecting a refusal for %s\n", path.c_str());
@@ -441,7 +441,7 @@ int worker_badgrid(const std::string& path) {
     // Different Nx from the checkpoint's 64x64.
     alouette::SpectralGrid2D grid(32, kN, kL, kL);
     alouette::StabilizedSemiImplicit s(grid, model, kDt);
-    s.load_checkpoint(path);
+    s.loadCheckpoint(path);
     rc = 1;
     if (rank0() == 0) {
       std::fprintf(stderr,
@@ -502,13 +502,13 @@ class H5Handle {
   herr_t (*closer_)(hid_t){nullptr};
 };
 
-void h5_ok(herr_t status, const char* what) {
+void h5Ok(herr_t status, const char* what) {
   if (status < 0) {
     throw std::runtime_error(std::string("fixture crafting: ") + what);
   }
 }
 
-H5Handle h5_take(hid_t id, herr_t (*closer)(hid_t), const char* what) {
+H5Handle h5Take(hid_t id, herr_t (*closer)(hid_t), const char* what) {
   H5Handle h(id, closer);
   if (!h.valid()) {
     throw std::runtime_error(std::string("fixture crafting: ") + what);
@@ -518,8 +518,8 @@ H5Handle h5_take(hid_t id, herr_t (*closer)(hid_t), const char* what) {
 
 // Reopen a checkpoint for in-place corruption with the SERIAL HDF5 API (the
 // file was written and closed with the parallel one; the format is the same).
-H5Handle h5_fopen_rw(const std::string& path) {
-  return h5_take(H5Fopen(path.c_str(), H5F_ACC_RDWR, H5P_DEFAULT), H5Fclose,
+H5Handle h5FopenRw(const std::string& path) {
+  return h5Take(H5Fopen(path.c_str(), H5F_ACC_RDWR, H5P_DEFAULT), H5Fclose,
                  ("cannot reopen " + path).c_str());
 }
 
@@ -527,55 +527,55 @@ H5Handle h5_fopen_rw(const std::string& path) {
 // the memory-safety case. A pre-fix H5Aread writes 4*n bytes into the 4-byte
 // scalar destination. The FIRST value is the true one on purpose, so the only
 // pre-fix symptom is the overrun, not a wrong number.
-void craft_multi_int_attr(const std::string& path, const char* name, int n,
+void craftMultiIntAttr(const std::string& path, const char* name, int n,
                           int first_value) {
-  H5Handle file = h5_fopen_rw(path);
-  h5_ok(H5Adelete(file.get(), name), "delete the scalar attribute");
+  H5Handle file = h5FopenRw(path);
+  h5Ok(H5Adelete(file.get(), name), "delete the scalar attribute");
   const hsize_t dims[1] = {static_cast<hsize_t>(n)};
-  H5Handle space = h5_take(H5Screate_simple(1, dims, nullptr), H5Sclose,
+  H5Handle space = h5Take(H5Screate_simple(1, dims, nullptr), H5Sclose,
                            "create the malformed dataspace");
   H5Handle attr =
-      h5_take(H5Acreate2(file.get(), name, H5T_NATIVE_INT, space.get(),
+      h5Take(H5Acreate2(file.get(), name, H5T_NATIVE_INT, space.get(),
                          H5P_DEFAULT, H5P_DEFAULT),
               H5Aclose, "create the malformed attribute");
   std::vector<int> values(static_cast<std::size_t>(n), 7);
   values[0] = first_value;
-  h5_ok(H5Awrite(attr.get(), H5T_NATIVE_INT, values.data()),
+  h5Ok(H5Awrite(attr.get(), H5T_NATIVE_INT, values.data()),
         "write the malformed attribute");
 }
 
 // `name` stored as a FLOAT holding the CORRECT value: pre-fix HDF5 converts it
 // silently and the restart succeeds; the type-class check refuses it.
-void craft_double_typed_attr(const std::string& path, const char* name,
+void craftDoubleTypedAttr(const std::string& path, const char* name,
                              double value) {
-  H5Handle file = h5_fopen_rw(path);
-  h5_ok(H5Adelete(file.get(), name), "delete the integer attribute");
-  H5Handle space = h5_take(H5Screate(H5S_SCALAR), H5Sclose,
+  H5Handle file = h5FopenRw(path);
+  h5Ok(H5Adelete(file.get(), name), "delete the integer attribute");
+  H5Handle space = h5Take(H5Screate(H5S_SCALAR), H5Sclose,
                            "create a scalar dataspace");
   H5Handle attr =
-      h5_take(H5Acreate2(file.get(), name, H5T_NATIVE_DOUBLE, space.get(),
+      h5Take(H5Acreate2(file.get(), name, H5T_NATIVE_DOUBLE, space.get(),
                          H5P_DEFAULT, H5P_DEFAULT),
               H5Aclose, "create the wrongly typed attribute");
-  h5_ok(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value),
+  h5Ok(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value),
         "write the wrongly typed attribute");
 }
 
 // A perfect file with one non-finite scalar: `time` = NaN was accepted
 // silently before the fix; `lx` = inf was caught only incidentally, by the
 // grid comparison.
-void overwrite_double_attr(const std::string& path, const char* name,
+void overwriteDoubleAttr(const std::string& path, const char* name,
                            double value) {
-  H5Handle file = h5_fopen_rw(path);
+  H5Handle file = h5FopenRw(path);
   H5Handle attr =
-      h5_take(H5Aopen(file.get(), name, H5P_DEFAULT), H5Aclose,
+      h5Take(H5Aopen(file.get(), name, H5P_DEFAULT), H5Aclose,
               ("open attribute " + std::string(name)).c_str());
-  h5_ok(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value),
+  h5Ok(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value),
         "overwrite the double attribute");
 }
 
-void delete_dataset(const std::string& path, const char* name) {
-  H5Handle file = h5_fopen_rw(path);
-  h5_ok(H5Ldelete(file.get(), name, H5P_DEFAULT), "delete the dataset");
+void deleteDataset(const std::string& path, const char* name) {
+  H5Handle file = h5FopenRw(path);
+  h5Ok(H5Ldelete(file.get(), name, H5P_DEFAULT), "delete the dataset");
 }
 
 // ---- audit F09: transactional refusals -------------------------------------
@@ -583,13 +583,13 @@ void delete_dataset(const std::string& path, const char* name) {
 // Fill every field of an AC solver with a deterministic state. The four
 // grain-growth fields get different values, so a partially read dataset is
 // visible as a per-field byte difference.
-void fill_ac_state(alouette::StabilizedSemiImplicit& s, double base) {
-  for (int a = 0; a < s.n_fields(); ++a) {
+void fillAcState(alouette::StabilizedSemiImplicit& s, double base) {
+  for (int a = 0; a < s.nFields(); ++a) {
     const int nx = s.field(a).extent(0);
     const int ny = s.field(a).extent(1);
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        s.field(a).host(i, j) = base + 0.25 * (a + 1) + noise_at(i, j);
+        s.field(a).host(i, j) = base + 0.25 * (a + 1) + noiseAt(i, j);
       }
     }
   }
@@ -599,35 +599,35 @@ void fill_ac_state(alouette::StabilizedSemiImplicit& s, double base) {
 // refused with every field and the clock untouched. Pre-fix the datasets were
 // read into the live fields BEFORE the model check fired, so the fields were
 // mutated and the clock was left behind: new data, old time.
-int worker_wrongmodel(const std::string& path) {
+int workerWrongmodel(const std::string& path) {
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
   {
     alouette::generated::FreeEnergy_double_well_ch model_a;
     alouette::StabilizedSemiImplicit s(grid, model_a, kDt);
-    init_ic(s);
+    initIc(s);
     for (int n = 0; n < kHalf; ++n) {
       s.step();
     }
-    s.save_checkpoint(path);
+    s.saveCheckpoint(path);
   }
 
   alouette::generated::FreeEnergy_spinodal_ch model_b;
   alouette::StabilizedSemiImplicit s(grid, model_b, kDt);
   for (int j = 0; j < s.field(0).extent(1); ++j) {
     for (int i = 0; i < s.field(0).extent(0); ++i) {
-      s.field(0).host(i, j) = 0.75 + noise_at(i, j);
+      s.field(0).host(i, j) = 0.75 + noiseAt(i, j);
     }
   }
   const StateSnapshot before = snapshot(s);
   bool refused = false;
   std::string message;
   try {
-    s.load_checkpoint(path);
+    s.loadCheckpoint(path);
   } catch (const std::exception& e) {
     refused = true;
     message = e.what();
   }
-  const StateDiff d = diff_state(s, before);
+  const StateDiff d = diffState(s, before);
 
   int rc = 0;
   if (rank0() == 0) {
@@ -658,33 +658,33 @@ int worker_wrongmodel(const std::string& path) {
 // state (all field bytes and the clock) must be byte-identical afterwards.
 // grain_growth has FOUR fields, which the missing-dataset case needs: with
 // only one dataset there is nothing a partial read could leave behind.
-int worker_malformed(const std::string& mode, const std::string& path) {
+int workerMalformed(const std::string& mode, const std::string& path) {
   alouette::generated::FreeEnergy_grain_growth model;
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
 
   {
     alouette::StabilizedSemiImplicit w(grid, model, kDt);
-    fill_ac_state(w, -0.3);
+    fillAcState(w, -0.3);
     for (int n = 0; n < 3; ++n) {
       w.step();
     }
-    w.save_checkpoint(path);
+    w.saveCheckpoint(path);
   }
 
   if (rank0() == 0) {
     if (mode == "badattr_multi") {
       // nz is 1 on this 2-D grid; three elements make the attribute malformed.
-      craft_multi_int_attr(path, "nz", 3, 1);
+      craftMultiIntAttr(path, "nz", 3, 1);
     } else if (mode == "badattr_type") {
-      craft_double_typed_attr(path, "nx", static_cast<double>(kN));
+      craftDoubleTypedAttr(path, "nx", static_cast<double>(kN));
     } else if (mode == "badattr_lx_inf") {
-      overwrite_double_attr(path, "lx",
+      overwriteDoubleAttr(path, "lx",
                             std::numeric_limits<double>::infinity());
     } else if (mode == "badattr_time_nan") {
-      overwrite_double_attr(path, "time",
+      overwriteDoubleAttr(path, "time",
                             std::numeric_limits<double>::quiet_NaN());
     } else if (mode == "badmissing") {
-      delete_dataset(path, "u1");
+      deleteDataset(path, "u1");
     } else {
       throw std::runtime_error("unknown malformed case " + mode);
     }
@@ -694,17 +694,17 @@ int worker_malformed(const std::string& mode, const std::string& path) {
   MPI_Barrier(MPI_COMM_WORLD);
 
   alouette::StabilizedSemiImplicit s(grid, model, kDt);
-  fill_ac_state(s, 0.4);  // deliberately different from the file's state
+  fillAcState(s, 0.4);  // deliberately different from the file's state
   const StateSnapshot before = snapshot(s);
   bool refused = false;
   std::string message;
   try {
-    s.load_checkpoint(path);
+    s.loadCheckpoint(path);
   } catch (const std::exception& e) {
     refused = true;
     message = e.what();
   }
-  const StateDiff d = diff_state(s, before);
+  const StateDiff d = diffState(s, before);
 
   int rc = 0;
   if (rank0() == 0) {
@@ -732,45 +732,45 @@ int worker_malformed(const std::string& mode, const std::string& path) {
 }
 
 // Scenario: ABM restart fidelity. The extrapolation history is deliberately NOT
-// part of the checkpoint (see AdamsBashforthMoulton::load_checkpoint -- Nhat =
+// part of the checkpoint (see AdamsBashforthMoulton::loadCheckpoint -- Nhat =
 // P_a*FFT(n_a) with P_a = -M k^2 is not invertible, so it cannot be recovered
 // from a stored state). A restarted order>1 ABM run therefore re-initialises the
 // multistep scheme and is close to, but NOT bit-identical to, the uninterrupted
 // run. This mode MEASURES the deviation and records it, so the limitation has a
 // number attached instead of a hand-wave.
-int worker_abm(const std::string& path) {
+int workerAbm(const std::string& path) {
   constexpr int kOrder = 2;
   auto run = [&](bool split) {
     alouette::generated::FreeEnergy_double_well_ch model;
     alouette::SpectralGrid2D grid(kN, kN, kL, kL);
     auto make = [&]() {
       auto s = std::make_unique<alouette::AdamsBashforthMoulton>(grid, model, kDt);
-      s->set_predictor_order(kOrder);
-      s->set_corrector_steps(0);
+      s->setPredictorOrder(kOrder);
+      s->setCorrectorSteps(0);
       return s;
     };
     if (!split) {
       auto s = make();
-      init_ic(*s);
+      initIc(*s);
       for (int n = 0; n < kSteps; ++n) s->step();
       return measure(*s);
     }
     {
       auto s = make();
-      init_ic(*s);
+      initIc(*s);
       for (int n = 0; n < kHalf; ++n) s->step();
-      s->save_checkpoint(path);
+      s->saveCheckpoint(path);
     }
     auto s = make();
     alouette::CheckpointRestartOptions options;
     options.allow_history_reset = true;
-    s->load_checkpoint(path, options);
+    s->loadCheckpoint(path, options);
     for (int n = 0; n < kSteps - kHalf; ++n) s->step();
     return measure(*s);
   };
   const Sig a = run(false);
   const Sig b = run(true);
-  const double diff = sig_diff(a, b);
+  const double diff = sigDiff(a, b);
   if (rank0() == 0) {
     std::printf("  abm order=%d: uninterrupted l2=%.17g restart l2=%.17g "
                 "deviation=%.3e\n", kOrder, a.l2, b.l2, diff);
@@ -794,23 +794,23 @@ int main(int argc, char** argv) {
     const std::string path = argv[3];
     int rc = 1;
     if (mode == "self") {
-      rc = worker_self(path);
+      rc = workerSelf(path);
     } else if (mode == "read") {
-      rc = worker_read(path);
+      rc = workerRead(path);
     } else if (mode == "write") {
-      rc = worker_write(path);
+      rc = workerWrite(path);
     } else if (mode == "overwrite") {
-      rc = worker_overwrite(path);
+      rc = workerOverwrite(path);
     } else if (mode == "badgrid") {
-      rc = worker_badgrid(path);
+      rc = workerBadgrid(path);
     } else if (mode == "wrongmodel") {
-      rc = worker_wrongmodel(path);
+      rc = workerWrongmodel(path);
     } else if (mode == "badattr_multi" || mode == "badattr_type" ||
                mode == "badattr_lx_inf" || mode == "badattr_time_nan" ||
                mode == "badmissing") {
-      rc = worker_malformed(mode, path);
+      rc = workerMalformed(mode, path);
     } else if (mode == "abm") {
-      rc = worker_abm(path);
+      rc = workerAbm(path);
     } else {
       std::fprintf(stderr, "unknown worker mode %s\n", mode.c_str());
     }

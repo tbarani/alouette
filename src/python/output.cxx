@@ -55,17 +55,17 @@ class PyOutputSeries {
                  PySolver& solver, const std::string& format, bool append,
                  double restart_time)
       : solver_(&solver) {
-    alouette::python::require_init("OutputSeries");
+    alouette::python::requireInit("OutputSeries");
     const alouette::OutputFormat output_format =
-        alouette::parse_output_format(format);
+        alouette::parseOutputFormat(format);
     // Build the borrowed-field views ONCE as a MEMBER: the model form of
-    // OutputSeries::add_derived stores them by REFERENCE and requires
+    // OutputSeries::addDerived stores them by REFERENCE and requires
     // them to outlive the series (the header's own contract). A local
     // vector here would dangle inside the first write() -- it did, and
     // the smoke test segfaulted, which is how this comment got written.
     // Member order below is load-bearing: derived_views_ is declared
     // BEFORE series_, so it is destroyed AFTER it.
-    for (int a = 0; a < solver.solver().n_fields(); ++a) {
+    for (int a = 0; a < solver.solver().nFields(); ++a) {
       derived_views_.push_back(std::cref(solver.solver().field(a)));
     }
     // The solver's OWN communicator, so a solver on a subcommunicator writes
@@ -75,13 +75,13 @@ class PyOutputSeries {
     // frame-index logic is duplicated here.
     series_ = std::make_unique<alouette::OutputSeries>(
         directory, label,
-        alouette::output_grid(solver.solver().grid()),
-        solver.solver().mpi_comm(), output_format, append, restart_time);
-    alouette::python::live_object_inc();
+        alouette::outputGrid(solver.solver().grid()),
+        solver.solver().mpiComm(), output_format, append, restart_time);
+    alouette::python::liveObjectInc();
   }
 
   /// Destructor: decrements the live-object counter.
-  ~PyOutputSeries() { alouette::python::live_object_dec(); }
+  ~PyOutputSeries() { alouette::python::liveObjectDec(); }
 
   PyOutputSeries(const PyOutputSeries&) = delete;
   PyOutputSeries& operator=(const PyOutputSeries&) = delete;
@@ -95,7 +95,7 @@ class PyOutputSeries {
   alouette::OutputSeries& series() { return *series_; }
   /**
    * \brief The wrapped C++ series (const overload, for the read-only
-   *        accessors: frame_path, collector_path, counts, ...).
+   *        accessors: frame_path, collectorPath, counts, ...).
    * \return Const reference.
    */
   const alouette::OutputSeries& series() const { return *series_; }
@@ -112,11 +112,11 @@ class PyOutputSeries {
 
   /**
    * \brief The persistent borrowed-field views handed to the model form
-   *        of add_derived (which stores them by reference).
+   *        of addDerived (which stores them by reference).
    * \return Mutable reference to the view vector.
    */
   std::vector<std::reference_wrapper<const alouette::Field<double>>>&
-  derived_views() {
+  derivedViews() {
     return derived_views_;
   }
 
@@ -132,22 +132,22 @@ namespace {
 
 /// Register a solver field (by index) under a label. Returns the series
 /// for chaining, matching the C++ API.
-PyOutputSeries& add_field(PyOutputSeries& s, const std::string& name, int a) {
+PyOutputSeries& addField(PyOutputSeries& s, const std::string& name, int a) {
   return (s.series().add(name, s.solver().solver().field(a)), s);
 }
 
 /// Register a model-derived array (e.g. "mu") under a label.
-PyOutputSeries& add_derived_model(PyOutputSeries& s, const std::string& name,
+PyOutputSeries& addDerivedModel(PyOutputSeries& s, const std::string& name,
                                   const alouette::Model& model) {
   // The views live in the wrapper (see the constructor comment): the C++
-  // add_derived stores them by reference and they must outlive the series.
-  s.series().add_derived(name, model, s.derived_views());
+  // addDerived stores them by reference and they must outlive the series.
+  s.series().addDerived(name, model, s.derivedViews());
   return s;
 }
 
 /// Register a Python-callable provider under a label. The callable
 /// receives this rank's zero-copy slab view and returns bool.
-PyOutputSeries& add_derived_callable(PyOutputSeries& s,
+PyOutputSeries& addDerivedCallable(PyOutputSeries& s,
                                      const std::string& name,
                                      const py::function& fn) {
   // A BORROWED handle to the wrapper, not an owning py::object: an
@@ -162,12 +162,12 @@ PyOutputSeries& add_derived_callable(PyOutputSeries& s,
   // the series-owned buffer for THIS RANK's slab; the callable mutates
   // it in place and returns True to accept, False to refuse (which
   // makes write() throw a clear error, mirroring the C++ contract).
-  s.series().add_derived(name, [fn, self_ptr](alouette::Field<double>& f) -> bool {
+  s.series().addDerived(name, [fn, self_ptr](alouette::Field<double>& f) -> bool {
     // A03 (the 2026-11-09 audit): a Python callback that RAISES (or returns a
     // non-boolean, which makes rv.cast<bool>() throw py::cast_error) must not
     // unwind this rank alone. OutputSeries::write catches std::exception
     // inside its per-entry loop and reduces the verdict through
-    // core::collective_failure; translating to std::runtime_error here keeps
+    // core::collectiveFailure; translating to std::runtime_error here keeps
     // the Python exception's text in the coordinated message and clears the
     // Python error indicator before the C++ core sees it.
     try {
@@ -184,7 +184,7 @@ PyOutputSeries& add_derived_callable(PyOutputSeries& s,
           {static_cast<py::ssize_t>(shape3[2]),
            static_cast<py::ssize_t>(shape3[1]),
            static_cast<py::ssize_t>(shape3[0])},
-          f.host_data(), py::handle(self_ptr));
+          f.hostData(), py::handle(self_ptr));
       py::object rv = fn(view);
       return rv.cast<bool>();
     } catch (const std::exception& error) {
@@ -201,14 +201,14 @@ PyOutputSeries& add_derived_callable(PyOutputSeries& s,
  * \brief Register the `alouette.OutputSeries` class with pybind11.
  * \param m The pybind11 module to register the class on.
  */
-void bind_output_series(py::module_& m) {
+void bindOutputSeries(py::module_& m) {
   py::class_<PyOutputSeries>(
       m, "OutputSeries",
       "A time series of ParaView snapshots. Construct with the solver "
       "(the grid and communicator are derived from it, so the wrong grid "
       "cannot be passed). add(name, index) registers a solver field; "
-      "add_derived(name, model) registers a model-derived array; "
-      "add_derived(name, callable) registers a Python-callable provider "
+      "addDerived(name, model) registers a model-derived array; "
+      "addDerived(name, callable) registers a Python-callable provider "
       "that receives the zero-copy slab view and returns bool. write(t) "
       "is COLLECTIVE. v1: no stale arrays -- derived buffers are "
       "refreshed by write() itself.")
@@ -225,18 +225,18 @@ void bind_output_series(py::module_& m) {
            "COLLECTIVE. `append=True` resumes an existing collector instead "
            "of truncating it (a missing collector starts a new series); "
            "`restart_time` is a cutoff that applies ONLY when appending: "
-           "when finite, prior entries with time >= restart_time are "
+           "when finite, prior entries with time >= restartTime are "
            "dropped, and non-finite values (NaN, inf) impose no cutoff.")
-      .def("add", &add_field, py::arg("name"), py::arg("index"),
+      .def("add", &addField, py::arg("name"), py::arg("index"),
            "Register solver field `index` under `name`. Returns the "
            "series for chaining. At least one ordinary field must be "
-           "registered before add_derived.")
-      .def("add_derived", &add_derived_model, py::arg("name"), py::arg("model"),
+           "registered before addDerived.")
+      .def("addDerived", &addDerivedModel, py::arg("name"), py::arg("model"),
            py::keep_alive<1, 3>(),  // series keeps model alive
            "Register a model-derived array (e.g. 'mu') under `name`, "
            "recomputed by every write(). Raises ValueError if the model "
            "does not provide that name.")
-      .def("add_derived", &add_derived_callable, py::arg("name"),
+      .def("addDerived", &addDerivedCallable, py::arg("name"),
            py::arg("callable"),
            "Register a Python-callable provider under `name`. The "
            "callable receives this rank's zero-copy (Nz, Ny, Nx) slab "
@@ -249,12 +249,12 @@ void bind_output_series(py::module_& m) {
       .def("write", [](PyOutputSeries& s) { s.series().write(); },
            "COLLECTIVE. Write one frame, using the frame index as the "
            "time.")
-      .def("frame_path", [](const PyOutputSeries& s, int frame) {
-             return s.series().frame_path(frame); },
+      .def("framePath", [](const PyOutputSeries& s, int frame) {
+             return s.series().framePath(frame); },
            py::arg("frame"),
            "Path of that frame's file (.vti, .pvti, or .h5).")
-      .def("collector_path",
-           [](const PyOutputSeries& s) { return s.series().collector_path(); },
+      .def("collectorPath",
+           [](const PyOutputSeries& s) { return s.series().collectorPath(); },
            "Path of the .pvd or .xmf collector.")
       .def("directory",
            [](const PyOutputSeries& s) -> const std::string& {
@@ -266,11 +266,11 @@ void bind_output_series(py::module_& m) {
              return s.series().label(); },
            py::return_value_policy::reference_internal,
            "The series label (frame stem).")
-      .def("frame_count",
-           [](const PyOutputSeries& s) { return s.series().frame_count(); },
+      .def("frameCount",
+           [](const PyOutputSeries& s) { return s.series().frameCount(); },
            "Number of frames written so far.")
-      .def("field_count",
-           [](const PyOutputSeries& s) { return s.series().field_count(); },
+      .def("fieldCount",
+           [](const PyOutputSeries& s) { return s.series().fieldCount(); },
            "Number of registered arrays.");
 }
 

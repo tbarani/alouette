@@ -13,7 +13,7 @@ import os
 import sys
 
 
-def registry_filenames(namespace):
+def registryFilenames(namespace):
     """Return `(header, source, cuda_source)` filenames for `namespace`.
 
     \\param namespace Target sub-namespace under `alouette`.
@@ -35,7 +35,7 @@ def registry_filenames(namespace):
     )
 
 
-def render_header(namespace, header_name):
+def renderHeader(namespace, header_name):
     """Render the generated model registry header text.
 
     \\param namespace Target sub-namespace under `alouette`.
@@ -69,7 +69,7 @@ namespace {namespace} {{
  * \\param name The declaration's `name` field.
  * \\return The model, or nullptr when no declaration uses that name.
  */
-std::unique_ptr<Model> make_model(const std::string& name);
+std::unique_ptr<Model> makeModel(const std::string& name);
 
 /**
  * \\brief Construct the generated Model with runtime parameter overrides.
@@ -78,21 +78,21 @@ std::unique_ptr<Model> make_model(const std::string& name);
  * \\return The model, or nullptr when no declaration uses that name.
  * \\throws std::invalid_argument If non-empty overrides are supplied for a v1 model.
  */
-std::unique_ptr<Model> make_model(const std::string& name,
+std::unique_ptr<Model> makeModel(const std::string& name,
                                   const Parameters& overrides);
 
 /**
  * \\brief Every name this build can construct, sorted.
  * \\return The declared model names, for error messages and `--help`.
  */
-const std::vector<std::string>& model_names();
+const std::vector<std::string>& modelNames();
 
 }}  // namespace {namespace}
 }}  // namespace alouette
 """
 
 
-def device_registry_section(names, namespace="generated"):
+def deviceRegistrySection(names, namespace="generated"):
     """Emit the #ifdef ALOUETTE_HAVE_GPU device registry block embedded in free_energy_registry.cxx.
 
     \\param names Sorted list of declared model names.
@@ -116,11 +116,11 @@ std::vector<DeviceThermodynamicsFallback>& fallbacks() {{
 }}
 }}  // namespace
 
-void register_device_thermodynamics_fallback(DeviceThermodynamicsFallback hook) {{
+void registerDeviceThermodynamicsFallback(DeviceThermodynamicsFallback hook) {{
   if (hook != nullptr) fallbacks().push_back(hook);
 }}
 
-DeviceThermodynamics device_thermodynamics(const Model& model) {{
+DeviceThermodynamics deviceThermodynamics(const Model& model) {{
 {entries}
   for (const auto hook : fallbacks()) {{
     if (auto matched = hook(model)) return *matched;
@@ -146,18 +146,18 @@ std::optional<detail::DeviceThermodynamics> try_device_thermodynamics(const Mode
 }}
 
 const bool registered_device_fallback = []() {{
-  detail::register_device_thermodynamics_fallback(&try_device_thermodynamics);
+  detail::registerDeviceThermodynamicsFallback(&try_device_thermodynamics);
   return true;
 }}();
 }}  // namespace
 
-detail::DeviceThermodynamics device_thermodynamics(const Model& model) {{
+detail::DeviceThermodynamics deviceThermodynamics(const Model& model) {{
   if (auto matched = try_device_thermodynamics(model)) return *matched;
   throw std::invalid_argument("Device thermodynamics: unsupported model " + model.name());
 }}
 
-detail::CudaThermodynamics cuda_thermodynamics(const Model& model) {{
-  return device_thermodynamics(model);
+detail::CudaThermodynamics cudaThermodynamics(const Model& model) {{
+  return deviceThermodynamics(model);
 }}
 
 }}  // namespace alouette::{namespace}"""
@@ -202,7 +202,7 @@ def main():
         names.append(name)
     names.sort()
 
-    header_name, source_name, cuda_name = registry_filenames(namespace)
+    header_name, source_name, cuda_name = registryFilenames(namespace)
     includes = "\n".join(
         '#include "free_energy_{}.h"'.format(n) for n in names)
     entries = "\n".join(
@@ -230,26 +230,26 @@ def main():
 namespace alouette {
 namespace %s {
 
-std::unique_ptr<Model> make_model(const std::string& name) {
+std::unique_ptr<Model> makeModel(const std::string& name) {
 %s
   return nullptr;
 }
 
-std::unique_ptr<Model> make_model(const std::string& name,
+std::unique_ptr<Model> makeModel(const std::string& name,
                                   const Parameters& overrides) {
-  auto model = make_model(name);
+  auto model = makeModel(name);
   if (!model) {
     return nullptr;
   }
   if (!overrides.empty()) {
     throw std::invalid_argument(
-        "make_model: legacy v1 model '" + name +
+        "makeModel: legacy v1 model '" + name +
         "' has compile-time parameters and does not accept runtime overrides");
   }
   return model;
 }
 
-const std::vector<std::string>& model_names() {
+const std::vector<std::string>& modelNames() {
   static const std::vector<std::string> names = {
 %s
   };
@@ -260,10 +260,10 @@ const std::vector<std::string>& model_names() {
 }  // namespace alouette
 """ % (source_name, header_name, includes, namespace, entries, listed, namespace)
 
-    source += device_registry_section(names, namespace=namespace)
+    source += deviceRegistrySection(names, namespace=namespace)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, header_name), "w") as f:
-        f.write(render_header(namespace, header_name))
+        f.write(renderHeader(namespace, header_name))
     with open(os.path.join(out_dir, source_name), "w") as f:
         f.write(source)
     print("wrote {} / {} ({} models)".format(header_name, source_name, len(names)))

@@ -85,7 +85,7 @@ There are two ways to reproduce that, and both are available:
 
 The two agree to 7.4e-4 at t=5 (measured: 316.497 vs 316.261), i.e. at the
 discretisation level. Substepping is a time-stepping choice, not a different
-physics. `set_substeps` is optional in the integrator and defaults to 1, where
+physics. `setSubsteps` is optional in the integrator and defaults to 1, where
 the update is bit-identical to before.
 
 ## Result (measured)
