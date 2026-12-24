@@ -915,7 +915,7 @@ int runJ2(const std::string& j2_lib) {
       p_expected = eps - s_expected / kJ2E;
       eyy_expected = -kJ2Nu * s_expected / kJ2E - 0.5 * p_expected;
     }
-    std::vector<Field<double>> strain = makeComponents("strain");
+    std::vector<Field<double>> strain = make_components("strain");
     for (auto& f : strain) {
       for (int k = 0; k < nz; ++k) {
         for (int j = 0; j < ny; ++j) {
@@ -934,7 +934,7 @@ int runJ2(const std::string& j2_lib) {
         }
       }
     }
-    std::vector<Field<double>> sigma = makeComponents("sigma");
+    std::vector<Field<double>> sigma = make_components("sigma");
     law.stress(strain, sigma);
     const double s_comp = sigma[0].host(0, 0, 0);
     const double sy_comp = sigma[1].host(0, 0, 0);

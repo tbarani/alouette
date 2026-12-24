@@ -555,8 +555,8 @@ int runAsymmetricRefusal(const std::string& elasticity_lib, int rank, int np,
   const std::string adapter_needle =
       adapter_base + " at voxel (i=0, j=0, k=" + std::to_string(poison_k) + ")";
   const std::string cell_needle =
-      newton ? "MechanicsCell::solveNewton:" : "MechanicsCell::assemble_"
-                                               "polarisation:";
+      newton ? "MechanicsCell::solveNewton:" : "MechanicsCell::assemble"
+                                               "Polarisation:";
   failures += check(message.find(first_rank_needle) != std::string::npos,
                     tag + ": the diagnostic does not identify the failing "
                           "rank",
