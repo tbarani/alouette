@@ -5,6 +5,13 @@
 **Contract:** "Spectral: Hermitian r2c, `Nx/2+1` fastest; never double the Nyquist column" (milestone contract, archived in the private pre-split tree); see also `AGENTS.md`'s FFT gotchas.
 **References:** heFFTe v2.4.1 tag `6e16996` (`include/heffte_fft3d_r2c.h`, `include/heffte_geometry.h`, `src/heffte_plan_logic.cpp`), measured against the installed spack view; FFTW r2c semantics (fftw.org, "The 1d Real-data DFT"); heFFTe GitHub issues #88/#89 (open, FFTW r2c per-call allocation), #50-#52 (fixed in 2.4.1).
 
+> **Retirement note (2026-12-24):** the references below to the frozen C ABI v2
+> (`include/alouette/coupling/alouette_micro.h`, `src/coupling/alouette_micro.cxx`,
+> the guepier pin) are historical — the C ABI v2 and the offline batch were
+> retired in commit `4e2cff1`, and SLOTH now links `alouette::core` directly
+> in-process. Of the two byte-stable c2c pins named below, only
+> `t.monotone_schedule` (the ALOUETTE-MONO-1 archive) remains.
+
 ---
 
 ## 1. What is being decided

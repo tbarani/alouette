@@ -118,7 +118,9 @@ Limitations are explicit in the record and/or this contract:
   configuration is harvested. Per-rank concurrency is observed through Kokkos.
 - Builds and the new solver data members change the C++ ABI: rebuild consumers.
   The frozen C ABI header, numerical kernels and generated numerical baselines
-  remain unchanged. No performance, GPU or large-rank validation claim is added.
+  remain unchanged *for this slice* (the C ABI header was itself retired on
+  2026-12-24, commit `4e2cff1`). No performance, GPU or large-rank validation
+  claim is added.
 
 ## Gates
 
@@ -152,7 +154,8 @@ manifest/provenance gates passed again.
 
 A fresh Release build with **`BUILD_SHARED_LIBS=ON` and
 `ALOUETTE_BUILD_PYTHON=OFF`** also built the CLI and selected checks; **4/4 passed**:
-`io.runManifest`, `io.run_manifest_np2`, `t.abi` and `t.abi_v2` (1.42 s). This is
+`io.runManifest`, `io.run_manifest_np2`, `t.abi` and `t.abi_v2` (1.42 s; the two
+`t.abi*` gates were retired on 2026-12-24, commit `4e2cff1`). This is
 a compatibility check of that build configuration, not its full test suite.
 
 Both generated-code baselines pass byte-identical, Doxygen 1.9.1 is warning-clean,

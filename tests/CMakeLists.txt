@@ -2236,11 +2236,12 @@ endif()
 
 # --- the S3/T0 monotone-schedule archive (docs/DESIGN_SLOTH_COUPLING.md) ----
 # The coupled schedule's micro-energy monotonicity, measured on a DIRECT solver:
-# the spectral Lyapunov functional exists only on this side (the frozen C ABI
-# exposes fields, the clock and the checkpoint, not the energy), so the stage's
-# "micro energy monotone" claim is carried to the macro manager by an ARCHIVED
-# trajectory: this test writes it and proves it reproducible, and the SLOTH-side
-# `t.monotone_micro` memcmps the manager's per-step fields against it.
+# the spectral Lyapunov functional exists only on this side (the retired C ABI
+# exposed fields, the clock and the checkpoint, not the energy), so the stage's
+# "micro energy monotone" claim was carried to the macro manager by an ARCHIVED
+# trajectory: this test writes it and proves it reproducible. The C ABI v2 and
+# its SLOTH-side consumers were retired on 2026-12-24 (commit 4e2cff1); the
+# archive test itself remains the byte-stable c2c pin.
 #
 # It runs at np = 1 (the T0 scope) and writes its archive into the build tree;
 # the committed copy is the SLOTH-side fixture

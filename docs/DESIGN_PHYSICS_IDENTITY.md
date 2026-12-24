@@ -1,5 +1,11 @@
 # Compiled physics and numerical restart identity (2026-11-13)
 
+> **Retirement note (2026-12-24):** the frozen C ABI v2 referenced throughout
+> this note — including the "Frozen C ABI exception" policy below and the
+> `t.abi` / `t.abi_v2` gates in the verification records — was retired in commit
+> `4e2cff1`; SLOTH now links `alouette::core` directly in-process. The records
+> below are historical.
+
 ## Scope and contract
 
 This implements three slices of backlog item 1 in the usability/performance/GPU audit:
@@ -175,7 +181,7 @@ timestep changes and warns for unverified legacy numerical settings. This CLI
 constructs the single-step scheme, so it has no history-reset flag. The dedicated
 fission-gas CLI remains strict without override flags.
 
-**Frozen C ABI exception:** its handle constructor uses a placeholder solver dt;
+**Frozen C ABI exception (historical; the ABI was retired on 2026-12-24):** its handle constructor uses a placeholder solver dt;
 every advance installs the effective host-selected dt/substeps anew. Its adapter
 therefore explicitly permits timestep changes on load, preserving existing ABI
 behavior, rather than interpreting the placeholder as a requested continuation

@@ -1,7 +1,8 @@
 # CLI usability contract (2026-11-16)
 
 This is the next usability slice after physics identity and resolved manifests.
-It covers the three simulation commands, not the separate offline batch program.
+It covers the three simulation commands (the separate offline batch program it
+originally excluded was retired on 2026-12-24, commit `4e2cff1`).
 It deliberately does not claim a full schema-validation or resource-preflight API.
 
 ## Numeric command-line values
@@ -129,3 +130,7 @@ header or numerical reference/golden changed. The complete default suite and
 MGIS tree were not run. The pre-existing archive-hash qualification in
 [DESIGN_PHYSICS_IDENTITY.md](DESIGN_PHYSICS_IDENTITY.md) remains unresolved; these
 targeted results do not turn it into a passed check.
+
+> *Retirement note (2026-12-24):* the `t.abi` / `t.abi_v2` gates and the frozen
+> C ABI header mentioned in this section were retired in commit `4e2cff1`;
+> this section is the historical record of the 2026-11-16 slice.

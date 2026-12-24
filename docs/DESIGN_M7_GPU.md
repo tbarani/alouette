@@ -6,6 +6,9 @@
 **Status:** original implementation plan with subsequent delivery notes.
 The source baseline and planned matrix below are historical. For current
 support and executed checks use the [documentation index](README.md#current-scope-and-evidence).
+References below to the C ABI / `src/coupling/alouette_micro.cxx` are historical
+too: the frozen C ABI v2 and the offline batch were retired on 2026-12-24
+(commit `4e2cff1`); SLOTH now links `alouette::core` directly in-process.
 G11 was initially deferred and is now implemented for the built-in C++ paths;
 see the G11 section below. Single-GPU G13
 qualification on `build-gpu/` (refreshed after Phase 4 Kokkos unification and

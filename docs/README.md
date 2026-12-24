@@ -14,7 +14,7 @@ cover extending and testing the code.
 | Periodic homogenization and property mapping | Host default; opt-in GPU (`device`/`cuda`) for C++ thermal and built-in elastic fixed points, Python `ThermalCell`, and property mapping | [thermal](DESIGN_M4_HOMOGENIZATION.md), [elastic](DESIGN_M5_ELASTICITY.md), [pipeline](DESIGN_M6_PIPELINE.md), [GPU design](DESIGN_M7_GPU.md); MGIS and Newton remain Host-only |
 | Mixed-boundary heat conduction | Host-only 2D Cartesian finite-volume library path (`BoundaryGrid`, `BoundaryConduction`); no CLI workflow | Covered by unit tests (`test_boundary_conduction`, `bc.*`); no AMR, arbitrary boundaries, or physical validation implied |
 | Python and output | Host and qualified GPU solver surfaces; owned copies on device; VTK (ASCII/binary) and parallel HDF5 + XDMF | [Python design](DESIGN_M8_PYTHON.md); supported two-axis `.pvti` has a real-reader check |
-| Scale and coupling | MPI decomposition, shared-device CUDA correctness, and frozen C coupling ABI v2 | [Rank bounds](HEFFTE_LIMITATION.md), [GPU design](DESIGN_M7_GPU.md), [coupling](DESIGN_SLOTH_COUPLING.md). HIP/SYCL hardware qualification, separate-device/inter-node GPU scaling, and ≥1024-rank weak scaling are unqualified. |
+| Scale and coupling | MPI decomposition, shared-device CUDA correctness, and direct in-process SLOTH coupling (the former frozen C coupling ABI v2 is retired) | [Rank bounds](HEFFTE_LIMITATION.md), [GPU design](DESIGN_M7_GPU.md), [coupling design (historical)](DESIGN_SLOTH_COUPLING.md). HIP/SYCL hardware qualification, separate-device/inter-node GPU scaling, and ≥1024-rank weak scaling are unqualified. |
 
 > **Provenance note.** This repository was split from a larger pre-release
 > tree. All historical qualification and progress records (the G0–G13 GPU logs
@@ -33,7 +33,7 @@ cover extending and testing the code.
 | Homogenization and inputs | [Homogenization theory](THEORY_HOMOGENIZATION.md), [thermal](DESIGN_M4_HOMOGENIZATION.md), [elastic/MGIS](DESIGN_M5_ELASTICITY.md), [mapping pipeline](DESIGN_M6_PIPELINE.md), [VTK/PNG input](DESIGN_VOXEL_INPUT.md) |
 | Frontends and runtime | [CLI contract](DESIGN_CLI_CONTRACT.md), [Python design](DESIGN_M8_PYTHON.md), [GPU design and qualification](DESIGN_M7_GPU.md), [workload report](DESIGN_WORKLOAD_REPORT.md) |
 | Run and restart identity | [Physics and numerical identity](DESIGN_PHYSICS_IDENTITY.md), [resolved run manifest](DESIGN_RUN_MANIFEST.md) |
-| Verification and coupling | [verification philosophy](PHILOSOPHY.md), [SLOTH/guepier coupling ABI](DESIGN_SLOTH_COUPLING.md), [temperature-dependent coupling](DESIGN_SLOTH_COUPLING_TEMPERATURE.md) |
+| Verification and coupling | [verification philosophy](PHILOSOPHY.md), [SLOTH coupling design (historical; the C ABI v2 is retired)](DESIGN_SLOTH_COUPLING.md), [temperature-dependent coupling (historical)](DESIGN_SLOTH_COUPLING_TEMPERATURE.md); the current direct in-process SLOTH coupling is documented in [AGENTS.md](../AGENTS.md) |
 
 Generate the API reference with `doxygen Doxyfile` (output:
 `build/doxygen/html/`) and check warnings with `./scripts/check_docs.sh`.

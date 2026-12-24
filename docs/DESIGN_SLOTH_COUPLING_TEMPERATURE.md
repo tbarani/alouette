@@ -1,5 +1,12 @@
 # Lane T amendment: temperature-dependent conductivity and spinodal kinetics
 
+> **RETIRED (2026-12-24).** This amendment extends the C ABI v2 contract of
+> `DESIGN_SLOTH_COUPLING.md`, which was retired in commit `4e2cff1` (see the
+> retirement banner at the top of that note). SLOTH now couples by linking
+> `alouette::core` directly in-process; the current contract is the
+> "Direct SLOTH coupling" bullet in `AGENTS.md`. Everything below is the
+> **historical record** of the retired design, kept for provenance.
+
 Date: 2026-10-22; council-reviewed 2026-10-25. Status: amended design contract. The five-seat council review (unanimous APPROVE WITH MUST-FIXES; the record is the 2026-10-25 temperature-amendment council review, the house pattern of the 2026-10-21 two-round council review) returned nine must-fixes; this revision folds all nine, and S3a opens under this contract, not under the 2026-10-22 text. S3a (T-lambda) and S3b (T-feedback) are implemented and their checks are EXECUTED and green. The exit records are in `DESIGN_SLOTH_COUPLING.md` section 6 (S3a 2026-10-26, S3b 2026-10-25).
 
 ## 1. Authority and scope

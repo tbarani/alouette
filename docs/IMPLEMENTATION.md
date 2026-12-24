@@ -50,8 +50,9 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
   (`add`/`addDerived`: the series owns the buffer and refills it in `write()`,
   so no stale arrays).
 - `cli/`, `python/` (M8: a leaf that links the whole core, never the reverse;
-  pybind11, no `pybind11.h` outside `src/python/`, no Heffte in the module),
-  `coupling/` (the frozen C ABI v2 for the SLOTH/guepier FE² coupling).
+  pybind11, no `pybind11.h` outside `src/python/`, no Heffte in the module).
+  SLOTH couples directly in-process (it links `alouette::core`); the former
+  `coupling/` C ABI v2 and the `offline/` batch program are retired.
 
 For the periodic solver, 2D uses `Nz = 1`. The mixed-boundary grid is 2D only.
 
@@ -117,9 +118,15 @@ point layer, + `.pvd` collectors) through `OutputSeries`; checkpoints are one
 parallel-HDF5 file with transactional validation on read (a rejected restart
 leaves the solver byte-identical); the Python binding is SPMD exactly like the
 C++ tests (`mpirun -np 4 python script.py`, collective calls on every rank,
-`(Nz,Ny,Nx)` arrays, strict `finalize()`); the SLOTH/guepier coupling is the
-frozen C ABI v2 (`include/alouette/coupling/alouette_micro.h`) with
-coordinated refusals, byte-stable T0 pinned to c2c.
+`(Nz,Ny,Nx)` arrays, strict `finalize()`); SLOTH couples directly in-process
+over `MPI_COMM_WORLD` (it links `alouette::core` via
+`-DSLOTH_USE_ALOUETTE=ON -DAlouette_DIR=<install>/lib/cmake/Alouette`) and
+drives the full-field cell API (`MechanicsCell::setMacroStrain` /
+`setReferenceModuli`, `ThermalCell::setMacroGradient` / `updateConductivity` /
+`flux`, `localLow`/`localHigh`). The former frozen C ABI v2
+(`include/alouette/coupling/alouette_micro.h`) and the `alouette_offline_batch`
+binary were retired on 2026-12-24; `t.monotone_schedule` remains the
+byte-stable c2c pin.
 
 ## 6. Where to read more
 

@@ -1,5 +1,17 @@
 # The SLOTH / alouette double-scale interface
 
+> **RETIRED (2026-12-24).** The C ABI v2 this note specifies
+> (`include/alouette/coupling/alouette_micro.h`), the `alouette_offline_batch`
+> binary and the `t.abi` / `t.abi_v2` / `t.abi_guard_pairing` / `t.offline_batch`
+> gates were retired in commit `4e2cff1` (branch `feat/composable-multiphysics`).
+> SLOTH now links `alouette::core` directly in-process over `MPI_COMM_WORLD`
+> (`-DSLOTH_USE_ALOUETTE=ON -DAlouette_DIR=<install>/lib/cmake/Alouette`) and
+> drives the full-field cell API on `MechanicsCell` / `ThermalCell`
+> (`setMacroStrain`, `setReferenceModuli`, `setMacroGradient`,
+> `updateConductivity`, `flux`, `localLow`/`localHigh`); the current contract is
+> the "Direct SLOTH coupling" bullet in `AGENTS.md`. Everything below is the
+> **historical record** of the retired design, kept for provenance.
+
 Status: **S0 EXECUTED AND CLOSED** (2026-10-23; the exit record with all the evidence is in
 section 6). The 2026-10-21 two-round council review approved
 the amended contract, and S0 then delivered it: the coupling spack environment installed over
