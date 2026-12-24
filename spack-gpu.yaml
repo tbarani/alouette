@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright 2026 Tommaso Barani
+# alouette: GPU spack environment (preserved from the 2026-11-18 experiment).
+#
+#   spack env create alouette-gpu spack-gpu.yaml
+#   spack env activate alouette-gpu
+#   spack install -j8
+#
+# 2026-12-26: preserved as-is from the GPU-stack manifest (never installed on
+# this host as of 2026-12-26 -- "check the GPU stack later"). The default
+# CPU environment lives in spack.yaml; opt-in FFTW3 for the CPU stack in
+# spack-fftw.yaml. Host side here is also FFTW-free (heffte ~fftw +avx
+# +avx512 via the overlay recipe); device transforms use cuFFT via
+# heffte +cuda regardless. tfel/mgis roots kept as they were in the
+# experiment (note: expect long builds if this env is ever installed).
+#
+# GPU (2026-11-18): one NVIDIA Quadro GV100
+# (sm_70 / volta70, 32 GB, driver 580.173.02, which runs CUDA up to 13.0;
+# measured with nvidia-smi). The toolkit is pinned to cuda@12.9.1: the newest
+# 12.x the driver runs and the newest kokkos@4.7 supports (its +cuda variant
+# requires cuda@12.2:). cuda_arch=70 matches the GV100.
+#   * heffte +cuda refuses openmpi~cuda, so MPI must be CUDA-aware; the
+#     openmpi@4.1 recipe declares the cuda dependency only for @5, hence the
+#     explicit ^cuda on the openmpi line.
+#   * kokkos +cuda with %gcc (not %clang/+cmake_lang) requires +wrapper, i.e.
+#     kokkos-nvcc-wrapper as CMAKE_CXX_COMPILER.
+# With +cuda enabled Kokkos' DefaultExecutionSpace is the CUDA backend, so the
+# solver-side GPU work is the Field host-mirror rewrite, not a backend switch.
+#
+# +avx/+avx512 are NOT upstream heffte variants: they come from the
+# machine-local overlay recipe in `repos:` below (spack expands $HOME).
+
+spack:
+  repos:
+    local: $HOME/projects/spack/var/spack/repos/spack_repo/local
+  specs:
+  - cmake@3.28
+  - cuda@12.9.1
+  - openmpi@4.1 +cuda ^cuda@12.9.1
+  - kokkos@4 +openmp +cuda +wrapper cuda_arch=70 ~rocm ~sycl
+  - local.heffte@2.4.1 ~fftw +cuda ~mkl ~rocm +avx +avx512
+  - hdf5@1.14 +mpi ~cxx ~fortran
+  - libpng
+  - tfel@master
+  - mgis@master
+  - nlohmann-json
+  - py-sympy
+  - py-pybind11@3
+  - py-numpy
+  - py-mpi4py
+  - py-scikit-build-core
+  view: true
+  config:
+    connect_timeout: 60
