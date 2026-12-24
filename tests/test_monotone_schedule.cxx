@@ -3,8 +3,11 @@
 /**
  * \file test_monotone_schedule.cxx
  * \brief S3/T0 check: the coupled schedule's micro-energy monotonicity, measured
- *        on a DIRECT StabilizedSemiImplicit and archived byte for byte as the
- *        reference the SLOTH-side evolving manager must reproduce.
+ *        on a DIRECT StabilizedSemiImplicit and archived byte for byte
+ *        (ALOUETTE-MONO-1). The archive originally served as the reference the
+ *        SLOTH-side evolving manager reproduced through the retired C ABI v2
+ *        (retired 2026-12-24, commit 4e2cff1); the test now stands on its own
+ *        as the byte-stable c2c pin and the per-advance monotonicity gate.
  * \author Tommaso Barani
  */
 #include "alouette/core/Field.h"
@@ -90,8 +93,10 @@ constexpr double kLambda2 = 40.0;
 
 /// The FNV-1a (64 bit) of the four initial states, each in x-fastest order.
 ///
-/// The cross-implementation pin: the SLOTH side generates the same states from
-/// the same parameters, and the archive comparison below proves the bytes.
+/// The cross-implementation pin (historical): the SLOTH side generated the same
+/// states from the same parameters through the retired C ABI v2, and the archive
+/// comparison below proved the bytes. The pinned hash remains as the IC identity
+/// record of the ALOUETTE-MONO-1 archive.
 constexpr std::uint64_t kExpectedIcFnv1a = 0xde6827f8c9cb2e93ull;
 /// The FNV-1a (64 bit) of the whole ALouette-MONO-1 archive.
 constexpr std::uint64_t kExpectedArchiveFnv1a = 0x4170ce4ef95557a7ull;
@@ -128,7 +133,8 @@ std::string hashText(std::uint64_t hash) {
 }
 
 // ---------------------------------------------------------------------------
-// The off-critical initial state: the SLOTH generator, transcribed
+// The off-critical initial state: the SLOTH-side generator, transcribed
+// (historical provenance; the C ABI v2 coupling was retired on 2026-12-24)
 // ---------------------------------------------------------------------------
 
 /**
@@ -203,9 +209,10 @@ void checkOrRecordHash(const char* name, std::uint64_t computed,
 /**
  * \brief The standard 64-bit mixer (splitmix64): the generator's own.
  *
- * A transcription of `sloth_alouette::evolving_splitmix64`, which is the S2
- * generator's stream function. The same identity must give the same cell on
- * both sides of the coupling, so the construction is copied, not re-derived.
+ * A transcription of `sloth_alouette::evolving_splitmix64`, the S2 generator's
+ * stream function (historical provenance: the same identity gave the same cell
+ * on both sides of the retired C ABI v2 coupling, so the construction was
+ * copied, not re-derived).
  *
  * \param value The input bits.
  * \return The mixed bits.
@@ -242,11 +249,12 @@ struct InitialState {
 };
 
 /**
- * \brief Build one material point's off-critical state, exactly as the SLOTH
- *        manager does.
+ * \brief Build one material point's off-critical state, exactly as the
+ *        SLOTH-side manager did (historical provenance; the coupling was
+ *        retired on 2026-12-24).
  *
  * The construction (transcribed from `sloth_alouette::buildOffcriticalState`,
- * `tests/Alouette/EvolvingMicroManager.hpp`, which is itself the S2 generator
+ * `tests/Alouette/EvolvingMicroManager.hpp`, itself the S2 generator
  * transplanted):
  *
  * \verbatim
@@ -346,12 +354,13 @@ struct Trajectory {
 };
 
 /**
- * \brief Drive the four archived points through the ABI's schedule.
+ * \brief Drive the four archived points through the coupled schedule.
  *
- * One solver PER POINT, exactly as the ABI has one handle per material point.
- * Each point's schedule is the ABI's `advance`: `setDt(clock_scale * dt)`,
- * `setSubsteps(n_sub)`, `step()`. The Lyapunov is sampled before and after
- * each advance (the per-advance monotonicity the record claims).
+ * One solver PER POINT, mirroring the one handle per material point the
+ * retired C ABI v2 exposed. Each point's schedule is the coupled `advance`:
+ * `setDt(clock_scale * dt)`, `setSubsteps(n_sub)`, `step()`. The Lyapunov is
+ * sampled before and after each advance (the per-advance monotonicity the
+ * record claims).
  *
  * @param states The four initial states.
  * @return The trajectory.
@@ -378,11 +387,12 @@ Trajectory runSchedule(const std::vector<InitialState>& states) {
   solvers.reserve(states.size());
   for (const InitialState& state : states) {
     const alouette::SpectralGrid grid(kGrid, kGrid, kCellLength, kCellLength);
-    // The ABI's construction: the same grid, the model, the ABI's initial dt and
-    // MPI_COMM_SELF (the serial handle communicator).
+    // The coupled construction: the same grid, the model, the initial dt and
+    // MPI_COMM_SELF (the serial per-point communicator).
     // Pinned to c2c on purpose: the archived trajectory (ALOUETTE-MONO-1) is
-    // a c2c bit-exact contract shared with the SLOTH-side t.monotone_micro
-    // check, so this test must NOT follow the r2c default flip.
+    // a c2c bit-exact contract (historically shared with the SLOTH-side
+    // t.monotone_micro check through the retired C ABI v2), so this test must
+    // NOT follow the r2c default flip.
     solvers.push_back(std::make_unique<alouette::StabilizedSemiImplicit>(
         grid, *model, 1.0, reinterpret_cast<void*>(MPI_COMM_SELF),
         alouette::FftKind::C2C));
@@ -402,7 +412,7 @@ Trajectory runSchedule(const std::vector<InitialState>& states) {
     for (std::size_t e = 0; e < solvers.size(); ++e) {
       alouette::StabilizedSemiImplicit& solver = *solvers[e];
       const double energy_before = solver.lyapunov();
-      // THE ABI's advance, in the ABI's order.
+      // The coupled advance, in the coupled order.
       solver.setDt(kClockScale * kMacroDt);
       solver.setSubsteps(kNSub);
       solver.step();
@@ -412,7 +422,7 @@ Trajectory runSchedule(const std::vector<InitialState>& states) {
         after = energy_after;
         trajectory.micro_time[static_cast<std::size_t>(s)] = solver.time();
       }
-      // The field after the advance, x fastest (the ABI's export order).
+      // The field after the advance, x fastest (the archive's export order).
       const alouette::Field<double>& phi = solver.field(0);
       const std::size_t base =
           (static_cast<std::size_t>(s) * static_cast<std::size_t>(kPoints) + e) * cells;
@@ -434,7 +444,8 @@ Trajectory runSchedule(const std::vector<InitialState>& states) {
 // ---------------------------------------------------------------------------
 
 /**
- * \brief The archive's header: the layout the SLOTH-side verifier parses.
+ * \brief The archive's header: the ALOUETTE-MONO-1 layout (historically parsed
+ *        by the SLOTH-side verifier through the retired C ABI v2).
  *
  * \verbatim
  *   offset 0   char   magic[16] = "ALOUETTE-MONO-1\0"
@@ -618,7 +629,8 @@ int main(int argc, char** argv) {
   std::uint64_t ic_hash = 0xcbf29ce484222325ull;
   {
     // The FNV-1a over the four states in point order, x fastest: the identity
-    // the SLOTH-side generator's own bytes must share.
+    // the SLOTH-side generator's own bytes had to share (historical cross-check
+    // through the retired C ABI v2).
     std::vector<double> concatenated;
     concatenated.reserve(states.size() * states.front().phi.size());
     for (const InitialState& state : states) {
@@ -641,7 +653,7 @@ int main(int argc, char** argv) {
               strict ? "ENFORCED" : "recorded only (set ALOUETTE_MONOTONE_STRICT=1)");
   checkOrRecordHash("t.monotone_schedule.ic_fnv1a", ic_hash, kExpectedIcFnv1a, strict);
 
-  // 2. The trajectory, driven directly on the ABI's schedule.
+  // 2. The trajectory, driven directly on the coupled schedule.
   const Clock::time_point start = Clock::now();
   Trajectory trajectory;
   try {
@@ -701,9 +713,11 @@ int main(int argc, char** argv) {
     }
   }
 
-  // 5. The archive, and its pinned identity. The pinned hash is defended by the
-  //    SLOTH-side manager reproducing these bytes through the frozen C ABI
-  //    (`--mode freeze --archive`, recorded in the freeze artifact).
+  // 5. The archive, and its pinned identity. The pinned hash was historically
+  //    defended by the SLOTH-side manager reproducing these bytes through the
+  //    frozen C ABI v2 (`--mode freeze --archive`, recorded in the freeze
+  //    artifact); that coupling was retired on 2026-12-24 (commit 4e2cff1),
+  //    and the hash now stands as the archive's own identity record.
   std::uint64_t archive_hash = 0;
   std::size_t archive_bytes = 0;
   try {
