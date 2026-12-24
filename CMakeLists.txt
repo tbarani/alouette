@@ -22,14 +22,21 @@ if(ALOUETTE_WITH_GPU AND ALOUETTE_WITH_MGIS)
     "has not been qualified.")
 endif()
 
-# Host FFT backend selector (FFTW3-removal plan PR 2). Two INDEPENDENT controls:
+# Host FFT backend selector (FFTW3-removal plan PR 2; default flipped to
+# POCKETFFT by the PR 3 go/no-go of 2026-12-24, "middle rule": PocketFFT direct
+# + heFFTe keeps its own FFTW backend). Two INDEPENDENT controls:
 #   * ALOUETTE_HOST_FFT_BACKEND picks the backend of the DIRECT host transforms
 #     (RealLineTransform in fft/RealTransform.cxx and BatchedR2C<HostExec> in
-#     fft/BatchedR2C.cxx). It says nothing about heFFTe's own CPU backend.
+#     fft/BatchedR2C.cxx). It says nothing about heFFTe's own CPU backend,
+#     which keeps whatever the resolved heFFTe was built with (FFTW in the
+#     reference spack env). Default POCKETFFT: measured 2-6x faster line
+#     transforms and ~2000x cheaper plan construction than FFTW with
+#     roundoff-only drift (docs/THEORY_FFT.md §6); FFTW remains one configure
+#     flag away (-DALOUETTE_HOST_FFT_BACKEND=FFTW).
 #   * ALOUETTE_REQUIRE_NO_FFTW is a CI/packaging enforcement switch: it refuses
 #     to configure unless BOTH the direct backend is POCKETFFT and the resolved
 #     heFFTe was built without FFTW.
-set(ALOUETTE_HOST_FFT_BACKEND "FFTW" CACHE STRING
+set(ALOUETTE_HOST_FFT_BACKEND "POCKETFFT" CACHE STRING
     "Backend for local Host FFTs (RealLineTransform and BatchedR2C<HostExec>): FFTW or POCKETFFT")
 set_property(CACHE ALOUETTE_HOST_FFT_BACKEND PROPERTY STRINGS FFTW POCKETFFT)
 set(_alouette_valid_host_fft_backends FFTW POCKETFFT)

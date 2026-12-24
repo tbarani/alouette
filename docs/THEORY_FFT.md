@@ -131,10 +131,68 @@ closed form `-(1/4) k^2 h / [1 + h(S + M kappa k^4)]`. The filter itself is
 pinned by `ALOUETTE-MONO-1` and the PFHub gold samples and must not be moved
 silently.
 
-## 6. Where to read more
+## 6. The direct host FFT backend: PocketFFT (default) vs FFTW
+
+Two INDEPENDENT backend controls exist, and conflating them was the central
+hazard of the FFTW3-removal plan:
+
+- **`ALOUETTE_HOST_FFT_BACKEND`** (`POCKETFFT` default since 2026-12-24, `FFTW`
+  opt-in) selects the backend of Alouette's OWN direct host transforms:
+  `RealLineTransform` (DCT-II/DST-II line transforms, `src/fft/RealTransform.cxx`)
+  and `BatchedR2C<HostExec>` (batched r2c/c2r, `src/fft/BatchedR2C.cxx`), which
+  serve the mixed-boundary conduction path and `FieldRealTransform`.
+- **heFFTe's own CPU backend** is a property of the resolved heFFTe
+  installation (`Heffte_FFTW_FOUND` → `ALOUETTE_HEFFTE_HAS_FFTW`), not of any
+  Alouette flag. The periodic spectral path (§3–§4) always runs on it; the
+  reference spack env builds heFFTe `+fftw`, and that stays.
+
+**Decision record (PR 3 go/no-go, 2026-12-24, "middle rule").** The direct
+default was flipped to PocketFFT; full FFTW removal (heFFTe `~fftw`, stock
+backend) was measured and REJECTED for the periodic path:
+
+- Direct transforms, micro-benchmark (`scripts/bench_host_fft_backend.sh`):
+  PocketFFT line transforms 2–6× faster than FFTW, plan construction ~2000×
+  cheaper (vendored header, no planner), batched r2c mixed (0.65–2.3×),
+  end-to-end neutral. Examples A/B (`scripts/bench_examples_ab.sh`, serial +
+  np2 + np4, 128²–1024²): the mixed-boundary conduction case is 1.3–2.4×
+  FASTER with no FFTW at all.
+- Periodic path with heFFTe stock (no FFTW): 1.0–3.5× SLOWER than heFFTe+FFTW
+  (worst: phase-field 512², ~3.1–3.5×), at serial, np2 and np4. Physics drift
+  is roundoff-only (Lyapunov ~1e-12 relative, k_eff ~10 digits, PCG iteration
+  counts identical, same-build determinism exact), but five recorded test
+  anchors calibrated against FFTW roundoff (1-ULP drift, conservation residual
+  ~1e-15) fail under stock and would need a re-pinning policy decision.
+- Keeping heFFTe+FFTW means FFTW is still linked in the default build; the
+  combined binary carries FFTW's GPL-2.0-or-later obligations (see `NOTICE`).
+  `ALOUETTE_REQUIRE_NO_FFTW=ON` remains the CI/packaging switch that refuses
+  any configure still carrying FFTW on either path.
+
+**PocketFFT provenance and contract.** Vendored header-only under
+`src/fft/third_party/pocketfft/` (upstream mreineck/pocketfft branch `cpp`,
+commit `2b80f5e8f323e5c5f5aa8f4f579265d9c364728d`, BSD-3-Clause; pin table in
+that directory's README). Normalisation matches the FFTW calls it replaces:
+type-2/ortho=false/fct=1 equals REDFT10/RODFT10, type-3 the unnormalised
+REDFT01/RODFT01, and the r2c/c2r pair is unnormalised (round trip = m), so the
+2/3-dealias and Parseval conventions of §1/§5 are untouched. `data_in` is
+const; arbitrary non-monotonic strides are supported. Pinned by
+`fft.host_backend` (`tests/test_host_fft_backend.cxx`, backend-agnostic: the
+same binary gates both backends) and by the round-trip/anchor suites, which
+pass on both backends with only roundoff-level differences.
+
+**Consumer guard.** `AlouetteConfig.cmake` records all three choices
+(`ALOUETTE_HOST_FFT_BACKEND`, `ALOUETTE_WITH_FFTW`, `ALOUETTE_HEFFTE_HAS_FFTW`)
+and refuses a consumer whose resolved heFFTe has a different FFTW state than
+the build's — the public `heffte_backend_t` member types change with
+`Heffte_ENABLE_FFTW`, so a silent mismatch is an ODR/ABI hazard. FFTW-backend
+builds install `FindFFTW3.cmake` beside the config; PocketFFT builds install
+none and add no FFTW dependency.
+
+## 7. Where to read more
 
 - Gotchas with measurements: `AGENTS.md` (FFT gotchas, M2 MPI gotchas),
   `HEFFTE_LIMITATION.md`.
 - r2c design, checks, benchmark: `DESIGN_R2C.md`.
+- Host backend selector, decision record, benchmarks: §6 above,
+  `scripts/bench_host_fft_backend.sh`, `scripts/bench_examples_ab.sh`.
 - The integrator that consumes all of this: `THEORY_PHASE_FIELD.md` §2,
   `IMPLEMENTATION.md` §3.

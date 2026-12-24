@@ -1,7 +1,10 @@
 # heFFTe rank ceiling: the empty pencil, and the real bound
 
 **Status:** ceiling LIFTED for 3D (two-axis split). One residual gap, §6.
-**Affects:** the `np` upper bound of every distributed run.
+**Affects:** the `np` upper bound of every distributed run on the periodic
+spectral path. **Scope:** heFFTe only — the direct host transforms of the
+mixed-boundary path default to the vendored PocketFFT backend and do not go
+through heFFTe at all (`docs/THEORY_FFT.md` §6).
 **Pinned by:** `tests/test_heffte_rank_ceiling.cxx` (`ctest -R m2.rank_ceiling_refused`)
 and `tests/test_m2_multiaxis.cxx` (`ctest -R m2.multiaxis`).
 

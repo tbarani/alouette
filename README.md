@@ -5,8 +5,11 @@
 </p>
 
 Alouette is a C++20 and Python toolkit for microstructure evolution and
-effective material properties, using MPI, Kokkos, heFFTe/FFTW, and
-SymPy-generated free-energy derivatives.
+effective material properties, using MPI, Kokkos, heFFTe, and
+SymPy-generated free-energy derivatives. The direct host FFT backend
+(mixed-boundary transforms) defaults to the vendored PocketFFT header
+(`-DALOUETTE_HOST_FFT_BACKEND=FFTW` restores FFTW); the periodic spectral
+path runs on the resolved heFFTe's own CPU backend.
 
 | Workflow | What it does | Start here |
 |---|---|---|
