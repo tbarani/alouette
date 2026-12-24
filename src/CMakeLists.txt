@@ -309,7 +309,8 @@ target_sources(alouette_core PRIVATE models/FissionGas.cxx
 # Executable ---------------------------------------------------------------
 # fission_gas_run.cxx is the stage-5 fission-gas command's own TU
 add_executable(alouette cli/main.cxx cli/Arguments.cxx cli/CliCommon.cxx
-                        cli/PeriodicRunner.cxx cli/fission_gas_run.cxx)
+                        cli/PeriodicRunner.cxx cli/fission_gas_run.cxx
+                        cli/sim_run.cxx)
 target_link_libraries(alouette PRIVATE alouette_core)
 set_target_properties(alouette PROPERTIES ENABLE_EXPORTS ON)
 # The CLI includes generated free-energy headers, so it must wait for the

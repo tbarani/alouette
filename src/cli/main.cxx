@@ -9,6 +9,7 @@
 #include "Arguments.h"
 #include "CliCommon.h"
 #include "PeriodicRunner.h"
+#include "sim_run.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/BuildInfo.h"
 #include "alouette/core/Collective.h"
@@ -56,10 +57,13 @@ void top_level_usage(FILE* stream = stderr) {
       "usage: alouette <command> [options]\n"
       "\n"
       "commands:\n"
+      "  run                 unified multiphysics JSON simulation driver\n"
       "  phase_field_run     periodic phase-field simulation\n"
       "  fission_gas_run     multi-phase fission-gas simulation\n"
       "\n"
       "global options:\n"
+      "  --list-physics      list available built-in and registered physics\n"
+      "  --describe <name>   print canonical JSON metadata for a physics model\n"
       "  --help, -h          show this message or subcommand help\n"
       "  --version           show build version and source revision\n"
       "\n"
@@ -606,6 +610,7 @@ bool is_cli_root_rank() noexcept {
 }
 
 constexpr alouette::cli::Subcommand kSubcommands[] = {
+    {"run", alouette::cli::sim_run_main, alouette::cli::sim_run_help},
     {"phase_field_run", phase_field_run_main, phase_field_run_help},
     {"fission_gas_run", alouette::cli::fission_gas_run_main,
      alouette::cli::fission_gas_run_help},
@@ -632,6 +637,24 @@ int main(int argc, char** argv) {
       print_version();
     }
     return 0;
+  }
+  if (command_name == "--list-physics") {
+    if (alouette::cli::has_help_flag(argc, argv, 2)) {
+      if (is_cli_root_rank()) {
+        alouette::cli::list_physics_help();
+      }
+      return 0;
+    }
+    return alouette::cli::list_physics_main(argc, argv);
+  }
+  if (command_name == "--describe") {
+    if (alouette::cli::has_help_flag(argc, argv, 2)) {
+      if (is_cli_root_rank()) {
+        alouette::cli::describe_physics_help();
+      }
+      return 0;
+    }
+    return alouette::cli::describe_physics_main(argc, argv);
   }
   const auto* sub = alouette::cli::find_subcommand(kSubcommands, command_name);
   if (sub == nullptr) {

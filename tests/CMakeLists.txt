@@ -2623,6 +2623,16 @@ if(ALOUETTE_MPIRUN)
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
+# Wave 4: Unified `alouette run` CLI and physics discovery.
+add_executable(test_run_cli test_run_cli.cxx)
+target_link_libraries(test_run_cli PRIVATE alouette_core)
+add_dependencies(test_run_cli alouette)
+target_compile_definitions(test_run_cli PRIVATE
+  "ALOUETTE_CLI_PATH=\"$<TARGET_FILE:alouette>\"")
+add_test(NAME wave4.run_cli COMMAND test_run_cli)
+set_tests_properties(wave4.run_cli PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
 # Note: benchmark.1a_run and benchmark.2a_run receive LABELS nightly in
 # benchmarks/CMakeLists.txt (processed after tests/).
 foreach(_nightly_test IN ITEMS
