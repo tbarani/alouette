@@ -36,3 +36,19 @@ add_test(NAME eq.installed_p1_headers COMMAND installed_p1_headers_test)
 set_tests_properties(eq.installed_p1_headers PROPERTIES
   TIMEOUT 60
   ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+add_executable(installed_p2_heat_test installed_p2_heat_test.cxx)
+target_link_libraries(installed_p2_heat_test PRIVATE alouette::core MPI::MPI_CXX)
+add_test(NAME eq.installed_p2_heat COMMAND installed_p2_heat_test)
+set_tests_properties(eq.installed_p2_heat PROPERTIES
+  TIMEOUT 60
+  ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(MPIEXEC_EXECUTABLE)
+  add_test(NAME eq.installed_p2_heat_mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
+            $<TARGET_FILE:installed_p2_heat_test>)
+  set_tests_properties(eq.installed_p2_heat_mpi PROPERTIES
+    TIMEOUT 60
+    LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()

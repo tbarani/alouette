@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright 2026 Tommaso Barani
+/**
+ * \file SpectralAssembly.h
+ * \brief Spectral `Model` adapter and owning factories for `ResolvedSystem`.
+ * \author Tommaso Barani
+ */
+#pragma once
+
+#include "alouette/equations/EquationSystem.h"
+#include "alouette/models/Model.h"
+
+#include <memory>
+#include <string>
+
+namespace alouette {
+
+/**
+ * \brief Immutable `Model` adapter assembled from a `ResolvedSystem`.
+ *
+ * Owns a value-semantic `ResolvedSystem` snapshot with no mutable solver
+ * scratch, MPI handles, or Kokkos objects. Compatible with
+ * `StabilizedSemiImplicit` on both Host and opt-in Device execution paths.
+ *
+ * Layout and balance are kept distinct: `nNonconserved()`/`nConserved()` follow
+ * the canonical slot partition, while `conservesMass(slot)` returns `true`
+ * only for evolved fields whose resolved balance is `BalanceClass::Closed`.
+ */
+class SpectralModel final : public Model {
+ public:
+  /**
+   * \brief Construct an assembled spectral model from an immutable resolved snapshot.
+   * \param resolved Immutable resolved system produced by `resolve()`.
+   */
+  explicit SpectralModel(ResolvedSystem resolved);
+
+  /// \return The immutable `ResolvedSystem` backing this adapter.
+  const ResolvedSystem& resolvedSystem() const noexcept { return resolved_; }
+
+  /**
+   * \brief Return the canonical slot index for a semantic field name.
+   * \param name Field or input name.
+   * \return Slot index in `[0, nFields())`.
+   * \throws std::invalid_argument If `name` is unknown.
+   */
+  int fieldSlot(const std::string& name) const;
+
+  /// \return Declared energy policy of the resolved system.
+  EnergyPolicy energyPolicy() const noexcept;
+  /// \return True when the resolved system declares an energy functional.
+  bool hasEnergy() const noexcept;
+  /// \return Deterministic human-readable summary of the assembled plan.
+  std::string planSummary() const;
+
+  /// \return Leading nonconserved field count.
+  int nNonconserved() const override;
+  /// \return Trailing conserved field count.
+  int nConserved() const override;
+  /**
+   * \brief Semantic name of canonical slot `field`.
+   * \param field Canonical slot index.
+   * \return Field or input name.
+   */
+  std::string fieldName(int field) const override;
+  /**
+   * \brief Per-field derivative, flux, and frozen capabilities.
+   * \param field Canonical slot index.
+   * \return Capability flags for `field`.
+   */
+  FieldCapabilities fieldCapabilities(int field) const override;
+  /// \return True if any field requires spectral gradients or Laplacians.
+  bool needsGradients() const override;
+
+  /**
+   * \brief Diagonal linear spectral symbol \verbatim L_a(k) \endverbatim.
+   * \param field Canonical slot index.
+   * \param grid  Authoritative grid with global offsets.
+   * \param L     Output complex symbol slab.
+   */
+  void linearSymbol(int field, const SpectralGrid2D& grid,
+                    Field<std::complex<double>>& L) const override;
+  /**
+   * \brief Diagonal nonlinear spectral symbol \verbatim P_a(k) \endverbatim.
+   * \param field Canonical slot index.
+   * \param grid  Authoritative grid with global offsets.
+   * \param P     Output complex symbol slab (`1.0` for evolved, `0.0` for inputs).
+   */
+  void nonlinearSymbol(int field, const SpectralGrid2D& grid,
+                       Field<std::complex<double>>& P) const override;
+  /**
+   * \brief Evaluate explicit real-space densities from one simultaneous snapshot.
+   * \param u Read-only real fields in canonical slot order.
+   * \param N Writable real-space densities in canonical slot order.
+   */
+  void explicitRhs(const ConstFields& u, const Fields& N) const override;
+  /**
+   * \brief Stabilization constant \verbatim S_a \endverbatim for canonical slot `field`.
+   * \param field Canonical slot index.
+   * \return Stabilization value (0 for inputs).
+   */
+  double stabilization(int field) const override;
+  /**
+   * \brief Gradient energy coefficient \verbatim kappa_a \endverbatim for slot `field`.
+   * \param field Canonical slot index.
+   * \return Gradient coefficient (0 for inputs).
+   */
+  double gradientCoeff(int field) const override;
+  /**
+   * \brief Whether slot `field` has a proven closed evolved balance.
+   * \param field Canonical slot index.
+   * \return True only for evolved fields with `BalanceClass::Closed`.
+   */
+  bool conservesMass(int field) const override;
+  /**
+   * \brief Bulk energy density query (refuses when no energy law is attached).
+   * \param u   Read-only real fields.
+   * \param out Output energy density slab.
+   * \throws std::logic_error Always in P2 (no bulk law or `EnergyPolicy::None`).
+   */
+  void bulkDensity(const ConstFields& u, Field<double>& out) const override;
+  /// \return System name.
+  std::string name() const override;
+  /// \return Canonical `equation_system_v1` JSON physics definition.
+  std::string physicsDefinition() const override;
+
+ private:
+  ResolvedSystem resolved_;
+};
+
+/**
+ * \brief Assemble an owning `SpectralModel` from an immutable `ResolvedSystem`.
+ * \param resolved Resolved system snapshot.
+ * \return Owning handle compatible with `Model` and spectral integrators.
+ */
+std::unique_ptr<SpectralModel> assembleSpectral(const ResolvedSystem& resolved);
+
+/**
+ * \brief Resolve and assemble an owning `SpectralModel` from an `EquationSystem`.
+ * \param system Equation system builder to validate and snapshot.
+ * \return Owning handle compatible with `Model` and spectral integrators.
+ * \throws std::invalid_argument Propagated from `resolve()` on invalid input.
+ */
+std::unique_ptr<SpectralModel> assembleSpectral(const EquationSystem& system);
+
+}  // namespace alouette

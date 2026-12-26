@@ -10,6 +10,8 @@
 #include "DeviceStep.h"
 #include "StabilizedMath.h"
 
+#include "alouette/assembly/SpectralAssembly.h"
+#include "../assembly/SpectralDeviceHooks.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/Collective.h"
 #include "../core/MpiComm.h"
@@ -217,14 +219,43 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   // The kind is the caller's choice (docs/DESIGN_R2C.md D7/A5) and selects
   // the transform, not the physics: for r2c the SPECTRAL box is halved along x
   // (Nx/2+1 stored modes), so the two extents are read separately below.
+  const auto* assembled = dynamic_cast<const SpectralModel*>(&model);
+  if (assembled != nullptr) {
+    int n_ranks = 1;
+    MPI_Comm_size(comm, &n_ranks);
+    if (n_ranks > 1) {
+      const std::array<int, 5> local_int{
+          grid_.Nx, grid_.Ny, grid_.Nz, static_cast<int>(kind),
+          static_cast<int>(exec)};
+      auto root_int = local_int;
+      MPI_Bcast(root_int.data(), static_cast<int>(root_int.size()), MPI_INT, 0,
+                comm);
+      const std::array<double, 4> local_dbl{grid_.Lx, grid_.Ly, grid_.Lz, dt_};
+      auto root_dbl = local_dbl;
+      MPI_Bcast(root_dbl.data(), static_cast<int>(root_dbl.size()), MPI_DOUBLE,
+                0, comm);
+      const bool setup_ok = (local_int == root_int) && (local_dbl == root_dbl);
+      const std::string setup_err = core::collectiveFailure(
+          setup_ok,
+          setup_ok
+              ? ""
+              : "ranks disagree on grid extents/lengths, dt, FftKind, or ExecutionKind",
+          mpi_comm_);
+      if (!setup_err.empty()) {
+        throw std::invalid_argument("StabilizedSemiImplicit: " + setup_err);
+      }
+      verifyCollectiveAgreement(assembled->resolvedSystem(), mpi_comm_);
+    }
+  }
+
   std::optional<detail::DeviceThermodynamics> hooks;
 #ifdef ALOUETTE_HAVE_GPU
   if (exec == ExecutionKind::Cuda) {
     std::string physics;
     cudaGuard("CUDA model preflight", [&] {
-      // Hand-written families first: their factory is the one that can carry a
-      // runtime parameter pack. The generated registry is the loud fallback.
-      hooks = detail::deviceHandwritten(model);
+      // Assembled SpectralModel first, then hand-written, then generated registry.
+      hooks = detail::deviceAssembledSpectral(model);
+      if (!hooks) hooks = detail::deviceHandwritten(model);
       if (!hooks) hooks = detail::deviceThermodynamics(model);
       if (need_derivs_ ? hooks->density3 == nullptr : hooks->density == nullptr)
         throw std::invalid_argument("CUDA thermodynamics: missing required density hook");
@@ -271,6 +302,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   cudaGuard("CUDA spectral metadata allocation", [&] {
     step_ops_ = detail::makeStepOps(exec, grid_, std::move(hooks), kind, std::move(plan));
   });
+  step_ops_->has_energy = (assembled == nullptr) ? true : assembled->hasEnergy();
   const FieldResidency residency = step_ops_->residency();
   const auto [nx, ny, nz] = real_shape;
   const auto [snx, sny, snz] = spectral_shape;
@@ -856,6 +888,11 @@ void StabilizedSemiImplicit::ensureLyapunovScratch() const {
 }
 
 double StabilizedSemiImplicit::lyapunov() const {
+  if (!step_ops_->has_energy) {
+    throw std::logic_error(
+        "StabilizedSemiImplicit::lyapunov: model '" + model_->name() +
+        "' declares no energy functional (EnergyPolicy::None)");
+  }
   // F = int [ f(u) + sum_a (kappa_a/2)|grad u_a|^2 ] dV.
   //
   // The bulk term is local; the gradient term is evaluated SPECTRALLY, which is

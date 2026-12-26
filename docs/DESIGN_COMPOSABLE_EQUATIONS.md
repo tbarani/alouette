@@ -1442,3 +1442,59 @@ and examples only for behavior that has actually landed.
 * **Next unblocked packet:** P2 (spectral assembly adapter, `heat` and
   `reactionDiffusion` recipes, direct Host/Device SSI setup, no-energy refusal,
   and two-field coupled-mode oracle).
+
+### P2 — Spectral assembly, heat/reaction-diffusion recipes, and rank agreement (2026-12-26)
+
+* **Packet / substep, owner, base SHA:** P2 (public `heat` /
+  `reactionDiffusion` recipes, `SpectralModel` / `assembleSpectral`, single-source
+  Host/Device Kokkos kernels, pre-plan collective rank agreement, early no-energy
+  refusal). Built on `feat/composable-equations` at `eb7bf3d` (OpenMPI 5.0.10,
+  GCC 11.4.0, FFTW-free PocketFFT + stock heFFTe 2.4.1 AVX-512).
+* **Changed paths and public/API/schema effects:** additive public headers
+  `include/alouette/equations/Recipes.h`,
+  `include/alouette/assembly/SpectralAssembly.h`; private
+  `src/assembly/{SpectralDeviceHooks.h,SpectralAssembly.cxx}`; minimal hooks
+  in `src/time/DeviceStep.h` (`has_energy{true}`) and
+  `src/time/StabilizedSemiImplicit.cxx`; `src/CMakeLists.txt`; tests
+  `tests/test_spectral_heat.cxx`, `tests/test_equation_collective.cxx`,
+  `tests/CMakeLists.txt`,
+  `tests/installed_consumer/{CMakeLists.txt,installed_p2_heat_test.cxx}`. Zero
+  edits to `include/alouette/models/Model.h`,
+  `include/alouette/time/StabilizedSemiImplicit.h`, `tools/`, `free_energies/`,
+  `cmake/`, or SLOTH.
+* **Delivered behavior; deliberately unsupported:** `heat()`,
+  `reactionDiffusion()`, `SpectralModel`, `assembleSpectral()`, separate
+  layout vs `conservesMass()` (true only for evolved `BalanceClass::Closed`),
+  no-energy refusal before scratch allocation/FFTs/MPI, pre-plan rank agreement
+  over `(Nx, Ny, Nz, FftKind, ExecutionKind, Lx, Ly, Lz, dt)` and canonical
+  `physicsDefinition()`, Device hook discovery before legacy fallback.
+  Multi-group density multipliers, fourth-order biharmonic terms, and bulk
+  energy laws remain deferred to P3–P4.
+* **Verification (all PASS):**
+  * CTest (`OMP_NUM_THREADS=1`): `eq.heat_mode` (1.25 s; 32x24x1 mode `(2,3)`
+    R2C/C2C, split two-half-diffusions, 3-step closed heat, no-energy zero
+    scratch refusal, 1D line, odd 25x19x1, 3D 16x12x8 z-variation, frozen input
+    drive, 2-field simultaneous matrix oracle in both registration orders, zero
+    H2D/D2H and constant storage bytes), `eq.collective` (np=2, 0.24 s; 2D/3D
+    distributed mode, coupled+frozen, pre-plan refusals on `D`/`dt`/`FftKind`
+    mismatches, disjoint `MPI_COMM_SELF` isolation), plus regressions
+    `models.physics_identity`, `solver.workload_report`, `advance.contract`,
+    `t.communicator_isolation`, `t.coordinated_refusal`, `wave2.composed_model`,
+    `eq.legacy_characterization`, `eq.resolve`, `eq.resolve_mpi` (11/11).
+  * Standalone installed consumer: `eq.installed_legacy` (0.10 s),
+    `eq.installed_legacy_mpi` (0.25 s), `eq.installed_p1_headers` (0.01 s),
+    `eq.installed_p2_heat` (np=1, `max_err=1.221e-15`, 0.09 s),
+    `eq.installed_p2_heat_mpi` (np=2, `max_err=1.221e-15`, 0.23 s) — **5/5 PASS**.
+  * P11 Host timings (`OMP_NUM_THREADS=1`, `h2d=0 d2h=0`):
+    * Assembled `heat` 64x64 r2c: `ctor=0.153 ms`, `first=0.201 ms`,
+      `step_med=0.1829 ms [0.1825, 0.1832]`, `xforms/step=4`, `bytes=333824`.
+    * Assembled `heat` 512x512 r2c: `ctor=23.645 ms`, `first=28.187 ms`,
+      `step_med=26.9293 ms [26.7847, 27.2448]`, `xforms/step=4`, `bytes=21020672`.
+    * Legacy `bench_p0_baseline` unchanged (`xforms/step`, `bytes`, `h2d=0`,
+      `d2h=0`; `spinodal_ch` 64x64 r2c `0.2749 ms`, 512x512 r2c `35.4520 ms`;
+      `ThermalPhaseField` 64x64 r2c `0.7548 ms`, 512x512 r2c `110.2742 ms`).
+  * P10 Device hardware execution remains **BLOCKED** on this host (CPU-only
+    refusal verified).
+* **Next unblocked packet:** P3 (multi-group density multipliers, scaled
+  Laplacian-of-local-law and biharmonic descriptors, SSI/ABM stage accounting
+  and workload report, and direct checkpoint restart identity).

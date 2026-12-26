@@ -2610,6 +2610,23 @@ if(ALOUETTE_MPIRUN)
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
+# P2: Spectral assembly, heat/reaction-diffusion recipes, coupled-mode oracle.
+add_executable(test_spectral_heat test_spectral_heat.cxx)
+target_link_libraries(test_spectral_heat PRIVATE alouette_core)
+add_test(NAME eq.heat_mode COMMAND test_spectral_heat)
+set_tests_properties(eq.heat_mode PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+add_executable(test_equation_collective test_equation_collective.cxx)
+target_link_libraries(test_equation_collective PRIVATE alouette_core MPI::MPI_CXX)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME eq.collective
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_collective>)
+  set_tests_properties(eq.collective PROPERTIES
+    TIMEOUT 60 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 # Wave 3: MFEM/MGIS-style Problem, PostProcessing, and Coupling hierarchy.
 add_executable(test_problems_coupling test_problems_coupling.cxx)
 target_link_libraries(test_problems_coupling PRIVATE alouette_core)

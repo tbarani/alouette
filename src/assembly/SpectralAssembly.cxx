@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright 2026 Tommaso Barani
+/**
+ * \file SpectralAssembly.cxx
+ * \brief Implementation of P2 equation recipes, `SpectralModel`, and portable
+ *        Host/Device kernels for assembled spectral systems.
+ * \author Tommaso Barani
+ */
+
+#include "alouette/assembly/SpectralAssembly.h"
+
+#include "../core/ExecSpace.h"
+#include "../core/FieldAccess.h"
+#include "../equations/KernelDescriptors.h"
+#include "SpectralDeviceHooks.h"
+#include "alouette/equations/Recipes.h"
+
+#include <Kokkos_Core.hpp>
+
+#include <complex>
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace alouette {
+namespace {
+
+constexpr double kZero = 0.0;
+constexpr double kOne = 1.0;
+
+/**
+ * \brief Portable symbol filler writing `L` and `P` from resident `k^2`.
+ * \tparam Exec Execution space (`HostExec` or `DeviceExec`).
+ * \param pack  Trivially-copyable linear symbol table.
+ * \param field Canonical slot index.
+ * \param k2    Squared wavenumber slab in `Exec`'s memory space.
+ * \param L     Output linear symbol spectrum.
+ * \param P     Output nonlinear symbol spectrum.
+ */
+template <class Exec>
+void fillAssembledSymbols(const detail::LinearSystemPackPod& pack, int field,
+                          const Field<double>& k2,
+                          Field<std::complex<double>>& L,
+                          Field<std::complex<double>>& P) {
+  if (field < 0 || field >= pack.n_fields) {
+    throw std::out_of_range(
+        "fillAssembledSymbols: field index out of range");
+  }
+  const std::size_t n = k2.size();
+  if (L.size() != n || P.size() != n) {
+    throw std::invalid_argument(
+        "fillAssembledSymbols: L, P, and k2 extents must match");
+  }
+  const auto k2_v = detail::FieldAccess::view<Exec>(k2, true);
+  auto l_s = detail::FieldAccess::complexSpan<Exec>(L, false);
+  auto p_s = detail::FieldAccess::complexSpan<Exec>(P, false);
+  const auto spec = pack.fields[field];
+
+  Kokkos::parallel_for(
+      "alouette::assembly::fillAssembledSymbols",
+      detail::RangePolicy<Exec>(0, n), KOKKOS_LAMBDA(const std::size_t idx) {
+        if (spec.frozen) {
+          l_s.store(idx, Kokkos::complex<double>(0.0, 0.0));
+          p_s.store(idx, Kokkos::complex<double>(0.0, 0.0));
+          return;
+        }
+        const double q = k2_v(idx);
+        const double l_val = spec.coeff_k2 * q + spec.coeff_k4 * q * q;
+        l_s.store(idx, Kokkos::complex<double>(l_val, 0.0));
+        p_s.store(idx, Kokkos::complex<double>(1.0, 0.0));
+      });
+  Exec().fence();
+  detail::FieldAccess::markWritten<Exec>(L);
+  detail::FieldAccess::markWritten<Exec>(P);
+}
+
+/**
+ * \brief Portable density evaluator zeroing evolved outputs and summing groups.
+ * \tparam Exec Execution space (`HostExec` or `DeviceExec`).
+ * \param data Immutable lowered system payload.
+ * \param u    Read-only real field snapshot in canonical slot order.
+ * \param N    Writable real-space densities in canonical slot order.
+ */
+template <class Exec>
+void evalAssembledDensities(const detail::ResolvedSystemData& data,
+                            const ConstFields& u, const Fields& N) {
+  const std::size_t nf = data.fields.size();
+  if (u.size() != nf || N.size() != nf) {
+    throw std::invalid_argument(
+        "evalAssembledDensities: field count mismatch");
+  }
+  if (nf == 0) {
+    return;
+  }
+  const std::size_t n_cells = u[0].get().size();
+  detail::ConstFieldPack u_pack{};
+  u_pack.n_fields = static_cast<int>(nf);
+
+  for (std::size_t a = 0; a < nf; ++a) {
+    if (u[a].get().size() != n_cells || N[a].get().size() != n_cells) {
+      throw std::invalid_argument(
+          "evalAssembledDensities: all field extents must match");
+    }
+    const auto uv = detail::FieldAccess::view<Exec>(u[a].get(), true);
+    u_pack.ptrs[a] = uv.data();
+  }
+
+  for (std::size_t a = 0; a < nf; ++a) {
+    if (data.fields[a].isFrozen()) {
+      continue;
+    }
+    auto nv = detail::FieldAccess::view<Exec>(N[a].get(), false);
+    if (n_cells > 0) {
+      Kokkos::parallel_for(
+          "alouette::assembly::zeroDensity",
+          detail::RangePolicy<Exec>(0, n_cells),
+          KOKKOS_LAMBDA(const std::size_t idx) { nv(idx) = 0.0; });
+      Exec().fence();
+    }
+    detail::FieldAccess::markWritten<Exec>(N[a].get());
+  }
+
+  for (const auto& group : data.reaction_groups) {
+    const std::size_t slot = static_cast<std::size_t>(group.target_slot);
+    if (data.fields[slot].isFrozen()) {
+      continue;
+    }
+    auto nv = detail::FieldAccess::view<Exec>(N[slot].get(), false);
+    detail::evalReactionGroupPack<Exec>(group, u_pack, nv.data(), n_cells);
+    detail::FieldAccess::markWritten<Exec>(N[slot].get());
+  }
+}
+
+#ifdef ALOUETTE_HAVE_GPU
+struct AssembledDeviceParams {
+  ResolvedSystem resolved;
+  std::vector<double> kappa;
+  std::vector<double> stabilization;
+};
+
+void deviceSymbolsCallback(const void* ptr, int field, const Field<double>& k2,
+                           Field<std::complex<double>>& L,
+                           Field<std::complex<double>>& P) {
+  const auto* params = static_cast<const AssembledDeviceParams*>(ptr);
+  const auto& data = detail::resolvedData(params->resolved);
+  fillAssembledSymbols<detail::DeviceExec>(data.linear_pack, field, k2, L, P);
+}
+
+void deviceDensityCallback(const void* ptr, const ConstFields& u,
+                           const Fields& N) {
+  const auto* params = static_cast<const AssembledDeviceParams*>(ptr);
+  const auto& data = detail::resolvedData(params->resolved);
+  evalAssembledDensities<detail::DeviceExec>(data, u, N);
+}
+
+void deviceBulkCallback(const void* ptr, const ConstFields&, Field<double>&) {
+  const auto* params = static_cast<const AssembledDeviceParams*>(ptr);
+  if (!params->resolved.hasEnergy()) {
+    throw std::logic_error("SpectralModel::bulkDensity: model '" +
+                           params->resolved.name() +
+                           "' declares no energy functional (EnergyPolicy::None)");
+  }
+  throw std::logic_error(
+      "SpectralModel::bulkDensity: no bulk free-energy law is attached yet");
+}
+#endif
+
+}  // namespace
+
+// ---- Recipes ---------------------------------------------------------------
+
+Equation heat(std::string target, ScalarRef capacity, ScalarRef conductivity) {
+  Equation eq(std::move(target), std::move(capacity));
+  eq.add(selfDiffusion(std::move(conductivity)).withOrigin("recipe:heat"));
+  return eq;
+}
+
+Equation heat(std::string target, ScalarRef conductivity) {
+  return heat(std::move(target), ScalarRef(kOne), std::move(conductivity));
+}
+
+Equation reactionDiffusion(std::string target, ScalarRef time_coefficient,
+                           ScalarRef diffusivity, std::string reaction_expr,
+                           std::vector<std::string> deps) {
+  Equation eq(std::move(target), std::move(time_coefficient));
+  eq.add(selfDiffusion(std::move(diffusivity))
+             .withOrigin("recipe:reaction_diffusion"));
+  eq.add(reaction(std::move(reaction_expr), std::move(deps))
+             .withOrigin("recipe:reaction_diffusion"));
+  return eq;
+}
+
+Equation reactionDiffusion(std::string target, ScalarRef diffusivity,
+                           std::string reaction_expr,
+                           std::vector<std::string> deps) {
+  return reactionDiffusion(std::move(target), ScalarRef(kOne),
+                           std::move(diffusivity), std::move(reaction_expr),
+                           std::move(deps));
+}
+
+// ---- SpectralModel ---------------------------------------------------------
+
+SpectralModel::SpectralModel(ResolvedSystem resolved)
+    : resolved_(std::move(resolved)) {}
+
+int SpectralModel::fieldSlot(const std::string& name) const {
+  return resolved_.fieldSlot(name);
+}
+
+EnergyPolicy SpectralModel::energyPolicy() const noexcept {
+  return resolved_.energyPolicy();
+}
+
+bool SpectralModel::hasEnergy() const noexcept { return resolved_.hasEnergy(); }
+
+std::string SpectralModel::planSummary() const {
+  return resolved_.planSummary();
+}
+
+int SpectralModel::nNonconserved() const { return resolved_.nNonconserved(); }
+
+int SpectralModel::nConserved() const { return resolved_.nConserved(); }
+
+std::string SpectralModel::fieldName(int field) const {
+  return resolved_.fieldName(field);
+}
+
+FieldCapabilities SpectralModel::fieldCapabilities(int field) const {
+  const auto& f = resolved_.field(field);
+  return FieldCapabilities{f.needs_gradient, f.needs_laplacian, f.has_flux,
+                           f.isFrozen()};
+}
+
+bool SpectralModel::needsGradients() const {
+  for (const auto& f : resolved_.fields()) {
+    if (f.needs_gradient || f.needs_laplacian || f.has_flux) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void SpectralModel::linearSymbol(int field, const SpectralGrid2D& grid,
+                                 Field<std::complex<double>>& L) const {
+  const auto& data = detail::resolvedData(resolved_);
+  if (field < 0 || field >= data.linear_pack.n_fields) {
+    throw std::out_of_range("SpectralModel::linearSymbol: field out of range");
+  }
+  const auto spec = data.linear_pack.fields[field];
+  const int nx = L.extent(0);
+  const int ny = L.extent(1);
+  const int nz = L.extent(2);
+  for (int k = 0; k < nz; ++k) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        if (spec.frozen) {
+          L.host(i, j, k) = std::complex<double>(kZero, kZero);
+          continue;
+        }
+        const double q = grid.ksq(i, j, k);
+        const double val = spec.coeff_k2 * q + spec.coeff_k4 * q * q;
+        L.host(i, j, k) = std::complex<double>(val, kZero);
+      }
+    }
+  }
+}
+
+void SpectralModel::nonlinearSymbol(int field, const SpectralGrid2D& grid,
+                                    Field<std::complex<double>>& P) const {
+  (void)grid;
+  const auto& rf = resolved_.field(field);
+  const int nx = P.extent(0);
+  const int ny = P.extent(1);
+  const int nz = P.extent(2);
+  const double val = rf.isFrozen() ? kZero : kOne;
+  for (int k = 0; k < nz; ++k) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        P.host(i, j, k) = std::complex<double>(val, kZero);
+      }
+    }
+  }
+}
+
+void SpectralModel::explicitRhs(const ConstFields& u, const Fields& N) const {
+  const auto& data = detail::resolvedData(resolved_);
+  evalAssembledDensities<detail::HostExec>(data, u, N);
+}
+
+double SpectralModel::stabilization(int field) const {
+  return resolved_.field(field).stabilization;
+}
+
+double SpectralModel::gradientCoeff(int field) const {
+  return resolved_.field(field).gradient_coeff;
+}
+
+bool SpectralModel::conservesMass(int field) const {
+  const auto& rf = resolved_.field(field);
+  if (rf.isFrozen()) {
+    return false;
+  }
+  return resolved_.equationForSlot(field).balance == BalanceClass::Closed;
+}
+
+void SpectralModel::bulkDensity(const ConstFields& u,
+                                Field<double>& out) const {
+  (void)u;
+  (void)out;
+  if (!hasEnergy()) {
+    throw std::logic_error(
+        "SpectralModel::bulkDensity: model '" + resolved_.name() +
+        "' declares no energy functional (EnergyPolicy::None)");
+  }
+  throw std::logic_error(
+      "SpectralModel::bulkDensity: no bulk free-energy law is attached yet");
+}
+
+std::string SpectralModel::name() const { return resolved_.name(); }
+
+std::string SpectralModel::physicsDefinition() const {
+  return resolved_.physicsDefinition();
+}
+
+std::unique_ptr<SpectralModel> assembleSpectral(
+    const ResolvedSystem& resolved) {
+  return std::make_unique<SpectralModel>(resolved);
+}
+
+std::unique_ptr<SpectralModel> assembleSpectral(const EquationSystem& system) {
+  return assembleSpectral(resolve(system));
+}
+
+// ---- Device hook factory ---------------------------------------------------
+
+namespace detail {
+
+std::optional<DeviceThermodynamics> deviceAssembledSpectral(
+    const Model& model) {
+  const auto* assembled = dynamic_cast<const SpectralModel*>(&model);
+  if (assembled == nullptr) {
+    return std::nullopt;
+  }
+#ifdef ALOUETTE_HAVE_GPU
+  const auto& caps = assembled->resolvedSystem().executionCapabilities();
+  if (!caps.canRunOn(ExecutionKind::Device)) {
+    throw std::invalid_argument("deviceAssembledSpectral: " +
+                                caps.refusalReason(ExecutionKind::Device));
+  }
+  auto params = std::make_shared<AssembledDeviceParams>();
+  params->resolved = assembled->resolvedSystem();
+  params->kappa.reserve(static_cast<std::size_t>(assembled->nFields()));
+  params->stabilization.reserve(static_cast<std::size_t>(assembled->nFields()));
+  for (const auto& f : params->resolved.fields()) {
+    params->kappa.push_back(f.gradient_coeff);
+    params->stabilization.push_back(f.stabilization);
+  }
+  DeviceThermodynamics hooks{};
+  hooks.nonconserved = params->resolved.nNonconserved();
+  hooks.kappa = std::span<const double>(params->kappa);
+  hooks.stabilization = std::span<const double>(params->stabilization);
+  hooks.parameters = params;
+  hooks.symbols = &deviceSymbolsCallback;
+  hooks.density = &deviceDensityCallback;
+  hooks.bulk = &deviceBulkCallback;
+  hooks.source = nullptr;
+  hooks.derived = nullptr;
+  hooks.density3 = nullptr;
+  hooks.flux = nullptr;
+  hooks.can_fail_locally = false;
+  return hooks;
+#else
+  return std::nullopt;
+#endif
+}
+
+}  // namespace detail
+
+}  // namespace alouette
