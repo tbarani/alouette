@@ -12,6 +12,7 @@ add_library(alouette_core
   core/Coefficient.cxx
   core/FieldState.cxx
   fft/FieldFft.cxx
+  fft/FieldFftHostPlan.cxx
   fft/BatchedR2C.cxx
   fft/FieldRealTransform.cxx
   core/SpectralGrid.cxx
@@ -231,6 +232,14 @@ if(ALOUETTE_KOKKOS_HAS_CUDA)
     "$<BUILD_INTERFACE:-Wno-deprecated-gpu-targets>")
   target_link_options(alouette_core PUBLIC
     "$<BUILD_INTERFACE:-Wno-deprecated-gpu-targets>")
+  get_filename_component(_alouette_cxx_name "${CMAKE_CXX_COMPILER}" NAME)
+  if(_alouette_cxx_name STREQUAL "nvcc_wrapper")
+    set_source_files_properties(
+      fft/HeffteBackend.cxx
+      fft/FieldFftHostPlan.cxx
+      PROPERTIES COMPILE_OPTIONS "--host-only")
+  endif()
+  unset(_alouette_cxx_name)
 endif()
 
 if(ALOUETTE_HAVE_GPU)

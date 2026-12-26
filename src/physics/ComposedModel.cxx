@@ -486,7 +486,7 @@ void launchLinearSymbol(Field<std::complex<double>>& L,
   if (frozen || (c2 == kZero && c4 == kZero)) {
     runCells<Exec>("composed_linear_zero", total,
                     KOKKOS_LAMBDA(std::size_t idx) {
-                      out_span.store(idx, Kokkos::complex<double>(kZero, kZero));
+                      out_span.store(idx, Kokkos::complex<double>(0.0, 0.0));
                     });
   } else {
     auto d_kx = copyWavenumbers<Exec>(grid.kx, grid.ox0, nx, "ckx");
@@ -504,7 +504,7 @@ void launchLinearSymbol(Field<std::complex<double>>& L,
           const double kz = d_kz(k);
           const double k2 = kx * kx + ky * ky + kz * kz;
           const double val = c2 * k2 + c4 * k2 * k2;
-          out_span.store(idx, Kokkos::complex<double>(val, kZero));
+          out_span.store(idx, Kokkos::complex<double>(val, 0.0));
         });
   }
   detail::FieldAccess::markWritten<Exec>(L);
@@ -522,13 +522,13 @@ void launchNonlinearSymbol(Field<std::complex<double>>& P,
   if (frozen) {
     runCells<Exec>("composed_nonlinear_zero", total,
                     KOKKOS_LAMBDA(std::size_t idx) {
-                      out_span.store(idx, Kokkos::complex<double>(kZero, kZero));
+                      out_span.store(idx, Kokkos::complex<double>(0.0, 0.0));
                     });
   } else if (sk == NonlinearSymbolKind::Any ||
              sk == NonlinearSymbolKind::One) {
     runCells<Exec>("composed_nonlinear_one", total,
                     KOKKOS_LAMBDA(std::size_t idx) {
-                      out_span.store(idx, Kokkos::complex<double>(kOne, kZero));
+                      out_span.store(idx, Kokkos::complex<double>(1.0, 0.0));
                     });
   } else {
     const double scale =
@@ -547,7 +547,7 @@ void launchNonlinearSymbol(Field<std::complex<double>>& P,
           const double ky = d_ky(j);
           const double kz = d_kz(k);
           const double k2 = kx * kx + ky * ky + kz * kz;
-          out_span.store(idx, Kokkos::complex<double>(scale * k2, kZero));
+          out_span.store(idx, Kokkos::complex<double>(scale * k2, 0.0));
         });
   }
   detail::FieldAccess::markWritten<Exec>(P);

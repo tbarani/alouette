@@ -593,7 +593,7 @@ void Field<T>::releaseHostStaging() {
   }
   if (residency() == FieldResidency::Host) return;
 #ifdef ALOUETTE_HAVE_GPU
-  auto& storage = impl_->cuda<T>();
+  auto& storage = impl_->deviceStorage<T>();
   if (storage.current == detail::Current::Host) {
     storage.ensureDevice();
   }

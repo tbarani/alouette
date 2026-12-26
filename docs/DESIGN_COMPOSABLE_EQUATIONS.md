@@ -745,7 +745,11 @@ Each owner supplies focused tests and §9 evidence. No SLOTH source changes.
    Device against §6 oracles. Cover both FFT kinds, SSI and ABM correctors,
    2D before 3D, then staged MPI. Include the installed client and warmed
    residency checks. A refusal test, portable kernel or skipped run is not
-   positive coverage.
+   positive coverage. *(Status 2026-12-26: `build-gpu` compilation and the
+   existing GPU/FFT regression suite are now unblocked and passing on this
+   CUDA host — see the 2026-12-26 GPU build entry in §10; registering the new
+   `eq.device_*` tests and completing the four acceptance checks below remain
+   open.)*
 
    **P4R.3 acceptance checks from the implementation review:**
 
@@ -1774,3 +1778,66 @@ and examples only for behavior that has actually landed.
   incomplete. The reported MPI failure, missing Device runs and unmeasured
   transfer claims remain open. **Next: P4R.1, not P5.** No P4R checks are
   recorded as executed here.
+
+### GPU build unblocked & baseline GPU suite (2026-12-26)
+
+* **Base revision:** `5c50725` + uncommitted working-tree fixes (and pre-existing
+  uncommitted `envAlouette.sh` edits untouched).
+* **Environment & hardware:** `alouette-gpu` Spack environment
+  (`nvcc_wrapper`, CUDA Toolkit `12.9.86`, Kokkos 4 `OPENMP;CUDA` with
+  `SKX;VOLTA70`, `heffte@2.4.1 ~fftw +cuda +avx +avx512`, `SHARED CUDA GPUAWARE`,
+  SymPy `1.14.0`, OpenMPI `4.1.8`). Observed runtime notice: `sm_70` kernels
+  running on a compute capability `7.5` device.
+* **Fixes applied to unblock `build-gpu` and follow repo style:**
+  * `src/core/Field.cxx`: replaced stale `impl_->cuda<T>()` with
+    `impl_->deviceStorage<T>()` inside `Field<T>::releaseHostStaging()`.
+  * `src/assembly/SpectralAssembly.cxx`: added explicit
+    `AssembledDeviceParams(ResolvedSystem)` constructor and constructed it
+    directly in `std::make_shared`.
+  * `src/physics/ComposedModel.cxx`: replaced namespace-scope `kZero`/`kOne`
+    arguments to `Kokkos::complex<double>(...)` inside `KOKKOS_LAMBDA` with
+    literals `0.0`/`1.0`.
+  * `src/fft/FieldFftHostPlan.{h,cxx}`, `src/fft/FieldFft.cxx`,
+    `src/CMakeLists.txt`: isolated host heFFTe stock plan instantiation into a
+    `<Kokkos_Core.hpp>`-free TU compiled with `--host-only` alongside
+    `fft/HeffteBackend.cxx` under `nvcc_wrapper`; guarded `<heffte.h>` against
+    `heffte_backend_stock.h` under `__NVCC__` in
+    `include/alouette/fft/HeffteBackend.h`, `src/fft/PencilBoxes.h`, and
+    `tests/test_gpu_fft_complex.cxx`. Expanded short `if`/destructor blocks in
+    `FieldFft.cxx` and `FieldFftHostPlan.cxx` to match `.clang-format`.
+  * `tools/codegen_free_energy.py`, `tools/codegen_registry.py`,
+    `tests/reference/codegen_baseline.txt`: renamed generated device companion
+    factories to `lowerCamelCase` (`device<Pascal>()`/`cuda<Pascal>()`,
+    `tryDeviceThermodynamics()`) to match `tests/test_cuda_thermodynamics.cxx`
+    (`cudaM7Unequal()`); re-recorded 32 baseline hashes.
+  * `tests/test_track_a_regressions.cxx`: fixed `checkField` → `check_field`
+    calls to match the local lambda definition.
+  * `tests/CMakeLists.txt`: updated stale `snake_case` keys in
+    `gpu_cli_fission_gas.json` (`barrier_coeff` → `barrierCoeff`,
+    `atomic_volume` → `atomicVolume`, `initial_condition` → `initialCondition`).
+* **Executed commands & results (with `alouette-gpu` view first on `PATH`):**
+  * `cmake build-gpu` & `cmake --build build-gpu -j32`: **100% built, EXIT=0**
+    (including `alouette_core`, `alouette`, `alouette_py`,
+    `test_cuda_thermodynamics`, `bench_p4_phase_field`,
+    `test_equation_phase_field`).
+  * `ALOUETTE_PYTHON=<gpu-view>/bin/python3 ./scripts/check_codegen_baseline.sh`:
+    **PASS** (16 declarations byte-identical, 32 hashes recorded).
+  * `./scripts/check_docs.sh`: **PASS** (Doxygen `1.9.1` warning-clean).
+  * Serial `OMP_NUM_THREADS=1 ctest --test-dir build-gpu -R "gpu|fft\.|composed|spectral|p4\.|track_a" -LE mpi -j8 --output-on-failure`:
+    **57/58 PASS** on first run (sole failure `gpu.cli_fission_gas` due to the
+    stale JSON keys above); after updating `tests/CMakeLists.txt` and
+    reconfiguring `build-gpu`, `ctest -R '^gpu\.cli_fission_gas$'` **PASS**
+    (`0.78 s`), so **58/58** serial tests passed.
+  * MPI `OMP_NUM_THREADS=1 ctest --test-dir build-gpu -R "gpu|fft\.|composed|spectral|p4\.|track_a" -L mpi -j1 --output-on-failure`:
+    **38/39 PASS** (`127.85 s`), including **34/34** `gpu`-labelled MPI tests
+    (`gpu.homogenization_*_np2`, `gpu.distributed_*`, `gpu.thermal_distributed_*`,
+    `gpu.python_cuda_*`, `gpu.bc_*`, `track_a.gpu_mpi_np2`,
+    `track_b.gpu_mpi_np2`). Sole failure: pre-existing
+    `fft.r2c_ceiling_2d_np40` (OpenMPI slot limit: 40 slots requested without
+    `--oversubscribe` on this host).
+* **Scope boundary:** `build-gpu` compilation and existing GPU/FFT regression
+  tests are now green and Device hardware execution is no longer blocked on
+  this host. **P4R.1–P4R.7 remain open** — in particular, the new
+  `eq.device_*` test families, the four P4R.3 acceptance checks (multiplier
+  contract, transactional restart, staging/accumulation, kernel input bounds),
+  and P11 GPU benchmarks have not yet been executed.

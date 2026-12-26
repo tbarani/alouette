@@ -9,6 +9,10 @@
 
 #include "alouette/fft/FftBackend.h"
 
+#if defined(__NVCC__) && !defined(HEFFTE_BACKEND_STOCK_FFT_H)
+#define HEFFTE_BACKEND_STOCK_FFT_H
+#include <heffte_r2r_executor.h>
+#endif
 #include <heffte.h>
 
 #include <utility>

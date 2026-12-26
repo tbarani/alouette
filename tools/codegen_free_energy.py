@@ -1654,7 +1654,7 @@ double {cname}::chemicalPotential(double phi, double c) const {{
 {host_src_fn}
 }}  // namespace generated
 
-{_render_device_factory(name)}
+{_renderDeviceFactory(name)}
 }}  // namespace alouette
 
 {_CXX_MACRO_FOOTER}
@@ -1678,19 +1678,20 @@ _CXX_MACRO_FOOTER = """#undef ALOUETTE_FE_INLINE
 #undef ALOUETTE_FE_MATH"""
 
 
-def _render_device_factory(name):
+def _renderDeviceFactory(name):
     r"""Emit the `#ifdef ALOUETTE_HAVE_GPU` companion hook factory for `name`.
 
     \param name Snake-case free-energy name.
-    \return C++ block defining `alouette::detail::device_<name>()` and `cuda_<name>()`.
+    \return C++ block defining `alouette::detail::device<Pascal>()` and `cuda<Pascal>()`.
     """
+    pascal = "".join(part.capitalize() for part in name.split("_") if part)
     return f"""#ifdef ALOUETTE_HAVE_GPU
 namespace detail {{
-const DeviceThermodynamics* device_{name}() {{
+const DeviceThermodynamics* device{pascal}() {{
   return &DeviceThermodynamics::bind<Pointwise>();
 }}
-const DeviceThermodynamics* cuda_{name}() {{
-  return device_{name}();
+const DeviceThermodynamics* cuda{pascal}() {{
+  return device{pascal}();
 }}
 }}  // namespace detail
 #endif"""
@@ -2139,7 +2140,7 @@ namespace generated {{
 
 }}  // namespace generated
 
-{_render_device_factory(name)}
+{_renderDeviceFactory(name)}
 }}  // namespace alouette
 
 {_CXX_MACRO_FOOTER}

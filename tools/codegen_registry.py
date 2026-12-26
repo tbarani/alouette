@@ -92,6 +92,15 @@ const std::vector<std::string>& modelNames();
 """
 
 
+def _pascalName(name):
+    """Convert a snake_case free-energy name to PascalCase.
+
+    \\param name Snake-case free-energy name.
+    \\return PascalCase identifier suffix (e.g. `m7_unequal` -> `M7Unequal`).
+    """
+    return "".join(part.capitalize() for part in name.split("_") if part)
+
+
 def deviceRegistrySection(names, namespace="generated"):
     """Emit the #ifdef ALOUETTE_HAVE_GPU device registry block embedded in free_energy_registry.cxx.
 
@@ -100,11 +109,11 @@ def deviceRegistrySection(names, namespace="generated"):
     \\return C++ source block for device model dispatch.
     """
     declarations = "\n".join(
-        f"const DeviceThermodynamics* device_{name}();" for name in names)
+        f"const DeviceThermodynamics* device{_pascalName(name)}();" for name in names)
     if namespace == "generated":
         entries = "\n".join(
             f"  if (dynamic_cast<const generated::FreeEnergy_{name}*>(&model)) {{\n"
-            f"    if (const auto* companion = device_{name}()) return *companion;\n"
+            f"    if (const auto* companion = device{_pascalName(name)}()) return *companion;\n"
             f"  }}" for name in names)
         body = f"""namespace alouette::detail {{
 {declarations}
@@ -131,7 +140,7 @@ DeviceThermodynamics deviceThermodynamics(const Model& model) {{
     else:
         entries = "\n".join(
             f"  if (dynamic_cast<const generated::FreeEnergy_{name}*>(&model)) {{\n"
-            f"    if (const auto* companion = detail::device_{name}()) return *companion;\n"
+            f"    if (const auto* companion = detail::device{_pascalName(name)}()) return *companion;\n"
             f"  }}" for name in names)
         body = f"""namespace alouette::detail {{
 {declarations}
@@ -140,19 +149,19 @@ DeviceThermodynamics deviceThermodynamics(const Model& model) {{
 namespace alouette::{namespace} {{
 
 namespace {{
-std::optional<detail::DeviceThermodynamics> try_device_thermodynamics(const Model& model) {{
+std::optional<detail::DeviceThermodynamics> tryDeviceThermodynamics(const Model& model) {{
 {entries}
   return std::nullopt;
 }}
 
 const bool registered_device_fallback = []() {{
-  detail::registerDeviceThermodynamicsFallback(&try_device_thermodynamics);
+  detail::registerDeviceThermodynamicsFallback(&tryDeviceThermodynamics);
   return true;
 }}();
 }}  // namespace
 
 detail::DeviceThermodynamics deviceThermodynamics(const Model& model) {{
-  if (auto matched = try_device_thermodynamics(model)) return *matched;
+  if (auto matched = tryDeviceThermodynamics(model)) return *matched;
   throw std::invalid_argument("Device thermodynamics: unsupported model " + model.name());
 }}
 

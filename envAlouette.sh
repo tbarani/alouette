@@ -30,31 +30,49 @@ fi
 
 export ALOUETTE_SPACK_BIN="$_ALOUETTE_SPACK_BIN"
 
-# Activate the directory environment, falling back to the named environment.
-_ALOUETTE_ENV_NAME="${ALOUETTE_SPACK_ENV:-alouette}"
-_ALOUETTE_ACT="$("$_ALOUETTE_SPACK_BIN" env activate -d "$_ALOUETTE_ROOT" --sh 2>/dev/null)" || _ALOUETTE_ACT=""
-if [ -z "$_ALOUETTE_ACT" ]; then
-  _ALOUETTE_ACT="$("$_ALOUETTE_SPACK_BIN" env activate "$_ALOUETTE_ENV_NAME" --sh 2>/dev/null)" || _ALOUETTE_ACT=""
-fi
-if [ -z "$_ALOUETTE_ACT" ]; then
-  echo "envAlouette: could not activate Spack environment (-d '$_ALOUETTE_ROOT' or '$_ALOUETTE_ENV_NAME')." >&2
-  return 1 2>/dev/null || exit 1
-fi
+# Keep an already-active Spack environment; otherwise honour ALOUETTE_SPACK_ENV,
+# falling back to the directory environment and then the named 'alouette' env.
+_ALOUETTE_VIEW=""
+if [ -n "${SPACK_ENV:-}" ] && [ -d "${SPACK_ENV}/.spack-env/view" ]; then
+  _ALOUETTE_VIEW="${SPACK_ENV}/.spack-env/view"
+else
+  _ALOUETTE_ENV_NAME="${ALOUETTE_SPACK_ENV:-alouette}"
+  _ALOUETTE_ACT=""
+  if [ -n "${ALOUETTE_SPACK_ENV:-}" ]; then
+    _ALOUETTE_ACT="$("$_ALOUETTE_SPACK_BIN" env activate "$_ALOUETTE_ENV_NAME" --sh 2>/dev/null)" || _ALOUETTE_ACT=""
+  fi
+  if [ -z "$_ALOUETTE_ACT" ]; then
+    _ALOUETTE_ACT="$("$_ALOUETTE_SPACK_BIN" env activate -d "$_ALOUETTE_ROOT" --sh 2>/dev/null)" || _ALOUETTE_ACT=""
+  fi
+  if [ -z "$_ALOUETTE_ACT" ]; then
+    _ALOUETTE_ACT="$("$_ALOUETTE_SPACK_BIN" env activate "$_ALOUETTE_ENV_NAME" --sh 2>/dev/null)" || _ALOUETTE_ACT=""
+  fi
+  if [ -z "$_ALOUETTE_ACT" ]; then
+    echo "envAlouette: could not activate Spack environment (-d '$_ALOUETTE_ROOT' or '$_ALOUETTE_ENV_NAME')." >&2
+    return 1 2>/dev/null || exit 1
+  fi
 
-_ALOUETTE_RESTORE_NOUNSET=0
-case "$-" in
-  *u*) _ALOUETTE_RESTORE_NOUNSET=1; set +u ;;
-esac
-eval "$_ALOUETTE_ACT"
-if [ "$_ALOUETTE_RESTORE_NOUNSET" -eq 1 ]; then
-  set -u
+  _ALOUETTE_RESTORE_NOUNSET=0
+  case "$-" in
+    *u*) _ALOUETTE_RESTORE_NOUNSET=1; set +u ;;
+  esac
+  eval "$_ALOUETTE_ACT"
+  if [ "$_ALOUETTE_RESTORE_NOUNSET" -eq 1 ]; then
+    set -u
+  fi
+  unset _ALOUETTE_ACT _ALOUETTE_RESTORE_NOUNSET _ALOUETTE_ENV_NAME
+  if [ -n "${SPACK_ENV:-}" ] && [ -d "${SPACK_ENV}/.spack-env/view" ]; then
+    _ALOUETTE_VIEW="${SPACK_ENV}/.spack-env/view"
+  elif [ -d "${_ALOUETTE_ROOT}/.spack-env/view" ]; then
+    _ALOUETTE_VIEW="${_ALOUETTE_ROOT}/.spack-env/view"
+  fi
 fi
-unset _ALOUETTE_ACT _ALOUETTE_RESTORE_NOUNSET _ALOUETTE_ENV_NAME
 
 # Keep the Spack view first on CMAKE_PREFIX_PATH so view packages win over /usr.
-if [ -d "${_ALOUETTE_ROOT}/.spack-env/view" ]; then
-  export CMAKE_PREFIX_PATH="${_ALOUETTE_ROOT}/.spack-env/view${CMAKE_PREFIX_PATH:+:${CMAKE_PREFIX_PATH}}"
+if [ -n "$_ALOUETTE_VIEW" ]; then
+  export CMAKE_PREFIX_PATH="${_ALOUETTE_VIEW}${CMAKE_PREFIX_PATH:+:${CMAKE_PREFIX_PATH}}"
 fi
+unset _ALOUETTE_VIEW
 
 export PYTHONPATH="${_ALOUETTE_BUILD}/python${PYTHONPATH:+:${PYTHONPATH}}"
 

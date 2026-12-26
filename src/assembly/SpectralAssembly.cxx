@@ -173,6 +173,8 @@ void evalAssembledBulkEnergy(const detail::ResolvedSystemData& data,
 
 #ifdef ALOUETTE_HAVE_GPU
 struct AssembledDeviceParams {
+  explicit AssembledDeviceParams(ResolvedSystem sys)
+      : resolved(std::move(sys)) {}
   ResolvedSystem resolved;
   std::vector<double> kappa;
   std::vector<double> stabilization;
@@ -473,8 +475,8 @@ std::optional<DeviceThermodynamics> deviceAssembledSpectral(
     throw std::invalid_argument("deviceAssembledSpectral: " +
                                 caps.refusalReason(ExecutionKind::Device));
   }
-  auto params = std::make_shared<AssembledDeviceParams>();
-  params->resolved = assembled->resolvedSystem();
+  auto params =
+      std::make_shared<AssembledDeviceParams>(assembled->resolvedSystem());
   params->kappa.reserve(static_cast<std::size_t>(assembled->nFields()));
   params->stabilization.reserve(static_cast<std::size_t>(assembled->nFields()));
   for (const auto& f : params->resolved.fields()) {

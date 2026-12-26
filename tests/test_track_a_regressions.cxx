@@ -465,10 +465,10 @@ void testPhaseFieldMapNyquistParity() {
             std::string("PhaseFieldMap Host vs Device parity failed on ") +
                 label + ": max_abs_diff=" + std::to_string(max_abs_diff));
   };
-  checkField(hgeom.f2, dgeom.f2, "f2");
-  checkField(hgeom.nx, dgeom.nx, "nx");
-  checkField(hgeom.ny, dgeom.ny, "ny");
-  checkField(hgeom.nz, dgeom.nz, "nz");
+  check_field(hgeom.f2, dgeom.f2, "f2");
+  check_field(hgeom.nx, dgeom.nx, "nx");
+  check_field(hgeom.ny, dgeom.ny, "ny");
+  check_field(hgeom.nz, dgeom.nz, "nz");
 }
 
 void testDeviceMarkWrittenBeforeThrow() {

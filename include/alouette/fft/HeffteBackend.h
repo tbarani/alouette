@@ -14,6 +14,10 @@
 // below are complete types at every TU that instantiates these classes.
 // Without this, out-of-line member definitions in the .cxx fail with
 // "fft_ was not declared".
+#if defined(__NVCC__) && !defined(HEFFTE_BACKEND_STOCK_FFT_H)
+#define HEFFTE_BACKEND_STOCK_FFT_H
+#include <heffte_r2r_executor.h>
+#endif
 #include <heffte.h>
 
 #include <array>
