@@ -1,56 +1,21 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
-# alouette: spack environment (single source of truth for prerequisites)
+# Default CPU Spack environment (FFTW-free, BSD-3-Clause friendly).
 #
 #   spack env create alouette spack.yaml
 #   spack env activate alouette
 #   spack install -j8
 #
-# 2026-12-26 (opt-in-FFTW3 plan PR 4): this is the DEFAULT environment -- CPU,
-# FFTW-free. heffte builds ~fftw (stock CPU backend, AVX/AVX-512 vectorized)
-# and there is no fftw root, so a concretized graph contains no fftw node
-# (licensing-clean defaults for the BSD-3-Clause project).
-#
-# Companion manifests:
-#   * spack-fftw.yaml -- opt-in FFTW3 for this same CPU stack (fftw root +
-#     heffte +fftw). Binaries built against it link GPL-2.0-or-later FFTW3,
-#     with the corresponding obligations in the combined binary -- see NOTICE.
-#   * spack-gpu.yaml  -- the GPU stack (cuda@12.9.1, GV100/sm_70), preserved
-#     from the 2026-11-18 experiment; host side also FFTW-free, device
-#     transforms stay on cuFFT via heffte +cuda.
-#
-# tfel/mgis are NOT roots of this default env: their store prefixes were
-# garbage-collected and the view never linked them; MGIS builds use the
-# explicit store-prefix recipe in AGENTS.md. Re-add `tfel@master` /
-# `mgis@master` here if you want them env-managed (expect a long build).
-#
-# spack 1.0 YAML gotchas: NO trailing colon on a spec (`- cmake@3.28`, not
-# `- cmake@3.28:` the latter is parsed as a null value and fails schema
-# validation), and package names use hyphens even though repo dirs are underscored.
-# `spack concretize` is the cheap way to validate this file.
-#
-# +avx/+avx512 are NOT upstream heffte variants: they come from the
-# machine-local overlay recipe in `repos:` below (upstream recipe + two
-# variants mapping to Heffte_ENABLE_AVX / Heffte_ENABLE_AVX512; spack expands
-# $HOME in repo paths). The spec is fully qualified (local.heffte) because the
-# builtin recipe wins unqualified lookups. Without the overlay, drop
-# +avx +avx512 and pass -DHeffte_ENABLE_AVX=ON -DHeffte_ENABLE_AVX512=ON as
-# CMake args instead.
-#
-# Editing this file does NOT change an already-concretized environment:
-# apply changes with `spack concretize` + `spack install` inside the env
-# (this regenerates the view).
+# Companion environments:
+#   spack-fftw.yaml  opt-in FFTW3 CPU stack (GPL-2.0-or-later in combined binary)
+#   spack-gpu.yaml   opt-in CUDA GPU stack
 
 spack:
-  # Machine-local overlay recipe providing the +avx/+avx512 heffte variants
-  # (not upstream; see header note above). Required by the local.heffte spec.
-  repos:
-    local: $HOME/projects/spack/var/spack/repos/spack_repo/local
   specs:
   - cmake@3.28
   - openmpi@5.0
   - kokkos@4 +openmp ~cuda ~rocm ~sycl
-  - local.heffte@2.4.1 ~fftw ~cuda ~mkl +avx +avx512
+  - heffte@2.4.1 ~fftw ~cuda ~mkl
   - hdf5@1.14 +mpi ~cxx ~fortran
   - nlohmann-json
   - py-sympy
@@ -62,6 +27,3 @@ spack:
   view: true
   config:
     connect_timeout: 60
-  packages:
-    openmpi:
-      require: ['@5.0.10']

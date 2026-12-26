@@ -1,20 +1,11 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
-# alouette: OPT-IN FFTW3 environment for the default CPU stack.
+# Opt-in FFTW3 CPU Spack environment.
+# Binaries built against this environment link GPL-2.0-or-later FFTW3 (see NOTICE).
 #
 #   spack env create alouette-fftw spack-fftw.yaml
 #   spack env activate alouette-fftw
 #   spack install -j8
-#
-# 2026-12-26: the default spack.yaml is the CPU FFTW-free stack (heffte ~fftw
-# +avx +avx512 via the overlay recipe, no fftw root). This file is the opt-in
-# counterpart for the SAME CPU stack: it restores the explicit fftw@3.3.10
-# root and heffte +fftw (builtin recipe -- no overlay needed; FFTW does its
-# own SIMD dispatch, so the stock-backend +avx variants are irrelevant here).
-# Binaries built against it link GPL-2.0-or-later FFTW3, with the
-# corresponding obligations in the combined binary -- see NOTICE.
-# This is also exactly the stack the machine's active env used before the
-# 2026-12-26 flip. GPU stack: spack-gpu.yaml.
 
 spack:
   specs:
@@ -34,6 +25,3 @@ spack:
   view: true
   config:
     connect_timeout: 60
-  packages:
-    openmpi:
-      require: ['@5.0.10']
