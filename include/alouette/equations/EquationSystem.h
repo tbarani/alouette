@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright 2026 Tommaso Barani
+/**
+ * \file EquationSystem.h
+ * \brief Pure C++ equation-system builder, immutable resolved snapshot, and
+ *        canonical physics identity contract.
+ * \author Tommaso Barani
+ */
+#pragma once
+
+#include "alouette/core/Execution.h"
+#include "alouette/equations/Equation.h"
+
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace alouette {
+
+/// Maximum number of total fields (evolved + input) in a portable kernel pack.
+inline constexpr int kMaxEquationFields = 16;
+/// Maximum number of distinct variables referenced by one scalar reaction expression.
+inline constexpr int kMaxEquationExprVars = 16;
+/// Maximum number of local reaction terms attached to a single target equation.
+inline constexpr int kMaxEquationReactionsPerTarget = 16;
+
+/**
+ * \brief Raw field or input declaration stored on `EquationSystem`.
+ */
+struct FieldDecl {
+  std::string name;  ///< Unique semantic identifier.
+  FieldLayout layout{FieldLayout::Nonconserved};  ///< Storage partition.
+  FieldRole role{FieldRole::Evolved};  ///< Evolved target or frozen input.
+  double stabilization{0.0};  ///< Stabilization constant \verbatim S_a \endverbatim.
+  double gradient_coeff{0.0};  ///< Gradient coefficient \verbatim kappa_a \endverbatim.
+};
+
+/**
+ * \brief Mutable builder describing a simultaneous system of equations.
+ */
+class EquationSystem {
+ public:
+  /**
+   * \brief Construct an equation system with a descriptive name.
+   * \param name Non-empty system identifier.
+   */
+  explicit EquationSystem(std::string name);
+
+  /**
+   * \brief Declare an evolved field.
+   * \param name           Unique field identifier.
+   * \param layout         Partition (`Nonconserved` or `Conserved`).
+   * \param stabilization  Optional stabilization constant \verbatim S_a >= 0 \endverbatim.
+   * \param gradient_coeff Optional gradient coefficient \verbatim kappa_a >= 0 \endverbatim.
+   * \return Reference to `*this` for fluent chaining.
+   */
+  EquationSystem& addField(std::string name,
+                           FieldLayout layout = FieldLayout::Nonconserved,
+                           double stabilization = 0.0,
+                           double gradient_coeff = 0.0);
+
+  /**
+   * \brief Declare a read-only external input field held constant during a stage.
+   * \param name   Unique input identifier.
+   * \param layout Partition (`Nonconserved` or `Conserved`).
+   * \return Reference to `*this` for fluent chaining.
+   */
+  EquationSystem& addInput(std::string name,
+                           FieldLayout layout = FieldLayout::Nonconserved);
+
+  /**
+   * \brief Bind or overwrite a named finite constant parameter.
+   * \param name  Unique parameter identifier (must not shadow any field/input).
+   * \param value Finite numeric parameter value.
+   * \return Reference to `*this` for fluent chaining.
+   */
+  EquationSystem& setParameter(std::string name, double value);
+
+  /**
+   * \brief Register an equation governing one evolved field.
+   * \param equation Equation value to append.
+   * \return Reference to `*this` for fluent chaining.
+   */
+  EquationSystem& addEquation(Equation equation);
+
+  /**
+   * \brief Declare the system-wide energy/Lyapunov policy.
+   * \param policy Energy policy (`None` by default).
+   * \return Reference to `*this` for fluent chaining.
+   */
+  EquationSystem& setEnergyPolicy(EnergyPolicy policy);
+
+  /// \return System identifier.
+  const std::string& name() const noexcept { return name_; }
+  /// \return Declared fields and inputs in declaration order.
+  const std::vector<FieldDecl>& fields() const noexcept { return fields_; }
+  /// \return Bound scalar parameters sorted by name.
+  const std::map<std::string, double>& parameters() const noexcept {
+    return parameters_;
+  }
+  /// \return Registered equations in insertion order.
+  const std::vector<Equation>& equations() const noexcept { return equations_; }
+  /// \return Declared energy policy.
+  EnergyPolicy energyPolicy() const noexcept { return energy_policy_; }
+
+ private:
+  std::string name_{};
+  std::vector<FieldDecl> fields_{};
+  std::map<std::string, double> parameters_{};
+  std::vector<Equation> equations_{};
+  EnergyPolicy energy_policy_{EnergyPolicy::None};
+};
+
+/**
+ * \brief Resolved, immutable metadata for one field or input slot.
+ */
+struct ResolvedField {
+  std::string name;  ///< Unique semantic field name.
+  int slot{0};  ///< Canonical slot index (`Nonconserved` first, `Conserved` second).
+  FieldLayout layout{FieldLayout::Nonconserved};  ///< Storage partition.
+  FieldRole role{FieldRole::Evolved};  ///< Evolved target or frozen input.
+  double stabilization{0.0};  ///< Resolved stabilization constant.
+  double gradient_coeff{0.0};  ///< Resolved gradient coefficient.
+  bool needs_gradient{false};  ///< True if any operator requires `grad(u)`.
+  bool needs_laplacian{false};  ///< True if any operator requires `lap(u)`.
+  bool has_flux{false};  ///< True if any operator writes a flux for this slot.
+
+  /// \return True when this field is a read-only input.
+  bool isFrozen() const noexcept { return role == FieldRole::Input; }
+};
+
+/**
+ * \brief Resolved, immutable metadata for one ordered RHS contribution.
+ */
+struct ResolvedContribution {
+  ContributionKind kind{ContributionKind::SelfDiffusion};  ///< Operator kind.
+  double sign{1.0};  ///< Sign multiplier (`+1.0` or `-1.0`).
+  double coefficient{0.0};  ///< Unnormalized coefficient (`SelfDiffusion` only).
+  double normalized_coefficient{0.0};  ///< Coefficient or scale after dividing by `C`.
+  std::string expr;  ///< Expression text (`LocalReaction` only).
+  std::vector<std::string> field_deps;  ///< Referenced semantic field names.
+  std::vector<int> field_dep_slots;  ///< Canonical slots matching `field_deps`.
+  std::map<std::string, double> param_deps;  ///< Bound parameter values used.
+  std::string origin;  ///< Optional diagnostic provenance (excluded from identity).
+};
+
+/**
+ * \brief Resolved, immutable representation of one target equation.
+ */
+struct ResolvedEquation {
+  std::string target;  ///< Evolved target field name.
+  int target_slot{0};  ///< Canonical slot index of `target`.
+  double time_coefficient{1.0};  ///< Positive finite time coefficient \verbatim C \endverbatim.
+  BalanceClass balance{BalanceClass::Closed};  ///< Resolved balance classification.
+  double linear_coeff_k2{0.0};  ///< Normalized coefficient multiplying \verbatim k^2 \endverbatim in `L`.
+  double linear_coeff_k4{0.0};  ///< Normalized coefficient multiplying \verbatim k^4 \endverbatim in `L`.
+  std::vector<ResolvedContribution> rhs;  ///< Ordered resolved RHS contributions.
+};
+
+/**
+ * \brief Execution-backend capability summary for a resolved system.
+ */
+struct ExecutionCapabilityReport {
+  bool host_supported{true};  ///< True when Host execution is supported.
+  bool device_portable{true};  ///< True when all kernels are device-portable.
+  bool device_compiled{false};  ///< True when GPU device code is compiled in.
+  std::string device_refusal_reason;  ///< Explanation when Device cannot execute.
+
+  /**
+   * \brief Query whether this system can execute on `exec` in this build.
+   * \param exec Requested execution target.
+   * \return True when executable, false otherwise.
+   */
+  bool canRunOn(ExecutionKind exec) const noexcept {
+    if (exec == ExecutionKind::Host) {
+      return host_supported;
+    }
+    return device_portable && device_compiled;
+  }
+
+  /**
+   * \brief Return a refusal explanation for `exec`, or empty string if supported.
+   * \param exec Requested execution target.
+   * \return Human-readable refusal reason or empty string.
+   */
+  std::string refusalReason(ExecutionKind exec) const {
+    if (canRunOn(exec)) {
+      return {};
+    }
+    if (exec == ExecutionKind::Host) {
+      return "Host execution is not supported for this system";
+    }
+    if (!device_refusal_reason.empty()) {
+      return device_refusal_reason;
+    }
+    return "Device execution is not supported for this system";
+  }
+};
+
+class ResolvedSystem;
+
+namespace detail {
+struct ResolvedSystemData;
+/**
+ * \brief Internal accessor for lowered immutable data stored inside `ResolvedSystem`.
+ * \param sys Resolved system handle.
+ * \return Const reference to the private resolved payload.
+ */
+const ResolvedSystemData& resolvedData(const ResolvedSystem& sys);
+}  // namespace detail
+
+/**
+ * \brief Immutable, value-semantic snapshot produced by `resolve()`.
+ *
+ * Copying a `ResolvedSystem` shares the immutable internal payload safely.
+ * Mutating or destroying the originating `EquationSystem` builder never
+ * affects an already-resolved snapshot.
+ */
+class ResolvedSystem {
+ public:
+  /// \return System identifier.
+  const std::string& name() const noexcept;
+  /// \return Total number of fields and inputs.
+  int nFields() const noexcept;
+  /// \return Number of fields in the leading nonconserved partition.
+  int nNonconserved() const noexcept;
+  /// \return Number of fields in the trailing conserved partition.
+  int nConserved() const noexcept;
+  /// \return Number of evolved fields.
+  int nEvolved() const noexcept;
+  /// \return Number of frozen input fields.
+  int nInputs() const noexcept;
+
+  /// \return Canonical ordered field metadata vector.
+  const std::vector<ResolvedField>& fields() const noexcept;
+  /**
+   * \brief Look up field metadata by canonical slot.
+   * \param slot Canonical slot index in `[0, nFields())`.
+   * \return Const reference to the field metadata.
+   * \throws std::out_of_range If `slot` is out of bounds.
+   */
+  const ResolvedField& field(int slot) const;
+  /**
+   * \brief Look up field metadata by semantic name.
+   * \param name Field or input name.
+   * \return Const reference to the field metadata.
+   * \throws std::invalid_argument If `name` is unknown.
+   */
+  const ResolvedField& field(const std::string& name) const;
+  /**
+   * \brief Return canonical slot index for a semantic field name.
+   * \param name Field or input name.
+   * \return Slot index in `[0, nFields())`.
+   * \throws std::invalid_argument If `name` is unknown.
+   */
+  int fieldSlot(const std::string& name) const;
+  /**
+   * \brief Return semantic field name for a canonical slot index.
+   * \param slot Canonical slot index in `[0, nFields())`.
+   * \return Semantic field name.
+   * \throws std::out_of_range If `slot` is out of bounds.
+   */
+  const std::string& fieldName(int slot) const;
+
+  /// \return Map from semantic field name to canonical slot index.
+  const std::map<std::string, int>& nameToSlot() const noexcept;
+  /// \return Vector mapping canonical slot index to semantic field name.
+  const std::vector<std::string>& slotToName() const noexcept;
+  /// \return Resolved parameter map sorted by name.
+  const std::map<std::string, double>& parameters() const noexcept;
+  /// \return Resolved equations ordered by canonical target slot.
+  const std::vector<ResolvedEquation>& equations() const noexcept;
+  /**
+   * \brief Return the resolved equation governing canonical slot `slot`.
+   * \param slot Canonical slot index of an evolved field.
+   * \return Const reference to the governing equation.
+   * \throws std::out_of_range If `slot` is out of bounds.
+   * \throws std::invalid_argument If `slot` is a frozen input field.
+   */
+  const ResolvedEquation& equationForSlot(int slot) const;
+
+  /// \return Distinct semantic field names read by any RHS contribution.
+  const std::vector<std::string>& readFields() const noexcept;
+  /// \return Evolved field names written by the system, in canonical order.
+  const std::vector<std::string>& writeFields() const noexcept;
+  /// \return System energy policy.
+  EnergyPolicy energyPolicy() const noexcept;
+  /// \return True when an energy functional is declared (`policy != None`).
+  bool hasEnergy() const noexcept;
+  /// \return Execution capability report for this resolved system.
+  const ExecutionCapabilityReport& executionCapabilities() const noexcept;
+
+  /// \return Canonical `equation_system_v1` JSON physics definition.
+  const std::string& physicsDefinition() const noexcept;
+  /// \return Diagnostic FNV-1a-64 fingerprint of `physicsDefinition()`.
+  const std::string& fingerprint() const noexcept;
+  /// \return Deterministic human-readable summary of the resolved plan.
+  std::string planSummary() const;
+
+  /**
+   * \brief Compare full canonical physics definitions (never hashes alone).
+   * \param other Another resolved system to compare against.
+   * \return True when canonical physics definitions are byte-identical.
+   */
+  bool equivalentPhysics(const ResolvedSystem& other) const noexcept;
+
+  /**
+   * \brief Equality operator comparing full canonical physics definitions.
+   * \param other Another resolved system to compare against.
+   * \return True when `equivalentPhysics(other)` holds.
+   */
+  bool operator==(const ResolvedSystem& other) const noexcept {
+    return equivalentPhysics(other);
+  }
+
+  /**
+   * \brief Inequality operator comparing full canonical physics definitions.
+   * \param other Another resolved system to compare against.
+   * \return True when `equivalentPhysics(other)` is false.
+   */
+  bool operator!=(const ResolvedSystem& other) const noexcept {
+    return !equivalentPhysics(other);
+  }
+
+ private:
+  friend ResolvedSystem resolve(const EquationSystem& system);
+  friend const detail::ResolvedSystemData& detail::resolvedData(
+      const ResolvedSystem& sys);
+
+  explicit ResolvedSystem(std::shared_ptr<const detail::ResolvedSystemData> data);
+
+  std::shared_ptr<const detail::ResolvedSystemData> data_;
+};
+
+/**
+ * \brief Validate, normalize, and lower an `EquationSystem` into an immutable snapshot.
+ *
+ * Purely local: performs no MPI collectives, no FFT planning, and no disk I/O.
+ *
+ * \param system Mutable builder to validate and snapshot.
+ * \return Immutable `ResolvedSystem` independent of subsequent edits to `system`.
+ * \throws std::invalid_argument With a structured path (e.g.
+ *         `equations[1].rhs[2].coefficient`) on any validation or capacity error.
+ */
+ResolvedSystem resolve(const EquationSystem& system);
+
+/**
+ * \brief Collectively verify that all ranks hold identical resolved physics definitions.
+ *
+ * Broadcasts rank 0's canonical `physicsDefinition()` over `mpi_comm` and
+ * coordinates any mismatch via `core::collectiveFailure` so all participating
+ * ranks throw an identical `std::invalid_argument` before subsequent collectives.
+ *
+ * \param resolved Local immutable resolved system snapshot.
+ * \param mpi_comm Opaque `MPI_Comm` pointer (`nullptr` resolves to `Runtime::mpiComm()`).
+ * \throws std::invalid_argument If ranks disagree on the canonical physics definition.
+ */
+void verifyCollectiveAgreement(const ResolvedSystem& resolved,
+                               void* mpi_comm = nullptr);
+
+}  // namespace alouette

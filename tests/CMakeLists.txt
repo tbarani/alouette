@@ -2594,6 +2594,22 @@ set_tests_properties(eq.legacy_characterization PROPERTIES
 add_executable(bench_p0_baseline bench_p0_baseline.cxx)
 target_link_libraries(bench_p0_baseline PRIVATE alouette_core)
 
+# P1: Pure equation descriptors, resolver, canonical identity, and POD packs.
+add_executable(test_equation_resolution test_equation_resolution.cxx)
+target_link_libraries(test_equation_resolution PRIVATE alouette_core MPI::MPI_CXX)
+target_include_directories(test_equation_resolution PRIVATE
+  "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME eq.resolve COMMAND test_equation_resolution)
+set_tests_properties(eq.resolve PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME eq.resolve_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_resolution>)
+  set_tests_properties(eq.resolve_mpi PROPERTIES
+    TIMEOUT 60 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 # Wave 3: MFEM/MGIS-style Problem, PostProcessing, and Coupling hierarchy.
 add_executable(test_problems_coupling test_problems_coupling.cxx)
 target_link_libraries(test_problems_coupling PRIVATE alouette_core)

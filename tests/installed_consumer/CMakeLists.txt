@@ -29,3 +29,10 @@ if(MPIEXEC_EXECUTABLE)
     LABELS mpi
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
+
+add_executable(installed_p1_headers_test installed_p1_headers_test.cxx)
+target_link_libraries(installed_p1_headers_test PRIVATE alouette::core)
+add_test(NAME eq.installed_p1_headers COMMAND installed_p1_headers_test)
+set_tests_properties(eq.installed_p1_headers PROPERTIES
+  TIMEOUT 60
+  ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")

@@ -53,6 +53,7 @@ add_library(alouette_core
   physics/PhysicsPluginCache.cxx
   physics/MaterialLaw.cxx
   physics/ComposedModel.cxx
+  equations/EquationSystem.cxx
   problems/PostProcessing.cxx
   problems/Problem.cxx
   problems/Coupling.cxx

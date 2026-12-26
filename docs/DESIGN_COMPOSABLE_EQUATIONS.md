@@ -1395,3 +1395,50 @@ and examples only for behavior that has actually landed.
     is on the loader path.
 * **Next unblocked packet:** P1 (equation value types, resolver, canonical
   definition, and bounded trivially copyable kernel descriptors).
+
+### P1 — Equation values, resolver, canonical identity, and POD packs (2026-12-26)
+
+* **Packet / substep, owner, base SHA:** P1 (value descriptors, resolver,
+  `equation_system_v1` canonical definition, collective agreement, bounded
+  trivially-copyable kernel POD packs, and portable Kokkos reaction launcher).
+  Built on `feat/composable-equations` at `be36c40` (OpenMPI 5.0.10, GCC 11.4.0,
+  FFTW-free PocketFFT + stock heFFTe 2.4.1 AVX-512).
+* **Changed paths and public/API/schema effects:** additive only —
+  `include/alouette/equations/{Equation,EquationSystem}.h` (pure C++20, zero
+  Kokkos/heFFTe/MPI/JSON includes), `src/equations/{KernelDescriptors.h,EquationSystem.cxx}`,
+  `src/CMakeLists.txt`, `tests/test_equation_resolution.cxx`, `tests/CMakeLists.txt`,
+  `tests/installed_consumer/{CMakeLists.txt,installed_p1_headers_test.cxx}`.
+  Zero edits to `src/time/`, `src/models/`, `src/physics/`, `tools/`,
+  `free_energies/`, `cmake/`, or SLOTH.
+* **Delivered behavior; deliberately unsupported:** `ScalarRef`, `Contribution`
+  (`selfDiffusion`, `reaction`, unary `-`, `withOrigin`), `Equation`,
+  `EquationSystem`, immutable `ResolvedSystem`, `resolve()`,
+  `verifyCollectiveAgreement()`, `ExecutionCapabilityReport`, and bounded
+  POD packs (`kMaxEquationFields=16`, `kMaxEquationExprVars=16`,
+  `kMaxEquationReactionsPerTarget=16`). Canonical layout orders `Nonconserved`
+  before `Conserved`; balance defaults to `Auto` (`Driven` with reaction,
+  else `Closed`) and explicit `Closed` refuses reactions. No spectral assembly,
+  recipes, fourth-order/flux/derived descriptors, or solver integration yet
+  (deferred to P2–P4/P6).
+* **Verification (all PASS):**
+  * CTest (`OMP_NUM_THREADS=1`): `models.physics_identity` (0.11 s),
+    `wave2.composed_model` (0.10 s), `eq.legacy_characterization` (0.09 s),
+    `eq.resolve` (0.10 s), `eq.resolve_mpi` (np=2, 0.25 s; identical coordinated
+    refusal on both ranks when rank 1 changes parameter `D`:
+    `alouette-physics-v1:fnv1a64:32a340cf097e7458`).
+  * Codegen baselines: `check_codegen_baseline.sh` PASS (16 declarations),
+    `check_fission_gas_baseline.sh` PASS.
+  * Standalone installed consumer: `eq.installed_legacy` (0.09 s),
+    `eq.installed_legacy_mpi` (0.25 s), `eq.installed_p1_headers` (0.01 s,
+    includes only `Equation.h` + `EquationSystem.h`, no MPI/Runtime init) —
+    **3/3 PASS**.
+  * P11 construction cost (`eq.resolve`, 200 reps): median `54.27 us`
+    (`min=53.29 us`, `max=75.33 us`).
+  * P10 portability/capacity: `static_assert(std::is_trivially_copyable_v<...>)`
+    holds for all 7 POD structs; capacity refusals verified at 17 fields,
+    17 vars, and 17 reactions; `evalReactionGroup(Host)` matches analytic sum
+    to `<= 1e-15`; `evalReactionGroup(Device)` throws on CPU-only build.
+    Device hardware execution remains **BLOCKED** (same host gap as P0).
+* **Next unblocked packet:** P2 (spectral assembly adapter, `heat` and
+  `reactionDiffusion` recipes, direct Host/Device SSI setup, no-energy refusal,
+  and two-field coupled-mode oracle).
