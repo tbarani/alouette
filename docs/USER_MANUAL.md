@@ -116,7 +116,7 @@ declaration. The [fission-gas](../examples/15_fission_gas/README.md) example
 explains the coefficients and initialization. For a CLI fixture see
 [`scripts/check_fission_gas_cli.sh`](../scripts/check_fission_gas_cli.sh).
 The example timesteps and windows are purpose-specific; do not extrapolate
-a short machinery demonstration into a validated migration rate.
+a short machinery demonstration into a validated physical rate or mesh-converged prediction.
 
 For an explicit single-device periodic smoke run, activate `build-gpu`
 in its own shell and add `--execution cuda`:

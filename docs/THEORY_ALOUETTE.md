@@ -270,7 +270,7 @@ the others. For example:
 | `fft.spectralDerivative`, `fft.roundtrip` | Signed modes, normalization, and a sampled derivative | Accuracy of a nonlinear interface trajectory |
 | `m3.reference_split`, `m3.varmob` | Cancellation of the reference split; transport at variable mobility and conservation | Whether an arbitrary mobility law or grid is physically appropriate |
 | `m4.laminate_2d`, `m4.anisotropic_monitor` | Discrete series/parallel response and a physically consistent stopping monitor | Accuracy of any unresolved voxel geometry |
-| `gpu.bc_example18` and mixed-boundary oracles | Backend agreement, assembly, readable output, and restart on the checked fixtures | A mesh-converged migration rate or agreement with AMR reference physics |
+| `bc.*` and `wave3.generic_boundary_fv` | Mixed-boundary FV operator assembly, harmonic face fluxes, heat balance, and MPI parity on checked fixtures | Mesh-converged transient physics outside the checked 2D Cartesian rectangle |
 
 Practical next steps: [build and run](USER_MANUAL.md), follow the
 [examples](../examples/README.md), or consult the

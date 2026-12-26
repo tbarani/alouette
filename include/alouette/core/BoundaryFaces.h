@@ -14,9 +14,7 @@ namespace alouette::core {
  *
  * \verbatim
  *   Insulated  Neumann, zero flux:  the face contributes NOTHING to the
- *            operator and there is no periodic wrap around it. This is the
- *            condition that makes a wall-attached inclusion a wall-attached
- *            inclusion: the reference AMR case's reflecting symmetry plane.
+ *            operator and there is no periodic wrap around it.
  *   Dirichlet  Prescribed temperature or potential on the face. The cell-centred
  *            closure is a HALF-cell distance: the face is h/2 from the sample,
  *            so the boundary row carries +2 k_c / h^2 on the diagonal and

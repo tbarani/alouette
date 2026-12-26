@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "name": "generic_jacobian",
-  "description": "Generic non-pore constitutive law fixture for Schema v2 jacobian and harmonic face generation.",
+  "description": "Generic constitutive law fixture for Schema v2 jacobian and harmonic face generation.",
   "parameters": {
     "d0": 1.0,
     "w0": 2.0
