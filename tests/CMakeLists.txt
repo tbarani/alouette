@@ -2581,6 +2581,19 @@ add_test(NAME wave2.composed_model COMMAND test_composed_model)
 set_tests_properties(wave2.composed_model PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 
+# P0: Legacy ComposedModel CH + ReactionSourceTerm characterization and refusals.
+add_executable(test_composed_legacy_characterization
+  test_composed_legacy_characterization.cxx)
+target_link_libraries(test_composed_legacy_characterization PRIVATE alouette_core)
+add_test(NAME eq.legacy_characterization
+  COMMAND test_composed_legacy_characterization)
+set_tests_properties(eq.legacy_characterization PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+# P0: Host-only baseline timing, workload, and transfer harness (not in ctest).
+add_executable(bench_p0_baseline bench_p0_baseline.cxx)
+target_link_libraries(bench_p0_baseline PRIVATE alouette_core)
+
 # Wave 3: MFEM/MGIS-style Problem, PostProcessing, and Coupling hierarchy.
 add_executable(test_problems_coupling test_problems_coupling.cxx)
 target_link_libraries(test_problems_coupling PRIVATE alouette_core)

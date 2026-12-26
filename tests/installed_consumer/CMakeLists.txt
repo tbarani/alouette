@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright 2026 Tommaso Barani
+cmake_minimum_required(VERSION 3.20)
+project(alouette_installed_consumer LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(Alouette CONFIG REQUIRED)
+find_package(MPI REQUIRED)
+
+include(CTest)
+
+add_executable(installed_legacy_test installed_legacy_test.cxx)
+target_link_libraries(installed_legacy_test PRIVATE alouette::core MPI::MPI_CXX)
+
+add_test(NAME eq.installed_legacy COMMAND installed_legacy_test)
+set_tests_properties(eq.installed_legacy PROPERTIES
+  TIMEOUT 120
+  ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+if(MPIEXEC_EXECUTABLE)
+  add_test(NAME eq.installed_legacy_mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
+            $<TARGET_FILE:installed_legacy_test>)
+  set_tests_properties(eq.installed_legacy_mpi PROPERTIES
+    TIMEOUT 120
+    LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()

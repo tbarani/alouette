@@ -1285,9 +1285,113 @@ Remaining risks, rollback, next unblocked packet:
 
 ## 10. Executed outcome
 
-**No implementation packets are recorded as executed in this proposal.**
 Append reviewed evidence by packet and revision here or link to a maintained
 result record. Distinguish an installed-client pass from a real SLOTH pass and
 an additive capability from a default switch. Update the [user manual](USER_MANUAL.md),
 [theory guide](THEORY_ALOUETTE.md), [implementation guide](IMPLEMENTATION.md)
 and examples only for behavior that has actually landed.
+
+### P0 — Boundary characterization and baseline (2026-12-26)
+
+* **Packet / substep, owner, tested SHAs:** P0 (characterize boundary,
+  installed legacy consumer, legacy `ComposedModel` CH + reaction behavior,
+  Host baseline costs, and real SLOTH coupling baseline). Branch
+  `feat/composable-equations`: design plan committed at `4a6c0a2`, repo Spack
+  manifests switched to OpenMPI 5.0.10 at `5b8194a`; base Alouette `main`
+  `bdbc1f8`; sibling SLOTH branch `fft` `623d78cb5eb5d9e4b99010f7e4ad646698270303`
+  (unmodified). No production code edits.
+* **Changed paths and public/API/schema effects:** test/doc only —
+  `tests/CMakeLists.txt`, `tests/test_composed_legacy_characterization.cxx`,
+  `tests/bench_p0_baseline.cxx`, `tests/installed_consumer/CMakeLists.txt`,
+  `tests/installed_consumer/installed_legacy_test.cxx`, `spack.yaml`,
+  `spack-fftw.yaml`, and this section. No public API, ABI, schema, or model
+  behavior changed.
+* **Toolchain and environment:** GCC 11.4.0, CMake 3.28.6, OpenMPI 5.0.10
+  (`py-mpi4py` 4.1.2, `numpy` 2.5.4, `sympy` 1.14.0, Python 3.14.5), Kokkos
+  4.7.04 (`+openmp ~cuda ~rocm ~sycl`), heFFTe 2.4.1 (`~fftw +avx +avx512`,
+  stock backend), HDF5 1.14.6 (`+mpi ~cxx ~fortran`), PocketFFT direct host
+  backend (`ALOUETTE_ALLOW_FFTW=OFF`). Profiler available: `/usr/bin/perf`
+  (`ncu` and `nsys` absent). `readelf -d` on `alouette` confirms **0
+  `libfftw3`** entries in both native and coupling builds. Native test
+  inventory: 274 CTest entries (273 existing + `eq.legacy_characterization`).
+  Initial OpenMPI 4.1.8 baseline checks were also run prior to the `5b8194a`
+  environment switch (6/6 §8A passed, `bench_p0_baseline` passed, native
+  installed consumer 2/2 passed).
+* **Legacy `ComposedModel` characterization (`eq.legacy_characterization`, PASS 0.09 s):**
+  * Uniform CH + constant `ReactionSourceTerm("c", "0.3")` (`16x16x1`, `M=0.6`,
+    `kappa=0.15`, `W=1.0`, `dt=0.01`, `S=0`, `c=0.4`, R2C and C2C):
+    `P(0,0)=0`, `P(1,0)=-0.6`, `n_c=-0.036`, observed legacy mean shift
+    `1.443e-15` (vs desired open-CH `0.003`).
+  * Nonuniform mode `(2,3)` (`32x24x1`, `Lx=2*pi`, `Ly=4*pi`, `q=6.25`,
+    `m=0.4`, `A=0.05`, `r=0.3 - 0.2*c`, R2C and C2C): with `W=0`,
+    `m_obs=0.400000` (vs desired `0.402200`), `A_obs=0.048664151` matches
+    single-multiplier formula `(1 - h*M*q*beta)/(1 + h*M*kappa*q^2)` (vs
+    desired open-CH `0.048205283`, `delta_A=+4.588679e-04`); with `W=1`,
+    `m_obs=0.400000` (`mean_err_vs_desired=-2.200000e-03`, `A_obs=0.049602642`).
+  * Refusals: `GrandPotentialTerm` + `CahnHilliardTerm` on `c` and two
+    `CahnHilliardTerm`s with `M=0.5` vs `M=0.8` both throw
+    `std::invalid_argument` containing `"conflicting nonlinearSymbol"`.
+    `AllenCahnTerm` on conserved field `u` throws `"must be non-conserved"`.
+  * Device refusal on CPU-only build: both `ComposedModel` and `spinodal_ch`
+    throw `std::invalid_argument`:
+    `"StabilizedSemiImplicit: CUDA requires ALOUETTE_WITH_GPU=ON"`.
+* **Native §8A focused gates (OpenMPI 5.0.10, `OMP_NUM_THREADS=1`, PASS 7/7 in 3.54 s):**
+  `solver.workload_report` (0.33 s), `advance.contract` (0.09 s),
+  `coupling.cell_api` (0.11 s), `t.communicator_isolation` (2.58 s),
+  `t.coordinated_refusal` (0.24 s), `wave2.composed_model` (0.09 s),
+  `eq.legacy_characterization` (0.09 s).
+* **`t.monotone_schedule` finding (no pins changed):**
+  * Non-strict: **PASS** (0.55 s); all `dF_advance_00..19 <= 0`,
+    `total_drop_nonpositive=-3.1748338104`, second full pass byte-identical.
+  * `ALOUETTE_MONOTONE_STRICT=1`: **MISMATCH** against historical FFTW
+    MONO-1 FNV hashes under the default FFTW-free PocketFFT + stock heFFTe
+    stack (`ic_fnv1a`: `0x3d81f6d7d83b7500` vs `0xde6827f8c9cb2e93`;
+    `archive_fnv1a`: `0x705d89333f073553` vs `0x4170ce4ef95557a7`).
+* **P11 Host-only baseline (`bench_p0_baseline`, OpenMPI 5.0.10, 5 trials, `OMP_NUM_THREADS=1`, `h2d=0 d2h=0`):**
+
+| Case | Grid | FFT | `ctor` (ms) | `first` (ms) | `step_med [min,max]` (ms) | `diag_med` (ms) | `xforms/step` | `bytes` |
+|---|---|---|---:|---:|---|---:|---:|---:|
+| `spinodal_ch` | `64x64x1` | r2c | 0.563 | 0.432 | 0.2740 [0.2737, 0.2746] | 0.1840 | 4 | 333824 |
+| `spinodal_ch` | `64x64x1` | c2c | 0.611 | 0.449 | 0.3849 [0.3846, 0.3954] | 0.2312 | 4 | 524288 |
+| `spinodal_ch` | `512x512x1` | r2c | 27.087 | 35.608 | 35.7200 [35.1679, 36.4638] | 17.4850 | 4 | 21020672 |
+| `spinodal_ch` | `512x512x1` | c2c | 42.659 | 59.995 | 56.9139 [56.7583, 58.5209] | 24.9234 | 4 | 33554432 |
+| `spinodal_ch` | `64x64x64` | r2c | 16.205 | 26.021 | 24.5879 [24.2327, 24.9008] | 13.3076 | 4 | 21364736 |
+| `ThermalPhaseField` | `64x64x1` | r2c | 0.536 | 0.864 | 0.7586 [0.7582, 0.7614] | 0.1012 | 16 | 862208 |
+| `ThermalPhaseField` | `512x512x1` | r2c | 42.918 | 111.859 | 110.7130 [109.6852, 113.5960] | 9.2562 | 16 | 54607872 |
+
+  Paired alternating `thermal_64x64` r2c (`ThermalPhaseField` vs legacy
+  `ComposedModel`): `ref_med=0.7628 ms [0.7619, 0.7634]`,
+  `composed_med=0.7635 ms [0.7631, 0.7754]`, ratio `1.001`,
+  `max_diff=1.110e-15`, both `16` transforms/step and `862208` bytes.
+* **Standalone installed consumer (`tests/installed_consumer/`, zero source-tree includes):**
+  * Native OpenMPI 5.0.10 staged prefix: `eq.installed_legacy` (np=1, 0.09 s) and
+    `eq.installed_legacy_mpi` (np=2, 0.23 s) **PASS 2/2**
+    (`direct_fft=POCKETFFT, periodic_fft=heffte-stock`).
+  * Coupling `alouette-sloth` OpenMPI 5.0.10 staged prefix:
+    `eq.installed_legacy` (np=1, 0.10 s) and `eq.installed_legacy_mpi` (np=2,
+    0.24 s) **PASS 2/2**.
+* **Real SLOTH §8B baseline (`alouette-sloth`, MFEM 4.10.0, OpenMPI 5.0.10, Voro++ 0.4.6, `SLOTH_USE_ALOUETTE=ON`, 360 tests configured):**
+  * `FFT2D*` (18/18, 13.33 s*proc), `FissionGas2Dtest2fft*` (9/9, incl. `_np4`
+    and `_mpi_compare`), `Unit.{Coefficients,CoefficientsDebugDevice,FFTTransfer,FFTLocalLaw,FFTRuntime,ThermalRvePool,FFTReviewChecks,AnisotropicFourier}`
+    (15/15, 3.86 s), `FissionGas3Dtest3fft*` (9/9, incl. `_np4` and
+    `_mpi_compare`, 4.38 s): **51/51 PASS**.
+  * Notable Host timing: `FFT2DSpectralCahnHilliard` 0.27 s (np=1), 0.28 s (np=4).
+  * Staged install external client (`find_package(Alouette)` +
+    `find_package(Sloth)`, linking `Sloth::Sloth`, `#include "Sloth/sloth.hpp"`):
+    **PASS**.
+  * Independent `SLOTH_USE_ALOUETTE=OFF` build (`Unit.{Coefficients,CoefficientsDebugDevice,FFTTransfer,FFTLocalLaw,AnisotropicFourier}`):
+    **9/9 PASS** (2.26 s).
+* **Blocked / deferred lanes:**
+  * **Accelerator-build Host and real Device (P10):** **BLOCKED** on this host —
+    `lspci` lists an NVIDIA TU117GL (T400 4GB), but `/dev/nvidia*`,
+    `nvidia-smi`, `/usr/local/cuda*`, and Spack `kokkos+cuda`/`heffte+cuda`
+    installs are all absent (`spack-gpu.yaml` is not installed). No GPU runtime
+    test is claimed.
+  * **Optional MGIS and FFTW lanes:** not run in P0 (default FFTW-free CPU
+    stack only).
+  * **Packaging note:** `readelf -d` on the installed coupling `alouette`
+    binary shows `RUNPATH` contains OpenMPI 5.0.10 libdir but not heFFTe's
+    libdir; consumer tests pass inside the Spack view where `libheffte.so.2`
+    is on the loader path.
+* **Next unblocked packet:** P1 (equation value types, resolver, canonical
+  definition, and bounded trivially copyable kernel descriptors).
