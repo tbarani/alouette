@@ -52,13 +52,24 @@ enum class EnergyPolicy {
 };
 
 /**
- * \brief Elementary RHS contribution kinds supported in P1.
+ * \brief Supported verified bulk free-energy law families.
+ */
+enum class BulkEnergyKind {
+  DoubleWellZeroOne,    ///< \verbatim W * phi^2 * (1 - phi)^2 \endverbatim (`MaterialLaw::DoubleWell`).
+  DoubleWellSymmetric,  ///< \verbatim scale * (u^2 - 1)^2 / 4 \endverbatim (`spinodal_ch` convention).
+  MultiPhaseBarrier,    ///< \verbatim m * [sum (eta_i^4/4 - eta_i^2/2) + sum gamma eta_i^2 eta_j^2 + 1/4] \endverbatim.
+};
+
+/**
+ * \brief Elementary RHS contribution kinds supported by composable equations.
  */
 enum class ContributionKind {
-  SelfDiffusion,          ///< Diagonal diffusion \verbatim +D * lap(u) \endverbatim.
-  LocalReaction,          ///< Pointwise reaction/source \verbatim +r(u, params) \endverbatim.
-  DissipativeBiharmonic,  ///< Fourth-order dissipation \verbatim -b * lap^2(u) \endverbatim.
-  ScaledLaplacian,        ///< Scaled Laplacian \verbatim +a * lap(g(u, params)) \endverbatim.
+  SelfDiffusion,                    ///< Diagonal diffusion \verbatim +D * lap(u) \endverbatim.
+  LocalReaction,                    ///< Pointwise reaction/source \verbatim +r(u, params) \endverbatim.
+  DissipativeBiharmonic,            ///< Fourth-order dissipation \verbatim -b * lap^2(u) \endverbatim.
+  ScaledLaplacian,                  ///< Scaled Laplacian \verbatim +a * lap(g(u, params)) \endverbatim.
+  BulkDerivative,                   ///< Pointwise bulk derivative \verbatim +s * df/du \endverbatim.
+  ScaledLaplacianBulkDerivative,    ///< Scaled Laplacian of bulk derivative \verbatim +a * lap(df/du) \endverbatim.
 };
 
 /**
@@ -96,6 +107,92 @@ class ScalarRef {
 };
 
 /**
+ * \brief Immutable-style descriptor for one verified bulk free-energy law.
+ *
+ * Binds bulk energy evaluation and its analytical partial derivatives together
+ * with an explicit law version tag. Declared once on `EquationSystem` so
+ * multiple equations referencing the same law never double-count energy.
+ */
+class BulkEnergyLaw {
+ public:
+  /// \brief Construct a default empty bulk-energy law descriptor.
+  BulkEnergyLaw() = default;
+
+  /// \return Unique identifier of this law declaration within a system.
+  const std::string& id() const noexcept { return id_; }
+  /// \return Bulk free-energy law family.
+  BulkEnergyKind kind() const noexcept { return kind_; }
+  /// \return Explicit versioned law string identifier.
+  const char* version() const noexcept;
+  /// \return Semantic field names participating in this potential.
+  const std::vector<std::string>& fields() const noexcept { return fields_; }
+  /// \return Scale / barrier height coefficient reference.
+  const ScalarRef& scale() const noexcept { return scale_; }
+  /// \return Off-diagonal interaction parameter (used for `MultiPhaseBarrier`).
+  const ScalarRef& interaction() const noexcept { return interaction_; }
+
+ private:
+  friend BulkEnergyLaw doubleWellZeroOne(std::string id, std::string field,
+                                         ScalarRef barrier_height);
+  friend BulkEnergyLaw doubleWellSymmetric(std::string id, std::string field,
+                                           ScalarRef scale);
+  friend BulkEnergyLaw multiPhaseBarrier(std::string id,
+                                         std::vector<std::string> fields,
+                                         ScalarRef scale, ScalarRef gamma);
+
+  std::string id_{};
+  BulkEnergyKind kind_{BulkEnergyKind::DoubleWellZeroOne};
+  std::vector<std::string> fields_{};
+  ScalarRef scale_{1.0};
+  ScalarRef interaction_{0.0};
+};
+
+/**
+ * \brief Declare a zero-one double-well bulk energy law.
+ *
+ * Represents \verbatim f(u) = W * u^2 * (1 - u)^2 \endverbatim backed by
+ * `MaterialLaw::DoubleWell` (version `"double_well_zero_one_v1"`).
+ *
+ * \param id             Unique law identifier within `EquationSystem`.
+ * \param field          Name of the field argument.
+ * \param barrier_height Non-negative finite barrier height \verbatim W \endverbatim.
+ * \return Configured `BulkEnergyLaw` descriptor.
+ */
+BulkEnergyLaw doubleWellZeroOne(std::string id, std::string field,
+                                ScalarRef barrier_height = ScalarRef(1.0));
+
+/**
+ * \brief Declare a symmetric double-well bulk energy law (`spinodal_ch` convention).
+ *
+ * Represents \verbatim f(u) = scale * (u^2 - 1)^2 / 4 \endverbatim backed by
+ * `MaterialLaw::MultiPhaseBarrier(scale, 1, 0.0)` (version
+ * `"double_well_symmetric_v1"`).
+ *
+ * \param id    Unique law identifier within `EquationSystem`.
+ * \param field Name of the field argument.
+ * \param scale Non-negative finite energy scale factor.
+ * \return Configured `BulkEnergyLaw` descriptor.
+ */
+BulkEnergyLaw doubleWellSymmetric(std::string id, std::string field,
+                                  ScalarRef scale = ScalarRef(1.0));
+
+/**
+ * \brief Declare a multi-phase Moelans barrier bulk energy law.
+ *
+ * Represents \verbatim B(eta) = m * [sum (eta_i^4/4 - eta_i^2/2) + sum_{i<j} gamma * eta_i^2 * eta_j^2 + 1/4] \endverbatim
+ * backed by `MaterialLaw::MultiPhaseBarrier` (version `"multi_phase_barrier_v1"`).
+ *
+ * \param id     Unique law identifier within `EquationSystem`.
+ * \param fields Ordered names of participating fields (`1..8` distinct fields).
+ * \param scale  Non-negative finite barrier scale \verbatim m \endverbatim.
+ * \param gamma  Finite off-diagonal interaction parameter \verbatim gamma \endverbatim.
+ * \return Configured `BulkEnergyLaw` descriptor.
+ */
+BulkEnergyLaw multiPhaseBarrier(std::string id, std::vector<std::string> fields,
+                                ScalarRef scale = ScalarRef(1.0),
+                                ScalarRef gamma = ScalarRef(1.5));
+
+/**
  * \brief One signed mathematical contribution to an equation's RHS.
  *
  * `Contribution` is an immutable-style value type carrying no memory ownership,
@@ -120,8 +217,16 @@ class Contribution {
   double sign() const noexcept { return sign_; }
   /// \return Diffusivity reference (used for `SelfDiffusion`).
   const ScalarRef& diffusivity() const noexcept { return diffusivity_; }
-  /// \return Scalar coefficient reference (`SelfDiffusion`, `DissipativeBiharmonic`, `ScaledLaplacian`).
+  /// \return Scalar coefficient reference (`SelfDiffusion`, `DissipativeBiharmonic`, `ScaledLaplacian`, bulk derivative terms).
   const ScalarRef& coefficient() const noexcept { return diffusivity_; }
+  /// \return True when this contribution stores a second multiplicative factor (e.g. `mobility * kappa`).
+  bool hasFactor() const noexcept { return has_factor_; }
+  /// \return Second multiplicative factor when `hasFactor()` is true, else `1.0`.
+  const ScalarRef& factor() const noexcept { return factor_; }
+  /// \return Referenced bulk-energy law identifier for bulk-derivative contributions.
+  const std::string& bulkLawId() const noexcept { return bulk_law_id_; }
+  /// \return Differentiation field name for bulk-derivative contributions.
+  const std::string& varField() const noexcept { return var_field_; }
   /// \return Scalar expression formula (used for `LocalReaction` and `ScaledLaplacian`).
   const std::string& expr() const noexcept { return expr_; }
   /// \return Optional explicit variable dependency list.
@@ -131,15 +236,26 @@ class Contribution {
 
  private:
   friend Contribution selfDiffusion(ScalarRef diffusivity);
+  friend Contribution selfDiffusion(ScalarRef mobility, ScalarRef kappa);
   friend Contribution reaction(std::string expr, std::vector<std::string> deps);
   friend Contribution biharmonic(ScalarRef coeff);
+  friend Contribution biharmonic(ScalarRef mobility, ScalarRef kappa);
   friend Contribution scaledLaplacian(ScalarRef scale, std::string expr,
                                       std::vector<std::string> deps);
+  friend Contribution bulkDerivative(ScalarRef scale, std::string bulk_law_id,
+                                     std::string var_field);
+  friend Contribution scaledLaplacianBulkDerivative(ScalarRef scale,
+                                                    std::string bulk_law_id,
+                                                    std::string var_field);
   friend Contribution operator-(Contribution c);
 
   ContributionKind kind_{ContributionKind::SelfDiffusion};
   double sign_{1.0};
   ScalarRef diffusivity_{};
+  ScalarRef factor_{1.0};
+  bool has_factor_{false};
+  std::string bulk_law_id_{};
+  std::string var_field_{};
   std::string expr_{};
   std::vector<std::string> deps_{};
   std::string origin_{};
@@ -151,6 +267,14 @@ class Contribution {
  * \return Signed diffusion contribution.
  */
 Contribution selfDiffusion(ScalarRef diffusivity);
+
+/**
+ * \brief Create a factored self-diffusion RHS contribution \verbatim +(mobility * kappa) * lap(u) \endverbatim.
+ * \param mobility Non-negative finite mobility literal or parameter ref.
+ * \param kappa    Non-negative finite gradient coefficient literal or parameter ref.
+ * \return Signed diffusion contribution validating both factors individually.
+ */
+Contribution selfDiffusion(ScalarRef mobility, ScalarRef kappa);
 
 /**
  * \brief Create a local pointwise reaction/source contribution \verbatim +r(u, params) \endverbatim.
@@ -168,6 +292,14 @@ Contribution reaction(std::string expr, std::vector<std::string> deps = {});
 Contribution biharmonic(ScalarRef coeff);
 
 /**
+ * \brief Create a factored dissipative biharmonic contribution \verbatim -(mobility * kappa) * lap^2(u) \endverbatim.
+ * \param mobility Non-negative finite mobility literal or parameter ref.
+ * \param kappa    Non-negative finite gradient coefficient literal or parameter ref.
+ * \return Signed biharmonic contribution validating both factors individually.
+ */
+Contribution biharmonic(ScalarRef mobility, ScalarRef kappa);
+
+/**
  * \brief Create a scaled Laplacian-of-local-law contribution \verbatim +a * lap(g(u, params)) \endverbatim.
  * \param scale Finite multiplier scale \verbatim a \endverbatim.
  * \param expr  Scalar expression text for \verbatim g(u, params) \endverbatim.
@@ -176,6 +308,27 @@ Contribution biharmonic(ScalarRef coeff);
  */
 Contribution scaledLaplacian(ScalarRef scale, std::string expr,
                              std::vector<std::string> deps = {});
+
+/**
+ * \brief Create a pointwise bulk free-energy derivative contribution \verbatim +scale * df/d(var_field) \endverbatim.
+ * \param scale       Finite multiplier scale (negate with unary `-` for Allen-Cahn).
+ * \param bulk_law_id Identifier of a `BulkEnergyLaw` declared on `EquationSystem`.
+ * \param var_field   Name of the field argument to differentiate with respect to.
+ * \return Signed bulk-derivative contribution (identity multiplier group).
+ */
+Contribution bulkDerivative(ScalarRef scale, std::string bulk_law_id,
+                            std::string var_field);
+
+/**
+ * \brief Create a scaled Laplacian of a bulk free-energy derivative \verbatim +scale * lap(df/d(var_field)) \endverbatim.
+ * \param scale       Finite multiplier scale (e.g. mobility \verbatim M \endverbatim for Cahn-Hilliard).
+ * \param bulk_law_id Identifier of a `BulkEnergyLaw` declared on `EquationSystem`.
+ * \param var_field   Name of the field argument to differentiate with respect to.
+ * \return Signed scaled-Laplacian bulk-derivative contribution (multiplier \verbatim -(scale/C) * k^2 \endverbatim).
+ */
+Contribution scaledLaplacianBulkDerivative(ScalarRef scale,
+                                           std::string bulk_law_id,
+                                           std::string var_field);
 
 /**
  * \brief Negate the sign of a contribution.

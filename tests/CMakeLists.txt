@@ -2664,6 +2664,26 @@ if(ALOUETTE_MPIRUN)
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
+# P4: Verified bulk laws, AC/CH recipes, driven CH production oracle, refinement.
+add_executable(test_equation_phase_field test_equation_phase_field.cxx)
+target_link_libraries(test_equation_phase_field PRIVATE alouette_test_free_energies alouette_core MPI::MPI_CXX)
+target_include_directories(test_equation_phase_field PRIVATE
+  "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME eq.ch_production COMMAND test_equation_phase_field)
+set_tests_properties(eq.ch_production PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME eq.ch_production_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_phase_field>)
+  set_tests_properties(eq.ch_production_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+# P4: Paired Host-only P11 benchmark (not in ctest).
+add_executable(bench_p4_phase_field bench_p4_phase_field.cxx)
+target_link_libraries(bench_p4_phase_field PRIVATE alouette_test_free_energies alouette_core)
+
 # Wave 3: MFEM/MGIS-style Problem, PostProcessing, and Coupling hierarchy.
 add_executable(test_problems_coupling test_problems_coupling.cxx)
 target_link_libraries(test_problems_coupling PRIVATE alouette_core)

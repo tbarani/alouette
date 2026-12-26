@@ -24,13 +24,15 @@ namespace alouette::detail {
 std::optional<DeviceThermodynamics> deviceAssembledSpectral(const Model& model);
 
 /**
- * \brief Zero `out` and evaluate one grouped density pack from snapshot `u`.
- * \param group Lowered density multiplier group descriptor.
- * \param u     Read-only band-limited field snapshot in canonical slot order.
- * \param out   Writable real-space density slab for `group.target_slot`.
- * \param exec  Execution space (`Host` or `Device`).
+ * \brief Evaluate one grouped density pack (expressions + bulk derivatives) from snapshot `u`.
+ * \param group     Lowered density multiplier group descriptor.
+ * \param bulk_laws Lowered bulk free-energy law table owned by the resolved system.
+ * \param u         Read-only band-limited field snapshot in canonical slot order.
+ * \param out       Writable real-space density slab for `group.target_slot`.
+ * \param exec      Execution space (`Host` or `Device`).
  */
 void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
+                               const std::vector<BulkLawPod>& bulk_laws,
                                const ConstFields& u, Field<double>& out,
                                ExecutionKind exec);
 

@@ -26,6 +26,31 @@ inline constexpr int kMaxEquationExprVars = 16;
 inline constexpr int kMaxEquationReactionsPerTarget = 16;
 /// Maximum number of distinct density multiplier groups per target equation.
 inline constexpr int kMaxEquationGroupsPerTarget = 8;
+/// Maximum number of declared bulk free-energy laws per system.
+inline constexpr int kMaxEquationBulkLaws = 16;
+/// Maximum number of field arguments in a single multi-phase bulk energy law.
+inline constexpr int kMaxBulkLawFields = 8;
+
+/**
+ * \brief Explicit gradient-energy coefficient declaration for one evolved field.
+ */
+struct GradientEnergyDecl {
+  std::string field;  ///< Target evolved field name.
+  ScalarRef kappa{};  ///< Non-negative finite gradient coefficient \verbatim kappa \endverbatim.
+};
+
+/**
+ * \brief Resolved, immutable metadata for one verified bulk free-energy law.
+ */
+struct ResolvedBulkEnergy {
+  std::string id;  ///< Unique law identifier within the system.
+  BulkEnergyKind kind{BulkEnergyKind::DoubleWellZeroOne};  ///< Law family.
+  std::string version;  ///< Explicit version tag for identity serialization.
+  std::vector<std::string> fields;  ///< Participating semantic field names.
+  std::vector<int> field_slots;  ///< Canonical slot indices matching `fields`.
+  double scale{0.0};  ///< Resolved non-negative scale / barrier height.
+  double interaction{0.0};  ///< Resolved off-diagonal interaction parameter.
+};
 
 /**
  * \brief Spectral multiplier kind applied to a grouped real-space density.
@@ -106,6 +131,25 @@ class EquationSystem {
   EquationSystem& addEquation(Equation equation);
 
   /**
+   * \brief Declare a verified bulk free-energy law once for the system.
+   * \param law Bulk energy descriptor to register.
+   * \return Reference to `*this` for fluent chaining.
+   */
+  EquationSystem& addBulkEnergy(BulkEnergyLaw law);
+
+  /**
+   * \brief Declare or verify the gradient-energy coefficient \verbatim kappa \endverbatim for `field`.
+   *
+   * Conflicting declarations between `addField(..., kappa)` and
+   * `setGradientEnergy(field, kappa)` are rejected during `resolve()`.
+   *
+   * \param field Target evolved field name.
+   * \param kappa Non-negative finite gradient coefficient literal or parameter ref.
+   * \return Reference to `*this` for fluent chaining.
+   */
+  EquationSystem& setGradientEnergy(std::string field, ScalarRef kappa);
+
+  /**
    * \brief Declare the system-wide energy/Lyapunov policy.
    * \param policy Energy policy (`None` by default).
    * \return Reference to `*this` for fluent chaining.
@@ -122,15 +166,30 @@ class EquationSystem {
   }
   /// \return Registered equations in insertion order.
   const std::vector<Equation>& equations() const noexcept { return equations_; }
+  /// \return Declared bulk free-energy laws in insertion order.
+  const std::vector<BulkEnergyLaw>& bulkEnergies() const noexcept {
+    return bulk_energies_;
+  }
+  /// \return Explicit gradient-energy declarations in insertion order.
+  const std::vector<GradientEnergyDecl>& gradientEnergies() const noexcept {
+    return gradient_energies_;
+  }
   /// \return Declared energy policy.
   EnergyPolicy energyPolicy() const noexcept { return energy_policy_; }
+  /// \return True if `setEnergyPolicy()` was called explicitly on this builder.
+  bool hasExplicitEnergyPolicy() const noexcept {
+    return energy_policy_explicit_;
+  }
 
  private:
   std::string name_{};
   std::vector<FieldDecl> fields_{};
   std::map<std::string, double> parameters_{};
   std::vector<Equation> equations_{};
+  std::vector<BulkEnergyLaw> bulk_energies_{};
+  std::vector<GradientEnergyDecl> gradient_energies_{};
   EnergyPolicy energy_policy_{EnergyPolicy::None};
+  bool energy_policy_explicit_{false};
 };
 
 /**
@@ -159,7 +218,10 @@ struct ResolvedContribution {
   double sign{1.0};  ///< Sign multiplier (`+1.0` or `-1.0`).
   double coefficient{0.0};  ///< Unnormalized coefficient (`SelfDiffusion` only).
   double normalized_coefficient{0.0};  ///< Coefficient or scale after dividing by `C`.
-  std::string expr;  ///< Expression text (`LocalReaction` only).
+  std::string expr;  ///< Expression text (`LocalReaction` / `ScaledLaplacian`).
+  std::string bulk_law_id;  ///< Referenced bulk-energy law ID (empty if unused).
+  std::string bulk_law_version;  ///< Referenced bulk-energy law version tag.
+  std::string var_field;  ///< Differentiation field name for bulk-derivative terms.
   std::vector<std::string> field_deps;  ///< Referenced semantic field names.
   std::vector<int> field_dep_slots;  ///< Canonical slots matching `field_deps`.
   std::map<std::string, double> param_deps;  ///< Bound parameter values used.
@@ -306,6 +368,8 @@ class ResolvedSystem {
   const std::vector<std::string>& readFields() const noexcept;
   /// \return Evolved field names written by the system, in canonical order.
   const std::vector<std::string>& writeFields() const noexcept;
+  /// \return Resolved bulk free-energy laws declared once for this system.
+  const std::vector<ResolvedBulkEnergy>& bulkEnergies() const noexcept;
   /// \return System energy policy.
   EnergyPolicy energyPolicy() const noexcept;
   /// \return True when an energy functional is declared (`policy != None`).

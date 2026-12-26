@@ -331,6 +331,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     const auto& rdata = detail::resolvedData(assembled->resolvedSystem());
     step_ops_->use_grouped_density = true;
     step_ops_->density_groups = rdata.reaction_groups;
+    step_ops_->bulk_laws = rdata.bulk_laws;
     for (int a = 0; a < nf; ++a) {
       step_ops_->slot_group_offset[a] = rdata.slot_group_offset[a];
       step_ops_->slot_group_count[a] = rdata.slot_group_count[a];
@@ -724,8 +725,8 @@ void StabilizedSemiImplicit::computeNhat(double t) {
       for (int g = 0; g < g_count; ++g) {
         const auto& group =
             step_ops_->density_groups[static_cast<std::size_t>(g_begin + g)];
-        detail::evalAssembledDensityGroup(group, ublView(), nloc_[a],
-                                          execution());
+        detail::evalAssembledDensityGroup(group, step_ops_->bulk_laws,
+                                          ublView(), nloc_[a], execution());
         forward(nloc_[a], *work_hat_);
         step_ops_->accumulateFilteredScaled(*work_hat_, nhat_[a], dealias_,
                                             group.const_factor, group.k2_factor,

@@ -129,9 +129,46 @@ void evalAssembledDensities(const detail::ResolvedSystemData& data,
       continue;
     }
     auto nv = detail::FieldAccess::view<Exec>(N[slot].get(), false);
-    detail::evalReactionGroupPack<Exec>(group, u_pack, nv.data(), n_cells);
+    detail::evalDensityGroupPack<Exec>(group, data.bulk_laws, u_pack, nv.data(),
+                                       n_cells, false);
     detail::FieldAccess::markWritten<Exec>(N[slot].get());
   }
+}
+
+/**
+ * \brief Portable bulk free-energy evaluator summing every declared law ONCE.
+ * \tparam Exec Execution space (`HostExec` or `DeviceExec`).
+ * \param data Immutable lowered system payload.
+ * \param u    Read-only real field snapshot in canonical slot order.
+ * \param out  Writable bulk energy density slab.
+ */
+template <class Exec>
+void evalAssembledBulkEnergy(const detail::ResolvedSystemData& data,
+                             const ConstFields& u, Field<double>& out) {
+  if (data.bulk_laws.empty()) {
+    throw std::logic_error("SpectralModel::bulkDensity: model '" + data.name +
+                           "' has no attached bulk free-energy law");
+  }
+  const std::size_t nf = data.fields.size();
+  if (u.size() != nf) {
+    throw std::invalid_argument(
+        "evalAssembledBulkEnergy: field count mismatch");
+  }
+  const std::size_t n_cells = out.size();
+  detail::ConstFieldPack u_pack{};
+  u_pack.n_fields = static_cast<int>(nf);
+  for (std::size_t a = 0; a < nf; ++a) {
+    if (u[a].get().size() != n_cells) {
+      throw std::invalid_argument(
+          "evalAssembledBulkEnergy: all field extents must match");
+    }
+    const auto uv = detail::FieldAccess::view<Exec>(u[a].get(), true);
+    u_pack.ptrs[a] = uv.data();
+  }
+  auto out_v = detail::FieldAccess::view<Exec>(out, false);
+  detail::evalBulkEnergyPack<Exec>(data.bulk_laws, u_pack, out_v.data(),
+                                   n_cells);
+  detail::FieldAccess::markWritten<Exec>(out);
 }
 
 #ifdef ALOUETTE_HAVE_GPU
@@ -156,15 +193,16 @@ void deviceDensityCallback(const void* ptr, const ConstFields& u,
   evalAssembledDensities<detail::DeviceExec>(data, u, N);
 }
 
-void deviceBulkCallback(const void* ptr, const ConstFields&, Field<double>&) {
+void deviceBulkCallback(const void* ptr, const ConstFields& u,
+                        Field<double>& out) {
   const auto* params = static_cast<const AssembledDeviceParams*>(ptr);
   if (!params->resolved.hasEnergy()) {
     throw std::logic_error("SpectralModel::bulkDensity: model '" +
                            params->resolved.name() +
                            "' declares no energy functional (EnergyPolicy::None)");
   }
-  throw std::logic_error(
-      "SpectralModel::bulkDensity: no bulk free-energy law is attached yet");
+  const auto& data = detail::resolvedData(params->resolved);
+  evalAssembledBulkEnergy<detail::DeviceExec>(data, u, out);
 }
 #endif
 
@@ -199,6 +237,43 @@ Equation reactionDiffusion(std::string target, ScalarRef diffusivity,
   return reactionDiffusion(std::move(target), ScalarRef(kOne),
                            std::move(diffusivity), std::move(reaction_expr),
                            std::move(deps));
+}
+
+Equation allenCahn(std::string target, ScalarRef time_coefficient,
+                   ScalarRef mobility, ScalarRef kappa,
+                   std::string bulk_law_id) {
+  const std::string field = target;
+  Equation eq(std::move(target), std::move(time_coefficient));
+  eq.add(selfDiffusion(mobility, std::move(kappa))
+             .withOrigin("recipe:allen_cahn"));
+  eq.add((-bulkDerivative(std::move(mobility), std::move(bulk_law_id), field))
+             .withOrigin("recipe:allen_cahn"));
+  return eq;
+}
+
+Equation allenCahn(std::string target, ScalarRef mobility, ScalarRef kappa,
+                   std::string bulk_law_id) {
+  return allenCahn(std::move(target), ScalarRef(kOne), std::move(mobility),
+                   std::move(kappa), std::move(bulk_law_id));
+}
+
+Equation cahnHilliard(std::string target, ScalarRef time_coefficient,
+                      ScalarRef mobility, ScalarRef kappa,
+                      std::string bulk_law_id) {
+  const std::string field = target;
+  Equation eq(std::move(target), std::move(time_coefficient));
+  eq.add(biharmonic(mobility, std::move(kappa))
+             .withOrigin("recipe:cahn_hilliard"));
+  eq.add(scaledLaplacianBulkDerivative(std::move(mobility),
+                                       std::move(bulk_law_id), field)
+             .withOrigin("recipe:cahn_hilliard"));
+  return eq;
+}
+
+Equation cahnHilliard(std::string target, ScalarRef mobility, ScalarRef kappa,
+                      std::string bulk_law_id) {
+  return cahnHilliard(std::move(target), ScalarRef(kOne), std::move(mobility),
+                      std::move(kappa), std::move(bulk_law_id));
 }
 
 // ---- SpectralModel ---------------------------------------------------------
@@ -358,15 +433,13 @@ bool SpectralModel::conservesMass(int field) const {
 
 void SpectralModel::bulkDensity(const ConstFields& u,
                                 Field<double>& out) const {
-  (void)u;
-  (void)out;
   if (!hasEnergy()) {
     throw std::logic_error(
         "SpectralModel::bulkDensity: model '" + resolved_.name() +
         "' declares no energy functional (EnergyPolicy::None)");
   }
-  throw std::logic_error(
-      "SpectralModel::bulkDensity: no bulk free-energy law is attached yet");
+  const auto& data = detail::resolvedData(resolved_);
+  evalAssembledBulkEnergy<detail::HostExec>(data, u, out);
 }
 
 std::string SpectralModel::name() const { return resolved_.name(); }
@@ -428,6 +501,7 @@ std::optional<DeviceThermodynamics> deviceAssembledSpectral(
 }
 
 void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
+                               const std::vector<BulkLawPod>& bulk_laws,
                                const ConstFields& u, Field<double>& out,
                                ExecutionKind exec) {
   dispatchExec(exec, [&](auto tag) {
@@ -445,12 +519,8 @@ void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
     }
     auto out_v = FieldAccess::view<Exec>(out, false);
     if (n_cells > 0) {
-      Kokkos::parallel_for(
-          "alouette::assembly::zeroGroupDensity",
-          RangePolicy<Exec>(0, n_cells),
-          KOKKOS_LAMBDA(const std::size_t idx) { out_v(idx) = 0.0; });
-      Exec().fence();
-      evalReactionGroupPack<Exec>(group, u_pack, out_v.data(), n_cells);
+      evalDensityGroupPack<Exec>(group, bulk_laws, u_pack, out_v.data(),
+                                 n_cells, true);
     }
     FieldAccess::markWritten<Exec>(out);
   });

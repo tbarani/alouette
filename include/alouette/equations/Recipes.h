@@ -75,4 +75,71 @@ Equation reactionDiffusion(std::string target, ScalarRef diffusivity,
                            std::string reaction_expr,
                            std::vector<std::string> deps = {});
 
+/**
+ * \brief Build a closed Allen-Cahn equation recipe.
+ *
+ * Expands \verbatim C * dt(phi) = L_phi * kappa * lap(phi) - L_phi * df/d(phi) \endverbatim
+ * into `selfDiffusion(mobility, kappa)` and `-bulkDerivative(mobility, bulk_law_id, target)`,
+ * tagged with origin `"recipe:allen_cahn"`. Declare `kappa` separately for energy
+ * via `EquationSystem::setGradientEnergy` or `addField(..., kappa)`.
+ *
+ * \param target           Name of the evolved order parameter field.
+ * \param time_coefficient Positive finite time coefficient \verbatim C \endverbatim.
+ * \param mobility         Non-negative finite constant mobility \verbatim L_phi \endverbatim.
+ * \param kappa            Non-negative finite gradient coefficient \verbatim kappa \endverbatim.
+ * \param bulk_law_id      Identifier of a `BulkEnergyLaw` declared on `EquationSystem`.
+ * \return Editable `Equation` value.
+ */
+Equation allenCahn(std::string target, ScalarRef time_coefficient,
+                   ScalarRef mobility, ScalarRef kappa,
+                   std::string bulk_law_id);
+
+/**
+ * \brief Build a unit-time-coefficient Allen-Cahn equation recipe.
+ *
+ * Expands \verbatim dt(phi) = L_phi * kappa * lap(phi) - L_phi * df/d(phi) \endverbatim.
+ *
+ * \param target      Name of the evolved order parameter field.
+ * \param mobility    Non-negative finite constant mobility \verbatim L_phi \endverbatim.
+ * \param kappa       Non-negative finite gradient coefficient \verbatim kappa \endverbatim.
+ * \param bulk_law_id Identifier of a `BulkEnergyLaw` declared on `EquationSystem`.
+ * \return Editable `Equation` value.
+ */
+Equation allenCahn(std::string target, ScalarRef mobility, ScalarRef kappa,
+                   std::string bulk_law_id);
+
+/**
+ * \brief Build a constant-mobility Cahn-Hilliard equation recipe.
+ *
+ * Expands \verbatim C * dt(c) = -M * kappa * lap^2(c) + M * lap(df/dc) \endverbatim
+ * into `biharmonic(mobility, kappa)` and `scaledLaplacianBulkDerivative(mobility, bulk_law_id, target)`,
+ * tagged with origin `"recipe:cahn_hilliard"`. Callers may append `.add(reaction(...))`
+ * without modifying the recipe to form a driven Cahn-Hilliard equation; the reaction
+ * stays in its own identity multiplier group rather than being differentiated by `M * lap`.
+ *
+ * \param target           Name of the evolved conserved field.
+ * \param time_coefficient Positive finite time coefficient \verbatim C \endverbatim.
+ * \param mobility         Non-negative finite constant mobility \verbatim M \endverbatim.
+ * \param kappa            Non-negative finite gradient coefficient \verbatim kappa \endverbatim.
+ * \param bulk_law_id      Identifier of a `BulkEnergyLaw` declared on `EquationSystem`.
+ * \return Editable `Equation` value.
+ */
+Equation cahnHilliard(std::string target, ScalarRef time_coefficient,
+                      ScalarRef mobility, ScalarRef kappa,
+                      std::string bulk_law_id);
+
+/**
+ * \brief Build a unit-time-coefficient constant-mobility Cahn-Hilliard equation recipe.
+ *
+ * Expands \verbatim dt(c) = -M * kappa * lap^2(c) + M * lap(df/dc) \endverbatim.
+ *
+ * \param target      Name of the evolved conserved field.
+ * \param mobility    Non-negative finite constant mobility \verbatim M \endverbatim.
+ * \param kappa       Non-negative finite gradient coefficient \verbatim kappa \endverbatim.
+ * \param bulk_law_id Identifier of a `BulkEnergyLaw` declared on `EquationSystem`.
+ * \return Editable `Equation` value.
+ */
+Equation cahnHilliard(std::string target, ScalarRef mobility, ScalarRef kappa,
+                      std::string bulk_law_id);
+
 }  // namespace alouette

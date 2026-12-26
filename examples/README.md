@@ -67,6 +67,7 @@ the trap it avoids.
 | 14 | [effective_properties](14_effective_properties/README.md) | `spinodal_ch` + the M4/M5 cells | the microstructure → effective-properties pipeline via `FieldState`, `SpectralEvolutionProblem`, `HomogenizationProblem`, `VtiPostProcessing`, and HDF5 `FieldState` checkpoints (`saveFieldStateH5` / `loadFieldStateH5`); Python adds `PhaseFieldMap` + `LaminateLaw` + `MechanicsCell` | `effective_properties.py` |
 | 15 | [fission_gas](15_fission_gas/README.md) | `FissionGas` (hand-written) | the coupled AC/CH grand-potential fission-gas model in SI via `FieldState`, `SpectralEvolutionProblem`, and `VtiPostProcessing`: bubbles on two periodic grain boundaries, the `mu = 0` initial condition, production-driven inventories and their budget | `fission_gas.py` |
 | 16 | [composable_multiphysics](16_composable_multiphysics/README.md) | `spinodal_ch` + `HomogenizationProblem` | end-to-end composable multiphysics (`Parameters`, `Coefficient`, `FieldState`, `StaggeredCoupling`, `CsvDiagnosticsPostProcessing`, `VtiPostProcessing`), declarative `alouette run config.json`, Python `alouette.session()`, and out-of-tree Schema v2 plugin (`external_consumer/`) | `composable_multiphysics.py` |
+| 17 | [composable_equations](17_composable_equations/README.md) | `EquationSystem` + `cahnHilliard` | closed and driven Cahn–Hilliard built from verified `BulkEnergyLaw` and recipes, multi-group spectral stage splitting, mutable frozen input `T` | — (C++ only) |
 
 ## Build and run
 

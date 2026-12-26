@@ -90,6 +90,37 @@ The JSON input specifies `f`, field types, and coefficients. SymPy emits the
 local derivatives at build time; the solver supplies the gradients. The two
 energy laws above do **not** prove that any time step is monotone.
 
+### Composable multi-group equations
+
+The C++ `EquationSystem` interface expresses each evolved target in normalized
+form `C_a ∂_t u_a = Σ RHS_a`, dividing every linear and nonlinear contribution
+by the positive constant `C_a` once during resolution. Compatible real-space
+contributions that share the exact same spectral multiplier are grouped before
+transforming:
+
+```text
+N̂_a(k) = Σ_g M_{a,g}(k) · Filter_{2/3}( FT[ n_{a,g}(u_{bl}) ] ) .
+```
+
+- **Closed Allen–Cahn recipe:** `L_φ κ Δφ − L_φ ∂f/∂φ` lowers to diagonal
+  implicit `−(L_φ κ / C)|k|²` plus one identity group (`M = 1`).
+- **Constant-mobility Cahn–Hilliard recipe:** `−M κ Δ²c + M Δ(∂f/∂c)` lowers
+  to diagonal implicit `−(M κ / C)|k|⁴` plus one scaled-Laplacian group
+  (`M = −(M_mob / C)|k|²`).
+- **Driven Cahn–Hilliard:** appending a local reaction/production term
+  `+r(c, T)` adds a separate identity group (`M = 1`) rather than placing `r`
+  inside the `−M |k|²` multiplier. Thus `r` shifts the mean composition
+  according to `Δ⟨c⟩ = h ⟨r_filtered⟩ / (1 + h S)` instead of being annulled at
+  `k = 0`. Compatible reactions sharing the same multiplier share a single
+  forward FFT.
+
+Verified bulk-energy laws (`DoubleWell`, `MultiPhaseBarrier`, and the symmetric
+double-well specialization `MultiPhaseBarrier(scale, 1, 0)`) are declared once
+per system so fields sharing one potential never double-count bulk energy.
+Systems with declared bulk laws default to `EnergyPolicy::Dissipation` when
+closed and `EnergyPolicy::Diagnostic` when any local reaction/source is present;
+dissipation tests are never asserted on driven systems.
+
 ### Grand potential and local equilibrium
 
 Each phase has its own free energy and composition, but local equilibrium

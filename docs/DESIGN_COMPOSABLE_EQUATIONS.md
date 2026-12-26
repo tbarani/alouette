@@ -1549,3 +1549,130 @@ and examples only for behavior that has actually landed.
 * **Next unblocked packet:** P4 (thermodynamic bulk-energy laws, AC and CH
   recipes, driven CH `eq.ch_production`, installed `eq.installed_system`,
   paired C++ example, and first release-candidate evidence).
+
+### P4 — Bulk-energy laws, AC/CH recipes, driven CH, and first C++ spectral release candidate (2026-12-26)
+
+* **Packet / substep, owner, tested SHAs:** P4 (verified thermodynamic bulk
+  energy laws, `allenCahn` / `cahnHilliard` recipes, driven Cahn–Hilliard
+  `eq.ch_production`, installed `eq.installed_system`, paired C++ Example 17,
+  theory note, and full §8A + §8B release-candidate verification). Built on
+  `feat/composable-equations` at `0442659`; unmodified sibling `../SLOTH` at
+  `623d78cb5eb5d9e4b99010f7e4ad646698270303`.
+* **Changed paths and public/API/schema effects:** additive edits to
+  `include/alouette/equations/{Equation,EquationSystem,Recipes}.h` (pure C++20,
+  zero Kokkos/heFFTe/MPI/JSON includes),
+  `include/alouette/assembly/SpectralAssembly.h` (doc update),
+  `src/equations/{KernelDescriptors.h,EquationSystem.cxx}`,
+  `src/assembly/{SpectralDeviceHooks.h,SpectralAssembly.cxx}`, minimal private
+  hooks in `src/time/{DeviceStep.h,StabilizedSemiImplicit.cxx}`,
+  `tests/{test_equation_phase_field.cxx,bench_p4_phase_field.cxx,CMakeLists.txt}`,
+  `tests/installed_consumer/{installed_p4_system_test.cxx,CMakeLists.txt}`,
+  `examples/17_composable_equations/{composable_equations.cxx,README.md}`,
+  `examples/{CMakeLists.txt,README.md}`, `docs/THEORY_ALOUETTE.md`, and this
+  section. Zero edits to `include/alouette/models/Model.h`,
+  `include/alouette/time/StabilizedSemiImplicit.h`, `tools/`, `free_energies/`,
+  `cmake/`, or `../SLOTH`.
+* **Delivered behavior (supported subset):**
+  * `BulkEnergyKind` (`DoubleWellZeroOne`, `DoubleWellSymmetric`,
+    `MultiPhaseBarrier`) and `BulkEnergyLaw` (`doubleWellZeroOne`,
+    `doubleWellSymmetric`, `multiPhaseBarrier`), declared once per system and
+    backed by `MaterialLaw.h`'s `DoubleWell` and `MultiPhaseBarrier`
+    (`MultiPhaseBarrier(scale, 1, 0.0)` for the `spinodal_ch` symmetric well;
+    zero hand-coded free-energy derivatives).
+  * `BulkDerivative` / `ScaledLaplacianBulkDerivative`, factored
+    `selfDiffusion(mobility, kappa)` and `biharmonic(mobility, kappa)`,
+    `EquationSystem::addBulkEnergy` / `setGradientEnergy`.
+  * Editable recipes `allenCahn(...)` and `cahnHilliard(...)` — appending
+    `.add(reaction("rate * (T - c)"))` creates a driven CH system in its own
+    identity multiplier group without editing the recipe.
+  * Automatic `EnergyPolicy` defaults (`Dissipation` for closed bulk-law
+    systems, `Diagnostic` when any local reaction/source is present, `None` when
+    no bulk law is declared).
+* **Denied / deliberately unsupported cases (verified):**
+  * Conflicting `setGradientEnergy` vs `addField(..., kappa)`.
+  * Field-dependent / variable mobility passed to constant-`M` CH recipe.
+  * Negative mobility / diffusivity / kappa / scale.
+  * Explicit `EnergyPolicy::Dissipation` on driven systems.
+  * Explicit `BalanceClass::Closed` on AC (`BulkDerivative`).
+  * Explicit `EnergyPolicy::None` on `solver.lyapunov()` (throws
+    `std::logic_error` before scratch allocation or FFTs).
+  * SLOTH itself does **not** yet accept driven CH (only Alouette's new C++
+    equation API does; P12 pilot remains unstarted).
+* **Conservation, energy, and oracle evidence (`eq.ch_production`, `eq.ch_production_mpi`):**
+  * Kernel bulk energies and derivatives verified on 256 nonuniform samples vs
+    `DoubleWell`, `MultiPhaseBarrier`, generated `spinodal_ch`, and central
+    finite differences (`eps = 1e-6`).
+  * Recipe vs hand-assembled CH share byte-identical `equation_system_v1`
+    canonical physics definitions; `kappa`, `-M*kappa`, and `S` remain separate.
+  * Closed CH 10-step parity vs generated `spinodal_ch` (`kappa=0.125, M=1.0,
+    S=2.0, dt=0.05`) in 2D R2C/C2C (`16x12x1`) and 3D R2C (`12x12x8`), serial
+    and `np=2`: fields and `lyapunov()` agree within `<= 1e-12`, `dF <= 0`,
+    mass conserved within `<= 1e-14`, `4` exact FFTs/step matching
+    `executedTransformCounts`.
+  * Driven CH (`rate * (T - c)` with frozen `T`, `16x12x1`, R2C/C2C, serial &
+    `np=2`): 1-step full-field match vs independent 2D discrete Fourier sum
+    reference with identical 2/3 cutoff (`<= 1e-12`), zero-production control
+    conserves mean (`<= 1e-14`), driven `conservesMass == false` while layout
+    `nConserved() == 1`, mean shift matches `h * mean_filtered_r / (1 + h*S)`
+    (`<= 1e-13`), frozen `T` never overwritten and updating `T` between steps
+    shifts production, 1 reaction and 10 compatible reactions both execute `7`
+    FFTs/step (matching `workloadReport().exactTransformsPerStep() == 7`).
+  * Shared 2-field `MultiPhaseBarrier` AC verifies single energy evaluation (no
+    double-counting, `<= 1e-13`) and Lyapunov dissipation; diffuse-interface
+    energy matches `2 * sigma * Ly` (`sigma = sqrt(2*kappa*W)/6`, `0.843274`);
+    non-equilibrium AC relaxation strictly decreases energy; CH linear-mode
+    dispersion matches analytic spinodal growth (`c0=0`) and binodal decay
+    (`c0=1`) within `1e-7`; separate temporal (`rate > 0.85`) and spatial
+    refinement pass.
+* **Native verification (`build-equations`, OpenMPI 5.0.10, GCC 11.4.0, FFTW-free PocketFFT + stock heFFTe 2.4.1 AVX-512):**
+  * `ctest -R "eq\."`: **12/12 PASS** (`2.87 s`, incl. `eq.ch_production`,
+    `eq.ch_production_mpi`).
+  * Example 17 (`composable_equations`): PASS (`closed_mean=+0.050000`,
+    `F: 62.473748 -> 62.122072`, `driven_mean: +0.050000 -> +0.091656 -> +0.175432`).
+  * `./scripts/check_docs.sh`: PASS (Doxygen 1.9.1 warning-clean).
+  * `./scripts/check_codegen_baseline.sh`: PASS (16 declarations byte-identical).
+  * `./scripts/check_fission_gas_baseline.sh`: PASS (byte-identical).
+  * Full two-phase `run-ctest`: Phase 1 serial **176/176 PASS** (`115.05 s`);
+    Phase 2 MPI **108/109 PASS** (`194.99 s`). The sole failure is pre-existing
+    `fft.r2c_ceiling_2d_np40` (OpenMPI 5 PRRTE slot limit: 40 slots requested
+    without `--oversubscribe` on this 24-core host; unrelated to P4, pins
+    unchanged).
+* **P10 status:** Single-source portable Kokkos kernels (`BulkLawPod` and
+  `LocalReactionPod` trivially copyable, per-term captures `< 900 B` for GPU
+  argument limits). **Device hardware execution remains BLOCKED** on this host
+  (no `/dev/nvidia*`, `nvidia-smi`, CUDA toolkit, or installed `spack-gpu`
+  environment). No GPU runtime test is claimed.
+* **P11 Host-only benchmark (`OMP_NUM_THREADS=1`, 5 trials, `h2d=0 d2h=0`):**
+  * Paired closed assembled CH vs generated `spinodal_ch`:
+
+| Case | `gen_med` (ms) | `asm_med` (ms) | `ratio (asm/gen)` | `xforms/step` |
+|---|---:|---:|---:|---:|
+| `ch_64x64_r2c` | 0.2713 | 0.1965 | 0.724 | 4 |
+| `ch_64x64_c2c` | 0.3855 | 0.3137 | 0.814 | 4 |
+| `ch_512x512_r2c` | 35.0984 | 27.6441 | 0.788 | 4 |
+| `ch_64x64x64_r2c` | 24.5708 | 18.9091 | 0.770 | 4 |
+
+  * Assembled P4 standalone cases:
+    * `driven_ch_1rx` (`64²`/`512²` r2c): `0.4269 ms` / `51.8418 ms` (`xforms=7`, `bytes=600064` / `37830656`).
+    * `driven_ch_10rx` (`64²`/`512²` r2c): `1.1887 ms` / `94.2760 ms` (`xforms=7`, identical bytes; 10 sequential `ScalarExpr` passes on Host — fusion left as a future optimization).
+    * `ac_dw_64` (`64²` r2c): `0.1884 ms` (`xforms=4`, `bytes=333824`).
+    * `ac_barrier_2f_64` (`64²` r2c): `0.4002 ms` (`xforms=8`, `bytes=600064`).
+  * Legacy `bench_p0_baseline`: unchanged transform counts, bytes, `h2d=0`,
+    `d2h=0` (`spinodal_ch` `64²` r2c `0.2766 ms`, `512²` r2c `35.2199 ms`,
+    `ThermalPhaseField` `64²` r2c `0.7624 ms`, `512²` r2c `111.8428 ms`).
+* **Standalone installed consumer & full §8B real SLOTH release-candidate gate:**
+  * Native prefix (`/tmp/alouette-p4-rc-prefix`): **7/7 PASS** (`1.00 s` —
+    `eq.installed_legacy*`, `eq.installed_p1_headers`, `eq.installed_p2_heat*`,
+    `eq.installed_system*`).
+  * `alouette-sloth` prefix (`/tmp/alouette-p4-sloth/prefix`, OpenMPI 5.0.10,
+    FFTW-free: `libfftw3 count: 0`): standalone installed consumer **7/7 PASS**
+    (`0.98 s`).
+  * Unmodified `../SLOTH` (`SLOTH_USE_ALOUETTE=ON`, `SLOTH_USE_VORO=ON`):
+    `FFT2D*` (**18/18**), `FissionGas3Dtest3fft*` (**9/9**),
+    `FissionGas2Dtest2fft*` (**9/9**), `Unit.*` (**15/15**) — **51/51 PASS**.
+  * External `find_package(Alouette)` + `find_package(Sloth)` client
+    (`Sloth::Sloth`, `#include "Sloth/sloth.hpp"`): **PASS**.
+  * Independent `SLOTH_USE_ALOUETTE=OFF` control: **9/9 PASS** (`2.30 s`).
+* **Stop point reached (P0→P4):** First C++ spectral release candidate is
+  complete and verified. Next unblocked packet (outside current request): P5
+  (`Problem` transactions, Picard trial/retry, and problem-level restart).

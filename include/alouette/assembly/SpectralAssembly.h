@@ -116,10 +116,10 @@ class SpectralModel final : public Model {
    */
   bool conservesMass(int field) const override;
   /**
-   * \brief Bulk energy density query (refuses when no energy law is attached).
+   * \brief Bulk energy density query (evaluates each declared bulk law once).
    * \param u   Read-only real fields.
    * \param out Output energy density slab.
-   * \throws std::logic_error Always in P2 (no bulk law or `EnergyPolicy::None`).
+   * \throws std::logic_error When `EnergyPolicy::None` or no bulk law is attached.
    */
   void bulkDensity(const ConstFields& u, Field<double>& out) const override;
   /// \return System name.

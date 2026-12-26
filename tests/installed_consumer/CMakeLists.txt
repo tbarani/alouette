@@ -52,3 +52,19 @@ if(MPIEXEC_EXECUTABLE)
     LABELS mpi
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
+
+add_executable(installed_p4_system_test installed_p4_system_test.cxx)
+target_link_libraries(installed_p4_system_test PRIVATE alouette::core MPI::MPI_CXX)
+add_test(NAME eq.installed_system COMMAND installed_p4_system_test)
+set_tests_properties(eq.installed_system PROPERTIES
+  TIMEOUT 60
+  ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(MPIEXEC_EXECUTABLE)
+  add_test(NAME eq.installed_system_mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
+            $<TARGET_FILE:installed_p4_system_test>)
+  set_tests_properties(eq.installed_system_mpi PROPERTIES
+    TIMEOUT 60
+    LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()

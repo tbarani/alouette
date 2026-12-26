@@ -33,6 +33,7 @@ class StepOpsBase {
   bool has_energy{true};                      ///< False when model declares EnergyPolicy::None.
   bool use_grouped_density{false};            ///< True for assembled grouped-density execution.
   std::vector<ReactionGroupPackPod> density_groups;  ///< Lowered density groups in canonical order.
+  std::vector<BulkLawPod> bulk_laws;  ///< Lowered bulk free-energy laws declared once per system.
   int slot_group_offset[kMaxEquationFields]{};  ///< First group index per canonical slot.
   int slot_group_count[kMaxEquationFields]{};   ///< Number of groups per canonical slot.
   mutable std::size_t executed_forwards{0};   ///< Instrumented forward FFT calls.

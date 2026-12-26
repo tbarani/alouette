@@ -91,6 +91,40 @@ const char* energyPolicyName(EnergyPolicy policy) noexcept {
 }
 
 /**
+ * \brief Convert a bulk-energy kind enum to its canonical string label.
+ * \param kind Bulk energy law family.
+ * \return Lower-case canonical label.
+ */
+const char* bulkEnergyKindName(BulkEnergyKind kind) noexcept {
+  switch (kind) {
+    case BulkEnergyKind::DoubleWellZeroOne:
+      return "double_well_zero_one";
+    case BulkEnergyKind::DoubleWellSymmetric:
+      return "double_well_symmetric";
+    case BulkEnergyKind::MultiPhaseBarrier:
+      return "multi_phase_barrier";
+  }
+  return "unknown";
+}
+
+/**
+ * \brief Convert a bulk-energy kind enum to its versioned identity string.
+ * \param kind Bulk energy law family.
+ * \return Versioned law identifier string.
+ */
+const char* bulkEnergyVersionName(BulkEnergyKind kind) noexcept {
+  switch (kind) {
+    case BulkEnergyKind::DoubleWellZeroOne:
+      return "double_well_zero_one_v1";
+    case BulkEnergyKind::DoubleWellSymmetric:
+      return "double_well_symmetric_v1";
+    case BulkEnergyKind::MultiPhaseBarrier:
+      return "multi_phase_barrier_v1";
+  }
+  return "unknown_v1";
+}
+
+/**
  * \brief Convert a contribution kind enum to its canonical string label.
  * \param kind Contribution kind value.
  * \return Lower-case canonical label.
@@ -105,6 +139,10 @@ const char* contributionKindName(ContributionKind kind) noexcept {
       return "dissipative_biharmonic";
     case ContributionKind::ScaledLaplacian:
       return "scaled_laplacian";
+    case ContributionKind::BulkDerivative:
+      return "bulk_derivative";
+    case ContributionKind::ScaledLaplacianBulkDerivative:
+      return "scaled_laplacian_bulk_derivative";
   }
   return "unknown";
 }
@@ -158,12 +196,14 @@ void requireValidIdentifier(const std::string& name, const std::string& path) {
  * \brief Resolve a `ScalarRef` against the validated system parameter map.
  * \param ref    Literal or named parameter reference.
  * \param params Validated parameter map.
+ * \param fields Declared field/input names (to give a clear refusal for field-dependent coefficients).
  * \param path   Structured error path for diagnostics.
  * \return Resolved finite double value.
- * \throws std::invalid_argument If parameter is missing or value is non-finite.
+ * \throws std::invalid_argument If parameter is missing, names a field, or value is non-finite.
  */
 double resolveScalarRef(const ScalarRef& ref,
                         const std::map<std::string, double>& params,
+                        const std::set<std::string>& fields,
                         const std::string& path) {
   if (!ref.isParameter()) {
     const double v = ref.literalValue();
@@ -171,6 +211,12 @@ double resolveScalarRef(const ScalarRef& ref,
       throw std::invalid_argument(path + ": value must be finite");
     }
     return cleanZero(v);
+  }
+  if (fields.find(ref.parameterName()) != fields.end()) {
+    throw std::invalid_argument(
+        path + ": field-dependent/variable coefficient '" +
+        ref.parameterName() +
+        "' is unsupported on constant-coefficient operator");
   }
   const auto it = params.find(ref.parameterName());
   if (it == params.end()) {
@@ -262,6 +308,14 @@ std::string buildPhysicsDefinition(const detail::ResolvedSystemData& data) {
       if (term.kind == ContributionKind::SelfDiffusion ||
           term.kind == ContributionKind::DissipativeBiharmonic) {
         t["coefficient"] = cleanZero(term.coefficient);
+      } else if (term.kind == ContributionKind::BulkDerivative ||
+                 term.kind ==
+                     ContributionKind::ScaledLaplacianBulkDerivative) {
+        t["coefficient"] = cleanZero(term.coefficient);
+        t["bulkLawId"] = term.bulk_law_id;
+        t["bulkLawVersion"] = term.bulk_law_version;
+        t["varField"] = term.var_field;
+        t["fieldDeps"] = term.field_deps;
       } else {
         if (term.kind == ContributionKind::ScaledLaplacian) {
           t["coefficient"] = cleanZero(term.coefficient);
@@ -294,6 +348,20 @@ std::string buildPhysicsDefinition(const detail::ResolvedSystemData& data) {
       {"fields", std::move(fields_json)},
       {"equations", std::move(equations_json)},
   };
+  if (!data.resolved_bulk_energies.empty()) {
+    nlohmann::json bulk_json = nlohmann::json::array();
+    for (const auto& law : data.resolved_bulk_energies) {
+      bulk_json.push_back({
+          {"id", law.id},
+          {"kind", bulkEnergyKindName(law.kind)},
+          {"version", law.version},
+          {"fields", law.fields},
+          {"scale", cleanZero(law.scale)},
+          {"interaction", cleanZero(law.interaction)},
+      });
+    }
+    doc["bulkEnergies"] = std::move(bulk_json);
+  }
   return canonicalPhysicsDefinition(doc.dump());
 }
 
@@ -324,6 +392,45 @@ ScalarRef ScalarRef::parameter(std::string param_name) {
   return ref;
 }
 
+// ---- BulkEnergyLaw ---------------------------------------------------------
+
+const char* BulkEnergyLaw::version() const noexcept {
+  return bulkEnergyVersionName(kind_);
+}
+
+BulkEnergyLaw doubleWellZeroOne(std::string id, std::string field,
+                                ScalarRef barrier_height) {
+  BulkEnergyLaw law;
+  law.id_ = std::move(id);
+  law.kind_ = BulkEnergyKind::DoubleWellZeroOne;
+  law.fields_.push_back(std::move(field));
+  law.scale_ = std::move(barrier_height);
+  law.interaction_ = ScalarRef(kZero);
+  return law;
+}
+
+BulkEnergyLaw doubleWellSymmetric(std::string id, std::string field,
+                                  ScalarRef scale) {
+  BulkEnergyLaw law;
+  law.id_ = std::move(id);
+  law.kind_ = BulkEnergyKind::DoubleWellSymmetric;
+  law.fields_.push_back(std::move(field));
+  law.scale_ = std::move(scale);
+  law.interaction_ = ScalarRef(kZero);
+  return law;
+}
+
+BulkEnergyLaw multiPhaseBarrier(std::string id, std::vector<std::string> fields,
+                                ScalarRef scale, ScalarRef gamma) {
+  BulkEnergyLaw law;
+  law.id_ = std::move(id);
+  law.kind_ = BulkEnergyKind::MultiPhaseBarrier;
+  law.fields_ = std::move(fields);
+  law.scale_ = std::move(scale);
+  law.interaction_ = std::move(gamma);
+  return law;
+}
+
 // ---- Contribution ----------------------------------------------------------
 
 Contribution Contribution::withOrigin(std::string origin) const {
@@ -337,6 +444,16 @@ Contribution selfDiffusion(ScalarRef diffusivity) {
   c.kind_ = ContributionKind::SelfDiffusion;
   c.sign_ = kOne;
   c.diffusivity_ = std::move(diffusivity);
+  return c;
+}
+
+Contribution selfDiffusion(ScalarRef mobility, ScalarRef kappa) {
+  Contribution c;
+  c.kind_ = ContributionKind::SelfDiffusion;
+  c.sign_ = kOne;
+  c.diffusivity_ = std::move(mobility);
+  c.factor_ = std::move(kappa);
+  c.has_factor_ = true;
   return c;
 }
 
@@ -357,6 +474,16 @@ Contribution biharmonic(ScalarRef coeff) {
   return c;
 }
 
+Contribution biharmonic(ScalarRef mobility, ScalarRef kappa) {
+  Contribution c;
+  c.kind_ = ContributionKind::DissipativeBiharmonic;
+  c.sign_ = kOne;
+  c.diffusivity_ = std::move(mobility);
+  c.factor_ = std::move(kappa);
+  c.has_factor_ = true;
+  return c;
+}
+
 Contribution scaledLaplacian(ScalarRef scale, std::string expr,
                              std::vector<std::string> deps) {
   Contribution c;
@@ -365,6 +492,29 @@ Contribution scaledLaplacian(ScalarRef scale, std::string expr,
   c.diffusivity_ = std::move(scale);
   c.expr_ = std::move(expr);
   c.deps_ = std::move(deps);
+  return c;
+}
+
+Contribution bulkDerivative(ScalarRef scale, std::string bulk_law_id,
+                            std::string var_field) {
+  Contribution c;
+  c.kind_ = ContributionKind::BulkDerivative;
+  c.sign_ = kOne;
+  c.diffusivity_ = std::move(scale);
+  c.bulk_law_id_ = std::move(bulk_law_id);
+  c.var_field_ = std::move(var_field);
+  return c;
+}
+
+Contribution scaledLaplacianBulkDerivative(ScalarRef scale,
+                                           std::string bulk_law_id,
+                                           std::string var_field) {
+  Contribution c;
+  c.kind_ = ContributionKind::ScaledLaplacianBulkDerivative;
+  c.sign_ = kOne;
+  c.diffusivity_ = std::move(scale);
+  c.bulk_law_id_ = std::move(bulk_law_id);
+  c.var_field_ = std::move(var_field);
   return c;
 }
 
@@ -427,8 +577,21 @@ EquationSystem& EquationSystem::addEquation(Equation equation) {
   return *this;
 }
 
+EquationSystem& EquationSystem::addBulkEnergy(BulkEnergyLaw law) {
+  bulk_energies_.push_back(std::move(law));
+  return *this;
+}
+
+EquationSystem& EquationSystem::setGradientEnergy(std::string field,
+                                                  ScalarRef kappa) {
+  gradient_energies_.push_back(
+      GradientEnergyDecl{std::move(field), std::move(kappa)});
+  return *this;
+}
+
 EquationSystem& EquationSystem::setEnergyPolicy(EnergyPolicy policy) {
   energy_policy_ = policy;
+  energy_policy_explicit_ = true;
   return *this;
 }
 
@@ -535,6 +698,11 @@ const std::vector<std::string>& ResolvedSystem::writeFields() const noexcept {
   return data_->write_fields;
 }
 
+const std::vector<ResolvedBulkEnergy>& ResolvedSystem::bulkEnergies()
+    const noexcept {
+  return data_->resolved_bulk_energies;
+}
+
 EnergyPolicy ResolvedSystem::energyPolicy() const noexcept {
   return data_->energy_policy;
 }
@@ -562,6 +730,22 @@ std::string ResolvedSystem::planSummary() const {
   out << "formulation: equation_system_v1\n";
   out << "fingerprint: " << data_->fingerprint << "\n";
   out << "energyPolicy: " << energyPolicyName(data_->energy_policy) << "\n";
+  if (!data_->resolved_bulk_energies.empty()) {
+    out << "bulkEnergies (" << data_->resolved_bulk_energies.size() << "):\n";
+    for (const auto& law : data_->resolved_bulk_energies) {
+      out << "  " << law.id << " [" << law.version << "] scale="
+          << cleanZero(law.scale);
+      if (law.kind == BulkEnergyKind::MultiPhaseBarrier) {
+        out << " gamma=" << cleanZero(law.interaction);
+      }
+      out << " fields=";
+      for (std::size_t i = 0; i < law.fields.size(); ++i) {
+        if (i > 0) out << ",";
+        out << law.fields[i];
+      }
+      out << "\n";
+    }
+  }
   out << "fields (" << nFields() << ": " << data_->n_nonconserved
       << " nonconserved, " << data_->n_conserved << " conserved; "
       << data_->n_evolved << " evolved, " << data_->n_inputs << " input):\n";
@@ -702,6 +886,131 @@ ResolvedSystem resolve(const EquationSystem& system) {
   data->n_evolved = n_evolved;
   data->n_inputs = n_inputs;
 
+  // Validate and apply explicit gradient-energy declarations without conflict.
+  const auto& raw_grad = system.gradientEnergies();
+  std::map<int, double> declared_grad_kappa;
+  for (std::size_t i = 0; i < raw_grad.size(); ++i) {
+    const std::string gpath = "gradientEnergies[" + std::to_string(i) + "]";
+    const auto fit = data->name_to_slot.find(raw_grad[i].field);
+    if (fit == data->name_to_slot.end()) {
+      throw std::invalid_argument(gpath + ".field: unknown field '" +
+                                  raw_grad[i].field + "'");
+    }
+    const int slot = fit->second;
+    auto& rf = data->fields[static_cast<std::size_t>(slot)];
+    if (rf.isFrozen()) {
+      throw std::invalid_argument(
+          gpath + ".field: cannot declare gradient energy on frozen input '" +
+          raw_grad[i].field + "'");
+    }
+    const double kappa = resolveScalarRef(raw_grad[i].kappa, data->parameters,
+                                          seen_fields, gpath + ".kappa");
+    if (!std::isfinite(kappa) || kappa < kZero) {
+      throw std::invalid_argument(
+          gpath + ".kappa: must be finite and non-negative");
+    }
+    const auto prev = declared_grad_kappa.find(slot);
+    if (prev != declared_grad_kappa.end() && prev->second != kappa) {
+      throw std::invalid_argument(
+          gpath + ".kappa: conflicting gradient-energy declaration for '" +
+          raw_grad[i].field + "'");
+    }
+    if (rf.gradient_coeff != kZero && rf.gradient_coeff != kappa) {
+      throw std::invalid_argument(
+          gpath + ".kappa: conflicts with addField gradientCoeff for '" +
+          raw_grad[i].field + "'");
+    }
+    declared_grad_kappa[slot] = kappa;
+    rf.gradient_coeff = kappa;
+  }
+
+  // Validate and lower declared bulk free-energy laws once per system.
+  const auto& raw_bulk = system.bulkEnergies();
+  if (raw_bulk.size() > static_cast<std::size_t>(kMaxEquationBulkLaws)) {
+    throw std::invalid_argument("bulkEnergies: exceeds maximum law capacity (" +
+                                std::to_string(kMaxEquationBulkLaws) + ")");
+  }
+  std::map<std::string, int> bulk_id_to_idx;
+  for (std::size_t bi = 0; bi < raw_bulk.size(); ++bi) {
+    const auto& law = raw_bulk[bi];
+    const std::string bpath = "bulkEnergies[" + std::to_string(bi) + "]";
+    requireValidIdentifier(law.id(), bpath + ".id");
+    if (bulk_id_to_idx.find(law.id()) != bulk_id_to_idx.end()) {
+      throw std::invalid_argument(bpath + ".id: duplicate bulk energy law '" +
+                                  law.id() + "'");
+    }
+    const auto& lfields = law.fields();
+    if (law.kind() == BulkEnergyKind::DoubleWellZeroOne ||
+        law.kind() == BulkEnergyKind::DoubleWellSymmetric) {
+      if (lfields.size() != 1) {
+        throw std::invalid_argument(bpath +
+                                    ".fields: double-well law requires exactly 1 field");
+      }
+    } else if (law.kind() == BulkEnergyKind::MultiPhaseBarrier) {
+      if (lfields.empty() ||
+          lfields.size() > static_cast<std::size_t>(kMaxBulkLawFields)) {
+        throw std::invalid_argument(
+            bpath + ".fields: barrier law requires 1.." +
+            std::to_string(kMaxBulkLawFields) + " fields");
+      }
+    } else {
+      throw std::invalid_argument(bpath + ": unsupported bulk energy kind");
+    }
+
+    ResolvedBulkEnergy rlaw{};
+    rlaw.id = law.id();
+    rlaw.kind = law.kind();
+    rlaw.version = law.version();
+    detail::BulkLawPod pod{};
+    pod.kind = law.kind();
+    pod.n_fields = static_cast<int>(lfields.size());
+    std::set<std::string> law_seen;
+    for (std::size_t fi = 0; fi < lfields.size(); ++fi) {
+      const auto fit = data->name_to_slot.find(lfields[fi]);
+      if (fit == data->name_to_slot.end()) {
+        throw std::invalid_argument(bpath + ".fields[" + std::to_string(fi) +
+                                    "]: unknown field '" + lfields[fi] + "'");
+      }
+      if (!law_seen.insert(lfields[fi]).second) {
+        throw std::invalid_argument(bpath + ".fields[" + std::to_string(fi) +
+                                    "]: duplicate field '" + lfields[fi] + "'");
+      }
+      rlaw.fields.push_back(lfields[fi]);
+      rlaw.field_slots.push_back(fit->second);
+      pod.field_slots[fi] = fit->second;
+    }
+
+    const double scale = resolveScalarRef(law.scale(), data->parameters,
+                                          seen_fields, bpath + ".scale");
+    if (!std::isfinite(scale) || scale < kZero) {
+      throw std::invalid_argument(
+          bpath + ".scale: must be finite and non-negative");
+    }
+    const double gamma = resolveScalarRef(law.interaction(), data->parameters,
+                                          seen_fields, bpath + ".interaction");
+    if (!std::isfinite(gamma)) {
+      throw std::invalid_argument(bpath + ".interaction: must be finite");
+    }
+    rlaw.scale = scale;
+    rlaw.interaction =
+        (law.kind() == BulkEnergyKind::MultiPhaseBarrier) ? gamma : kZero;
+
+    if (law.kind() == BulkEnergyKind::DoubleWellZeroOne) {
+      pod.double_well = DoubleWell(scale);
+    } else if (law.kind() == BulkEnergyKind::DoubleWellSymmetric) {
+      // MultiPhaseBarrier(scale, 1, 0.0) evaluates scale * (u^4/4 - u^2/2 + 1/4)
+      // == scale * (u^2 - 1)^2 / 4, and deriv() evaluates scale * (u^3 - u).
+      pod.barrier = MultiPhaseBarrier(scale, 1, kZero);
+    } else {
+      pod.barrier =
+          MultiPhaseBarrier(scale, static_cast<int>(lfields.size()), gamma);
+    }
+
+    bulk_id_to_idx[rlaw.id] = static_cast<int>(data->bulk_laws.size());
+    data->resolved_bulk_energies.push_back(std::move(rlaw));
+    data->bulk_laws.push_back(pod);
+  }
+
   // Map equations to canonical slots and enforce one writer per evolved field.
   const auto& raw_eqs = system.equations();
   std::vector<int> slot_to_raw_eq(data->fields.size(), -1);
@@ -742,6 +1051,7 @@ ResolvedSystem resolve(const EquationSystem& system) {
   data->slot_to_eq_index.assign(data->fields.size(), -1);
   data->linear_pack.n_fields = static_cast<int>(data->fields.size());
   std::set<std::string> read_field_set;
+  bool any_reaction_in_system = false;
 
   for (int slot = 0; slot < static_cast<int>(data->fields.size()); ++slot) {
     const auto& rf = data->fields[static_cast<std::size_t>(slot)];
@@ -757,8 +1067,9 @@ ResolvedSystem resolve(const EquationSystem& system) {
     const std::string eq_base = "equations[" + std::to_string(raw_idx) + "]";
     const auto& raw_eq = raw_eqs[static_cast<std::size_t>(raw_idx)];
 
-    const double time_coeff = resolveScalarRef(
-        raw_eq.timeCoefficient(), data->parameters, eq_base + ".timeCoefficient");
+    const double time_coeff =
+        resolveScalarRef(raw_eq.timeCoefficient(), data->parameters,
+                         seen_fields, eq_base + ".timeCoefficient");
     if (!(time_coeff > kZero)) {
       throw std::invalid_argument(eq_base +
                                   ".timeCoefficient: must be strictly positive");
@@ -772,6 +1083,7 @@ ResolvedSystem resolve(const EquationSystem& system) {
     std::vector<detail::ReactionGroupPackPod> target_groups;
     std::vector<DensityGroupInfo> target_group_infos;
     bool has_reaction = false;
+    bool has_bulk_deriv = false;
 
     auto append_to_group = [&](MultiplierKind mkind, double cfac, double k2fac,
                                const detail::LocalReactionPod& pod,
@@ -889,9 +1201,49 @@ ResolvedSystem resolve(const EquationSystem& system) {
       rc.sign = c.sign();
       rc.origin = c.origin();
 
+      auto lookup_bulk_arg = [&](const std::string& rhs_base)
+          -> std::pair<int, int> {
+        const auto bit = bulk_id_to_idx.find(c.bulkLawId());
+        if (bit == bulk_id_to_idx.end()) {
+          throw std::invalid_argument(
+              rhs_base + ".bulkLawId: unknown bulk energy law '" +
+              c.bulkLawId() + "'");
+        }
+        const int law_idx = bit->second;
+        const auto& rlaw =
+            data->resolved_bulk_energies[static_cast<std::size_t>(law_idx)];
+        int arg_idx = -1;
+        for (std::size_t fi = 0; fi < rlaw.fields.size(); ++fi) {
+          if (rlaw.fields[fi] == c.varField()) {
+            arg_idx = static_cast<int>(fi);
+            break;
+          }
+        }
+        if (arg_idx < 0) {
+          throw std::invalid_argument(
+              rhs_base + ".varField: field '" + c.varField() +
+              "' does not belong to bulk energy law '" + c.bulkLawId() + "'");
+        }
+        return {law_idx, arg_idx};
+      };
+
       if (c.kind() == ContributionKind::SelfDiffusion) {
-        const double raw_d = resolveScalarRef(
-            c.diffusivity(), data->parameters, rhs_base + ".coefficient");
+        double raw_d = resolveScalarRef(c.diffusivity(), data->parameters,
+                                        seen_fields, rhs_base + ".coefficient");
+        if (!std::isfinite(raw_d) || raw_d < kZero) {
+          throw std::invalid_argument(
+              rhs_base +
+              ".coefficient: diffusivity/mobility must be finite and non-negative");
+        }
+        if (c.hasFactor()) {
+          const double f2 = resolveScalarRef(c.factor(), data->parameters,
+                                             seen_fields, rhs_base + ".kappa");
+          if (!std::isfinite(f2) || f2 < kZero) {
+            throw std::invalid_argument(
+                rhs_base + ".kappa: must be finite and non-negative");
+          }
+          raw_d = cleanZero(raw_d * f2);
+        }
         const double eff_d = cleanZero(c.sign() * raw_d);
         if (!std::isfinite(eff_d) || eff_d < kZero) {
           throw std::invalid_argument(
@@ -909,8 +1261,22 @@ ResolvedSystem resolve(const EquationSystem& system) {
         read_field_set.insert(rf.name);
         req.rhs.push_back(std::move(rc));
       } else if (c.kind() == ContributionKind::DissipativeBiharmonic) {
-        const double raw_b = resolveScalarRef(
-            c.coefficient(), data->parameters, rhs_base + ".coefficient");
+        double raw_b = resolveScalarRef(c.coefficient(), data->parameters,
+                                        seen_fields, rhs_base + ".coefficient");
+        if (!std::isfinite(raw_b) || raw_b < kZero) {
+          throw std::invalid_argument(
+              rhs_base +
+              ".coefficient: biharmonic/mobility coefficient must be finite and non-negative");
+        }
+        if (c.hasFactor()) {
+          const double f2 = resolveScalarRef(c.factor(), data->parameters,
+                                             seen_fields, rhs_base + ".kappa");
+          if (!std::isfinite(f2) || f2 < kZero) {
+            throw std::invalid_argument(
+                rhs_base + ".kappa: must be finite and non-negative");
+          }
+          raw_b = cleanZero(raw_b * f2);
+        }
         const double eff_b = cleanZero(c.sign() * raw_b);
         if (!std::isfinite(eff_b) || eff_b < kZero) {
           throw std::invalid_argument(
@@ -928,8 +1294,9 @@ ResolvedSystem resolve(const EquationSystem& system) {
         read_field_set.insert(rf.name);
         req.rhs.push_back(std::move(rc));
       } else if (c.kind() == ContributionKind::ScaledLaplacian) {
-        const double raw_a = resolveScalarRef(
-            c.coefficient(), data->parameters, rhs_base + ".coefficient");
+        const double raw_a =
+            resolveScalarRef(c.coefficient(), data->parameters, seen_fields,
+                             rhs_base + ".coefficient");
         const double eff_a = cleanZero(c.sign() * raw_a);
         if (!std::isfinite(eff_a)) {
           throw std::invalid_argument(
@@ -946,8 +1313,91 @@ ResolvedSystem resolve(const EquationSystem& system) {
         if (eff_a != kZero) {
           detail::LocalReactionPod pod{};
           pod.target_slot = slot;
+          pod.eval_kind = detail::LocalTermEvalKind::ScalarExpr;
           pod.scale = kOne;
           pod.expr = bound;
+          append_to_group(MultiplierKind::ScaledLaplacian, kZero, k2_factor,
+                          pod, static_cast<int>(rhs_j), rhs_base);
+        }
+        req.rhs.push_back(std::move(rc));
+      } else if (c.kind() == ContributionKind::BulkDerivative) {
+        if (raw_eq.balance() == BalanceClass::Closed) {
+          throw std::invalid_argument(
+              rhs_base +
+              ": bulk derivative term is incompatible with explicit closed balance");
+        }
+        const auto [law_idx, arg_idx] = lookup_bulk_arg(rhs_base);
+        const auto& rlaw =
+            data->resolved_bulk_energies[static_cast<std::size_t>(law_idx)];
+        const double raw_s =
+            resolveScalarRef(c.coefficient(), data->parameters, seen_fields,
+                             rhs_base + ".coefficient");
+        const double eff_s = cleanZero(c.sign() * raw_s);
+        if (!std::isfinite(eff_s)) {
+          throw std::invalid_argument(
+              rhs_base + ".coefficient: scale must be finite");
+        }
+        const double norm_s = cleanZero(eff_s / time_coeff);
+        if (!std::isfinite(norm_s)) {
+          throw std::invalid_argument(
+              rhs_base + ".coefficient: normalized scale is not finite");
+        }
+        rc.coefficient = eff_s;
+        rc.normalized_coefficient = norm_s;
+        rc.bulk_law_id = rlaw.id;
+        rc.bulk_law_version = rlaw.version;
+        rc.var_field = c.varField();
+        rc.field_deps = rlaw.fields;
+        rc.field_dep_slots = rlaw.field_slots;
+        for (const auto& dep_name : rlaw.fields) {
+          read_field_set.insert(dep_name);
+        }
+        if (eff_s != kZero) {
+          detail::LocalReactionPod pod{};
+          pod.target_slot = slot;
+          pod.eval_kind = detail::LocalTermEvalKind::BulkDerivative;
+          pod.bulk_law_idx = law_idx;
+          pod.bulk_arg_idx = arg_idx;
+          pod.scale = norm_s;
+          append_to_group(MultiplierKind::Identity, kOne, kZero, pod,
+                          static_cast<int>(rhs_j), rhs_base);
+        }
+        has_bulk_deriv = true;
+        req.rhs.push_back(std::move(rc));
+      } else if (c.kind() == ContributionKind::ScaledLaplacianBulkDerivative) {
+        const auto [law_idx, arg_idx] = lookup_bulk_arg(rhs_base);
+        const auto& rlaw =
+            data->resolved_bulk_energies[static_cast<std::size_t>(law_idx)];
+        const double raw_a =
+            resolveScalarRef(c.coefficient(), data->parameters, seen_fields,
+                             rhs_base + ".coefficient");
+        const double eff_a = cleanZero(c.sign() * raw_a);
+        if (!std::isfinite(eff_a)) {
+          throw std::invalid_argument(
+              rhs_base + ".coefficient: scale must be finite");
+        }
+        const double k2_factor = cleanZero(-eff_a / time_coeff);
+        if (!std::isfinite(k2_factor)) {
+          throw std::invalid_argument(
+              rhs_base + ".coefficient: normalized k2 factor is not finite");
+        }
+        rc.coefficient = eff_a;
+        rc.normalized_coefficient = k2_factor;
+        rc.bulk_law_id = rlaw.id;
+        rc.bulk_law_version = rlaw.version;
+        rc.var_field = c.varField();
+        rc.field_deps = rlaw.fields;
+        rc.field_dep_slots = rlaw.field_slots;
+        for (const auto& dep_name : rlaw.fields) {
+          read_field_set.insert(dep_name);
+        }
+        if (eff_a != kZero) {
+          detail::LocalReactionPod pod{};
+          pod.target_slot = slot;
+          pod.eval_kind = detail::LocalTermEvalKind::BulkDerivative;
+          pod.bulk_law_idx = law_idx;
+          pod.bulk_arg_idx = arg_idx;
+          pod.scale = kOne;
           append_to_group(MultiplierKind::ScaledLaplacian, kZero, k2_factor,
                           pod, static_cast<int>(rhs_j), rhs_base);
         }
@@ -968,11 +1418,13 @@ ResolvedSystem resolve(const EquationSystem& system) {
 
         detail::LocalReactionPod rx_pod{};
         rx_pod.target_slot = slot;
+        rx_pod.eval_kind = detail::LocalTermEvalKind::ScalarExpr;
         rx_pod.scale = scale;
         rx_pod.expr = bound;
         append_to_group(MultiplierKind::Identity, kOne, kZero, rx_pod,
                         static_cast<int>(rhs_j), rhs_base);
         has_reaction = true;
+        any_reaction_in_system = true;
         req.rhs.push_back(std::move(rc));
       } else {
         throw std::invalid_argument(rhs_base + ": unsupported contribution kind");
@@ -980,7 +1432,13 @@ ResolvedSystem resolve(const EquationSystem& system) {
     }
 
     if (raw_eq.balance() == BalanceClass::Auto) {
-      req.balance = has_reaction ? BalanceClass::Driven : BalanceClass::Closed;
+      if (has_reaction) {
+        req.balance = BalanceClass::Driven;
+      } else if (has_bulk_deriv) {
+        req.balance = BalanceClass::Unspecified;
+      } else {
+        req.balance = BalanceClass::Closed;
+      }
     } else {
       req.balance = raw_eq.balance();
     }
@@ -999,6 +1457,25 @@ ResolvedSystem resolve(const EquationSystem& system) {
         static_cast<int>(data->equations.size());
     data->equations.push_back(std::move(req));
     data->write_fields.push_back(rf.name);
+  }
+
+  if (!system.hasExplicitEnergyPolicy()) {
+    if (!data->bulk_laws.empty()) {
+      data->energy_policy = any_reaction_in_system
+                                ? EnergyPolicy::Diagnostic
+                                : EnergyPolicy::Dissipation;
+    } else {
+      data->energy_policy = EnergyPolicy::None;
+    }
+  } else {
+    data->energy_policy = system.energyPolicy();
+    if (!data->bulk_laws.empty() &&
+        data->energy_policy == EnergyPolicy::Dissipation &&
+        any_reaction_in_system) {
+      throw std::invalid_argument(
+          "energyPolicy: Dissipation policy is incompatible with driven "
+          "equation containing local reaction/source terms");
+    }
   }
 
   for (const auto& rf : data->fields) {
