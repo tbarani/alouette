@@ -175,6 +175,19 @@ int main(int argc, char** argv) {
               "SSI same-definition restore matches uninterrupted trajectory");
     }
 
+    if (device) {
+      s_rst.saveCheckpoint(ckpt_ssi);
+      alouette::StabilizedSemiImplicit back(grid, *ref_model, 0.01, opaque);
+      back.loadCheckpoint(ckpt_ssi);
+      s_ref.step();
+      back.step();
+      require(back.time() == s_ref.time(), "Device to Host SSI clock mismatch");
+      for (int a = 0; a < s_ref.nFields(); ++a) {
+        require(globalMaxDiff(s_ref.field(a), back.field(a), world) <= 1e-12,
+                "Device to Host SSI continuation mismatch");
+      }
+    }
+
     // ---- Incompatible model/solver refusals (transactional) ----
     // 1) Altered biharmonic coefficient.
     {
@@ -314,6 +327,22 @@ int main(int argc, char** argv) {
       for (int a = 0; a < a_ref.nFields(); ++a) {
         require(globalMaxDiff(a_ref.field(a), a_after[a], world) <= 1e-12,
                 "ABM same-definition restore matches uninterrupted trajectory");
+      }
+
+      if (device) {
+        a_rst.saveCheckpoint(ckpt_abm);
+        alouette::AdamsBashforthMoulton back(grid, *ref_model, 0.01, opaque);
+        back.setCorrectorSteps(1);
+        back.loadCheckpoint(ckpt_abm);
+        for (int step = 0; step < 2; ++step) {
+          back.step();
+          a_ref.step();
+          require(back.time() == a_ref.time(), "Device to Host ABM clock mismatch");
+          for (int a = 0; a < a_ref.nFields(); ++a) {
+            require(globalMaxDiff(a_ref.field(a), back.field(a), world) <= 1e-12,
+                    "Device to Host ABM history mismatch");
+          }
+        }
       }
 
       alouette::AdamsBashforthMoulton a_bad_ord(grid, *ref_model, 0.01, opaque);

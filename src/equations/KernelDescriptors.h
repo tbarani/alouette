@@ -189,6 +189,7 @@ struct ReactionGroupPackPod {
   double const_factor{1.0};  ///< Constant multiplier term (`1.0` for `Identity`).
   double k2_factor{0.0};  ///< Multiplier term for \verbatim |k|^2 \endverbatim.
   int n_terms{0};  ///< Active term count in `[0, kMaxEquationReactionsPerTarget]`.
+  bool repeated_reaction{false};  ///< Resolver proved identical pure local terms.
   LocalReactionPod terms[kMaxEquationReactionsPerTarget]{};  ///< Ordered terms.
 
   /**
@@ -251,7 +252,8 @@ struct ResolvedSystemData {
 /**
  * \brief Launch portable Kokkos evaluation for one density group (expressions + bulk derivatives).
  *
- * Launches per-term kernels so each device lambda captures only a small
+ * Identical local reactions share one traversal. Otherwise launch per-term
+ * kernels so each device lambda captures only a small
  * trivially-copyable pack (`BulkLawPod` or `LocalReactionPod`, well below
  * GPU kernel-argument limits). When `assign_first` is true, term 0 overwrites
  * `out` directly without a separate zeroing pass.
@@ -280,6 +282,23 @@ void evalDensityGroupPack(const ReactionGroupPackPod& group,
           KOKKOS_LAMBDA(const std::size_t idx) { out[idx] = 0.0; });
       Exec().fence();
     }
+    return;
+  }
+  if (group.repeated_reaction) {
+    const auto term = group.terms[0];
+    const int count = group.n_terms;
+    Kokkos::parallel_for(
+        "alouette::equations::repeatedReaction", RangePolicy<Exec>(0, n_cells),
+        KOKKOS_LAMBDA(const std::size_t idx) {
+          const double value = term.evalScaled(u, idx);
+          // Keep the original addition order, including a pre-existing density.
+          double sum = assign_first ? value : out[idx] + value;
+          for (int t = 1; t < count; ++t) {
+            sum += value;
+          }
+          out[idx] = sum;
+        });
+    Exec().fence();
     return;
   }
   for (int t = 0; t < group.n_terms; ++t) {

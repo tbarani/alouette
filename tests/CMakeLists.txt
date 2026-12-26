@@ -2656,7 +2656,35 @@ target_link_libraries(test_equation_restart PRIVATE alouette_core MPI::MPI_CXX)
 add_test(NAME eq.restart_identity COMMAND test_equation_restart)
 set_tests_properties(eq.restart_identity PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+add_executable(test_equation_device_matrix test_equation_device_matrix.cxx)
+target_link_libraries(test_equation_device_matrix PRIVATE alouette_core MPI::MPI_CXX)
+if(NOT ALOUETTE_WITH_GPU)
+  add_test(NAME eq.host_2d_matrix COMMAND test_equation_device_matrix native_2d 1)
+  add_test(NAME eq.host_3d_matrix COMMAND test_equation_device_matrix native_3d 4)
+  set_tests_properties(eq.host_2d_matrix eq.host_3d_matrix PROPERTIES
+    TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  set_tests_properties(eq.host_3d_matrix PROPERTIES DEPENDS eq.host_2d_matrix)
+endif()
 if(ALOUETTE_WITH_GPU)
+  add_test(NAME eq.device_2d_matrix COMMAND test_equation_device_matrix 2d 1)
+  add_test(NAME eq.device_3d_matrix COMMAND test_equation_device_matrix 3d 4)
+  add_test(NAME eq.device_residency_matrix COMMAND test_equation_device_matrix residency 1)
+  set_tests_properties(eq.device_2d_matrix eq.device_3d_matrix eq.device_residency_matrix
+    PROPERTIES TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  set_tests_properties(eq.device_3d_matrix eq.device_residency_matrix
+    PROPERTIES DEPENDS eq.device_2d_matrix)
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME eq.device_mpi_2d_matrix
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_device_matrix> mpi_2d 1)
+    add_test(NAME eq.device_mpi_3d_matrix
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_device_matrix> mpi_3d 4)
+    set_tests_properties(eq.device_mpi_2d_matrix eq.device_mpi_3d_matrix PROPERTIES
+      TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    set_tests_properties(eq.device_mpi_2d_matrix PROPERTIES DEPENDS eq.device_3d_matrix)
+    set_tests_properties(eq.device_mpi_3d_matrix PROPERTIES DEPENDS eq.device_mpi_2d_matrix)
+  endif()
   add_executable(test_equation_device_symbols test_equation_device_symbols.cxx)
   target_include_directories(test_equation_device_symbols PRIVATE "${PROJECT_SOURCE_DIR}/src")
   target_link_libraries(test_equation_device_symbols PRIVATE alouette_core)

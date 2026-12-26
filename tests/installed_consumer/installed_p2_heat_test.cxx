@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 
 namespace {
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
@@ -38,6 +39,10 @@ int main(int argc, char** argv) {
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
+  const bool device = argc == 2 && std::string(argv[1]) == "--device";
+  if (device) {
+    alouette::Runtime::configureDevice(alouette::Runtime::mpiComm(), true);
+  }
   alouette::Runtime::init(argc, argv);
   int rc = 0;
   {
@@ -61,10 +66,13 @@ int main(int argc, char** argv) {
       void* opaque_world =
           reinterpret_cast<void*>(MPI_COMM_WORLD);  // MPI_Comm handle as void*
       alouette::SpectralGrid grid(kNx, kNy, kTwoPi, 2.0 * kTwoPi);
-      alouette::StabilizedSemiImplicit solver(grid, *model, kH, opaque_world);
+      alouette::StabilizedSemiImplicit solver(
+          grid, *model, kH, opaque_world, alouette::FftKind::R2C,
+          device ? alouette::ExecutionKind::Device : alouette::ExecutionKind::Host);
 
       const auto& g = solver.grid();
-      auto& f = solver.field(0);
+      auto state = solver.stageHostState();
+      auto& f = state.front();
       for (int j = 0; j < f.extent(1); ++j) {
         const double y = (solver.localY0() + j) * g.dy;
         for (int i = 0; i < f.extent(0); ++i) {
@@ -72,7 +80,9 @@ int main(int argc, char** argv) {
           f.host(i, j, 0) = 1.2 + 0.4 * std::cos(kKx * x + kKy * y);
         }
       }
+      solver.field(0).copyFrom(f);
       solver.step();
+      f.copyFrom(solver.field(0));
 
       const double gain = 1.0 / (1.0 + kH * kD * kQ / kC);
       const double shift = kH * kSrc / kC;
@@ -83,7 +93,8 @@ int main(int argc, char** argv) {
           const double x = (solver.localX0() + i) * g.dx;
           const double exact =
               (1.2 + shift) + 0.4 * gain * std::cos(kKx * x + kKy * y);
-          local_err = std::fmax(local_err, std::fabs(f.host(i, j, 0) - exact));
+          const double error = std::fabs(f.host(i, j, 0) - exact);
+          local_err = std::isfinite(error) ? std::fmax(local_err, error) : HUGE_VAL;
         }
       }
       double global_err = 0.0;

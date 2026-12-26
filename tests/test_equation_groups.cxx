@@ -572,6 +572,17 @@ int main(int argc, char** argv) {
     if (rank == 0) {
       testPlanGroupingAndGuards();
       testDensityGroupInputBounds();
+      {
+        alouette::EquationSystem sys("repeated");
+        sys.addField("u", alouette::FieldLayout::Nonconserved)
+            .addEquation(alouette::Equation("u", 1.0)
+                             .add(alouette::reaction("u"))
+                             .add(alouette::reaction("u"))
+                             .add(alouette::reaction("2*u")));
+        const auto resolved = alouette::resolve(sys);
+        const auto& group = alouette::detail::resolvedData(resolved).reaction_groups.front();
+        require(!group.repeated_reaction, "a repeated prefix cannot fuse a mixed group");
+      }
     }
     testGroupModesOracle(world);
     testCoexistenceCountsAnd3D(world);

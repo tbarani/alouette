@@ -1460,7 +1460,18 @@ ResolvedSystem resolve(const EquationSystem& system) {
 
     data->slot_group_offset[slot] = static_cast<int>(data->reaction_groups.size());
     data->slot_group_count[slot] = static_cast<int>(target_groups.size());
-    for (auto& gp : target_groups) {
+    for (std::size_t g = 0; g < target_groups.size(); ++g) {
+      auto& gp = target_groups[g];
+      const auto& indices = target_group_infos[g].rhs_indices;
+      const auto& first = rhs[indices.front()];
+      // The target, time coefficient and parameter environment are shared.
+      // Require identical bindings, not just the same spectral multiplier.
+      gp.repeated_reaction = indices.size() > 1 && first.kind() == ContributionKind::LocalReaction &&
+          std::all_of(indices.begin() + 1, indices.end(), [&](int i) {
+            const auto& term = rhs[i];
+            return term.kind() == first.kind() && term.sign() == first.sign() &&
+                   term.expr() == first.expr() && term.deps() == first.deps();
+          });
       data->reaction_groups.push_back(gp);
     }
     req.density_groups = std::move(target_group_infos);

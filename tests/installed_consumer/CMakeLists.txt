@@ -54,6 +54,20 @@ if(MPIEXEC_EXECUTABLE)
 endif()
 
 add_executable(installed_p4_system_test installed_p4_system_test.cxx)
+if(ALOUETTE_WITH_GPU)
+  foreach(fixture IN ITEMS p2_heat p4_system)
+    set(test_name eq.installed_${fixture}_device)
+    add_test(NAME ${test_name} COMMAND installed_${fixture}_test --device)
+    set_tests_properties(${test_name} PROPERTIES TIMEOUT 90 LABELS gpu
+      RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    if(MPIEXEC_EXECUTABLE)
+      add_test(NAME ${test_name}_mpi COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
+        $<TARGET_FILE:installed_${fixture}_test> --device)
+      set_tests_properties(${test_name}_mpi PROPERTIES TIMEOUT 90 LABELS "mpi;gpu"
+        RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    endif()
+  endforeach()
+endif()
 target_link_libraries(installed_p4_system_test PRIVATE alouette::core MPI::MPI_CXX)
 add_test(NAME eq.installed_system COMMAND installed_p4_system_test)
 set_tests_properties(eq.installed_system PROPERTIES

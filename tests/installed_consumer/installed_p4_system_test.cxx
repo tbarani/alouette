@@ -77,6 +77,11 @@ int main(int argc, char** argv) {
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
+  const bool device = argc == 2 && std::string(argv[1]) == "--device";
+  if (device) {
+    alouette::Runtime::configureDevice(alouette::Runtime::mpiComm(), true);
+  }
+  const auto exec = device ? alouette::ExecutionKind::Device : alouette::ExecutionKind::Host;
   alouette::Runtime::init(argc, argv);
   int rc = 0;
   {
@@ -112,17 +117,18 @@ int main(int argc, char** argv) {
               "driven CH conservesMass must be false");
 
       // Two concurrent solvers + legacy reference sharing MPI_COMM_WORLD.
-      alouette::StabilizedSemiImplicit s_closed(grid, *ch_model, 0.05,
-                                                opaque_world);
+      constexpr auto kind = alouette::FftKind::R2C;
+      alouette::StabilizedSemiImplicit s_closed(grid, *ch_model, 0.05, opaque_world, kind, exec);
       alouette::StabilizedSemiImplicit s_gen(grid, *gen_model, 0.05,
                                              opaque_world);
-      alouette::StabilizedSemiImplicit s_driven(grid, *drv_model, 0.02,
-                                                opaque_world);
+      alouette::StabilizedSemiImplicit s_driven(grid, *drv_model, 0.02, opaque_world, kind, exec);
 
-      auto& f_c = s_closed.field(0);
+      auto closed = s_closed.stageHostState();
+      auto driven = s_driven.stageHostState();
+      auto& f_c = closed.front();
       auto& f_g = s_gen.field(0);
-      auto& d_c = s_driven.field(c_slot);
-      auto& d_t = s_driven.field(t_slot);
+      auto& d_c = driven[c_slot];
+      auto& d_t = driven[t_slot];
       for (int j = 0; j < f_c.extent(1); ++j) {
         const double y =
             kTwoPi * (s_closed.localY0() + j) / s_closed.grid().Ny;
@@ -137,20 +143,25 @@ int main(int argc, char** argv) {
         }
       }
 
+      s_closed.field(0).copyFrom(f_c);
+      s_driven.field(c_slot).copyFrom(d_c);
+      s_driven.field(t_slot).copyFrom(d_t);
       const double d_mean0 = globalMean(d_c, cells, MPI_COMM_WORLD);
       for (int step = 0; step < 3; ++step) {
         s_closed.step();
         s_gen.step();
       }
       s_driven.step();
+      f_c.copyFrom(s_closed.field(0));
+      d_c.copyFrom(s_driven.field(c_slot));
       const double d_mean1 = globalMean(d_c, cells, MPI_COMM_WORLD);
 
       // Verify closed parity against generated spinodal_ch.
       double local_diff = 0.0;
       for (int j = 0; j < f_c.extent(1); ++j) {
         for (int i = 0; i < f_c.extent(0); ++i) {
-          local_diff = std::fmax(local_diff,
-                                 std::fabs(f_c.host(i, j, 0) - f_g.host(i, j, 0)));
+          const double error = std::fabs(f_c.host(i, j, 0) - f_g.host(i, j, 0));
+          local_diff = std::isfinite(error) ? std::fmax(local_diff, error) : HUGE_VAL;
         }
       }
       double global_diff = 0.0;
@@ -166,7 +177,9 @@ int main(int argc, char** argv) {
           d_t.host(i, j, 0) = 2.4;
         }
       }
+      s_driven.field(t_slot).copyFrom(d_t);
       s_driven.step();
+      d_c.copyFrom(s_driven.field(c_slot));
       const double d_mean2 = globalMean(d_c, cells, MPI_COMM_WORLD);
       require(d_mean1 > d_mean0 && (d_mean2 - d_mean1) > (d_mean1 - d_mean0),
               "driven CH production must track updated frozen T");
