@@ -48,7 +48,7 @@ spack:
     local: $HOME/projects/spack/var/spack/repos/spack_repo/local
   specs:
   - cmake@3.28
-  - openmpi@4.1
+  - openmpi@5.0
   - kokkos@4 +openmp ~cuda ~rocm ~sycl
   - local.heffte@2.4.1 ~fftw ~cuda ~mkl +avx +avx512
   - hdf5@1.14 +mpi ~cxx ~fortran
@@ -57,6 +57,11 @@ spack:
   - py-pybind11@3
   - py-numpy
   - py-mpi4py
+  concretizer:
+    unify: true
   view: true
   config:
     connect_timeout: 60
+  packages:
+    openmpi:
+      require: ['@5.0.10']
