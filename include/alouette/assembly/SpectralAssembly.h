@@ -49,6 +49,10 @@ class SpectralModel final : public Model {
   EnergyPolicy energyPolicy() const noexcept;
   /// \return True when the resolved system declares an energy functional.
   bool hasEnergy() const noexcept;
+  /// \return True if any evolved field carries two or more density multiplier groups.
+  bool hasMultiGroupDensity() const noexcept;
+  /// \return Total active density multiplier groups across all evolved fields.
+  std::size_t densityGroupCount() const noexcept;
   /// \return Deterministic human-readable summary of the assembled plan.
   std::string planSummary() const;
 

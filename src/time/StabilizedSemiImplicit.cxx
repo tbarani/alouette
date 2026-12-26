@@ -56,6 +56,29 @@ AbmSourceCacheState& abmSourceCacheState() {
   return state;
 }
 
+struct StepOpsRegistryState {
+  std::mutex mutex;
+  std::unordered_map<const StabilizedSemiImplicit*, const StepOpsBase*> entries;
+};
+
+StepOpsRegistryState& stepOpsRegistry() {
+  static StepOpsRegistryState state;
+  return state;
+}
+
+void registerStepOps(const StabilizedSemiImplicit* solver,
+                     const StepOpsBase* ops) {
+  auto& reg = stepOpsRegistry();
+  std::lock_guard<std::mutex> lock(reg.mutex);
+  reg.entries[solver] = ops;
+}
+
+void unregisterStepOps(const StabilizedSemiImplicit* solver) noexcept {
+  auto& reg = stepOpsRegistry();
+  std::lock_guard<std::mutex> lock(reg.mutex);
+  reg.entries.erase(solver);
+}
+
 thread_local const StabilizedSemiImplicit* tls_source_cache_solver = nullptr;
 thread_local double tls_source_cache_time = 0.0;
 
@@ -303,6 +326,16 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     step_ops_ = detail::makeStepOps(exec, grid_, std::move(hooks), kind, std::move(plan));
   });
   step_ops_->has_energy = (assembled == nullptr) ? true : assembled->hasEnergy();
+  detail::registerStepOps(this, step_ops_.get());
+  if (assembled != nullptr) {
+    const auto& rdata = detail::resolvedData(assembled->resolvedSystem());
+    step_ops_->use_grouped_density = true;
+    step_ops_->density_groups = rdata.reaction_groups;
+    for (int a = 0; a < nf; ++a) {
+      step_ops_->slot_group_offset[a] = rdata.slot_group_offset[a];
+      step_ops_->slot_group_count[a] = rdata.slot_group_count[a];
+    }
+  }
   const FieldResidency residency = step_ops_->residency();
   const auto [nx, ny, nz] = real_shape;
   const auto [snx, sny, snz] = spectral_shape;
@@ -425,13 +458,16 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
                                 step_ops_->k2, Lhat_[a], Phat_[a]);
     } else {
       model_->linearSymbol(a, grid_, Lhat_[a]);
-      model_->nonlinearSymbol(a, grid_, Phat_[a]);
+      if (!step_ops_->use_grouped_density) {
+        model_->nonlinearSymbol(a, grid_, Phat_[a]);
+      }
     }
   }
   });
 }
 
 StabilizedSemiImplicit::~StabilizedSemiImplicit() {
+  detail::unregisterStepOps(this);
   detail::eraseAbmSourceCache(this);
 }
 
@@ -508,12 +544,19 @@ SolverWorkload StabilizedSemiImplicit::workloadReport() const {
   // total multiplies by (1 + corrector_steps); step() multiplies by substeps.
   report.state_forward = nf;
   report.band_limit_inverse = nf;
-  report.nonlinear_forward = evolving_fields;
+  report.nonlinear_forward =
+      step_ops_->use_grouped_density ? step_ops_->density_groups.size()
+                                     : evolving_fields;
   report.state_inverse = evolving_fields;
   report.derivative_inverse = deriv_inverses;
   report.flux_forward = active_flux_fields *
                         static_cast<std::size_t>(derivs_.dim);
   report.source_forward = model_->hasSource() ? evolving_fields : 0;
+  report.grouped_density = step_ops_->use_grouped_density;
+  report.density_groups =
+      step_ops_->use_grouped_density ? step_ops_->density_groups.size() : 0;
+  report.hoist_substep_state_fft =
+      (report.substeps > 1 && fftKind() == FftKind::R2C);
   return report;
 }
 
@@ -616,10 +659,12 @@ void StabilizedSemiImplicit::forwardState() {
 }
 
 void StabilizedSemiImplicit::forward(const Field<double>& in, Spectrum& out) const {
+  ++step_ops_->executed_forwards;
   step_ops_->fft.forwardUnchecked(in, out);
 }
 
 void StabilizedSemiImplicit::inverse(const Spectrum& in, Field<double>& out) const {
+  ++step_ops_->executed_inverses;
   step_ops_->fft.inverseUnchecked(in, out);
 }
 
@@ -662,38 +707,65 @@ void StabilizedSemiImplicit::computeNhat(double t) {
     }
   }
 
-  // Local nonlinear densities n_a(u). The derivative-taking overload is used
-  // only when the model asked for it; its base implementation forwards to the
-  // two-argument one, so both paths are the same code for every existing model.
-  if (step_ops_->model.has_value()) {
-    const auto& dev_model = *step_ops_->model;
-    auto eval_density = [&] {
-      if (need_derivs_) {
-        dev_model.density3(dev_model.parameters.get(), step_ops_->band, derivs_.grad,
-                           derivs_.lap, step_ops_->density);
-      } else {
-        dev_model.density(dev_model.parameters.get(), step_ops_->band, step_ops_->density);
+  if (step_ops_->use_grouped_density) {
+    // Grouped-density path: evaluate each exact-key multiplier group from the
+    // shared band-limited snapshot ublView(), transform, and accumulate with
+    // one fused filter + scale + assign/add kernel.
+    for (int a = 0; a < nf; ++a) {
+      if (caps_[static_cast<std::size_t>(a)].frozen) {
+        continue;
       }
-    };
-    if (dev_model.can_fail_locally) {
-      cudaGuard("CUDA nonlinear density", eval_density);
-    } else {
-      eval_density();
+      const int g_count = step_ops_->slot_group_count[a];
+      if (g_count == 0) {
+        step_ops_->zeroSpectrum(nhat_[a]);
+        continue;
+      }
+      const int g_begin = step_ops_->slot_group_offset[a];
+      for (int g = 0; g < g_count; ++g) {
+        const auto& group =
+            step_ops_->density_groups[static_cast<std::size_t>(g_begin + g)];
+        detail::evalAssembledDensityGroup(group, ublView(), nloc_[a],
+                                          execution());
+        forward(nloc_[a], *work_hat_);
+        step_ops_->accumulateFilteredScaled(*work_hat_, nhat_[a], dealias_,
+                                            group.const_factor, group.k2_factor,
+                                            g == 0);
+      }
     }
-  } else if (need_derivs_) {
-    model_->explicitRhs(ublView(), derivs_, nlocView());
   } else {
-    model_->explicitRhs(ublView(), nlocView());
-  }
-
-  // Spectral explicit term Nhat_a = P_a . FFT(n_a).
-  for (int a = 0; a < nf; ++a) {
-    if (caps_[static_cast<std::size_t>(a)].frozen) {
-      continue;
+    // Local nonlinear densities n_a(u). The derivative-taking overload is used
+    // only when the model asked for it; its base implementation forwards to the
+    // two-argument one, so both paths are the same code for every existing model.
+    if (step_ops_->model.has_value()) {
+      const auto& dev_model = *step_ops_->model;
+      auto eval_density = [&] {
+        if (need_derivs_) {
+          dev_model.density3(dev_model.parameters.get(), step_ops_->band, derivs_.grad,
+                             derivs_.lap, step_ops_->density);
+        } else {
+          dev_model.density(dev_model.parameters.get(), step_ops_->band, step_ops_->density);
+        }
+      };
+      if (dev_model.can_fail_locally) {
+        cudaGuard("CUDA nonlinear density", eval_density);
+      } else {
+        eval_density();
+      }
+    } else if (need_derivs_) {
+      model_->explicitRhs(ublView(), derivs_, nlocView());
+    } else {
+      model_->explicitRhs(ublView(), nlocView());
     }
-    forward(nloc_[a], nhat_[a]);
-    applyDealias(nhat_[a]);
-    step_ops_->multiply(nhat_[a], Phat_[a]);
+
+    // Spectral explicit term Nhat_a = P_a . FFT(n_a).
+    for (int a = 0; a < nf; ++a) {
+      if (caps_[static_cast<std::size_t>(a)].frozen) {
+        continue;
+      }
+      forward(nloc_[a], nhat_[a]);
+      applyDealias(nhat_[a]);
+      step_ops_->multiply(nhat_[a], Phat_[a]);
+    }
   }
 
   // Flux-divergence terms (audit F02, D3). Added AFTER the P_a multiply above
@@ -841,6 +913,34 @@ detail::StepOpsBase* StabilizedSemiImplicit::stepOps() noexcept {
 const detail::StepOpsBase* StabilizedSemiImplicit::stepOps() const noexcept {
   return step_ops_.get();
 }
+
+namespace detail {
+
+ExecutedTransformCounts executedTransformCounts(
+    const StabilizedSemiImplicit& solver) noexcept {
+  auto& reg = stepOpsRegistry();
+  std::lock_guard<std::mutex> lock(reg.mutex);
+  const auto it = reg.entries.find(&solver);
+  if (it == reg.entries.end() || it->second == nullptr) {
+    return {};
+  }
+  return ExecutedTransformCounts{it->second->executed_forwards,
+                                 it->second->executed_inverses};
+}
+
+void resetExecutedTransformCounts(
+    const StabilizedSemiImplicit& solver) noexcept {
+  auto& reg = stepOpsRegistry();
+  std::lock_guard<std::mutex> lock(reg.mutex);
+  const auto it = reg.entries.find(&solver);
+  if (it == reg.entries.end() || it->second == nullptr) {
+    return;
+  }
+  it->second->executed_forwards = 0;
+  it->second->executed_inverses = 0;
+}
+
+}  // namespace detail
 
 detail::DeviceStep* StabilizedSemiImplicit::cudaStep() noexcept {
 #ifdef ALOUETTE_HAVE_GPU

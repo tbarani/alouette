@@ -39,6 +39,28 @@ std::size_t SolverWorkload::transformsPerStep() const {
   return inner * correctors * transformsPerAdvance();
 }
 
+std::size_t SolverWorkload::stageTransformsPerEvaluation() const {
+  return band_limit_inverse + nonlinear_forward + derivative_inverse +
+         flux_forward + source_forward;
+}
+
+std::size_t SolverWorkload::exactTransformsPerStep() const {
+  const std::size_t inner = static_cast<std::size_t>(substeps > 0 ? substeps : 1);
+  const std::size_t corr =
+      static_cast<std::size_t>(corrector_steps > 0 ? corrector_steps : 0);
+  const std::size_t state_roundtrips =
+      hoist_substep_state_fft ? (state_forward + state_inverse)
+                              : inner * (state_forward + state_inverse);
+  const std::size_t evals_per_substep = 1 + corr;
+  const std::size_t stage_no_src = band_limit_inverse + nonlinear_forward +
+                                   derivative_inverse + flux_forward;
+  const std::size_t src_evals_per_substep =
+      (corr >= 2 && source_forward > 0) ? 2 : evals_per_substep;
+  return state_roundtrips +
+         inner * (evals_per_substep * stage_no_src +
+                  src_evals_per_substep * source_forward);
+}
+
 std::string formatWorkloadReport(const SolverWorkload& report) {
   std::ostringstream out;
   out.imbue(std::locale::classic());

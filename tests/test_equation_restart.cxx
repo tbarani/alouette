@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright 2026 Tommaso Barani
+/**
+ * \file test_equation_restart.cxx
+ * \brief P3 verification: direct HDF5 checkpoint save/restore and transactional
+ *        identity refusals for multi-group assembled SSI and ABM solvers.
+ * \author Tommaso Barani
+ */
+
+#include "alouette/assembly/SpectralAssembly.h"
+#include "alouette/core/Runtime.h"
+#include "alouette/core/SpectralGrid.h"
+#include "alouette/equations/Equation.h"
+#include "alouette/equations/EquationSystem.h"
+#include "alouette/time/AdamsBashforthMoulton.h"
+#include "alouette/time/StabilizedSemiImplicit.h"
+
+#include <mpi.h>
+
+#include <cmath>
+#include <cstdio>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+
+namespace {
+
+constexpr double kTwoPi = 2.0 * std::numbers::pi;
+
+/**
+ * \brief Throw when an assertion fails.
+ * \param condition Required condition.
+ * \param msg       Diagnostic description.
+ */
+void require(bool condition, const std::string& msg) {
+  if (!condition) {
+    throw std::runtime_error("test_equation_restart failed: " + msg);
+  }
+}
+
+/**
+ * \brief Global maximum absolute difference between two distributed fields.
+ * \param a    First field.
+ * \param b    Second field.
+ * \param comm MPI communicator.
+ * \return Global maximum `|a - b|`.
+ */
+double globalMaxDiff(const alouette::Field<double>& a,
+                     const alouette::Field<double>& b, MPI_Comm comm) {
+  double local = 0.0;
+  for (int k = 0; k < a.extent(2); ++k) {
+    for (int j = 0; j < a.extent(1); ++j) {
+      for (int i = 0; i < a.extent(0); ++i) {
+        local = std::fmax(local, std::fabs(a.host(i, j, k) - b.host(i, j, k)));
+      }
+    }
+  }
+  double global = 0.0;
+  MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_MAX, comm);
+  return global;
+}
+
+/**
+ * \brief Build the reference multi-group assembled model.
+ * \return Owning `SpectralModel`.
+ */
+std::unique_ptr<alouette::SpectralModel> makeRefModel() {
+  alouette::EquationSystem sys("eq_restart_ref");
+  sys.addField("c", alouette::FieldLayout::Conserved);
+  sys.addInput("T", alouette::FieldLayout::Nonconserved);
+  sys.addEquation(alouette::Equation("c", 1.0)
+                      .add(alouette::biharmonic(0.09))
+                      .add(alouette::scaledLaplacian(0.6, "0.8*c"))
+                      .add(alouette::reaction("0.2*(T - c)")));
+  return alouette::assembleSpectral(sys);
+}
+
+/**
+ * \brief Seed initial fields using global offsets from `solver.grid()`.
+ * \param s     Target solver.
+ * \param model Assembled model for semantic slot lookup.
+ */
+void seedFields(alouette::StabilizedSemiImplicit& s,
+                const alouette::SpectralModel& model) {
+  const int sc = model.fieldSlot("c");
+  const int st = model.fieldSlot("T");
+  for (int j = 0; j < s.field(sc).extent(1); ++j) {
+    const double y = (s.localY0() + j) * s.grid().dy;
+    for (int i = 0; i < s.field(sc).extent(0); ++i) {
+      const double x = (s.localX0() + i) * s.grid().dx;
+      s.field(sc).host(i, j, 0) = 0.4 + 0.05 * std::cos(x + y);
+      s.field(st).host(i, j, 0) = 1.2 + 0.1 * std::sin(x);
+    }
+  }
+}
+
+/**
+ * \brief Assert `loadCheckpoint` throws and leaves solver fields and clock unchanged.
+ * \param solver Solver attempting an incompatible restore.
+ * \param path   Checkpoint file path.
+ * \param comm   MPI communicator.
+ * \param label  Failure case label.
+ */
+void requireRefusedRestore(alouette::StabilizedSemiImplicit& solver,
+                           const std::string& path, MPI_Comm comm,
+                           const std::string& label) {
+  const alouette::Field<double> f0_before(solver.field(0));
+  const alouette::Field<double> f1_before(solver.field(1));
+  const double t_before = solver.time();
+  bool threw = false;
+  try {
+    solver.loadCheckpoint(path);
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  require(threw, label + ": expected incompatible restart refusal");
+  require(solver.time() == t_before, label + ": clock unchanged on refusal");
+  require(globalMaxDiff(solver.field(0), f0_before, comm) == 0.0 &&
+              globalMaxDiff(solver.field(1), f1_before, comm) == 0.0,
+          label + ": fields unchanged on refusal");
+}
+
+}  // namespace
+
+/**
+ * \brief Entry point for P3 direct checkpoint restart-identity checks.
+ * \param argc Argument count forwarded to Runtime::init.
+ * \param argv Argument vector forwarded to Runtime::init.
+ * \return 0 on success, 1 on failure.
+ */
+int main(int argc, char** argv) {
+  alouette::Runtime::init(argc, argv);
+  MPI_Comm world = reinterpret_cast<MPI_Comm>(
+      alouette::Runtime::mpiComm());  // MPI_Comm handle as void*
+  int rank = 0;
+  int np = 1;
+  MPI_Comm_rank(world, &rank);
+  MPI_Comm_size(world, &np);
+  void* opaque = reinterpret_cast<void*>(world);  // MPI_Comm handle as void*
+
+  const std::string ckpt_ssi =
+      "eq_restart_ssi_np" + std::to_string(np) + ".h5";
+  const std::string ckpt_abm =
+      "eq_restart_abm_np" + std::to_string(np) + ".h5";
+
+  int rc = 0;
+  try {
+    alouette::SpectralGrid grid(16, 16, kTwoPi, kTwoPi);
+    auto ref_model = makeRefModel();
+
+    // ---- Same-definition SSI save/restore ----
+    alouette::StabilizedSemiImplicit s_ref(grid, *ref_model, 0.01, opaque);
+    seedFields(s_ref, *ref_model);
+    s_ref.step();
+    s_ref.step();
+    s_ref.saveCheckpoint(ckpt_ssi);
+
+    alouette::StabilizedSemiImplicit s_rst(grid, *ref_model, 0.01, opaque);
+    s_rst.loadCheckpoint(ckpt_ssi);
+    s_ref.step();
+    s_rst.step();
+    require(globalMaxDiff(s_ref.field(ref_model->fieldSlot("c")),
+                          s_rst.field(ref_model->fieldSlot("c")),
+                          world) <= 1e-12,
+            "SSI same-definition restore matches uninterrupted trajectory");
+
+    // ---- Incompatible model/solver refusals (transactional) ----
+    // 1) Altered biharmonic coefficient.
+    {
+      alouette::EquationSystem sys("eq_restart_ref");
+      sys.addField("c", alouette::FieldLayout::Conserved);
+      sys.addInput("T", alouette::FieldLayout::Nonconserved);
+      sys.addEquation(alouette::Equation("c", 1.0)
+                          .add(alouette::biharmonic(0.12))
+                          .add(alouette::scaledLaplacian(0.6, "0.8*c"))
+                          .add(alouette::reaction("0.2*(T - c)")));
+      auto m = alouette::assembleSpectral(sys);
+      alouette::StabilizedSemiImplicit s(grid, *m, 0.01, opaque);
+      s.setTime(9.0);
+      seedFields(s, *m);
+      requireRefusedRestore(s, ckpt_ssi, world, "altered biharmonic");
+    }
+
+    // 2) Altered reaction expression.
+    {
+      alouette::EquationSystem sys("eq_restart_ref");
+      sys.addField("c", alouette::FieldLayout::Conserved);
+      sys.addInput("T", alouette::FieldLayout::Nonconserved);
+      sys.addEquation(alouette::Equation("c", 1.0)
+                          .add(alouette::biharmonic(0.09))
+                          .add(alouette::scaledLaplacian(0.6, "0.8*c"))
+                          .add(alouette::reaction("0.25*(T - c)")));
+      auto m = alouette::assembleSpectral(sys);
+      alouette::StabilizedSemiImplicit s(grid, *m, 0.01, opaque);
+      s.setTime(9.0);
+      seedFields(s, *m);
+      requireRefusedRestore(s, ckpt_ssi, world, "altered reaction");
+    }
+
+    // 3) Altered field role (T evolved instead of input).
+    {
+      alouette::EquationSystem sys("eq_restart_ref");
+      sys.addField("c", alouette::FieldLayout::Conserved);
+      sys.addField("T", alouette::FieldLayout::Nonconserved);
+      sys.addEquation(alouette::Equation("c", 1.0)
+                          .add(alouette::biharmonic(0.09))
+                          .add(alouette::scaledLaplacian(0.6, "0.8*c"))
+                          .add(alouette::reaction("0.2*(T - c)")));
+      sys.addEquation(alouette::Equation("T", 1.0));
+      auto m = alouette::assembleSpectral(sys);
+      alouette::StabilizedSemiImplicit s(grid, *m, 0.01, opaque);
+      s.setTime(9.0);
+      seedFields(s, *m);
+      requireRefusedRestore(s, ckpt_ssi, world, "altered field role");
+    }
+
+    // 4) Altered time coefficient C.
+    {
+      alouette::EquationSystem sys("eq_restart_ref");
+      sys.addField("c", alouette::FieldLayout::Conserved);
+      sys.addInput("T", alouette::FieldLayout::Nonconserved);
+      sys.addEquation(alouette::Equation("c", 2.0)
+                          .add(alouette::biharmonic(0.09))
+                          .add(alouette::scaledLaplacian(0.6, "0.8*c"))
+                          .add(alouette::reaction("0.2*(T - c)")));
+      auto m = alouette::assembleSpectral(sys);
+      alouette::StabilizedSemiImplicit s(grid, *m, 0.01, opaque);
+      s.setTime(9.0);
+      seedFields(s, *m);
+      requireRefusedRestore(s, ckpt_ssi, world, "altered time coefficient");
+    }
+
+    // 5) Altered dt, substeps, and scheme (ABM reading SSI checkpoint).
+    {
+      alouette::StabilizedSemiImplicit s_dt(grid, *ref_model, 0.02, opaque);
+      s_dt.setTime(9.0);
+      seedFields(s_dt, *ref_model);
+      requireRefusedRestore(s_dt, ckpt_ssi, world, "altered dt");
+
+      alouette::StabilizedSemiImplicit s_sub(grid, *ref_model, 0.01, opaque);
+      s_sub.setSubsteps(2);
+      s_sub.setTime(9.0);
+      seedFields(s_sub, *ref_model);
+      requireRefusedRestore(s_sub, ckpt_ssi, world, "altered substeps");
+
+      alouette::AdamsBashforthMoulton abm(grid, *ref_model, 0.01, opaque);
+      abm.setTime(9.0);
+      seedFields(abm, *ref_model);
+      requireRefusedRestore(abm, ckpt_ssi, world, "scheme SSI vs ABM");
+    }
+
+    // ---- ABM same-definition save/restore and order mismatch refusal ----
+    {
+      alouette::AdamsBashforthMoulton a_ref(grid, *ref_model, 0.01, opaque);
+      a_ref.setPredictorOrder(2);
+      a_ref.setCorrectorOrder(2);
+      a_ref.setCorrectorSteps(1);
+      seedFields(a_ref, *ref_model);
+      a_ref.step();
+      a_ref.step();
+      a_ref.saveCheckpoint(ckpt_abm);
+
+      alouette::AdamsBashforthMoulton a_rst(grid, *ref_model, 0.01, opaque);
+      a_rst.setPredictorOrder(2);
+      a_rst.setCorrectorOrder(2);
+      a_rst.setCorrectorSteps(1);
+      a_rst.loadCheckpoint(ckpt_abm);
+      a_ref.step();
+      a_rst.step();
+      require(globalMaxDiff(a_ref.field(ref_model->fieldSlot("c")),
+                            a_rst.field(ref_model->fieldSlot("c")),
+                            world) <= 1e-12,
+              "ABM same-definition restore matches uninterrupted trajectory");
+
+      alouette::AdamsBashforthMoulton a_bad_ord(grid, *ref_model, 0.01, opaque);
+      a_bad_ord.setPredictorOrder(3);
+      a_bad_ord.setCorrectorOrder(2);
+      a_bad_ord.setCorrectorSteps(1);
+      a_bad_ord.setTime(9.0);
+      seedFields(a_bad_ord, *ref_model);
+      requireRefusedRestore(a_bad_ord, ckpt_abm, world,
+                            "altered ABM predictor order");
+    }
+
+    if (rank == 0) {
+      std::remove(ckpt_ssi.c_str());
+      std::remove(ckpt_abm.c_str());
+      std::printf("PASS: test_equation_restart (np=%d)\n", np);
+    }
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "FAIL [rank %d]: %s\n", rank, e.what());
+    rc = 1;
+  }
+  alouette::Runtime::finalize();
+  return rc;
+}

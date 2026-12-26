@@ -216,6 +216,20 @@ EnergyPolicy SpectralModel::energyPolicy() const noexcept {
 
 bool SpectralModel::hasEnergy() const noexcept { return resolved_.hasEnergy(); }
 
+bool SpectralModel::hasMultiGroupDensity() const noexcept {
+  const auto& data = detail::resolvedData(resolved_);
+  for (int a = 0; a < nFields(); ++a) {
+    if (data.slot_group_count[a] >= 2) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::size_t SpectralModel::densityGroupCount() const noexcept {
+  return detail::resolvedData(resolved_).reaction_groups.size();
+}
+
 std::string SpectralModel::planSummary() const {
   return resolved_.planSummary();
 }
@@ -270,15 +284,45 @@ void SpectralModel::linearSymbol(int field, const SpectralGrid2D& grid,
 
 void SpectralModel::nonlinearSymbol(int field, const SpectralGrid2D& grid,
                                     Field<std::complex<double>>& P) const {
-  (void)grid;
+  const auto& data = detail::resolvedData(resolved_);
   const auto& rf = resolved_.field(field);
   const int nx = P.extent(0);
   const int ny = P.extent(1);
   const int nz = P.extent(2);
-  const double val = rf.isFrozen() ? kZero : kOne;
+  if (rf.isFrozen()) {
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          P.host(i, j, k) = std::complex<double>(kZero, kZero);
+        }
+      }
+    }
+    return;
+  }
+  const int g_count = data.slot_group_count[field];
+  if (g_count >= 2) {
+    throw std::logic_error(
+        "SpectralModel::nonlinearSymbol: field '" + rf.name +
+        "' has multiple density multiplier groups; use "
+        "StabilizedSemiImplicit / AdamsBashforthMoulton grouped execution");
+  }
+  if (g_count == 0) {
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          P.host(i, j, k) = std::complex<double>(kZero, kZero);
+        }
+      }
+    }
+    return;
+  }
+  const auto& group = data.reaction_groups[static_cast<std::size_t>(
+      data.slot_group_offset[field])];
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
+        const double val =
+            group.const_factor + group.k2_factor * grid.ksq(i, j, k);
         P.host(i, j, k) = std::complex<double>(val, kZero);
       }
     }
@@ -286,6 +330,12 @@ void SpectralModel::nonlinearSymbol(int field, const SpectralGrid2D& grid,
 }
 
 void SpectralModel::explicitRhs(const ConstFields& u, const Fields& N) const {
+  if (hasMultiGroupDensity()) {
+    throw std::logic_error(
+        "SpectralModel::explicitRhs: model '" + name() +
+        "' has multiple density multiplier groups; direct legacy density "
+        "query is unsupported");
+  }
   const auto& data = detail::resolvedData(resolved_);
   evalAssembledDensities<detail::HostExec>(data, u, N);
 }
@@ -375,6 +425,35 @@ std::optional<DeviceThermodynamics> deviceAssembledSpectral(
 #else
   return std::nullopt;
 #endif
+}
+
+void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
+                               const ConstFields& u, Field<double>& out,
+                               ExecutionKind exec) {
+  dispatchExec(exec, [&](auto tag) {
+    using Exec = typename decltype(tag)::type;
+    const std::size_t n_cells = out.size();
+    ConstFieldPack u_pack{};
+    u_pack.n_fields = static_cast<int>(u.size());
+    for (std::size_t a = 0; a < u.size(); ++a) {
+      if (u[a].get().size() != n_cells) {
+        throw std::invalid_argument(
+            "evalAssembledDensityGroup: field extents must match");
+      }
+      const auto uv = FieldAccess::view<Exec>(u[a].get(), true);
+      u_pack.ptrs[a] = uv.data();
+    }
+    auto out_v = FieldAccess::view<Exec>(out, false);
+    if (n_cells > 0) {
+      Kokkos::parallel_for(
+          "alouette::assembly::zeroGroupDensity",
+          RangePolicy<Exec>(0, n_cells),
+          KOKKOS_LAMBDA(const std::size_t idx) { out_v(idx) = 0.0; });
+      Exec().fence();
+      evalReactionGroupPack<Exec>(group, u_pack, out_v.data(), n_cells);
+    }
+    FieldAccess::markWritten<Exec>(out);
+  });
 }
 
 }  // namespace detail

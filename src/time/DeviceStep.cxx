@@ -55,6 +55,31 @@ void multiplyImpl(const Exec& exec, ComplexSpan<Exec> dst,
 }
 
 template <class Exec>
+void accumulateFilteredScaledImpl(
+    const Exec& exec, ConstComplexSpan<Exec> src, ComplexSpan<Exec> dst,
+    typename Kokkos::View<unsigned char*, typename Exec::memory_space>::const_type mask,
+    ConstRealView<Exec> squared, bool filter, double const_factor,
+    double k2_factor, bool overwrite, std::size_t count) {
+  if (count == 0) return;
+  Kokkos::parallel_for(
+      "alouette_step_accumulate_filtered_scaled",
+      RangePolicy<Exec>(exec, 0, count), KOKKOS_LAMBDA(std::size_t i) {
+        const double m = (filter && !mask(i))
+                             ? 0.0
+                             : (const_factor + k2_factor * squared(i));
+        const auto sv = src.load(i);
+        const Kokkos::complex<double> scaled(sv.real() * m, sv.imag() * m);
+        if (overwrite) {
+          dst.store(i, scaled);
+        } else {
+          const auto dv = dst.load(i);
+          dst.store(i, Kokkos::complex<double>(dv.real() + scaled.real(),
+                                               dv.imag() + scaled.imag()));
+        }
+      });
+}
+
+template <class Exec>
 void laplacianSymbolImpl(const Exec& exec, ConstComplexSpan<Exec> in,
                            ComplexSpan<Exec> out, ConstRealView<Exec> squared,
                            std::size_t count) {
@@ -286,6 +311,27 @@ void StepOps<Exec>::multiply(Spectrum& target, const Spectrum& p) const {
   const ConstComplexSpan<Exec> src = FieldAccess::constComplexSpan<Exec>(p, true);
   multiplyImpl<Exec>(Exec{}, dst, src, target.size());
   FieldAccess::markWritten<Exec>(target);
+}
+
+template <class Exec>
+void StepOps<Exec>::accumulateFilteredScaled(const Spectrum& src, Spectrum& dst,
+                                             bool filter, double const_factor,
+                                             double k2_factor,
+                                             bool overwrite) const {
+  FieldAccess::check<Exec>(src);
+  FieldAccess::check<Exec>(dst);
+  if (src.shape3() != k2.shape3() || dst.shape3() != k2.shape3()) {
+    throw std::invalid_argument(
+        "StepOps accumulateFilteredScaled: unexpected spectrum shape");
+  }
+  const ConstComplexSpan<Exec> in = FieldAccess::constComplexSpan<Exec>(src, true);
+  const ComplexSpan<Exec> out = FieldAccess::complexSpan<Exec>(dst, !overwrite);
+  const typename Mask::const_type mask = mask_;
+  const ConstRealView<Exec> squared = FieldAccess::view<Exec>(k2, true);
+  accumulateFilteredScaledImpl<Exec>(Exec{}, in, out, mask, squared, filter,
+                                     const_factor, k2_factor, overwrite,
+                                     src.size());
+  FieldAccess::markWritten<Exec>(dst);
 }
 
 template <class Exec>

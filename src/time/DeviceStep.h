@@ -9,6 +9,7 @@
 
 #include "alouette/fft/FieldFft.h"
 #include "../core/ExecSpace.h"
+#include "../equations/KernelDescriptors.h"
 #include "../models/DeviceThermodynamics.h"
 
 #include <cstddef>
@@ -30,6 +31,12 @@ class StepOpsBase {
   mutable FieldFft fft;                       ///< Periodic FFT, also used by const diagnostics.
   const bool hermitian;                       ///< True for the half spectrum along x.
   bool has_energy{true};                      ///< False when model declares EnergyPolicy::None.
+  bool use_grouped_density{false};            ///< True for assembled grouped-density execution.
+  std::vector<ReactionGroupPackPod> density_groups;  ///< Lowered density groups in canonical order.
+  int slot_group_offset[kMaxEquationFields]{};  ///< First group index per canonical slot.
+  int slot_group_count[kMaxEquationFields]{};   ///< Number of groups per canonical slot.
+  mutable std::size_t executed_forwards{0};   ///< Instrumented forward FFT calls.
+  mutable std::size_t executed_inverses{0};   ///< Instrumented inverse FFT calls.
   Real k2;                                    ///< Local squared wavenumbers, also used for symbols.
   Real kx;                                    ///< Local signed x wavenumbers for spectral derivatives.
   Real ky;                                    ///< Local signed y wavenumbers for spectral derivatives.
@@ -78,6 +85,20 @@ class StepOpsBase {
    * \param p Nonlinear symbol with zero imaginary part.
    */
   virtual void multiply(Spectrum& target, const Spectrum& p) const = 0;
+
+  /**
+   * \brief Fused filter + linear-in-`k^2` scale + overwrite/add accumulation.
+   * \param src          Source spectrum (read-only).
+   * \param dst          Destination spectrum (written or accumulated in place).
+   * \param filter       When true, zero rejected 2/3-rule modes.
+   * \param const_factor Constant multiplier term.
+   * \param k2_factor    Coefficient multiplying \verbatim |k|^2 \endverbatim.
+   * \param overwrite    When true, assign `dst`; otherwise add into `dst`.
+   */
+  virtual void accumulateFilteredScaled(const Spectrum& src, Spectrum& dst,
+                                        bool filter, double const_factor,
+                                        double k2_factor,
+                                        bool overwrite) const = 0;
 
   /**
    * \brief Write `dst = -k^2 src` over the spectral slab.
@@ -213,6 +234,10 @@ class StepOps : public StepOpsBase {
   void checkRestartField(const Real& field) const override;
   void copyFiltered(const Spectrum& in, Spectrum& out, bool filter) const override;
   void multiply(Spectrum& target, const Spectrum& p) const override;
+  void accumulateFilteredScaled(const Spectrum& src, Spectrum& dst,
+                                bool filter, double const_factor,
+                                double k2_factor,
+                                bool overwrite) const override;
   void laplacianSymbol(const Spectrum& src, Spectrum& dst) const override;
   void derivativeSymbol(int axis, const Spectrum& src, Spectrum& dst) const override;
   void multiplyIkInplace(int axis, Spectrum& buf) const override;
@@ -258,5 +283,37 @@ class DeviceStep {};
 std::unique_ptr<StepOpsBase> makeStepOps(
     ExecutionKind exec, const SpectralGrid& grid,
     std::optional<DeviceThermodynamics> hooks, FftKind kind, FieldFft&& plan);
+
+}  // namespace alouette::detail
+
+namespace alouette {
+class StabilizedSemiImplicit;
+}  // namespace alouette
+
+namespace alouette::detail {
+
+/// Instrumented FFT execution counts recorded on one solver instance.
+struct ExecutedTransformCounts {
+  std::size_t forwards{0};  ///< Executed forward FFT calls.
+  std::size_t inverses{0};  ///< Executed inverse FFT calls.
+
+  /// \return Total executed FFT calls (`forwards + inverses`).
+  std::size_t total() const noexcept { return forwards + inverses; }
+};
+
+/**
+ * \brief Read instrumented FFT execution counters from a solver.
+ * \param solver Solver instance to inspect.
+ * \return Accumulated forward and inverse transform counts.
+ */
+ExecutedTransformCounts executedTransformCounts(
+    const StabilizedSemiImplicit& solver) noexcept;
+
+/**
+ * \brief Reset instrumented FFT execution counters on a solver to zero.
+ * \param solver Solver instance to reset.
+ */
+void resetExecutedTransformCounts(
+    const StabilizedSemiImplicit& solver) noexcept;
 
 }  // namespace alouette::detail

@@ -55,8 +55,10 @@ enum class EnergyPolicy {
  * \brief Elementary RHS contribution kinds supported in P1.
  */
 enum class ContributionKind {
-  SelfDiffusion,  ///< Diagonal diffusion \verbatim +D * lap(u) \endverbatim.
-  LocalReaction,  ///< Pointwise reaction/source \verbatim +r(u, params) \endverbatim.
+  SelfDiffusion,          ///< Diagonal diffusion \verbatim +D * lap(u) \endverbatim.
+  LocalReaction,          ///< Pointwise reaction/source \verbatim +r(u, params) \endverbatim.
+  DissipativeBiharmonic,  ///< Fourth-order dissipation \verbatim -b * lap^2(u) \endverbatim.
+  ScaledLaplacian,        ///< Scaled Laplacian \verbatim +a * lap(g(u, params)) \endverbatim.
 };
 
 /**
@@ -118,9 +120,11 @@ class Contribution {
   double sign() const noexcept { return sign_; }
   /// \return Diffusivity reference (used for `SelfDiffusion`).
   const ScalarRef& diffusivity() const noexcept { return diffusivity_; }
-  /// \return Scalar expression formula (used for `LocalReaction`).
+  /// \return Scalar coefficient reference (`SelfDiffusion`, `DissipativeBiharmonic`, `ScaledLaplacian`).
+  const ScalarRef& coefficient() const noexcept { return diffusivity_; }
+  /// \return Scalar expression formula (used for `LocalReaction` and `ScaledLaplacian`).
   const std::string& expr() const noexcept { return expr_; }
-  /// \return Optional explicit variable dependency list (used for `LocalReaction`).
+  /// \return Optional explicit variable dependency list.
   const std::vector<std::string>& deps() const noexcept { return deps_; }
   /// \return Optional diagnostic origin tag (excluded from physics identity).
   const std::string& origin() const noexcept { return origin_; }
@@ -128,6 +132,9 @@ class Contribution {
  private:
   friend Contribution selfDiffusion(ScalarRef diffusivity);
   friend Contribution reaction(std::string expr, std::vector<std::string> deps);
+  friend Contribution biharmonic(ScalarRef coeff);
+  friend Contribution scaledLaplacian(ScalarRef scale, std::string expr,
+                                      std::vector<std::string> deps);
   friend Contribution operator-(Contribution c);
 
   ContributionKind kind_{ContributionKind::SelfDiffusion};
@@ -152,6 +159,23 @@ Contribution selfDiffusion(ScalarRef diffusivity);
  * \return Signed local reaction contribution.
  */
 Contribution reaction(std::string expr, std::vector<std::string> deps = {});
+
+/**
+ * \brief Create a dissipative biharmonic contribution \verbatim -b * lap^2(u) \endverbatim.
+ * \param coeff Non-negative finite biharmonic coefficient \verbatim b >= 0 \endverbatim.
+ * \return Signed biharmonic contribution (contributes \verbatim -(b/C) * k^4 \endverbatim).
+ */
+Contribution biharmonic(ScalarRef coeff);
+
+/**
+ * \brief Create a scaled Laplacian-of-local-law contribution \verbatim +a * lap(g(u, params)) \endverbatim.
+ * \param scale Finite multiplier scale \verbatim a \endverbatim.
+ * \param expr  Scalar expression text for \verbatim g(u, params) \endverbatim.
+ * \param deps  Optional explicit dependency names; empty auto-binds identifiers.
+ * \return Signed scaled-Laplacian contribution (multiplier \verbatim -(a/C) * k^2 \endverbatim).
+ */
+Contribution scaledLaplacian(ScalarRef scale, std::string expr,
+                             std::vector<std::string> deps = {});
 
 /**
  * \brief Negate the sign of a contribution.

@@ -1498,3 +1498,54 @@ and examples only for behavior that has actually landed.
 * **Next unblocked packet:** P3 (multi-group density multipliers, scaled
   Laplacian-of-local-law and biharmonic descriptors, SSI/ABM stage accounting
   and workload report, and direct checkpoint restart identity).
+
+### P3 — Multiple density multipliers, biharmonic/scaled-Laplacian, and stage accounting (2026-12-26)
+
+* **Packet / substep, owner, base SHA:** P3 (dissipative biharmonic and scaled
+  Laplacian-of-local-law descriptors, deterministic exact-key density grouping,
+  fused `accumulateFilteredScaled` kernel, grouped SSI/ABM stage path,
+  instrumented FFT counts, additive workload accounting, and direct checkpoint
+  restart identity). Built on `feat/composable-equations` at `4dfb1d5` (OpenMPI
+  5.0.10, GCC 11.4.0, FFTW-free PocketFFT + stock heFFTe 2.4.1 AVX-512).
+* **Changed paths and public/API/schema effects:** additive edits to
+  `include/alouette/equations/{Equation,EquationSystem}.h`,
+  `include/alouette/assembly/SpectralAssembly.h`,
+  `include/alouette/time/WorkloadReport.h`; private
+  `src/equations/{KernelDescriptors.h,EquationSystem.cxx}`,
+  `src/assembly/{SpectralDeviceHooks.h,SpectralAssembly.cxx}`,
+  `src/time/{DeviceStep.h,DeviceStep.cxx,StabilizedSemiImplicit.cxx,WorkloadReport.cxx}`;
+  tests `tests/{test_equation_groups.cxx,test_equation_stage_history.cxx,test_equation_restart.cxx,CMakeLists.txt}`.
+  Zero edits to `include/alouette/models/Model.h`,
+  `include/alouette/time/StabilizedSemiImplicit.h`, `tools/`, `free_energies/`,
+  `cmake/`, or SLOTH.
+* **Delivered behavior; deliberately unsupported:** `biharmonic()`,
+  `scaledLaplacian()`, exact-key `DensityGroupInfo` grouping (`1, -0.6q, 1` ->
+  2 groups), `SpectralModel` multi-group guards on legacy `nonlinearSymbol` /
+  `explicitRhs`, fused `StepOps::accumulateFilteredScaled`, `executedTransformCounts`
+  (via private mutex-guarded registry), `SolverWorkload::exactTransformsPerStep()`
+  (accounting for R2C substep hoisting, repeated ABM correctors, and source
+  caching). Thermodynamic bulk laws and AC/CH recipes remain deferred to P4.
+* **Verification (all PASS):**
+  * Native CTest (`OMP_NUM_THREADS=1`): **22/22 PASS** (6.86 s) —
+    `eq.group_modes` (0.09 s), `eq.group_modes_mpi` (np=2, 0.25 s),
+    `eq.stage_history` (0.10 s; nonlinear AB3/AM3 scalar oracle with dt-change
+    reset, 2D R2C/C2C split/resume, exact FFT counts), `eq.restart_identity`
+    (0.08 s), `eq.restart_identity_mpi` (np=2, 0.25 s; transactional refusals on
+    biharmonic, reaction, role, `C`, `dt`, `substeps`, scheme, ABM order),
+    `eq.heat_mode`, `eq.collective`, `eq.resolve*`, `eq.legacy_characterization`,
+    `solver.workload_report`, `advance.contract`, `coupling.cell_api`,
+    `t.communicator_isolation`, `t.coordinated_refusal`, `wave2.composed_model`,
+    `models.physics_identity*`, `checkpoint.integration*`,
+    `phase3.abm_checkpoint*`.
+  * Legacy `bench_p0_baseline`: unchanged (`xforms/step`, `bytes`, `h2d=0`,
+    `d2h=0`; `spinodal_ch` 64x64 r2c `0.2730 ms`, 512x512 r2c `35.0868 ms`;
+    `ThermalPhaseField` 64x64 r2c `0.7510 ms`, 512x512 r2c `112.0538 ms`).
+  * Standalone installed consumer: **5/5 PASS** (0.66 s).
+  * Incremental real SLOTH check (`alouette-sloth`, OpenMPI 5.0.10): **10/10 PASS**
+    (2.99 s — `Unit.FFTRuntime`, `Unit.FFTReviewChecks`,
+    `FFT2DSpectralAllenCahn`, `FFT2DSpectralCahnHilliard`, `FFT2DCoupledCHHeat`,
+    incl. `_np4`).
+  * P10 Device hardware execution remains **BLOCKED** on this host.
+* **Next unblocked packet:** P4 (thermodynamic bulk-energy laws, AC and CH
+  recipes, driven CH `eq.ch_production`, installed `eq.installed_system`,
+  paired C++ example, and first release-candidate evidence).

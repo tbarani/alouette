@@ -101,6 +101,10 @@ const char* contributionKindName(ContributionKind kind) noexcept {
       return "self_diffusion";
     case ContributionKind::LocalReaction:
       return "local_reaction";
+    case ContributionKind::DissipativeBiharmonic:
+      return "dissipative_biharmonic";
+    case ContributionKind::ScaledLaplacian:
+      return "scaled_laplacian";
   }
   return "unknown";
 }
@@ -255,9 +259,13 @@ std::string buildPhysicsDefinition(const detail::ResolvedSystemData& data) {
           {"sign", cleanZero(term.sign)},
           {"normalizedCoefficient", cleanZero(term.normalized_coefficient)},
       };
-      if (term.kind == ContributionKind::SelfDiffusion) {
+      if (term.kind == ContributionKind::SelfDiffusion ||
+          term.kind == ContributionKind::DissipativeBiharmonic) {
         t["coefficient"] = cleanZero(term.coefficient);
       } else {
+        if (term.kind == ContributionKind::ScaledLaplacian) {
+          t["coefficient"] = cleanZero(term.coefficient);
+        }
         t["expr"] = term.expr;
         t["fieldDeps"] = term.field_deps;
         nlohmann::json pvals = nlohmann::json::object();
@@ -336,6 +344,25 @@ Contribution reaction(std::string expr, std::vector<std::string> deps) {
   Contribution c;
   c.kind_ = ContributionKind::LocalReaction;
   c.sign_ = kOne;
+  c.expr_ = std::move(expr);
+  c.deps_ = std::move(deps);
+  return c;
+}
+
+Contribution biharmonic(ScalarRef coeff) {
+  Contribution c;
+  c.kind_ = ContributionKind::DissipativeBiharmonic;
+  c.sign_ = kOne;
+  c.diffusivity_ = std::move(coeff);
+  return c;
+}
+
+Contribution scaledLaplacian(ScalarRef scale, std::string expr,
+                             std::vector<std::string> deps) {
+  Contribution c;
+  c.kind_ = ContributionKind::ScaledLaplacian;
+  c.sign_ = kOne;
+  c.diffusivity_ = std::move(scale);
   c.expr_ = std::move(expr);
   c.deps_ = std::move(deps);
   return c;
@@ -549,17 +576,12 @@ std::string ResolvedSystem::planSummary() const {
   }
   out << "equations (" << data_->equations.size() << "):\n";
   for (const auto& eq : data_->equations) {
-    int n_rx = 0;
-    for (const auto& t : eq.rhs) {
-      if (t.kind == ContributionKind::LocalReaction) {
-        ++n_rx;
-      }
-    }
     out << "  " << eq.target << " (slot " << eq.target_slot
         << "): C=" << cleanZero(eq.time_coefficient)
         << " balance=" << balanceName(eq.balance)
         << " L_k2=" << cleanZero(eq.linear_coeff_k2)
-        << " reactions=" << n_rx << "\n";
+        << " L_k4=" << cleanZero(eq.linear_coeff_k4)
+        << " groups=" << eq.density_groups.size() << "\n";
   }
   out << "readFields:";
   for (const auto& r : data_->read_fields) {
@@ -747,9 +769,111 @@ ResolvedSystem resolve(const EquationSystem& system) {
     req.target_slot = slot;
     req.time_coefficient = time_coeff;
 
-    detail::ReactionGroupPackPod rx_group{};
-    rx_group.target_slot = slot;
+    std::vector<detail::ReactionGroupPackPod> target_groups;
+    std::vector<DensityGroupInfo> target_group_infos;
     bool has_reaction = false;
+
+    auto append_to_group = [&](MultiplierKind mkind, double cfac, double k2fac,
+                               const detail::LocalReactionPod& pod,
+                               int rhs_index, const std::string& rhs_base) {
+      std::size_t g_idx = target_groups.size();
+      for (std::size_t gi = 0; gi < target_groups.size(); ++gi) {
+        const auto& existing = target_groups[gi];
+        if (existing.multiplier_kind == mkind &&
+            existing.const_factor == cfac && existing.k2_factor == k2fac) {
+          g_idx = gi;
+          break;
+        }
+      }
+      if (g_idx == target_groups.size()) {
+        if (target_groups.size() >=
+            static_cast<std::size_t>(kMaxEquationGroupsPerTarget)) {
+          throw std::invalid_argument(
+              rhs_base + ": exceeds maximum density groups per target (" +
+              std::to_string(kMaxEquationGroupsPerTarget) + ")");
+        }
+        detail::ReactionGroupPackPod gp{};
+        gp.target_slot = slot;
+        gp.multiplier_kind = mkind;
+        gp.const_factor = cleanZero(cfac);
+        gp.k2_factor = cleanZero(k2fac);
+        target_groups.push_back(gp);
+
+        DensityGroupInfo info{};
+        info.target_slot = slot;
+        info.multiplier_kind = mkind;
+        info.const_factor = cleanZero(cfac);
+        info.k2_factor = cleanZero(k2fac);
+        target_group_infos.push_back(std::move(info));
+      }
+      auto& gp = target_groups[g_idx];
+      if (gp.n_terms >= kMaxEquationReactionsPerTarget) {
+        throw std::invalid_argument(
+            rhs_base + ": exceeds maximum local reactions per group (" +
+            std::to_string(kMaxEquationReactionsPerTarget) + ")");
+      }
+      gp.terms[gp.n_terms++] = pod;
+      target_group_infos[g_idx].rhs_indices.push_back(rhs_index);
+    };
+
+    auto bind_scalar_expr = [&](const Contribution& c,
+                                const std::string& rhs_base,
+                                ResolvedContribution& rc) {
+      if (c.expr().empty()) {
+        throw std::invalid_argument(rhs_base +
+                                    ".expr: expression must not be empty");
+      }
+      std::vector<std::string> var_names = c.deps();
+      if (var_names.empty()) {
+        var_names = extractIdentifiers(c.expr());
+      } else {
+        std::set<std::string> seen_dep;
+        for (std::size_t k = 0; k < var_names.size(); ++k) {
+          if (!seen_dep.insert(var_names[k]).second) {
+            throw std::invalid_argument(
+                rhs_base + ".deps[" + std::to_string(k) +
+                "]: duplicate dependency '" + var_names[k] + "'");
+          }
+        }
+      }
+      if (var_names.size() > static_cast<std::size_t>(kMaxEquationExprVars)) {
+        throw std::invalid_argument(
+            rhs_base + ".deps: exceeds maximum expression variables (" +
+            std::to_string(kMaxEquationExprVars) + ")");
+      }
+      detail::BoundScalarExprPod bound{};
+      bound.n_vars = static_cast<int>(var_names.size());
+      for (std::size_t k = 0; k < var_names.size(); ++k) {
+        const std::string& dep = var_names[k];
+        const auto fit = data->name_to_slot.find(dep);
+        if (fit != data->name_to_slot.end()) {
+          bound.field_idx[k] = fit->second;
+          bound.const_val[k] = kZero;
+          rc.field_deps.push_back(dep);
+          rc.field_dep_slots.push_back(fit->second);
+          read_field_set.insert(dep);
+          continue;
+        }
+        const auto pit = data->parameters.find(dep);
+        if (pit != data->parameters.end()) {
+          bound.field_idx[k] = -1;
+          bound.const_val[k] = pit->second;
+          rc.param_deps[dep] = pit->second;
+          continue;
+        }
+        throw std::invalid_argument(rhs_base + ".deps: unknown dependency '" +
+                                    dep + "'");
+      }
+      ScalarExpr compiled;
+      try {
+        compiled = ScalarExpr::compile(c.expr(), var_names);
+      } catch (const std::invalid_argument& err) {
+        throw std::invalid_argument(rhs_base + ".expr: " + err.what());
+      }
+      bound.program = compiled.program();
+      rc.expr = c.expr();
+      return bound;
+    };
 
     const auto& rhs = raw_eq.rhs();
     for (std::size_t rhs_j = 0; rhs_j < rhs.size(); ++rhs_j) {
@@ -784,87 +908,70 @@ ResolvedSystem resolve(const EquationSystem& system) {
         req.linear_coeff_k2 = cleanZero(req.linear_coeff_k2 - norm_d);
         read_field_set.insert(rf.name);
         req.rhs.push_back(std::move(rc));
+      } else if (c.kind() == ContributionKind::DissipativeBiharmonic) {
+        const double raw_b = resolveScalarRef(
+            c.coefficient(), data->parameters, rhs_base + ".coefficient");
+        const double eff_b = cleanZero(c.sign() * raw_b);
+        if (!std::isfinite(eff_b) || eff_b < kZero) {
+          throw std::invalid_argument(
+              rhs_base +
+              ".coefficient: effective biharmonic coefficient must be finite and non-negative");
+        }
+        const double norm_b = cleanZero(eff_b / time_coeff);
+        if (!std::isfinite(norm_b)) {
+          throw std::invalid_argument(
+              rhs_base + ".coefficient: normalized biharmonic coefficient is not finite");
+        }
+        rc.coefficient = eff_b;
+        rc.normalized_coefficient = norm_b;
+        req.linear_coeff_k4 = cleanZero(req.linear_coeff_k4 - norm_b);
+        read_field_set.insert(rf.name);
+        req.rhs.push_back(std::move(rc));
+      } else if (c.kind() == ContributionKind::ScaledLaplacian) {
+        const double raw_a = resolveScalarRef(
+            c.coefficient(), data->parameters, rhs_base + ".coefficient");
+        const double eff_a = cleanZero(c.sign() * raw_a);
+        if (!std::isfinite(eff_a)) {
+          throw std::invalid_argument(
+              rhs_base + ".coefficient: scale must be finite");
+        }
+        const double k2_factor = cleanZero(-eff_a / time_coeff);
+        if (!std::isfinite(k2_factor)) {
+          throw std::invalid_argument(
+              rhs_base + ".coefficient: normalized k2 factor is not finite");
+        }
+        detail::BoundScalarExprPod bound = bind_scalar_expr(c, rhs_base, rc);
+        rc.coefficient = eff_a;
+        rc.normalized_coefficient = k2_factor;
+        if (eff_a != kZero) {
+          detail::LocalReactionPod pod{};
+          pod.target_slot = slot;
+          pod.scale = kOne;
+          pod.expr = bound;
+          append_to_group(MultiplierKind::ScaledLaplacian, kZero, k2_factor,
+                          pod, static_cast<int>(rhs_j), rhs_base);
+        }
+        req.rhs.push_back(std::move(rc));
       } else if (c.kind() == ContributionKind::LocalReaction) {
         if (raw_eq.balance() == BalanceClass::Closed) {
           throw std::invalid_argument(
               rhs_base +
               ": local reaction is incompatible with explicit closed balance");
         }
-        if (rx_group.n_terms >= kMaxEquationReactionsPerTarget) {
-          throw std::invalid_argument(
-              rhs_base + ": exceeds maximum local reactions per target (" +
-              std::to_string(kMaxEquationReactionsPerTarget) + ")");
-        }
-        if (c.expr().empty()) {
-          throw std::invalid_argument(rhs_base +
-                                      ".expr: expression must not be empty");
-        }
-
-        std::vector<std::string> var_names = c.deps();
-        if (var_names.empty()) {
-          var_names = extractIdentifiers(c.expr());
-        } else {
-          std::set<std::string> seen_dep;
-          for (std::size_t k = 0; k < var_names.size(); ++k) {
-            if (!seen_dep.insert(var_names[k]).second) {
-              throw std::invalid_argument(
-                  rhs_base + ".deps[" + std::to_string(k) +
-                  "]: duplicate dependency '" + var_names[k] + "'");
-            }
-          }
-        }
-
-        if (var_names.size() > static_cast<std::size_t>(kMaxEquationExprVars)) {
-          throw std::invalid_argument(
-              rhs_base + ".deps: exceeds maximum expression variables (" +
-              std::to_string(kMaxEquationExprVars) + ")");
-        }
-
-        detail::BoundScalarExprPod bound{};
-        bound.n_vars = static_cast<int>(var_names.size());
-        for (std::size_t k = 0; k < var_names.size(); ++k) {
-          const std::string& dep = var_names[k];
-          const auto fit = data->name_to_slot.find(dep);
-          if (fit != data->name_to_slot.end()) {
-            bound.field_idx[k] = fit->second;
-            bound.const_val[k] = kZero;
-            rc.field_deps.push_back(dep);
-            rc.field_dep_slots.push_back(fit->second);
-            read_field_set.insert(dep);
-            continue;
-          }
-          const auto pit = data->parameters.find(dep);
-          if (pit != data->parameters.end()) {
-            bound.field_idx[k] = -1;
-            bound.const_val[k] = pit->second;
-            rc.param_deps[dep] = pit->second;
-            continue;
-          }
-          throw std::invalid_argument(rhs_base + ".deps: unknown dependency '" +
-                                      dep + "'");
-        }
-
-        ScalarExpr compiled;
-        try {
-          compiled = ScalarExpr::compile(c.expr(), var_names);
-        } catch (const std::invalid_argument& err) {
-          throw std::invalid_argument(rhs_base + ".expr: " + err.what());
-        }
-        bound.program = compiled.program();
-
+        detail::BoundScalarExprPod bound = bind_scalar_expr(c, rhs_base, rc);
         const double scale = cleanZero(c.sign() / time_coeff);
         if (!std::isfinite(scale)) {
           throw std::invalid_argument(
               rhs_base + ".coefficient: normalized scale is not finite");
         }
-        rc.expr = c.expr();
         rc.normalized_coefficient = scale;
 
         detail::LocalReactionPod rx_pod{};
         rx_pod.target_slot = slot;
         rx_pod.scale = scale;
         rx_pod.expr = bound;
-        rx_group.terms[rx_group.n_terms++] = rx_pod;
+        append_to_group(MultiplierKind::Identity, kOne, kZero, rx_pod,
+                        static_cast<int>(rhs_j), rhs_base);
         has_reaction = true;
         req.rhs.push_back(std::move(rc));
       } else {
@@ -881,9 +988,12 @@ ResolvedSystem resolve(const EquationSystem& system) {
     lp.coeff_k2 = cleanZero(req.linear_coeff_k2);
     lp.coeff_k4 = cleanZero(req.linear_coeff_k4);
 
-    if (has_reaction) {
-      data->reaction_groups.push_back(rx_group);
+    data->slot_group_offset[slot] = static_cast<int>(data->reaction_groups.size());
+    data->slot_group_count[slot] = static_cast<int>(target_groups.size());
+    for (auto& gp : target_groups) {
+      data->reaction_groups.push_back(gp);
     }
+    req.density_groups = std::move(target_group_infos);
 
     data->slot_to_eq_index[static_cast<std::size_t>(slot)] =
         static_cast<int>(data->equations.size());

@@ -2627,6 +2627,43 @@ if(ALOUETTE_MPIRUN)
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
+# P3: Multi-group density multipliers, stage accounting, ABM history, restarts.
+add_executable(test_equation_groups test_equation_groups.cxx)
+target_link_libraries(test_equation_groups PRIVATE alouette_core MPI::MPI_CXX)
+target_include_directories(test_equation_groups PRIVATE
+  "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME eq.group_modes COMMAND test_equation_groups)
+set_tests_properties(eq.group_modes PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME eq.group_modes_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_groups>)
+  set_tests_properties(eq.group_modes_mpi PROPERTIES
+    TIMEOUT 60 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+add_executable(test_equation_stage_history test_equation_stage_history.cxx)
+target_link_libraries(test_equation_stage_history PRIVATE alouette_core)
+target_include_directories(test_equation_stage_history PRIVATE
+  "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME eq.stage_history COMMAND test_equation_stage_history)
+set_tests_properties(eq.stage_history PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+add_executable(test_equation_restart test_equation_restart.cxx)
+target_link_libraries(test_equation_restart PRIVATE alouette_core MPI::MPI_CXX)
+add_test(NAME eq.restart_identity COMMAND test_equation_restart)
+set_tests_properties(eq.restart_identity PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME eq.restart_identity_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_restart>)
+  set_tests_properties(eq.restart_identity_mpi PROPERTIES
+    TIMEOUT 60 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 # Wave 3: MFEM/MGIS-style Problem, PostProcessing, and Coupling hierarchy.
 add_executable(test_problems_coupling test_problems_coupling.cxx)
 target_link_libraries(test_problems_coupling PRIVATE alouette_core)

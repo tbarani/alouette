@@ -113,6 +113,9 @@ struct LinearSystemPackPod {
  */
 struct ReactionGroupPackPod {
   int target_slot{0};  ///< Canonical slot index receiving the accumulated sum.
+  MultiplierKind multiplier_kind{MultiplierKind::Identity};  ///< Multiplier kind.
+  double const_factor{1.0};  ///< Constant multiplier term (`1.0` for `Identity`).
+  double k2_factor{0.0};  ///< Multiplier term for \verbatim |k|^2 \endverbatim.
   int n_terms{0};  ///< Active term count in `[0, kMaxEquationReactionsPerTarget]`.
   LocalReactionPod terms[kMaxEquationReactionsPerTarget]{};  ///< Ordered terms.
 
@@ -165,7 +168,9 @@ struct ResolvedSystemData {
   std::string fingerprint;  ///< Diagnostic FNV-1a-64 fingerprint.
 
   LinearSystemPackPod linear_pack{};  ///< Lowered diagonal linear symbols.
-  std::vector<ReactionGroupPackPod> reaction_groups;  ///< Lowered reaction groups.
+  std::vector<ReactionGroupPackPod> reaction_groups;  ///< Lowered density groups.
+  int slot_group_offset[kMaxEquationFields]{};  ///< First group index per slot.
+  int slot_group_count[kMaxEquationFields]{};  ///< Number of groups per slot.
 };
 
 /**

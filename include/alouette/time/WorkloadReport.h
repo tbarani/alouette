@@ -104,6 +104,13 @@ struct SolverWorkload {
   /// Analytic source forwards per advance.
   std::size_t source_forward = 0;
 
+  /// True when assembled grouped-density execution is active.
+  bool grouped_density = false;
+  /// Number of executed density multiplier groups (zero for legacy paths).
+  std::size_t density_groups = 0;
+  /// True when R2C substepping hoists state forward/inverse outside substeps.
+  bool hoist_substep_state_fft = false;
+
   /**
    * \brief Total solver-owned bytes, the sum of the six byte categories.
    * \return The sum in bytes.
@@ -119,6 +126,20 @@ struct SolverWorkload {
    * \return `substeps * (1 + corrector_steps) * transformsPerAdvance()`.
    */
   std::size_t transformsPerStep() const;
+  /**
+   * \brief Stage transforms executed inside one `computeNhat()` evaluation.
+   * \return Band-limit inverses + nonlinear/derivative/flux/source transforms.
+   */
+  std::size_t stageTransformsPerEvaluation() const;
+  /**
+   * \brief Exact executed transforms in one outer `step()`.
+   *
+   * Accounts for R2C substep state-FFT hoisting, repeated ABM corrector
+   * evaluations, and ABM prescribed-source caching when `corrector_steps >= 2`.
+   *
+   * \return Exact total FFT calls executed by one `step()`.
+   */
+  std::size_t exactTransformsPerStep() const;
 };
 
 /**

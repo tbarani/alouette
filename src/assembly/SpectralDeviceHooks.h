@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include "../equations/KernelDescriptors.h"
 #include "../models/DeviceThermodynamics.h"
 
 #include <optional>
@@ -21,5 +22,16 @@ namespace alouette::detail {
  * \throws std::invalid_argument If a `SpectralModel` cannot execute on Device.
  */
 std::optional<DeviceThermodynamics> deviceAssembledSpectral(const Model& model);
+
+/**
+ * \brief Zero `out` and evaluate one grouped density pack from snapshot `u`.
+ * \param group Lowered density multiplier group descriptor.
+ * \param u     Read-only band-limited field snapshot in canonical slot order.
+ * \param out   Writable real-space density slab for `group.target_slot`.
+ * \param exec  Execution space (`Host` or `Device`).
+ */
+void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
+                               const ConstFields& u, Field<double>& out,
+                               ExecutionKind exec);
 
 }  // namespace alouette::detail

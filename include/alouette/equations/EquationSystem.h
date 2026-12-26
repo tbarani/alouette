@@ -24,6 +24,27 @@ inline constexpr int kMaxEquationFields = 16;
 inline constexpr int kMaxEquationExprVars = 16;
 /// Maximum number of local reaction terms attached to a single target equation.
 inline constexpr int kMaxEquationReactionsPerTarget = 16;
+/// Maximum number of distinct density multiplier groups per target equation.
+inline constexpr int kMaxEquationGroupsPerTarget = 8;
+
+/**
+ * \brief Spectral multiplier kind applied to a grouped real-space density.
+ */
+enum class MultiplierKind {
+  Identity,         ///< Multiplier \verbatim 1 \endverbatim (local reactions/sources).
+  ScaledLaplacian,  ///< Multiplier \verbatim k2_factor * |k|^2 \endverbatim.
+};
+
+/**
+ * \brief Metadata describing one compatible density multiplier group on a target.
+ */
+struct DensityGroupInfo {
+  int target_slot{0};  ///< Canonical slot receiving the transformed contribution.
+  MultiplierKind multiplier_kind{MultiplierKind::Identity};  ///< Multiplier family.
+  double const_factor{0.0};  ///< Constant multiplier term (`1.0` for `Identity`).
+  double k2_factor{0.0};  ///< Coefficient multiplying \verbatim |k|^2 \endverbatim.
+  std::vector<int> rhs_indices;  ///< Ordered indices into `ResolvedEquation::rhs`.
+};
 
 /**
  * \brief Raw field or input declaration stored on `EquationSystem`.
@@ -156,6 +177,7 @@ struct ResolvedEquation {
   double linear_coeff_k2{0.0};  ///< Normalized coefficient multiplying \verbatim k^2 \endverbatim in `L`.
   double linear_coeff_k4{0.0};  ///< Normalized coefficient multiplying \verbatim k^4 \endverbatim in `L`.
   std::vector<ResolvedContribution> rhs;  ///< Ordered resolved RHS contributions.
+  std::vector<DensityGroupInfo> density_groups;  ///< Exact-key grouped densities.
 };
 
 /**
