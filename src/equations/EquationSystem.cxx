@@ -1051,7 +1051,6 @@ ResolvedSystem resolve(const EquationSystem& system) {
   data->slot_to_eq_index.assign(data->fields.size(), -1);
   data->linear_pack.n_fields = static_cast<int>(data->fields.size());
   std::set<std::string> read_field_set;
-  bool any_reaction_in_system = false;
 
   for (int slot = 0; slot < static_cast<int>(data->fields.size()); ++slot) {
     const auto& rf = data->fields[static_cast<std::size_t>(slot)];
@@ -1242,6 +1241,13 @@ ResolvedSystem resolve(const EquationSystem& system) {
             throw std::invalid_argument(
                 rhs_base + ".kappa: must be finite and non-negative");
           }
+          if (f2 != rf.gradient_coeff &&
+              (!data->bulk_laws.empty() || rf.gradient_coeff != kZero ||
+               declared_grad_kappa.count(slot) != 0)) {
+            throw std::invalid_argument(
+                rhs_base + ".kappa: conflicts with resolved gradient energy for '" +
+                rf.name + "'");
+          }
           raw_d = cleanZero(raw_d * f2);
         }
         const double eff_d = cleanZero(c.sign() * raw_d);
@@ -1274,6 +1280,13 @@ ResolvedSystem resolve(const EquationSystem& system) {
           if (!std::isfinite(f2) || f2 < kZero) {
             throw std::invalid_argument(
                 rhs_base + ".kappa: must be finite and non-negative");
+          }
+          if (f2 != rf.gradient_coeff &&
+              (!data->bulk_laws.empty() || rf.gradient_coeff != kZero ||
+               declared_grad_kappa.count(slot) != 0)) {
+            throw std::invalid_argument(
+                rhs_base + ".kappa: conflicts with resolved gradient energy for '" +
+                rf.name + "'");
           }
           raw_b = cleanZero(raw_b * f2);
         }
@@ -1424,7 +1437,6 @@ ResolvedSystem resolve(const EquationSystem& system) {
         append_to_group(MultiplierKind::Identity, kOne, kZero, rx_pod,
                         static_cast<int>(rhs_j), rhs_base);
         has_reaction = true;
-        any_reaction_in_system = true;
         req.rhs.push_back(std::move(rc));
       } else {
         throw std::invalid_argument(rhs_base + ": unsupported contribution kind");
@@ -1459,23 +1471,62 @@ ResolvedSystem resolve(const EquationSystem& system) {
     data->write_fields.push_back(rf.name);
   }
 
+  // Prove only the exact constant-mobility AC/CH structure for the full energy.
+  // Each evolved target must differentiate its unique bulk law with respect to
+  // itself and have the matching gradient term. Frozen arguments do not evolve.
+  // This is a continuous energy statement, not a time-step monotonicity bound.
+  const bool has_bulk_energy = !data->resolved_bulk_energies.empty();
+  std::map<int, std::string> target_laws;
+  bool proves_dissipation = has_bulk_energy;
+  for (const auto& law : data->resolved_bulk_energies) {
+    for (const int slot : law.field_slots) {
+      if (!data->fields[static_cast<std::size_t>(slot)].isFrozen() &&
+          !target_laws.emplace(slot, law.id).second) {
+        proves_dissipation = false;
+      }
+    }
+  }
+  for (const auto& eq : data->equations) {
+    const auto law = target_laws.find(eq.target_slot);
+    if (eq.rhs.size() != 2 || law == target_laws.end() ||
+        eq.balance == BalanceClass::Driven) {
+      proves_dissipation = false;
+      break;
+    }
+    const auto& field = data->fields[static_cast<std::size_t>(eq.target_slot)];
+    const bool ac = field.layout == FieldLayout::Nonconserved;
+    const auto gradient_kind =
+        ac ? ContributionKind::SelfDiffusion : ContributionKind::DissipativeBiharmonic;
+    const auto derivative_kind =
+        ac ? ContributionKind::BulkDerivative : ContributionKind::ScaledLaplacianBulkDerivative;
+    const auto& gradient = eq.rhs[eq.rhs[0].kind == gradient_kind ? 0 : 1];
+    const auto& derivative = eq.rhs[eq.rhs[0].kind == gradient_kind ? 1 : 0];
+    const double mobility = ac ? -derivative.coefficient : derivative.coefficient;
+    const double gradient_rate = mobility * field.gradient_coeff;
+    if (gradient.kind != gradient_kind || derivative.kind != derivative_kind ||
+        derivative.var_field != eq.target || derivative.bulk_law_id != law->second ||
+        mobility < kZero || gradient.coefficient != gradient_rate ||
+        (mobility > kZero && derivative.normalized_coefficient == kZero) ||
+        (mobility > kZero && field.gradient_coeff > kZero &&
+         gradient.normalized_coefficient == kZero)) {
+      proves_dissipation = false;
+      break;
+    }
+  }
+
   if (!system.hasExplicitEnergyPolicy()) {
-    if (!data->bulk_laws.empty()) {
-      data->energy_policy = any_reaction_in_system
-                                ? EnergyPolicy::Diagnostic
-                                : EnergyPolicy::Dissipation;
-    } else {
-      data->energy_policy = EnergyPolicy::None;
+    data->energy_policy = EnergyPolicy::None;
+    if (has_bulk_energy) {
+      data->energy_policy = proves_dissipation ? EnergyPolicy::Dissipation
+                                              : EnergyPolicy::Diagnostic;
     }
-  } else {
-    data->energy_policy = system.energyPolicy();
-    if (!data->bulk_laws.empty() &&
-        data->energy_policy == EnergyPolicy::Dissipation &&
-        any_reaction_in_system) {
-      throw std::invalid_argument(
-          "energyPolicy: Dissipation policy is incompatible with driven "
-          "equation containing local reaction/source terms");
-    }
+  } else if (data->energy_policy != EnergyPolicy::None && !has_bulk_energy) {
+    throw std::invalid_argument(
+        "energyPolicy: a non-None policy requires a bulk energy law");
+  } else if (data->energy_policy == EnergyPolicy::Dissipation && !proves_dissipation) {
+    throw std::invalid_argument(
+        "energyPolicy: Dissipation policy is incompatible with the resolved "
+        "equations; expected matching constant-mobility AC/CH energy terms");
   }
 
   for (const auto& rf : data->fields) {
@@ -1509,18 +1560,26 @@ void verifyCollectiveAgreement(const ResolvedSystem& resolved, void* mpi_comm) {
       reinterpret_cast<MPI_Comm>(opaque_comm);  // MPI_Comm handle as void*
 
   const std::string& local_def = resolved.physicsDefinition();
-  if (local_def.size() >
-      static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-    const std::string failure = core::collectiveFailure(
-        false, "physics definition exceeds MPI count limit", opaque_comm);
-    throw std::invalid_argument("verifyCollectiveAgreement: " + failure);
+  const bool fits = local_def.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max());
+  const auto count_error = core::collectiveFailure(
+      fits, fits ? "" : "physics definition exceeds MPI count limit", opaque_comm);
+  if (!count_error.empty()) {
+    throw std::invalid_argument("verifyCollectiveAgreement: " + count_error);
   }
 
   int root_len = static_cast<int>(local_def.size());
   MPI_Bcast(&root_len, 1, MPI_INT, 0, comm);
 
-  std::string root_def = local_def;
-  root_def.resize(static_cast<std::size_t>(root_len));
+  int rank = 0;
+  MPI_Comm_rank(comm, &rank);
+  std::string root_def;
+  core::collectiveGuard(opaque_comm, "verifyCollectiveAgreement buffer", [&] {
+    if (rank == 0) {
+      root_def = local_def;
+    } else {
+      root_def.resize(static_cast<std::size_t>(root_len));
+    }
+  });
   if (root_len > 0) {
     MPI_Bcast(root_def.data(), root_len, MPI_CHAR, 0, comm);
   }

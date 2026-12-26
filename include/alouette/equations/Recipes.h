@@ -80,8 +80,10 @@ Equation reactionDiffusion(std::string target, ScalarRef diffusivity,
  *
  * Expands \verbatim C * dt(phi) = L_phi * kappa * lap(phi) - L_phi * df/d(phi) \endverbatim
  * into `selfDiffusion(mobility, kappa)` and `-bulkDerivative(mobility, bulk_law_id, target)`,
- * tagged with origin `"recipe:allen_cahn"`. Declare `kappa` separately for energy
- * via `EquationSystem::setGradientEnergy` or `addField(..., kappa)`.
+ * tagged with origin `"recipe:allen_cahn"`. Declare the same `kappa` for energy
+ * via `EquationSystem::setGradientEnergy` or `addField(..., kappa)`;
+ * resolution rejects a mismatch. A matching recipe contributes to a
+ * continuous dissipation proof, not a guarantee of monotonicity at every time step.
  *
  * \param target           Name of the evolved order parameter field.
  * \param time_coefficient Positive finite time coefficient \verbatim C \endverbatim.
@@ -113,7 +115,9 @@ Equation allenCahn(std::string target, ScalarRef mobility, ScalarRef kappa,
  *
  * Expands \verbatim C * dt(c) = -M * kappa * lap^2(c) + M * lap(df/dc) \endverbatim
  * into `biharmonic(mobility, kappa)` and `scaledLaplacianBulkDerivative(mobility, bulk_law_id, target)`,
- * tagged with origin `"recipe:cahn_hilliard"`. Callers may append `.add(reaction(...))`
+ * tagged with origin `"recipe:cahn_hilliard"`. Declare the same `kappa` for energy
+ * via `EquationSystem::setGradientEnergy` or `addField(..., kappa)`;
+ * resolution rejects a mismatch. Callers may append `.add(reaction(...))`
  * without modifying the recipe to form a driven Cahn-Hilliard equation; the reaction
  * stays in its own identity multiplier group rather than being differentiated by `M * lap`.
  *

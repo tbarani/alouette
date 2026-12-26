@@ -286,6 +286,8 @@ void testKernelDerivativesAndIdentity() {
       .addBulkEnergy(alouette::doubleWellSymmetric("f_sym", "phi", 1.0))
       .addEquation(alouette::allenCahn("phi", 1.0, 0.125, "f_sym"));
   auto sym_ac_model = alouette::assembleSpectral(sym_ac);
+  require(sym_ac_model->energyPolicy() == alouette::EnergyPolicy::Dissipation,
+          "closed AC with matching bulk and gradient terms defaults to Dissipation");
   alouette::Field<double> rhs_ac("rhs_ac", kSamples, 1, 1);
   sym_ac_model->explicitRhs({std::cref(u_f)}, {std::ref(rhs_ac)});
 
@@ -351,8 +353,84 @@ void testKernelDerivativesAndIdentity() {
           "recipe CH and hand-assembled CH must share identical canonical identity");
   require(r_rec.energyPolicy() == alouette::EnergyPolicy::Dissipation,
           "closed CH with bulk law defaults to Dissipation policy");
+  ch_recipe.setEnergyPolicy(alouette::EnergyPolicy::Dissipation);
+  require(alouette::resolve(ch_recipe) == r_rec,
+          "explicit and automatic proven Dissipation have identical physics");
 
   // 4. Negative controls / validation refusals.
+  auto require_diagnostic = [](alouette::EquationSystem sys, const std::string& tag) {
+    const auto resolved = alouette::resolve(sys);
+    require(resolved.hasEnergy() &&
+                resolved.energyPolicy() == alouette::EnergyPolicy::Diagnostic,
+            tag + ": defaults to Diagnostic");
+    sys.setEnergyPolicy(alouette::EnergyPolicy::Diagnostic);
+    require(alouette::resolve(sys) == resolved, tag + ": explicit Diagnostic is supported");
+    sys.setEnergyPolicy(alouette::EnergyPolicy::Dissipation);
+    requireResolveThrows(sys, "Dissipation policy is incompatible", tag);
+  };
+  {
+    alouette::EquationSystem uphill("uphill");
+    uphill.addField("phi", alouette::FieldLayout::Nonconserved, 0.0, 0.1)
+        .addBulkEnergy(alouette::doubleWellZeroOne("dw", "phi", 1.0))
+        .addEquation(alouette::Equation("phi")
+                         .add(alouette::selfDiffusion(0.1))
+                         .add(alouette::bulkDerivative(1.0, "dw", "phi")));
+    require_diagnostic(uphill, "uphill bulk derivative");
+  }
+  {
+    alouette::EquationSystem wrong_field("wrong_field");
+    wrong_field.addField("phi", alouette::FieldLayout::Nonconserved, 0.0, 0.1)
+        .addField("psi", alouette::FieldLayout::Nonconserved, 0.0, 0.1)
+        .addBulkEnergy(alouette::multiPhaseBarrier("B", {"phi", "psi"}, 1.0, 1.0))
+        .addEquation(alouette::Equation("phi")
+                         .add(alouette::selfDiffusion(0.1))
+                         .add(-alouette::bulkDerivative(1.0, "B", "psi")))
+        .addEquation(alouette::allenCahn("psi", 1.0, 0.1, "B"));
+    require_diagnostic(wrong_field, "derivative with respect to another field");
+  }
+  {
+    alouette::EquationSystem extra_term("extra_term");
+    extra_term.addField("c", alouette::FieldLayout::Conserved, 0.0, 0.1)
+        .addBulkEnergy(alouette::doubleWellSymmetric("f", "c", 1.0))
+        .addEquation(alouette::cahnHilliard("c", 1.0, 0.1, "f")
+                         .add(alouette::scaledLaplacian(1.0, "c*c")));
+    require_diagnostic(extra_term, "additional nonvariational conservative term");
+  }
+  {
+    alouette::EquationSystem incomplete_energy("incomplete_energy");
+    incomplete_energy.addField("phi", alouette::FieldLayout::Nonconserved, 0.0, 0.1)
+        .addBulkEnergy(alouette::doubleWellZeroOne("dw", "phi", 1.0))
+        .addBulkEnergy(alouette::doubleWellSymmetric("other", "phi", 1.0))
+        .addEquation(alouette::allenCahn("phi", 1.0, 0.1, "dw"));
+    require_diagnostic(incomplete_energy, "evolution omits a law in the diagnosed energy");
+  }
+  {
+    alouette::EquationSystem wrong_mobility("wrong_mobility");
+    wrong_mobility.addField("c", alouette::FieldLayout::Conserved, 0.0, 0.125)
+        .addBulkEnergy(alouette::doubleWellSymmetric("f", "c", 1.0))
+        .addEquation(alouette::Equation("c")
+                         .add(alouette::biharmonic(0.125))
+                         .add(alouette::scaledLaplacianBulkDerivative(2.0, "f", "c")));
+    require_diagnostic(wrong_mobility, "bulk and gradient rates imply different mobilities");
+  }
+  {
+    alouette::EquationSystem wrong_kappa("wrong_kappa");
+    wrong_kappa.addField("c", alouette::FieldLayout::Conserved)
+        .setGradientEnergy("c", 0.1)
+        .addBulkEnergy(alouette::doubleWellSymmetric("f", "c", 1.0))
+        .addEquation(alouette::cahnHilliard("c", 1.0, 0.5, "f"));
+    requireResolveThrows(wrong_kappa, "rhs[0].kappa: conflicts with resolved gradient energy",
+                         "recipe and diagnostic kappa disagree");
+  }
+  {
+    alouette::EquationSystem wrong_kappa("wrong_kappa_ac");
+    wrong_kappa.addField("phi", alouette::FieldLayout::Nonconserved, 0.0, 0.1)
+        .addBulkEnergy(alouette::doubleWellZeroOne("dw", "phi", 1.0))
+        .setEnergyPolicy(alouette::EnergyPolicy::Diagnostic)
+        .addEquation(alouette::allenCahn("phi", 0.0, 0.5, "dw"));
+    requireResolveThrows(wrong_kappa, "rhs[0].kappa: conflicts with resolved gradient energy",
+                         "AC kappa disagreement is not hidden by zero mobility");
+  }
   {
     alouette::EquationSystem bad_grad("bad_grad");
     bad_grad.addField("phi", alouette::FieldLayout::Nonconserved, 0.0, 0.2)

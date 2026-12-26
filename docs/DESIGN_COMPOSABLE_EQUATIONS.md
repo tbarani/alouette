@@ -258,6 +258,18 @@ metric and refuse explicit energy queries clearly, rather than returning a convi
 zero. Preserve legacy behavior for legacy models. Report global means, balances,
 time and step even without energy. No automatic monotonicity claim.
 
+**P4R restart compatibility.** The resolver infers `Dissipation` only for
+constant-mobility AC/CH pairs whose derivative and gradient terms match the
+declared energy for every evolving field. Other compositions with bulk energy
+default to `Diagnostic`; requesting unproved `Dissipation` is an error. Without
+a bulk law only `None` is supported. A recipe's κ must match the field's
+gradient coefficient, including when mobility is zero.
+
+The `equation_system_v1` format is unchanged. Because the resolved energy policy
+is part of the physics identity, a system previously misclassified as dissipative
+now has a different fingerprint and will refuse its old checkpoint under strict
+identity checking. Matching closed AC/CH and driven CH retain their identities.
+
 ## 4. Spectral execution contract
 
 ### 4.1 Minimal extension, not a parallel engine

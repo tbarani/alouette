@@ -130,6 +130,11 @@ void run(const std::filesystem::path& dir, int nz, FftKind kind) {
   require(&device.field(0) == stable_handle, "restart moved a borrowed Field handle");
   control.loadCheckpoint(valid);
   identical(device, control);
+  host.loadCheckpoint(valid);
+  const auto host_manifest = host.runManifest();
+  refused([&] { host.loadCheckpoint(nonfinite); }, "nonfinite Host restart payload");
+  identical(device, host);
+  require(host.runManifest() == host_manifest, "Host refusal changed restart provenance");
   const auto manifest = device.runManifest();
 
   for (const auto& [path, reason] : {std::pair{missing, "missing dataset u3"},

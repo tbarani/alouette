@@ -14,6 +14,7 @@
 #include "alouette/equations/EquationSystem.h"
 #include "alouette/equations/Recipes.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
+#include "free_energy_registry.h"
 
 #include <mpi.h>
 
@@ -206,6 +207,31 @@ void testCoordinatedPrePlanRefusals(MPI_Comm comm, int rank, int np) {
   void* opaque = reinterpret_cast<void*>(comm);  // MPI_Comm handle as void*
   alouette::SpectralGrid grid(16, 16, kTwoPi, kTwoPi);
 
+  auto legacy = alouette::generated::makeModel("spinodal_ch");
+  auto heat = alouette::assembleSpectral(
+      alouette::EquationSystem("preflight")
+          .addField("T", alouette::FieldLayout::Conserved)
+          .addEquation(alouette::heat("T", 0.7)));
+  const auto expectRefusal = [&](const alouette::Model& model, double dt, const char* reason) {
+    int refused = 0;
+    try {
+      alouette::StabilizedSemiImplicit solver(grid, model, dt, opaque);
+    } catch (const std::exception& e) {
+      refused = std::string(e.what()).find(reason) != std::string::npos;
+    }
+    int count = 0;
+    MPI_Allreduce(&refused, &count, 1, MPI_INT, MPI_SUM, comm);
+    require(count == np, std::string("expected collective refusal: ") + reason);
+  };
+  const alouette::Model& route = rank == 1 ? *legacy : static_cast<const alouette::Model&>(*heat);
+  expectRefusal(route, 0.01, "assembled vs legacy");
+  expectRefusal(*heat, rank == 1 ? 0.0 : 0.01, "dt must be positive and finite");
+  // Both homogeneous routes must still construct successfully on the same communicator.
+  {
+    alouette::StabilizedSemiImplicit matching_legacy(grid, *legacy, 0.01, opaque);
+    alouette::StabilizedSemiImplicit matching_heat(grid, *heat, 0.01, opaque);
+  }
+
   // 1) Diffusivity mismatch.
   {
     const double D = (rank == 1) ? 0.8 : 0.7;
@@ -308,9 +334,9 @@ int main(int argc, char** argv) {
   int rc = 0;
   try {
     testDistributed2D(world);
-    testDistributed3D(world);
     testCoordinatedPrePlanRefusals(world, rank, np);
     testDisjointSelfIsolation(world, rank);
+    testDistributed3D(world);
     if (rank == 0) {
       std::printf("PASS: test_equation_collective (np=%d)\n", np);
     }

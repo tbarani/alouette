@@ -19,6 +19,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -51,7 +52,9 @@ double globalMaxDiff(const alouette::Field<double>& a,
   for (int k = 0; k < a.extent(2); ++k) {
     for (int j = 0; j < a.extent(1); ++j) {
       for (int i = 0; i < a.extent(0); ++i) {
-        local = std::fmax(local, std::fabs(a.host(i, j, k) - b.host(i, j, k)));
+        const double diff = std::fabs(a.host(i, j, k) - b.host(i, j, k));
+        local = std::isfinite(diff) ? std::fmax(local, diff)
+                                    : std::numeric_limits<double>::infinity();
       }
     }
   }
@@ -129,6 +132,13 @@ void requireRefusedRestore(alouette::StabilizedSemiImplicit& solver,
  * \return 0 on success, 1 on failure.
  */
 int main(int argc, char** argv) {
+  const bool device = argc == 2 && std::string(argv[1]) == "--device";
+  const auto exec = device ? alouette::ExecutionKind::Device : alouette::ExecutionKind::Host;
+  if (device) {
+    MPI_Init(&argc, &argv);
+    // Two ranks may share the same device for this correctness check.
+    alouette::Runtime::configureDevice(alouette::Runtime::mpiComm(), true);
+  }
   alouette::Runtime::init(argc, argv);
   MPI_Comm world = reinterpret_cast<MPI_Comm>(
       alouette::Runtime::mpiComm());  // MPI_Comm handle as void*
@@ -138,10 +148,9 @@ int main(int argc, char** argv) {
   MPI_Comm_size(world, &np);
   void* opaque = reinterpret_cast<void*>(world);  // MPI_Comm handle as void*
 
-  const std::string ckpt_ssi =
-      "eq_restart_ssi_np" + std::to_string(np) + ".h5";
-  const std::string ckpt_abm =
-      "eq_restart_abm_np" + std::to_string(np) + ".h5";
+  const std::string prefix = device ? "eq_device_restart_" : "eq_restart_";
+  const std::string ckpt_ssi = prefix + "ssi_np" + std::to_string(np) + ".h5";
+  const std::string ckpt_abm = prefix + "abm_np" + std::to_string(np) + ".h5";
 
   int rc = 0;
   try {
@@ -155,14 +164,16 @@ int main(int argc, char** argv) {
     s_ref.step();
     s_ref.saveCheckpoint(ckpt_ssi);
 
-    alouette::StabilizedSemiImplicit s_rst(grid, *ref_model, 0.01, opaque);
+    alouette::StabilizedSemiImplicit s_rst(grid, *ref_model, 0.01, opaque,
+                                          alouette::FftKind::R2C, exec);
     s_rst.loadCheckpoint(ckpt_ssi);
     s_ref.step();
     s_rst.step();
-    require(globalMaxDiff(s_ref.field(ref_model->fieldSlot("c")),
-                          s_rst.field(ref_model->fieldSlot("c")),
-                          world) <= 1e-12,
-            "SSI same-definition restore matches uninterrupted trajectory");
+    const auto s_after = s_rst.stageHostState();
+    for (int a = 0; a < s_ref.nFields(); ++a) {
+      require(globalMaxDiff(s_ref.field(a), s_after[a], world) <= 1e-12,
+              "SSI same-definition restore matches uninterrupted trajectory");
+    }
 
     // ---- Incompatible model/solver refusals (transactional) ----
     // 1) Altered biharmonic coefficient.
@@ -260,17 +271,50 @@ int main(int argc, char** argv) {
       a_ref.step();
       a_ref.saveCheckpoint(ckpt_abm);
 
-      alouette::AdamsBashforthMoulton a_rst(grid, *ref_model, 0.01, opaque);
+      alouette::AdamsBashforthMoulton a_rst(grid, *ref_model, 0.01, opaque,
+                                            alouette::FftKind::R2C, exec);
       a_rst.setPredictorOrder(2);
       a_rst.setCorrectorOrder(2);
       a_rst.setCorrectorSteps(1);
       a_rst.loadCheckpoint(ckpt_abm);
+      const auto before = a_rst.stageHostState();
+      const double clock = a_rst.time();
+      for (int failure = 0; failure < 3; ++failure) {
+        auto staged = a_rst.stageHostState();
+        staged.front().host(0, 0, 0) = -42.0;
+        double time = clock + 1.0;
+        if (rank == np - 1) {
+          if (failure == 2) {
+            time = std::numeric_limits<double>::infinity();
+          } else {
+            staged.back().host(0, 0, 0) = failure == 0 ? std::numeric_limits<double>::quiet_NaN()
+                                                        : std::numeric_limits<double>::infinity();
+          }
+        }
+        int refused = 0;
+        try {
+          a_rst.restoreHostState(staged, time, "invalid", {}, {});
+        } catch (const std::exception& e) {
+          refused = std::string(e.what()).find("nonfinite") != std::string::npos;
+        }
+        int count = 0;
+        MPI_Allreduce(&refused, &count, 1, MPI_INT, MPI_SUM, world);
+        require(count == np, "all ranks must reject nonfinite restart data");
+        const auto after = a_rst.stageHostState();
+        for (std::size_t a = 0; a < before.size(); ++a) {
+          require(globalMaxDiff(before[a], after[a], world) == 0.0, "restart changed field");
+        }
+        require(a_rst.time() == clock && a_rst.restartPath() == ckpt_abm &&
+                    a_rst.restartInfo().time == clock,
+                "rejected restart changed clock or provenance");
+      }
       a_ref.step();
       a_rst.step();
-      require(globalMaxDiff(a_ref.field(ref_model->fieldSlot("c")),
-                            a_rst.field(ref_model->fieldSlot("c")),
-                            world) <= 1e-12,
-              "ABM same-definition restore matches uninterrupted trajectory");
+      const auto a_after = a_rst.stageHostState();
+      for (int a = 0; a < a_ref.nFields(); ++a) {
+        require(globalMaxDiff(a_ref.field(a), a_after[a], world) <= 1e-12,
+                "ABM same-definition restore matches uninterrupted trajectory");
+      }
 
       alouette::AdamsBashforthMoulton a_bad_ord(grid, *ref_model, 0.01, opaque);
       a_bad_ord.setPredictorOrder(3);
@@ -292,5 +336,8 @@ int main(int argc, char** argv) {
     rc = 1;
   }
   alouette::Runtime::finalize();
+  if (device) {
+    MPI_Finalize();
+  }
   return rc;
 }

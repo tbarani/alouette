@@ -234,12 +234,13 @@ void testOrderingBalanceAndEnergy() {
   require(!ra.hasEnergy() && ra.energyPolicy() == alouette::EnergyPolicy::None,
           "default EnergyPolicy is None");
   a.setEnergyPolicy(alouette::EnergyPolicy::Diagnostic);
-  const auto ra_diag = alouette::resolve(a);
-  require(ra_diag.hasEnergy() && ra_diag != ra,
-          "Diagnostic energy changes identity");
+  requireResolveThrows(a, "requires a bulk energy law",
+                       "explicit Diagnostic without bulk energy");
   a.setEnergyPolicy(alouette::EnergyPolicy::Dissipation);
-  const auto ra_diss = alouette::resolve(a);
-  require(ra_diss != ra_diag, "Dissipation energy differs from Diagnostic");
+  requireResolveThrows(a, "requires a bulk energy law",
+                       "explicit Dissipation without bulk energy");
+  a.setEnergyPolicy(alouette::EnergyPolicy::None);
+  require(alouette::resolve(a) == ra, "explicit and automatic None have identical physics");
 
   // PhysicsIdentity compatibility.
   require(alouette::canonicalPhysicsDefinition(ra.physicsDefinition()) ==

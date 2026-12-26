@@ -164,65 +164,65 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   // Sanctioned opaque MPI boundary.
   const auto comm = core::toMpiComm(mpi_comm_);
   int ranks = 1;
-  if (cudaExecutionCompiled()) {
-    MPI_Comm_size(comm, &ranks);
-    if (ranks > 1) {
-      const std::array local{static_cast<int>(exec), static_cast<int>(transport)};
-      auto root = local;
-      MPI_Bcast(root.data(), static_cast<int>(root.size()), MPI_INT, 0, comm);
-      core::collectiveGuard(mpi_comm_, "solver execution agreement", [&] {
-        if (local != root) throw std::invalid_argument("ranks disagree on execution or transport");
-      });
-      distributed_cuda_ = exec == ExecutionKind::Cuda;
-    }
+  const auto* assembled = dynamic_cast<const SpectralModel*>(&model);
+  MPI_Comm_size(comm, &ranks);
+  if (ranks > 1) {
+    const std::array local{static_cast<int>(exec), static_cast<int>(transport),
+                           static_cast<int>(assembled != nullptr)};
+    auto root = local;
+    MPI_Bcast(root.data(), static_cast<int>(root.size()), MPI_INT, 0, comm);
+    core::collectiveGuard(mpi_comm_, "solver execution agreement", [&] {
+      if (local[2] != root[2]) {
+        throw std::invalid_argument("ranks disagree on assembled vs legacy model");
+      }
+      if (local != root) {
+        throw std::invalid_argument("ranks disagree on execution or transport");
+      }
+    });
+    distributed_cuda_ = exec == ExecutionKind::Cuda;
   }
-  if (exec == ExecutionKind::Host && transport != CudaTransport::Staged)
+  if (exec == ExecutionKind::Host && transport != CudaTransport::Staged) {
     throw std::invalid_argument("CUDA transport requires CUDA execution");
+  }
   int nf = 0;
   bool any_grad = false;
   bool any_lap = false;
   bool any_flux = false;
-  cudaGuard("solver model preflight", [&] {
-  // `dt <= 0` alone accepts +inf, and `!(dt > 0)` alone accepts NaN (all NaN
-  // comparisons are false); either degenerates every update silently, so
-  // finiteness is checked explicitly (audit "Additional concerns" 1).
-  if (!(dt_ > 0.0) || !std::isfinite(dt_)) {
-    throw std::invalid_argument(
-        "StabilizedSemiImplicit: dt must be positive and finite");
-  }
-  nf = model.nFields();
-  if (nf <= 0) {
-    throw std::invalid_argument("StabilizedSemiImplicit: model has no fields");
-  }
-
-  caps_.clear();
-  caps_.reserve(static_cast<std::size_t>(nf));
-  for (int a = 0; a < nf; ++a) {
-    const FieldCapabilities cap = model.fieldCapabilities(a);
-    caps_.push_back(cap);
-    any_grad = any_grad || cap.needs_gradient;
-    any_lap = any_lap || cap.needs_laplacian;
-    any_flux = any_flux || cap.has_flux;
-  }
-  need_derivs_ = model.needsGradients() || any_grad || any_lap;
-
-  // D2 (docs/DESIGN_THERMAL_FLUX_TRANSPORT.md): the flux is built from the
-  // derivative view, so `hasFlux(a)` when neither `needsGradients()` nor any
-  // field's `needs_gradient` is set would assemble the flux from absent
-  // derivatives. Refuse the combination HERE, loudly, rather than throwing
-  // mid-stage or -- worse -- treating whatever the derivative views hold as
-  // physics.
-  if (!model.needsGradients() && !any_grad) {
+  const auto preflight = [&] {
+    if (!(dt_ > 0.0) || !std::isfinite(dt_)) {
+      throw std::invalid_argument("StabilizedSemiImplicit: dt must be positive and finite");
+    }
+    nf = model.nFields();
+    if (nf <= 0) {
+      throw std::invalid_argument("StabilizedSemiImplicit: model has no fields");
+    }
+    caps_.reserve(static_cast<std::size_t>(nf));
     for (int a = 0; a < nf; ++a) {
-      if (caps_[static_cast<std::size_t>(a)].has_flux) {
-        throw std::invalid_argument(
-            "StabilizedSemiImplicit: field " + std::to_string(a) +
-            " declares hasFlux() but the model does not declare "
-            "needsGradients(); the flux needs at least the first derivatives");
+      const FieldCapabilities cap = model.fieldCapabilities(a);
+      caps_.push_back(cap);
+      any_grad = any_grad || cap.needs_gradient;
+      any_lap = any_lap || cap.needs_laplacian;
+      any_flux = any_flux || cap.has_flux;
+    }
+    // Flux evaluation reads the gradient view; a Laplacian alone is insufficient.
+    const bool gradients = model.needsGradients() || any_grad;
+    need_derivs_ = gradients || any_lap;
+    if (!gradients && any_flux) {
+      for (int a = 0; a < nf; ++a) {
+        if (caps_[static_cast<std::size_t>(a)].has_flux) {
+          throw std::invalid_argument(
+              "StabilizedSemiImplicit: field " + std::to_string(a) +
+              " declares hasFlux() but the model does not declare "
+              "needsGradients(); the flux needs at least the first derivatives");
+        }
       }
     }
+  };
+  if (ranks > 1) {
+    core::collectiveGuard(mpi_comm_, "solver model preflight", preflight);
+  } else {
+    preflight();
   }
-  });
 
   if (exec != ExecutionKind::Host && exec != ExecutionKind::Cuda) {
     throw std::invalid_argument("StabilizedSemiImplicit: unknown execution kind");
@@ -242,33 +242,21 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   // The kind is the caller's choice (docs/DESIGN_R2C.md D7/A5) and selects
   // the transform, not the physics: for r2c the SPECTRAL box is halved along x
   // (Nx/2+1 stored modes), so the two extents are read separately below.
-  const auto* assembled = dynamic_cast<const SpectralModel*>(&model);
-  if (assembled != nullptr) {
-    int n_ranks = 1;
-    MPI_Comm_size(comm, &n_ranks);
-    if (n_ranks > 1) {
-      const std::array<int, 5> local_int{
-          grid_.Nx, grid_.Ny, grid_.Nz, static_cast<int>(kind),
-          static_cast<int>(exec)};
-      auto root_int = local_int;
-      MPI_Bcast(root_int.data(), static_cast<int>(root_int.size()), MPI_INT, 0,
-                comm);
-      const std::array<double, 4> local_dbl{grid_.Lx, grid_.Ly, grid_.Lz, dt_};
-      auto root_dbl = local_dbl;
-      MPI_Bcast(root_dbl.data(), static_cast<int>(root_dbl.size()), MPI_DOUBLE,
-                0, comm);
-      const bool setup_ok = (local_int == root_int) && (local_dbl == root_dbl);
-      const std::string setup_err = core::collectiveFailure(
-          setup_ok,
-          setup_ok
-              ? ""
-              : "ranks disagree on grid extents/lengths, dt, FftKind, or ExecutionKind",
-          mpi_comm_);
-      if (!setup_err.empty()) {
-        throw std::invalid_argument("StabilizedSemiImplicit: " + setup_err);
-      }
-      verifyCollectiveAgreement(assembled->resolvedSystem(), mpi_comm_);
+  if (assembled != nullptr && ranks > 1) {
+    const std::array local_int{grid_.Nx, grid_.Ny, grid_.Nz, static_cast<int>(kind)};
+    auto root_int = local_int;
+    MPI_Bcast(root_int.data(), static_cast<int>(root_int.size()), MPI_INT, 0, comm);
+    const std::array local_dbl{grid_.Lx, grid_.Ly, grid_.Lz, dt_};
+    auto root_dbl = local_dbl;
+    MPI_Bcast(root_dbl.data(), static_cast<int>(root_dbl.size()), MPI_DOUBLE, 0, comm);
+    const bool setup_ok = (local_int == root_int) && (local_dbl == root_dbl);
+    const std::string setup_err = core::collectiveFailure(
+        setup_ok, setup_ok ? "" : "ranks disagree on grid extents/lengths, dt, or FftKind",
+        mpi_comm_);
+    if (!setup_err.empty()) {
+      throw std::invalid_argument("StabilizedSemiImplicit: " + setup_err);
     }
+    verifyCollectiveAgreement(assembled->resolvedSystem(), mpi_comm_);
   }
 
   std::optional<detail::DeviceThermodynamics> hooks;
@@ -1117,6 +1105,9 @@ void StabilizedSemiImplicit::restoreHostState(
     const std::string& path, const CheckpointInfo& info,
     const CheckpointRestartOptions& options) {
   core::collectiveGuard(mpi_comm_, "restoreHostState preflight", [&] {
+    if (!std::isfinite(time)) {
+      throw std::invalid_argument("restoreHostState: nonfinite restart time");
+    }
     if (host_fields.size() != u_.size()) {
       throw std::invalid_argument(
           "restoreHostState: field count does not match solver");
@@ -1130,21 +1121,18 @@ void StabilizedSemiImplicit::restoreHostState(
         throw std::invalid_argument(
             "restoreHostState: staged field shape does not match solver");
       }
+      const auto& f = host_fields[a];
+      if (!std::all_of(f.data(), f.data() + f.size(),
+                       [](double x) { return std::isfinite(x); })) {
+        throw std::runtime_error(cudaExecution() ? "readCheckpoint: nonfinite CUDA restart payload"
+                                                 : "readCheckpoint: nonfinite Host restart payload");
+      }
     }
   });
   if (cudaExecution()) {
     // Validation, device allocations, uploads, and all metadata allocations
     // must finish before publishing any state. The Device stage caches references
     // to these Field handles; keep their addresses stable.
-    cudaGuard("CUDA restart payload", [&] {
-      for (const auto& f : host_fields) {
-        if (!std::all_of(f.data(), f.data() + f.size(),
-                         [](double x) { return std::isfinite(x); })) {
-          throw std::runtime_error(
-              "readCheckpoint: nonfinite CUDA restart payload");
-        }
-      }
-    });
     std::vector<Field<double>> candidates;
     CheckpointInfo recorded;
     std::string recorded_path;

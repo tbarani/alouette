@@ -2656,6 +2656,19 @@ target_link_libraries(test_equation_restart PRIVATE alouette_core MPI::MPI_CXX)
 add_test(NAME eq.restart_identity COMMAND test_equation_restart)
 set_tests_properties(eq.restart_identity PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME eq.device_restart COMMAND test_equation_restart --device)
+  set_tests_properties(eq.device_restart PROPERTIES
+    TIMEOUT 90 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME eq.device_restart_mpi
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_restart> --device)
+    set_tests_properties(eq.device_restart_mpi PROPERTIES
+      TIMEOUT 90 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
+endif()
 if(ALOUETTE_MPIRUN)
   add_test(NAME eq.restart_identity_mpi
     COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_restart>)
