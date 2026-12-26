@@ -36,7 +36,8 @@ qualifies the other.
    [commands](#8-reproducible-gates-and-build-separation) and the
    [handoff template](#9-agent-handoff-and-review-rules). Start with **P0**, not a
    directory reorganization.
-3. Stop at **P4** with P10 and P11 evidence for a C++ spectral release candidate.
+3. **Current handoff: P4R.** Complete remediation and P10/P11 qualification
+   before declaring a C++ spectral release candidate or starting P5.
    **P5–P8** add coupled problems and frontends with the same requirements.
    **P9** (FV) and **P12** (SLOTH adoption) are independent extensions. §10 is
    for executed evidence only.
@@ -556,12 +557,12 @@ is skipped, leave its capability explicitly unavailable.
 P10: Host + Device architecture, residency and qualification throughout
 P11: paired performance baselines, optimization and regression checks throughout
  ↓    ↓    ↓    ↓    ↓        (same gates apply to each subsequent spectral packet)
-P0 → P1 → P2 → P3 → P4  (first useful installed C++ spectral slice)
-                    │
-                    └→ P5 → P6 → P7  (transactions, flux/thermal, GP)
-                        └→ P8         (frontends; extend as P6/P7 land)
+P0 → P1 → P2 → P3 → P4 → P4R  (remediation and release decision)
+                          │
+                          └→ P5 → P6 → P7  (transactions, flux/thermal, GP)
+                              └→ P8         (frontends; extend as P6/P7 land)
 P2 + P5 → P9                          (FV subset, no dependency on GP)
-P4 + P5 + P10/P11 gates + downstream approval → P12 (optional SLOTH pilot)
+P4R + P5 + P10/P11 gates + downstream approval → P12 (optional SLOTH pilot)
 ```
 
 ### P0 — Characterize the boundary before refactoring
@@ -701,15 +702,82 @@ fixture(s), installed consumer extension, paired C++ example and theory note.
    using `solver.grid()` offsets and changing an input between steps. Re-run
    the unchanged legacy consumer and SLOTH suite from precisely the candidate prefix.
 
-**Exit / first release decision:** a C++ user can build and solve closed and
+**P4 acceptance targets (review at P4R):** a C++ user can build and solve closed and
 driven systems on both targets without custom `Model` classes. Legacy usage
 remains the default. Publish the supported subset, denied cases, conservation/
 energy evidence, P10 parity and residency traces, and P11 cost measurements
 for both targets. Do not claim SLOTH itself now accepts driven CH.
 
+### P4R — Remediation and qualification before P5
+
+**Needs:** P4 implementation. **Status:** open. The §10 Host results are a
+baseline, not dual-target acceptance. Start with P4R.1. P4R.2 may proceed
+independently. Coordinate test registration through one `tests/CMakeLists.txt`
+owner. Complete P4R.3–4 before tuning; run P4R.6 on the settled implementation.
+Each owner supplies focused tests and §9 evidence. No SLOTH source changes.
+
+1. **P4R.1 — Collective setup (solver owner).** In
+   `src/time/StabilizedSemiImplicit.cxx`, agree on assembled vs legacy dispatch
+   on the solver communicator **before** route-specific collectives, including
+   CPU-only builds. Coordinate local preflight errors and bounds/allocation
+   failures in `verifyCollectiveAgreement` before the next broadcast. Avoid
+   per-step checks. Extend `tests/test_equation_collective.cxx`: mix legacy
+   and assembled models across two ranks, then inject one invalid `dt` on
+   one rank. Require a coordinated exception on every rank, not a timeout or
+   MPI abort. Set a finite CTest timeout and `mpi` label. Retain matching
+   routes and disjoint `MPI_COMM_SELF` solves as positive controls.
+2. **P4R.2 — Energy semantics (equations owner).** In
+   `src/equations/EquationSystem.cxx` and the recipe declarations, check the
+   resolved terms, not recipe names. A declared bulk law and absence of a
+   reaction do not prove dissipation. Verify derivative sign, target, law,
+   mobility and gradient coefficient against the actual evolution. Use one
+   authoritative κ or reject conflicting declarations. Default unproven
+   compositions with an energy to `Diagnostic`; reject unsupported explicit
+   `Dissipation`. Preserve `None` when no energy is defined. Test uphill
+   `+df/dφ`, mismatched derivative fields, added nonvariational terms and
+   recipe κ=0.5 vs diagnostic κ=0.1. Retain closed AC/CH, driven CH,
+   hand-built equivalence and restart identity checks. Document any identity
+   change. Continuous dissipation does not guarantee monotonicity at every `dt`.
+3. **P4R.3 — Positive Device tests (accelerator owner).** Register the P10
+   `eq.device_*` families in `tests/CMakeLists.txt`. Exercise actual solver
+   construction, steps, diagnostics and restart for heat, AC, closed and
+   driven CH. Compare CPU-only Host, accelerator-build Host and explicit
+   Device against §6 oracles. Cover both FFT kinds, SSI and ABM correctors,
+   2D before 3D, then staged MPI. Include the installed client and warmed
+   residency checks. A refusal test, portable kernel or skipped run is not
+   positive coverage.
+4. **P4R.4 — Benchmark instrumentation (performance owner).** Replace literal
+   thread/transfer claims in `tests/bench_p4_phase_field.cxx` with observed
+   configuration and counter deltas around fenced, warmed loops. Compare
+   executed FFT counts with `workloadReport()` predictions. Separate estimated
+   bytes from measured allocations and peak memory. Validate counters with
+   a known transfer outside timing; mark unavailable metrics as unavailable,
+   never zero. Require P11 traces and same-target comparisons.
+5. **P4R.5 — Compatible local reactions (assembly owner).** Profile one
+   `0.1*(T-c)` versus ten `0.01*(T-c)` contributions in the P4 benchmark.
+   Try one traversal for compatible terms without changing dependency order,
+   filtering or multiplier grouping. Compare fields, mean production, seven
+   transforms per step for this fixture, launches, memory and elapsed time on
+   each target. Keep the unfused path where faster. Record a measured decision
+   even if no optimization is retained.
+6. **P4R.6 — Integration (validation owner).** Run §8A–C and P10/P11 on the
+   same candidate revision, with separate native, coupling and GPU builds.
+   Re-run `fft.r2c_ceiling_2d_np40` with sufficient slots or documented
+   oversubscription for correctness only. Verify installed consumers and
+   unchanged SLOTH ON/OFF controls. Check individual test names, skips,
+   failures and profiler evidence, not just aggregate exit status.
+7. **P4R.7 — Release decision (review owner).** Append a dated §10 record
+   with revision, exact commands, exit codes, logs, hardware matrix, numerical
+   errors, timing distributions and trace locations. Reconcile each item above
+   as passed, failed or blocked. Keep historical results separate from reruns.
+
+**Exit:** P5 and release-candidate status require reviewed P4R.1–7 evidence,
+including real Device execution and P11 measurements. Missing hardware or
+unresolved failures leave P4R open; do not waive the gate.
+
 ### P5 — Problem transactions, coupling and restart
 
-**Needs:** P4. **Owner:** problems/persistence agent. **Writes:** `src/problems/`,
+**Needs:** P4R passed. **Owner:** problems/persistence agent. **Writes:** `src/problems/`,
 associated headers, narrowly scoped persistence and coupling tests.
 
 1. Reuse `SpectralEvolutionProblem::setModel`. Bind canonical slots to explicit
@@ -1020,7 +1088,7 @@ models, no performance claim based on expression count alone.
 
 ### P12 — Optional SLOTH adoption, separate permission and review
 
-**Needs:** P4, P5, P10/P11 gates, real downstream baseline and explicit approval to edit
+**Needs:** P4R, P5, P10/P11 gates, real downstream baseline and explicit approval to edit
 SLOTH. **Owner:** downstream integration agent. No SLOTH work is required to
 ship the Alouette builder as an additive API.
 
@@ -1550,7 +1618,7 @@ and examples only for behavior that has actually landed.
   recipes, driven CH `eq.ch_production`, installed `eq.installed_system`,
   paired C++ example, and first release-candidate evidence).
 
-### P4 — Bulk-energy laws, AC/CH recipes, driven CH, and first C++ spectral release candidate (2026-12-26)
+### P4 — Bulk-energy laws, AC/CH recipes and driven CH: Host baseline (2026-12-26)
 
 * **Packet / substep, owner, tested SHAs:** P4 (verified thermodynamic bulk
   energy laws, `allenCahn` / `cahnHilliard` recipes, driven Cahn–Hilliard
@@ -1673,6 +1741,7 @@ and examples only for behavior that has actually landed.
   * External `find_package(Alouette)` + `find_package(Sloth)` client
     (`Sloth::Sloth`, `#include "Sloth/sloth.hpp"`): **PASS**.
   * Independent `SLOTH_USE_ALOUETTE=OFF` control: **9/9 PASS** (`2.30 s`).
-* **Stop point reached (P0→P4):** First C++ spectral release candidate is
-  complete and verified. Next unblocked packet (outside current request): P5
-  (`Problem` transactions, Picard trial/retry, and problem-level restart).
+* **Review status:** P4 implementation recorded; release qualification is
+  incomplete. The reported MPI failure, missing Device runs and unmeasured
+  transfer claims remain open. **Next: P4R.1, not P5.** No P4R checks are
+  recorded as executed here.
