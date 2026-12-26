@@ -394,7 +394,7 @@ them at P0 and before any adoption. The important discovery is that SLOTH alread
 | Same file `:2433–2493` | `setDt`, `setSubsteps`, `step`, `stateDiagnostics`, optional `lyapunov` or SLOTH variational functional; save time, fields and `CheckpointHistoryPayload`, use `stageCheckpointHistoryRestore` then `commitStagedCheckpointHistory`. Keep ABM controls and these public methods. |
 | `kernel/src/FFT/AlouetteRuntime.cpp:76–184` | `RuntimeGuard`, finalization ordering, registered teardown hooks and `buildInfoJson`. No competing RAII singleton. |
 | `kernel/src/FFT/Alouette{Thermal,Mechanics}Backend.cpp`, `AlouetteMgisLaw.cpp` | Preserve reusable cells, gradient/flux and stress/strain access, mixed macro loads, Newton and optional Host MGIS. Do not replace these with phase-field equations. |
-| `kernel/CMakeLists.txt:122–141`, `cmake/SlothConfig.cmake.in` | `Sloth` publicly links `alouette::core`; downstream package discovery and reported `ALOUETTE_{WITH_FFTW,HEFFTE_HAS_FFTW,HOST_FFT_BACKEND,ALLOW_FFTW,WITH_MGIS,WITH_GPU}` flags are part of the interface. |
+| `kernel/CMakeLists.txt:122–141`, `cmake/SlothConfig.cmake.in` | `Sloth` publicly links `alouette::core`. Its build reports `ALOUETTE_{WITH_FFTW,HEFFTE_HAS_FFTW,HOST_FFT_BACKEND,ALLOW_FFTW,WITH_MGIS,WITH_GPU}`. Of these, the installed Sloth config forwards only `SLOTH_ALOUETTE_WITH_FFTW` and `SLOTH_ALOUETTE_WITH_MGIS`; inspect the Alouette package for the rest. |
 
 **Concrete opportunity:** `AlouetteSpectralBackend.cpp:561–592` currently refuses
 state-dependent `SourceTerm` on CH and diffusion. Its CH multiplier is `−M q`,
@@ -746,6 +746,35 @@ Each owner supplies focused tests and §9 evidence. No SLOTH source changes.
    2D before 3D, then staged MPI. Include the installed client and warmed
    residency checks. A refusal test, portable kernel or skipped run is not
    positive coverage.
+
+   **P4R.3 acceptance checks from the implementation review:**
+
+   * **Multiplier contract.** Reconcile `SpectralAssembly.h` documentation,
+     `SpectralModel::nonlinearSymbol` and `fillAssembledSymbols`. The grouped
+     solver bypasses the legacy multiplier; its passing tests cannot detect a
+     Device placeholder of one. Test frozen and group-less slots (zero),
+     identity (one) and CH (`−M q/C`) at zero and nonzero modes. Reject
+     single-density access for multiple groups on both targets without
+     rejecting grouped solves. If Device setup needs only `L`, separate that
+     operation rather than exposing a dummy `P` as a valid multiplier.
+   * **Transactional restart.** In `StabilizedSemiImplicit::restoreHostState`,
+     validate finite time and every staged field collectively before mutation
+     on both targets. Inject NaN/Inf on one rank in a late field, and separately
+     test invalid time via direct restore. Exercise corrupted checkpoint input
+     too. Require coordinated refusal with fields, clock, metadata and ABM
+     history unchanged; compare the next valid step against a clean control.
+   * **Staging and accumulation.** Audit `FieldAccess` in `SpectralAssembly.cxx`
+     and `DeviceStep.cxx`. `preserve=false` is appropriate for complete
+     overwrites, not for reads of a pending Host edit. Test overwrite and
+     read-modify-write separately with staged data, first-group assignment,
+     subsequent additions and live leases. Verify `markWritten` and avoid
+     adding unnecessary uploads to resident steps.
+   * **Kernel input bounds.** Before filling the fixed-size pointer pack in
+     `evalAssembledDensityGroup`, establish capacity and presence of every
+     referenced slot. Test the maximum, one over capacity and missing inputs.
+     Validate stable invariants at binding where possible; malformed inputs
+     must fail before a kernel launch, not via a device fault.
+
 4. **P4R.4 — Benchmark instrumentation (performance owner).** Replace literal
    thread/transfer claims in `tests/bench_p4_phase_field.cxx` with observed
    configuration and counter deltas around fenced, warmed loops. Compare
