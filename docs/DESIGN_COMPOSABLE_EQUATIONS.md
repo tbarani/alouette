@@ -1853,3 +1853,96 @@ and examples only for behavior that has actually landed.
   `eq.device_*` test families, the four P4R.3 acceptance checks (multiplier
   contract, transactional restart, staging/accumulation, kernel input bounds),
   and P11 GPU benchmarks have not yet been executed.
+
+### 2026-12-27 — P4R numerical matrix and instrumented P4 subset
+
+Candidate `9d3fbbc` (includes `6d645d4`, `d667cc4`), Release, GNU 11.4,
+Spack `alouette` and `alouette-gpu` views, PocketFFT/heFFTe stock on Host,
+CUDA 12.9/cuFFT on **one NVIDIA T400 4 GB**. Kokkos warns about sm_70 code
+on sm_75 hardware. Both MPI ranks used ordinal 0, staged transport. This is
+not separate-device scaling. Logs and traces below are local to `/tmp/opencode/`.
+
+**P4R.3:** The native Host, CUDA-build Host and Device used the same explicit
+full-complex DFT oracle for heat, AC, closed and driven CH, R2C/C2C, SSI and
+ABM(2,2) with two corrections. Six steps, restart after three, both directions
+across execution spaces. Maximum absolute field errors including continuation
+were 8.882e-15 native and 8.993e-15 CUDA build (limit 2e-11). Global means,
+clock, history, energy or its refusal and closed energy decay passed. The
+installed Device heat and CH tests gave 1.110e-15 and 3.886e-16 respectively.
+The multiplier, staging, bounds and transactional restart regressions also ran.
+
+Commands after rebuilding the selected targets (all final exits 0, no skips):
+
+```sh
+export OMP_NUM_THREADS=1 OMPI_MCA_rmaps_base_oversubscribe=1
+# Native view only; oversubscription for correctness, not timing.
+ctest --test-dir build-p4r-host -R '^(eq\.|fft.r2c_ceiling_2d_np40$|field.residency|runtime.host_default|t.communicator_isolation)' -V
+# GPU view only
+ctest --test-dir build-gpu -R '^(eq\.|field.residency|runtime.host_default|t.communicator_isolation|gpu\.(periodic_physics|restart_transaction|thermodynamics|step_assembly|abm_|fft_field_contract))' -V
+ctest --test-dir build-gpu -R '^gpu.host_default$' --output-on-failure
+# Freshly installed package clients (GPU client compiled with nvcc_wrapper).
+ctest --test-dir /tmp/opencode/client-cpu -V
+LD_LIBRARY_PATH=$(dirname $(readlink -f $(which nvcc)))/../lib64:$LD_LIBRARY_PATH ctest --test-dir /tmp/opencode/client-gpu -V
+```
+
+`native-settled.log`: 18/18 plus 7/7 installed; `gpu-settled.log`: 39/39
+plus 11/11 installed; separate GPU Host-default test 1/1. The CUDA client
+initially failed to locate libcudart without the above library path.
+Compute Sanitizer initially reported OpenMPI CUDA pointer probes on Host
+collectives (`p4-memcheck.log`, exit 9). With CUDA-aware MPI disabled,
+`OMPI_MCA_opal_cuda_support=0 compute-sanitizer --tool $tool --error-exitcode 9 build-gpu/tests/test_equation_device_matrix 2d 1`
+returned 0 for both `memcheck` and `racecheck`: zero errors/hazards
+(`p4-staged-{memcheck,racecheck}.log`). No aware-transport claim.
+
+**P4R.4–5:** `OMP_PLACES=cores OMP_PROC_BIND=close`, one rank, five
+alternating trials, two warm-ups. `build-p4r-host/tests/bench_p4_phase_field --host`
+with `OMP_NUM_THREADS=1` and `4` (`native-{1,4}.log`); GPU view with
+`OMP_NUM_THREADS=1 OMPI_MCA_opal_cuda_support=0`, `build-gpu/tests/bench_p4_phase_field --both`
+and `mpiexec -np 2 build-gpu/tests/bench_p4_phase_field --device`
+(`p4-both.log`, `p4-mpi.log`), exits 0. Paired fields differed by at most
+1.12e-15. Driven mean uses the SSI stabilization denominator. Executed FFTs
+matched predictions, including 4 forward + 3 inverse per driven step.
+The Device counter control measured one 2048-byte copy in each direction
+and one D2D. Payload snapshots are not process peaks.
+
+| Case | Native 1 / 4 threads, median ms | CUDA Host / Device, median ms | Device range ms | Device candidate / baseline median |
+|---|---:|---:|---:|---:|
+| Assembled vs generated CH 64² R2C | .217 / .195 | .198 / .250 | .248–.390 | 1.095 |
+| CH 64² C2C | .376 / .297 | .308 / .274 | .273–.276 | 1.084 |
+| CH 512² R2C | 27.27 / 24.03 | 24.76 / 5.98 | 5.96–6.05 | 1.016 |
+| CH 64³ R2C | 18.69 / 15.95 | 17.64 / 9.61 | 9.56–9.96 | 1.023 |
+| Ten vs one reaction 64² | .466 / .348 | .428 / .397 | .393–.537 | 1.002 |
+| Ten vs one reaction 512² | 52.68 / 44.49 | 49.53 / 11.94 | 11.93–13.56 | .998 |
+
+Retain one evaluation with ordered repeated additions only for identical
+local expressions, bindings and signs. Mixed groups keep per-term kernels.
+Before fusion, ten/one ratios were 2.954 and 1.860 native (binding unset),
+1.868 and 2.479 Device (`native-bench.log`, `gpu-base.log`). After fusion
+native single-thread ratios were 1.051 and 1.006. Compare within each run;
+the runs are not a controlled absolute speedup measurement.
+
+Separate profiler runs used `KOKKOS_TOOLS_LIBS=/tmp/opencode/p4trace.so`
+(local Kokkos Tools push/pop to NVTX bridge `p4trace.cxx`, allocation and
+parallel-for callbacks) with the same Device environment:
+
+```sh
+nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none --cuda-memory-usage=true -o /tmp/opencode/p4-settled build-gpu/tests/bench_p4_phase_field --device
+nsys profile --trace=cuda,nvtx,mpi --mpi-impl=openmpi --sample=none --cpuctxsw=none -o /tmp/opencode/p4-staged-mpi mpiexec -np 2 build-gpu/tests/bench_p4_phase_field --device
+```
+
+Both exited 0. SQLite exports `settled.sqlite` and `staged-mpi.sqlite`:
+70 single-rank `p4/warmed/` ranges, no CUDA allocation events or D2H,
+H2D only 792/952/968-byte copies, no full slabs. CUDA tracked device
+allocation high-water mark over the entire run was 110,071,296 bytes
+(not total GPU usage). Both driven variants launched 31 CUDA kernels per step
+including FFTs; seven Kokkos parallel-for calls, one repeated evaluation
+for the ten-term case. `native-trace.log` likewise showed no warmed Kokkos
+allocations. In contrast, the first two-rank 64² ten-term trial (20 steps)
+copied 4,802,560 and 4,659,200 bytes per rank **each way** in transfers
+≥16 KiB, with 5.49 and 34.31 ms summed MPI collective time. These backend
+copies are not captured by Field counters.
+
+**Decision:** P4R remains open. These are focused numerical and performance
+results, not the full P11 size/coupling sweep, peak restart audit or §8
+integration rerun. Real SLOTH ON/OFF and the final release review remain
+outstanding; do not start P5 from this evidence alone.
