@@ -87,7 +87,8 @@ class SpectralModel final : public Model {
    * \brief Diagonal nonlinear spectral symbol \verbatim P_a(k) \endverbatim.
    * \param field Canonical slot index.
    * \param grid  Authoritative grid with global offsets.
-   * \param P     Output complex symbol slab (`1.0` for evolved, `0.0` for inputs).
+   * \param P     Sole group's multiplier, or zero for frozen and group-less slots.
+   * \throws std::logic_error If the slot needs multiple density multipliers.
    */
   void nonlinearSymbol(int field, const SpectralGrid2D& grid,
                        Field<std::complex<double>>& P) const override;
@@ -95,6 +96,7 @@ class SpectralModel final : public Model {
    * \brief Evaluate explicit real-space densities from one simultaneous snapshot.
    * \param u Read-only real fields in canonical slot order.
    * \param N Writable real-space densities in canonical slot order.
+   * \throws std::logic_error If any slot needs multiple density multipliers.
    */
   void explicitRhs(const ConstFields& u, const Fields& N) const override;
   /**

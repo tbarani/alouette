@@ -442,6 +442,12 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     step_ops_->zeroSpectrum(Lhat_[a]);
     step_ops_->zeroSpectrum(Phat_[a]);
     step_ops_->state.emplace_back(std::cref(u_[a]));
+#ifdef ALOUETTE_HAVE_GPU
+    if (assembled && step_ops_->model.has_value()) {
+      detail::fillDeviceLinearSymbol(assembled->resolvedSystem(), a, step_ops_->k2, Lhat_[a]);
+      continue;
+    }
+#endif
     if (step_ops_->model.has_value()) {
       step_ops_->model->symbols(step_ops_->model->parameters.get(), a,
                                 step_ops_->k2, Lhat_[a], Phat_[a]);

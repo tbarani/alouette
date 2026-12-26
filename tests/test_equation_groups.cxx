@@ -16,6 +16,7 @@
 #include "alouette/equations/Recipes.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
+#include "assembly/SpectralDeviceHooks.h"
 #include "time/DeviceStep.h"
 
 #include <mpi.h>
@@ -201,6 +202,60 @@ void testPlanGroupingAndGuards() {
     }
     require(threw, "negative biharmonic coefficient refused with path");
   }
+}
+
+/**
+ * \brief Verify density evaluation accepts the highest field slot and rejects missing inputs.
+ */
+void testDensityGroupInputBounds() {
+  constexpr int kLastSlot = alouette::kMaxEquationFields - 1;
+  constexpr double kInput = 0.25;
+  constexpr double kSentinel = -1.0;
+  alouette::Field<double> input("input", 1, 1, 1);
+  alouette::Field<double> output("output", 1, 1, 1);
+  input.host(0, 0) = kInput;
+  alouette::ConstFields fields(alouette::kMaxEquationFields, std::cref(input));
+
+  alouette::detail::ReactionGroupPackPod group{};
+  group.n_terms = 2;
+  auto& expr = group.terms[0].expr;
+  expr.program = alouette::ScalarExpr::compile("u", {"u"}).program();
+  expr.n_vars = 1;
+  expr.field_idx[0] = kLastSlot;
+  auto& bulk_term = group.terms[1];
+  bulk_term.eval_kind = alouette::detail::LocalTermEvalKind::BulkDerivative;
+  bulk_term.bulk_law_idx = 0;
+  bulk_term.bulk_arg_idx = 0;
+  std::vector<alouette::detail::BulkLawPod> bulk_laws(1);
+  bulk_laws[0].n_fields = 1;
+  bulk_laws[0].field_slots[0] = kLastSlot;
+
+  const auto evaluate = [&] {
+    alouette::detail::evalAssembledDensityGroup(group, bulk_laws, fields, output,
+                                                alouette::ExecutionKind::Host);
+  };
+  evaluate();
+  // u + 2*u*(1-u)*(1-2*u) for the default unit-height double well.
+  requireClose(output.host(0, 0), 0.4375, 0.0, "density group at input capacity");
+
+  const auto requireRejected = [&](const std::string& diagnostic) {
+    output.host(0, 0) = kSentinel;
+    bool rejected = false;
+    try {
+      evaluate();
+    } catch (const std::invalid_argument& e) {
+      rejected = std::string(e.what()).find(diagnostic) != std::string::npos;
+    }
+    require(rejected, "density group rejects " + diagnostic);
+    requireClose(output.host(0, 0), kSentinel, 0.0, "rejected density leaves output untouched");
+  };
+  fields.push_back(std::cref(input));
+  requireRejected("input field capacity exceeded");
+  fields.pop_back();
+  fields.pop_back();
+  requireRejected("missing input field slot");  // Scalar expression references the missing slot.
+  expr.field_idx[0] = 0;
+  requireRejected("missing input field slot");  // Only the bulk derivative now needs that slot.
 }
 
 /**
@@ -516,6 +571,7 @@ int main(int argc, char** argv) {
   try {
     if (rank == 0) {
       testPlanGroupingAndGuards();
+      testDensityGroupInputBounds();
     }
     testGroupModesOracle(world);
     testCoexistenceCountsAnd3D(world);

@@ -14,6 +14,18 @@
 
 namespace alouette::detail {
 
+#ifdef ALOUETTE_HAVE_GPU
+/**
+ * \brief Initialize just the linear symbol for grouped Device execution.
+ * \param system Resolved assembled system.
+ * \param field Canonical slot.
+ * \param k2 Resident squared wavenumbers.
+ * \param linear Destination spectrum.
+ */
+void fillDeviceLinearSymbol(const ResolvedSystem& system, int field, const Field<double>& k2,
+                            Field<std::complex<double>>& linear);
+#endif
+
 /**
  * \brief Build portable Device hooks for an assembled `SpectralModel`.
  * \param model Borrowed model inspected via type identity (never by name).

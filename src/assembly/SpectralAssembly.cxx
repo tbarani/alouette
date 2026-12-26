@@ -34,47 +34,59 @@ constexpr double kOne = 1.0;
 /**
  * \brief Portable symbol filler writing `L` and `P` from resident `k^2`.
  * \tparam Exec Execution space (`HostExec` or `DeviceExec`).
- * \param pack  Trivially-copyable linear symbol table.
+ * \param data  Resolved linear symbols and multiplier groups.
  * \param field Canonical slot index.
  * \param k2    Squared wavenumber slab in `Exec`'s memory space.
  * \param L     Output linear symbol spectrum.
- * \param P     Output nonlinear symbol spectrum.
+ * \param P     Optional single-group multiplier; null for grouped solver setup.
  */
 template <class Exec>
-void fillAssembledSymbols(const detail::LinearSystemPackPod& pack, int field,
+void fillAssembledSymbols(const detail::ResolvedSystemData& data, int field,
                           const Field<double>& k2,
                           Field<std::complex<double>>& L,
-                          Field<std::complex<double>>& P) {
+                          Field<std::complex<double>>* P) {
+  const auto& pack = data.linear_pack;
   if (field < 0 || field >= pack.n_fields) {
     throw std::out_of_range(
         "fillAssembledSymbols: field index out of range");
   }
   const std::size_t n = k2.size();
-  if (L.size() != n || P.size() != n) {
+  if (L.shape3() != k2.shape3() || (P && P->shape3() != k2.shape3())) {
     throw std::invalid_argument(
         "fillAssembledSymbols: L, P, and k2 extents must match");
   }
+  const bool write_multiplier = P != nullptr;
+  const int count = data.slot_group_count[field];
+  if (write_multiplier && count > 1) {
+    throw std::logic_error("multiple density multiplier groups require grouped execution");
+  }
+  double offset = 0.0;
+  double slope = 0.0;
+  if (write_multiplier && count == 1) {
+    const auto& group = data.reaction_groups[data.slot_group_offset[field]];
+    offset = group.const_factor;
+    slope = group.k2_factor;
+  }
   const auto k2_v = detail::FieldAccess::view<Exec>(k2, true);
   auto l_s = detail::FieldAccess::complexSpan<Exec>(L, false);
-  auto p_s = detail::FieldAccess::complexSpan<Exec>(P, false);
+  auto p_s = P ? detail::FieldAccess::complexSpan<Exec>(*P, false) : l_s;
   const auto spec = pack.fields[field];
 
   Kokkos::parallel_for(
       "alouette::assembly::fillAssembledSymbols",
       detail::RangePolicy<Exec>(0, n), KOKKOS_LAMBDA(const std::size_t idx) {
-        if (spec.frozen) {
-          l_s.store(idx, Kokkos::complex<double>(0.0, 0.0));
-          p_s.store(idx, Kokkos::complex<double>(0.0, 0.0));
-          return;
-        }
         const double q = k2_v(idx);
-        const double l_val = spec.coeff_k2 * q + spec.coeff_k4 * q * q;
+        const double l_val = spec.frozen ? 0.0 : spec.coeff_k2 * q + spec.coeff_k4 * q * q;
         l_s.store(idx, Kokkos::complex<double>(l_val, 0.0));
-        p_s.store(idx, Kokkos::complex<double>(1.0, 0.0));
+        if (write_multiplier) {
+          p_s.store(idx, Kokkos::complex<double>(offset + slope * q, 0.0));
+        }
       });
   Exec().fence();
   detail::FieldAccess::markWritten<Exec>(L);
-  detail::FieldAccess::markWritten<Exec>(P);
+  if (P) {
+    detail::FieldAccess::markWritten<Exec>(*P);
+  }
 }
 
 /**
@@ -128,7 +140,7 @@ void evalAssembledDensities(const detail::ResolvedSystemData& data,
     if (data.fields[slot].isFrozen()) {
       continue;
     }
-    auto nv = detail::FieldAccess::view<Exec>(N[slot].get(), false);
+    auto nv = detail::FieldAccess::view<Exec>(N[slot].get(), true);
     detail::evalDensityGroupPack<Exec>(group, data.bulk_laws, u_pack, nv.data(),
                                        n_cells, false);
     detail::FieldAccess::markWritten<Exec>(N[slot].get());
@@ -185,13 +197,18 @@ void deviceSymbolsCallback(const void* ptr, int field, const Field<double>& k2,
                            Field<std::complex<double>>& P) {
   const auto* params = static_cast<const AssembledDeviceParams*>(ptr);
   const auto& data = detail::resolvedData(params->resolved);
-  fillAssembledSymbols<detail::DeviceExec>(data.linear_pack, field, k2, L, P);
+  fillAssembledSymbols<detail::DeviceExec>(data, field, k2, L, &P);
 }
 
 void deviceDensityCallback(const void* ptr, const ConstFields& u,
                            const Fields& N) {
   const auto* params = static_cast<const AssembledDeviceParams*>(ptr);
   const auto& data = detail::resolvedData(params->resolved);
+  for (int a = 0; a < data.linear_pack.n_fields; ++a) {
+    if (data.slot_group_count[a] > 1) {
+      throw std::logic_error("multiple density multiplier groups require grouped execution");
+    }
+  }
   evalAssembledDensities<detail::DeviceExec>(data, u, N);
 }
 
@@ -463,6 +480,13 @@ std::unique_ptr<SpectralModel> assembleSpectral(const EquationSystem& system) {
 
 namespace detail {
 
+#ifdef ALOUETTE_HAVE_GPU
+void fillDeviceLinearSymbol(const ResolvedSystem& system, int field, const Field<double>& k2,
+                            Field<std::complex<double>>& linear) {
+  fillAssembledSymbols<DeviceExec>(resolvedData(system), field, k2, linear, nullptr);
+}
+#endif
+
 std::optional<DeviceThermodynamics> deviceAssembledSpectral(
     const Model& model) {
   const auto* assembled = dynamic_cast<const SpectralModel*>(&model);
@@ -506,6 +530,45 @@ void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
                                const std::vector<BulkLawPod>& bulk_laws,
                                const ConstFields& u, Field<double>& out,
                                ExecutionKind exec) {
+  if (u.size() > static_cast<std::size_t>(kMaxEquationFields)) {
+    throw std::invalid_argument("evalAssembledDensityGroup: input field capacity exceeded");
+  }
+  const auto require_slot = [&](int slot) {
+    if (slot < 0 || static_cast<std::size_t>(slot) >= u.size()) {
+      throw std::invalid_argument("evalAssembledDensityGroup: missing input field slot " +
+                                  std::to_string(slot));
+    }
+  };
+  if (group.n_terms < 0 || group.n_terms > kMaxEquationReactionsPerTarget) {
+    throw std::invalid_argument("evalAssembledDensityGroup: invalid term count");
+  }
+  // Check all terms before any of the per-term kernels can write to out.
+  for (int t = 0; t < group.n_terms; ++t) {
+    const auto& term = group.terms[t];
+    if (term.eval_kind == LocalTermEvalKind::BulkDerivative) {
+      if (term.bulk_law_idx < 0 ||
+          static_cast<std::size_t>(term.bulk_law_idx) >= bulk_laws.size()) {
+        throw std::invalid_argument("evalAssembledDensityGroup: missing bulk law");
+      }
+      const auto& law = bulk_laws[static_cast<std::size_t>(term.bulk_law_idx)];
+      if (law.n_fields < 1 || law.n_fields > kMaxBulkLawFields ||
+          term.bulk_arg_idx < 0 || term.bulk_arg_idx >= law.n_fields) {
+        throw std::invalid_argument("evalAssembledDensityGroup: invalid bulk arguments");
+      }
+      for (int a = 0; a < law.n_fields; ++a) {
+        require_slot(law.field_slots[a]);
+      }
+    } else {
+      if (term.expr.n_vars < 0 || term.expr.n_vars > kMaxEquationExprVars) {
+        throw std::invalid_argument("evalAssembledDensityGroup: invalid expression variable count");
+      }
+      for (int v = 0; v < term.expr.n_vars; ++v) {
+        if (term.expr.field_idx[v] >= 0) {
+          require_slot(term.expr.field_idx[v]);
+        }
+      }
+    }
+  }
   dispatchExec(exec, [&](auto tag) {
     using Exec = typename decltype(tag)::type;
     const std::size_t n_cells = out.size();

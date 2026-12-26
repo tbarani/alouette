@@ -2657,6 +2657,13 @@ add_test(NAME eq.restart_identity COMMAND test_equation_restart)
 set_tests_properties(eq.restart_identity PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 if(ALOUETTE_WITH_GPU)
+  add_executable(test_equation_device_symbols test_equation_device_symbols.cxx)
+  target_include_directories(test_equation_device_symbols PRIVATE "${PROJECT_SOURCE_DIR}/src")
+  target_link_libraries(test_equation_device_symbols PRIVATE alouette_core)
+  add_test(NAME eq.device_symbols COMMAND test_equation_device_symbols)
+  set_tests_properties(eq.device_symbols PROPERTIES
+    TIMEOUT 90 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   add_test(NAME eq.device_restart COMMAND test_equation_restart --device)
   set_tests_properties(eq.device_restart PROPERTIES
     TIMEOUT 90 LABELS gpu RESOURCE_LOCK alouette_gpu
