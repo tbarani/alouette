@@ -37,8 +37,8 @@ qualifies the other.
    [handoff template](#9-agent-handoff-and-review-rules). Start with **P0**, not a
    directory reorganization.
 3. **Current handoff: P4R qualification passed; both review items closed.**
-   The §10 results for candidate `952366a` stand. **P5 and P6 focused exit tests
-   passed. P7 starts with two phases, one order parameter and constant mobility.**
+   The §10 results for candidate `952366a` stand. **P5–P7 focused exit tests
+   passed. P8 is next.**
    See §10 for qualification limits.
    **P5–P8** add coupled problems and frontends with the same requirements.
    **P9** (FV) and **P12** (SLOTH adoption) are independent extensions. §10 is
@@ -962,6 +962,34 @@ fully explicit composition transport. A nonnegative override changes the SSI
 split, not the physical mobility. Restart requires the same resolved split.
 This increment covers one order parameter and constant mobility only.
 
+**Variable mobility (two phases).** Leave `alpha_mobility` unset to retain the
+diagonal constant path. Set it to select flux transport, with `mobility` giving
+the beta endpoint. Equal endpoints still select the flux discretization. For
+`h = h(phi)` and `chi = h chi_alpha + (1-h) chi_beta`, differentiating the
+composition constraint gives
+
+```text
+M = h M_alpha + (1-h) M_beta
+J = M / chi * [grad c - h'(phi) (c_alpha(mu) - c_beta(mu)) grad phi]
+```
+
+Use the filtered physical fields and their spectral gradients. Do not take
+the gradient of a sampled nonlinear `mu`. These two discrete operations need
+not agree on a truncated grid, even at equal endpoint mobilities. Compare the
+constant limit on resolved modes, and reject a restart across discretizations.
+
+**Multiple order parameters.** `grandPotential(MultiOpGrandPotentialParams)`
+uses one OP per phase (2–16) plus a single conserved composition. This is
+the normalized square switch `h_i = eta_i² / sum_j eta_j²`, not the one-OP
+cubic or quintic convention. The phase list follows `phi_fields` order.
+The common chemical potential satisfies `sum_i h_i c_i(mu) = c`. For the
+switch contribution to the phase force, subtract the weighted mean grand
+potential from each phase grand potential before multiplying by
+`2 eta_i / sum_j eta_j²`. Multi-OP transport uses constant mobility only.
+An all-zero OP vector is undefined, including when it occurs only in a
+filtered stage. When testing a refusal, put the singularity on just one
+rank and check that all ranks can subsequently evaluate a valid state.
+
 1. Start with two phases and one order parameter. Solve for `μ` from stored
    composition using the existing parabolic-law convention. Compare the **executed
    kernel** on 441 nonuniform unequal-`χ` states, not only an output accessor.
@@ -982,6 +1010,28 @@ This increment covers one order parameter and constant mobility only.
    model. Migration requires a separate reviewed design, unchanged SLOTH factory,
    baseline, bubble, interface, rank, restart and 3D evidence. No generic rewrite
    to meet a class-count target.
+
+**FissionGas decision: retain the specialized model.** Generic phase fields,
+barriers, source terms, and conservative fluxes cover parts of its equations,
+but a single-composition GP law does not provide the coupled gas and vacancy
+state, separate production and reference coefficients, or the shared guarded
+evaluation in `src/models/FissionGas.cxx`. In particular a local derived slot
+cannot replace `derivedField`'s collective guarded-cell failure handling.
+Keep `kimParameters()`, the Kim barrier and species kernels, derived outputs,
+and SLOTH factory unchanged. No migration or performance equivalence is claimed.
+
+**P7 focused verification.** The host selection comprises `eq.*`,
+`wave2.composed_model`, and the six `m3` tests in item 3 (28 tests).
+`m3.varmob` checks the assembled flux against analytic gradients, while
+`wave2.composed_model` checks the constitutive kernels, resolved-mode limit,
+Helmholtz energy and multi-OP stepping. The eight CUDA `eq.device*` tests
+on one T400 include 2D and 3D R2C/C2C variable-mobility comparisons against
+the generated host model (five SSI steps, maximum field error `1.221e-15`).
+Host and device restart tests exercise 16 OPs plus composition, reject a
+singular switch at one global cell during both energy and stepping, then
+restore a valid state and evaluate `mu`, energy and a step. MPI runs use two
+ranks sharing the same GPU for CUDA. These checks do not qualify separate
+GPUs, HIP/SYCL, multi-OP variable mobility or the CLI/Python recipe frontends.
 
 **Exit:** checked GP subset matrix, explicit deferrals and no FissionGas change
 by implication. Alouette's `c`-based GP and a SLOTH chemical-potential-facing

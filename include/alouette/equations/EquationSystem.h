@@ -18,8 +18,10 @@
 
 namespace alouette {
 
-/// Maximum number of total fields (evolved + input) in a portable kernel pack.
-inline constexpr int kMaxEquationFields = 16;
+/// Maximum number of GP phases (one OP per phase in the multi-OP switch).
+inline constexpr int kMaxGrandPotentialPhases = 16;
+/// Maximum total fields (evolved + input), including 16 OPs plus composition.
+inline constexpr int kMaxEquationFields = kMaxGrandPotentialPhases + 1;
 /// Maximum number of named pointwise derived values (not solver fields).
 inline constexpr int kMaxEquationDerived = 16;
 /// Maximum number of distinct variables referenced by one scalar reaction expression.
@@ -91,7 +93,9 @@ struct FieldDecl {
  * \brief Supported law-backed pointwise derived values.
  */
 enum class DerivedLawKind {
-  GrandPotentialChemicalPotential  ///< Recover mu from a two-phase GP law.
+  GrandPotentialChemicalPotential,   ///< Recover mu from a parabolic GP law.
+  GrandPotentialSwitchDenominator,   ///< Evaluate sum(eta^2) once for a multi-OP GP law.
+  GrandPotentialWeightedOmega        ///< Evaluate the switch-weighted phase grand potential once.
 };
 
 /**
@@ -101,6 +105,7 @@ struct DerivedLawDecl {
   std::string name;  ///< Unique derived identifier.
   std::string bulk_law_id;  ///< Registered law supplying the evaluator.
   DerivedLawKind kind{DerivedLawKind::GrandPotentialChemicalPotential};
+  std::vector<std::string> dependencies{};  ///< Earlier law-backed slots read by this evaluator.
 };
 
 /**
@@ -147,15 +152,17 @@ class EquationSystem {
   /**
    * \brief Declare a pointwise value evaluated by a registered constitutive law.
    *
-   * Law-backed slots read physical fields and are available to contributions.
-   * Expression derived slots may not depend on them in this increment.
-   * \param name        Unique derived identifier.
-   * \param bulk_law_id Registered law supplying the evaluator.
-   * \param kind        Law-backed output kind.
+   * Law-backed leaves are registered before the expression DAG, so expression
+   * derived slots may read them. Dependencies name earlier law-backed slots.
+   * \param name         Unique derived identifier.
+   * \param bulk_law_id  Registered law supplying the evaluator.
+   * \param kind         Law-backed output kind.
+   * \param dependencies Earlier law-backed slots read by this evaluator.
    * \return Reference to `*this` for fluent chaining.
    */
   EquationSystem& addDerivedLaw(std::string name, std::string bulk_law_id,
-                                DerivedLawKind kind);
+                                DerivedLawKind kind,
+                                std::vector<std::string> dependencies = {});
 
   /// \return Named pointwise scalar definitions, sorted by name.
   const std::map<std::string, std::string>& derivedDefinitions() const noexcept {
@@ -278,6 +285,7 @@ struct ResolvedContribution {
   std::string transport_input;  ///< Physical gradient operand for transport.
   double normalized_reference{0.0};  ///< Reference divided by the time coefficient.
   double reference{0.0};  ///< Unnormalized numerical reference (GP composition).
+  double alpha_mobility{0.0};  ///< Alpha-endpoint mobility (variable GP composition).
   std::vector<std::string> field_deps;  ///< Referenced semantic field names.
   std::vector<int> field_dep_slots;  ///< Canonical slots matching `field_deps`.
   std::vector<std::string> derived_deps;  ///< Direct named pointwise dependencies.

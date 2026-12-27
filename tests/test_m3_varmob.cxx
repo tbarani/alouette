@@ -12,6 +12,8 @@
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include "free_energy_gp_fixture.h"
+#include "alouette/assembly/SpectralAssembly.h"
+#include "alouette/equations/Recipes.h"
 #include "free_energy_gp_varmob.h"
 
 #include "verification_report.h"
@@ -561,6 +563,35 @@ static int run() {
           0.0);
     flux_err = std::max(gwj[0], gwj[1]);
     flux_scale = std::max(gsj[0], gsj[1]);
+    // Exercise the recipe's actual flux kernel against the same analytic field.
+    // Poison both active slabs so an omitted write cannot reuse the reference.
+    alouette::GrandPotentialParams params{};
+    params.alpha = {fx::kChiA, fx::kCaEq, 0.0};
+    params.beta = {fx::kChiB, fx::kCbEq, 0.0};
+    params.mu_eq = fx::kMuEq;
+    params.mobility = fx::kM0;
+    params.alpha_mobility = 0.5 * fx::kM0;
+    params.barrier_W = 1.0;
+    params.kappa = 0.02;
+    auto recipe = alouette::assembleSpectral(alouette::grandPotential(params));
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        Jf[2].host(i, j) = 1.0;
+        Jf[3].host(i, j) = -1.0;
+      }
+    }
+    recipe->fluxDensity(u, ad.d, J);
+    Worst recipe_error;
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        const double x = (x0 + i) * grid.dx;
+        const double y = (y0 + j) * grid.dy;
+        recipe_error.note(std::abs(Jf[2].host(i, j) - fluxXOf(x, y)));
+        recipe_error.note(std::abs(Jf[3].host(i, j) - fluxYOf(x, y)));
+      }
+    }
+    check("assembled GP flux vs analytic chain rule", recipe_error.all(), 0.0,
+          1e-12 * flux_scale + 1e-14);
     std::printf("  the chi-coupling in the flux is worth up to %.6g\n",
                 rchi.all());
     std::printf("  the transport the density shed is worth up to %.6g\n",

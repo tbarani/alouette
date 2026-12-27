@@ -15,6 +15,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <cfloat>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -24,12 +25,23 @@
 
 namespace alouette::detail {
 
-static_assert(kMaxEquationFields == 16,
-              "KernelDescriptors assumes kMaxEquationFields == 16");
+static_assert(kMaxEquationFields == kMaxGrandPotentialPhases + 1,
+              "KernelDescriptors field pack must hold GP phases plus composition");
 static_assert(kMaxEquationExprVars == CompiledExpr::kMaxVars,
               "kMaxEquationExprVars must match CompiledExpr::kMaxVars");
 static_assert(kMaxBulkLawFields == MultiPhaseBarrier::kMaxPhases,
               "kMaxBulkLawFields must match MultiPhaseBarrier::kMaxPhases");
+
+/// Per-cell GP validation failures, ordered for a max reduction.
+enum class GpValidationError : int {
+  None,
+  NonfiniteState,
+  SwitchDenominator,
+  EffectiveChi,
+  ChemicalPotential,
+  EffectiveMobility,
+  WeightedOmega
+};
 
 /**
  * \brief Discriminator for the pointwise evaluator backing a `LocalReactionPod`.
@@ -39,7 +51,9 @@ enum class LocalTermEvalKind : std::uint8_t {
   BulkDerivative,                ///< Verified `BulkLawPod` partial derivative.
   GrandPotentialPhase,           ///< GP order-parameter driving density.
   GrandPotentialComposition,     ///< Compensated GP composition density.
-  GrandPotentialChemicalPotential  ///< Law-backed chemical-potential output.
+  GrandPotentialChemicalPotential,  ///< Law-backed chemical-potential output.
+  GrandPotentialSwitchDenominator,  ///< Shared multi-OP switch denominator.
+  GrandPotentialWeightedOmega       ///< Shared switch-weighted phase grand potential.
 };
 
 /**
@@ -68,14 +82,20 @@ struct MutFieldPack {
  */
 struct BulkLawPod {
   BulkEnergyKind kind{BulkEnergyKind::DoubleWellZeroOne};  ///< Law family.
-  int n_fields{0};  ///< Active argument count in `[1, kMaxBulkLawFields]`.
-  int field_slots[kMaxBulkLawFields]{};  ///< Canonical slot indices for arguments.
+  int n_fields{0};  ///< Active arguments; barriers use kMaxBulkLawFields, GP uses the field pack capacity.
+  int field_slots[kMaxEquationFields]{};  ///< Canonical slot indices for arguments.
   DoubleWell double_well{};  ///< Verified `W * phi^2 * (1 - phi)^2` potential.
   MultiPhaseBarrier barrier{};  ///< Verified Moelans barrier (also handles symmetric double well for `n_fields == 1`).
   GrandPotentialInterpolation gp_interpolation{GrandPotentialInterpolation::Cubic};
-  ParabolicPhase gp_phases[2]{};  ///< Legendre-shifted shared parabolic laws.
+  ParabolicPhase gp_phases[kMaxGrandPotentialPhases]{};  ///< Legendre-shifted shared parabolic laws.
   MoelansCubic gp_cubic{};
   MoelansQuintic gp_quintic{};
+  int gp_mu_slot{-1};     ///< Absolute pack slot for shared mu, when declared.
+  int gp_sum_slot{-1};    ///< Absolute pack slot for the multi-OP denominator.
+  int gp_omega_slot{-1};  ///< Absolute pack slot for weighted phase omega.
+  bool gp_variable_mobility{false};
+  double gp_alpha_mobility{0.0};
+  double gp_beta_mobility{0.0};  ///< Constant M, or beta endpoint for variable M.
 
   /**
    * \brief Evaluate the GP interpolation h(phi).
@@ -101,6 +121,53 @@ struct BulkLawPod {
     return gp_cubic.deriv(phi);
   }
 
+  /// \param value Input value.
+  /// \return True when `value` is finite in the portable kernel.
+  KOKKOS_INLINE_FUNCTION bool gpFinite(double value) const noexcept {
+    return value <= DBL_MAX && value >= -DBL_MAX;
+  }
+
+  /**
+   * \brief Evaluate the multi-OP switch denominator.
+   * \param u    Read-only field pointer pack.
+   * \param cell Flattened local cell index.
+   * \return `sum(eta^2)`, or one for a single-OP law.
+   */
+  KOKKOS_INLINE_FUNCTION double evalGpDenominator(const ConstFieldPack& u,
+                                                   std::size_t cell) const noexcept {
+    if (n_fields <= 2) {
+      return 1.0;
+    }
+    double sum_eta2 = 0.0;
+    for (int a = 0; a < n_fields - 1; ++a) {
+      const double eta = u.ptrs[field_slots[a]][cell];
+      sum_eta2 += eta * eta;
+    }
+    return sum_eta2;
+  }
+
+  /// \param u    Read-only field pointer pack.
+  /// \param cell Flattened local cell index.
+  /// \return The staged denominator when present, otherwise a direct evaluation.
+  KOKKOS_INLINE_FUNCTION double readGpSum(const ConstFieldPack& u,
+                                          std::size_t cell) const noexcept {
+    if (gp_sum_slot >= 0 && u.ptrs[gp_sum_slot] != nullptr) {
+      return u.ptrs[gp_sum_slot][cell];
+    }
+    return evalGpDenominator(u, cell);
+  }
+
+  /// \param u    Read-only field pointer pack.
+  /// \param cell Flattened local cell index.
+  /// \return The staged chemical potential when present, otherwise a direct evaluation.
+  KOKKOS_INLINE_FUNCTION double readGpMu(const ConstFieldPack& u,
+                                         std::size_t cell) const noexcept {
+    if (gp_mu_slot >= 0 && u.ptrs[gp_mu_slot] != nullptr) {
+      return u.ptrs[gp_mu_slot][cell];
+    }
+    return evalGpMu(u, cell);
+  }
+
   /**
    * \brief Recover chemical potential from stored composition.
    * \param u    Read-only field pointer pack.
@@ -109,37 +176,119 @@ struct BulkLawPod {
    */
   KOKKOS_INLINE_FUNCTION double evalGpMu(const ConstFieldPack& u,
                                          std::size_t cell) const noexcept {
-    if (n_fields != 2) {
+    if (n_fields == 2) {
+      const double phi = u.ptrs[field_slots[0]][cell];
+      const double c = u.ptrs[field_slots[1]][cell];
+      const double h = evalGpInterpolation(phi);
+      const double c_eq = h * gp_phases[0].c_eq + (1.0 - h) * gp_phases[1].c_eq;
+      const double chi = h * gp_phases[0].chi + (1.0 - h) * gp_phases[1].chi;
+      // Reuse the shared parabolic derivative for the interpolated law rather
+      // than duplicating its constitutive inversion in the assembly layer.
+      auto mixture = gp_phases[0];
+      mixture.c_eq = c_eq;
+      mixture.chi = chi;
+      return mixture.deriv(c);
+    }
+    if (n_fields < 3) {
       return 0.0;
     }
-    const double phi = u.ptrs[field_slots[0]][cell];
-    const double c = u.ptrs[field_slots[1]][cell];
-    const double h = evalGpInterpolation(phi);
-    const double c_eq = h * gp_phases[0].c_eq + (1.0 - h) * gp_phases[1].c_eq;
-    const double chi = h * gp_phases[0].chi + (1.0 - h) * gp_phases[1].chi;
-    // Reuse the shared parabolic derivative for the interpolated law rather
-    // than duplicating its constitutive inversion in the assembly layer.
+    return evalGpMu(u, cell, evalGpDenominator(u, cell));
+  }
+
+  /**
+   * \brief Recover mu using an already evaluated multi-OP denominator.
+   * \param u         Read-only field pointer pack.
+   * \param cell      Flattened local cell index.
+   * \param sum_eta2  Shared `sum(eta^2)` value.
+   * \return Constitutive chemical potential at `cell`.
+   */
+  KOKKOS_INLINE_FUNCTION double evalGpMu(const ConstFieldPack& u,
+                                         std::size_t cell,
+                                         double sum_eta2) const noexcept {
+    if (n_fields == 2) {
+      return evalGpMu(u, cell);
+    }
+    constexpr double kSwitchEps = 1e-30;
+    if (!(sum_eta2 > kSwitchEps) || !gpFinite(sum_eta2)) {
+      const double zero = 0.0;
+      return zero / zero;
+    }
+    double c_eq = 0.0;
+    double chi = 0.0;
+    for (int a = 0; a < n_fields - 1; ++a) {
+      const double eta = u.ptrs[field_slots[a]][cell];
+      const double h = eta * eta / sum_eta2;
+      c_eq += h * gp_phases[a].c_eq;
+      chi += h * gp_phases[a].chi;
+    }
     auto mixture = gp_phases[0];
     mixture.c_eq = c_eq;
     mixture.chi = chi;
-    return mixture.deriv(c);
+    return mixture.deriv(u.ptrs[field_slots[n_fields - 1]][cell]);
   }
 
   /**
    * \brief Evaluate the GP order-parameter driving density.
-   * \param u    Read-only field pointer pack.
-   * \param cell Flattened local cell index.
-   * \param mu   Chemical potential from the shared derived slot.
+   * \param u         Read-only field pointer pack.
+   * \param cell      Flattened local cell index.
+   * \param mu        Chemical potential from the shared derived slot.
+   * \param arg_index Target OP argument within the law.
+   * \param sum_eta2  Shared multi-OP denominator.
+   * \param omega_mix Shared switch-weighted phase grand potential.
    * \return Barrier plus interpolation-weighted grand-potential driving force.
    */
-  KOKKOS_INLINE_FUNCTION double evalGpPhaseDensity(const ConstFieldPack& u,
-                                                   std::size_t cell,
-                                                   double mu) const noexcept {
-    const double phi = u.ptrs[field_slots[0]][cell];
-    const double dh = evalGpInterpolationDeriv(phi);
-    const double omega_alpha = gp_phases[0].omegaOfMu(mu);
-    const double omega_beta = gp_phases[1].omegaOfMu(mu);
-    return double_well.deriv(phi) + dh * (omega_alpha - omega_beta);
+  KOKKOS_INLINE_FUNCTION double evalGpPhaseDensity(
+      const ConstFieldPack& u, std::size_t cell, double mu, int arg_index,
+      double sum_eta2, double omega_mix) const noexcept {
+    if (n_fields == 2) {
+      const double phi = u.ptrs[field_slots[0]][cell];
+      const double dh = evalGpInterpolationDeriv(phi);
+      const double omega_alpha = gp_phases[0].omegaOfMu(mu);
+      const double omega_beta = gp_phases[1].omegaOfMu(mu);
+      return double_well.deriv(phi) + dh * (omega_alpha - omega_beta);
+    }
+    constexpr double kSwitchEps = 1e-30;
+    if (arg_index < 0 || arg_index >= n_fields - 1 ||
+        !(sum_eta2 > kSwitchEps) || !gpFinite(sum_eta2)) {
+      const double zero = 0.0;
+      return zero / zero;
+    }
+    const double eta_b = u.ptrs[field_slots[arg_index]][cell];
+    const double omega_b = gp_phases[arg_index].omegaOfMu(mu);
+    const double d_interp =
+        (2.0 * eta_b / sum_eta2) * (omega_b - omega_mix);
+    return double_well.deriv(eta_b) + d_interp;
+  }
+
+  /**
+   * \brief Evaluate weighted phase grand potential once for all OP targets.
+   * \param u         Read-only field pointer pack.
+   * \param cell      Flattened local cell index.
+   * \param mu        Shared chemical potential.
+   * \param sum_eta2  Shared multi-OP denominator.
+   * \return `sum_a h_a * omega_a(mu)`.
+   */
+  KOKKOS_INLINE_FUNCTION double evalGpWeightedOmega(
+      const ConstFieldPack& u, std::size_t cell, double mu,
+      double sum_eta2) const noexcept {
+    if (n_fields == 2) {
+      const double phi = u.ptrs[field_slots[0]][cell];
+      const double h = evalGpInterpolation(phi);
+      return h * gp_phases[0].omegaOfMu(mu) +
+             (1.0 - h) * gp_phases[1].omegaOfMu(mu);
+    }
+    constexpr double kSwitchEps = 1e-30;
+    if (!(sum_eta2 > kSwitchEps) || !gpFinite(sum_eta2)) {
+      const double zero = 0.0;
+      return zero / zero;
+    }
+    double omega_mix = 0.0;
+    for (int a = 0; a < n_fields - 1; ++a) {
+      const double eta = u.ptrs[field_slots[a]][cell];
+      const double h = eta * eta / sum_eta2;
+      omega_mix += h * gp_phases[a].omegaOfMu(mu);
+    }
+    return omega_mix;
   }
 
   /**
@@ -156,7 +305,7 @@ struct BulkLawPod {
                                                          double mu,
                                                          double mobility,
                                                          double reference) const noexcept {
-    const double c = u.ptrs[field_slots[1]][cell];
+    const double c = u.ptrs[field_slots[n_fields - 1]][cell];
     return mobility * mu - reference * c;
   }
 
@@ -168,14 +317,162 @@ struct BulkLawPod {
    */
   KOKKOS_INLINE_FUNCTION double evalGpEnergy(const ConstFieldPack& u,
                                              std::size_t cell) const noexcept {
+    if (n_fields == 2) {
+      const double phi = u.ptrs[field_slots[0]][cell];
+      const double h = evalGpInterpolation(phi);
+      const double mu = readGpMu(u, cell);
+      const double c_alpha = gp_phases[0].cOfMu(mu);
+      const double c_beta = gp_phases[1].cOfMu(mu);
+      return double_well.eval(phi) +
+             h * gp_phases[0].eval(c_alpha) +
+             (1.0 - h) * gp_phases[1].eval(c_beta);
+    }
+    constexpr double kSwitchEps = 1e-30;
+    const double sum_eta2 = readGpSum(u, cell);
+    if (!(sum_eta2 > kSwitchEps) || !gpFinite(sum_eta2)) {
+      const double zero = 0.0;
+      return zero / zero;
+    }
+    double weights[kMaxGrandPotentialPhases]{};
+    double c_eq = 0.0;
+    double chi = 0.0;
+    for (int a = 0; a < n_fields - 1; ++a) {
+      const double eta = u.ptrs[field_slots[a]][cell];
+      weights[a] = eta * eta / sum_eta2;
+      c_eq += weights[a] * gp_phases[a].c_eq;
+      chi += weights[a] * gp_phases[a].chi;
+    }
+    auto mixture = gp_phases[0];
+    mixture.c_eq = c_eq;
+    mixture.chi = chi;
+    const double mu =
+        (gp_mu_slot >= 0 && u.ptrs[gp_mu_slot] != nullptr)
+            ? u.ptrs[gp_mu_slot][cell]
+            : mixture.deriv(u.ptrs[field_slots[n_fields - 1]][cell]);
+    double barrier = 0.0;
+    double mixture_energy = 0.0;
+    for (int a = 0; a < n_fields - 1; ++a) {
+      const double eta = u.ptrs[field_slots[a]][cell];
+      const double c_a = gp_phases[a].cOfMu(mu);
+      barrier += double_well.eval(eta);
+      mixture_energy += weights[a] * gp_phases[a].eval(c_a);
+    }
+    return barrier + mixture_energy;
+  }
+
+  /**
+   * \brief Evaluate one coefficient in the two-phase variable-M GP flux.
+   * \param u              Read-only field pointer pack.
+   * \param cell           Flattened local cell index.
+   * \param mu             Chemical potential from the shared derived slot.
+   * \param alpha_mobility Alpha-endpoint mobility.
+   * \param beta_mobility  Beta-endpoint mobility.
+   * \param phase_gradient True for the OP chain-rule addend, false for grad(c).
+   * \return Coefficient multiplying the requested filtered physical gradient.
+   */
+  KOKKOS_INLINE_FUNCTION double evalGpFluxCoefficient(
+      const ConstFieldPack& u, std::size_t cell, double mu,
+      double alpha_mobility, double beta_mobility,
+      bool phase_gradient) const noexcept {
     const double phi = u.ptrs[field_slots[0]][cell];
     const double h = evalGpInterpolation(phi);
-    const double mu = evalGpMu(u, cell);
-    const double c_alpha = gp_phases[0].cOfMu(mu);
-    const double c_beta = gp_phases[1].cOfMu(mu);
-    return double_well.eval(phi) +
-           h * gp_phases[0].eval(c_alpha) +
-           (1.0 - h) * gp_phases[1].eval(c_beta);
+    const double chi = h * gp_phases[0].chi + (1.0 - h) * gp_phases[1].chi;
+    const double mobility =
+        h * alpha_mobility + (1.0 - h) * beta_mobility;
+    const double composition_coefficient = mobility / chi;
+    if (!phase_gradient) {
+      return composition_coefficient;
+    }
+    const double dh = evalGpInterpolationDeriv(phi);
+    const double delta_c =
+        gp_phases[0].cOfMu(mu) - gp_phases[1].cOfMu(mu);
+    return -composition_coefficient * dh * delta_c;
+  }
+
+  /**
+   * \brief Validate one cell of any GP law without throwing in device code.
+   * \param u    Read-only field pointer pack, including any staged GP values.
+   * \param cell Flattened local cell index.
+   * \return The highest-priority validation error, or `GpValidationError::None`.
+   */
+  KOKKOS_INLINE_FUNCTION GpValidationError evalGpValidationError(
+      const ConstFieldPack& u, std::size_t cell) const noexcept {
+    for (int fi = 0; fi < n_fields; ++fi) {
+      if (!gpFinite(u.ptrs[field_slots[fi]][cell])) {
+        return GpValidationError::NonfiniteState;
+      }
+    }
+    const double composition = u.ptrs[field_slots[n_fields - 1]][cell];
+    if (n_fields == 2) {
+      const double phi = u.ptrs[field_slots[0]][cell];
+      const double h = evalGpInterpolation(phi);
+      const double c_eq =
+          h * gp_phases[0].c_eq + (1.0 - h) * gp_phases[1].c_eq;
+      const double chi =
+          h * gp_phases[0].chi + (1.0 - h) * gp_phases[1].chi;
+      if (!(chi > 0.0) || !gpFinite(chi)) {
+        return GpValidationError::EffectiveChi;
+      }
+      const double mobility =
+          gp_variable_mobility
+              ? h * gp_alpha_mobility + (1.0 - h) * gp_beta_mobility
+              : gp_beta_mobility;
+      if (mobility < 0.0 || !gpFinite(mobility)) {
+        return GpValidationError::EffectiveMobility;
+      }
+      auto mixture = gp_phases[0];
+      mixture.c_eq = c_eq;
+      mixture.chi = chi;
+      const double mu =
+          (gp_mu_slot >= 0 && u.ptrs[gp_mu_slot] != nullptr)
+              ? u.ptrs[gp_mu_slot][cell]
+              : mixture.deriv(composition);
+      if (!gpFinite(c_eq) || !gpFinite(mu) ||
+          !gpFinite(mixture.deriv(composition))) {
+        return GpValidationError::ChemicalPotential;
+      }
+      if (!gpFinite(gp_phases[0].omegaOfMu(mu)) ||
+          !gpFinite(gp_phases[1].omegaOfMu(mu))) {
+        return GpValidationError::WeightedOmega;
+      }
+      return GpValidationError::None;
+    }
+
+    constexpr double kSwitchEps = 1e-30;
+    const double sum_eta2 = readGpSum(u, cell);
+    if (!(sum_eta2 > kSwitchEps) || !gpFinite(sum_eta2)) {
+      return GpValidationError::SwitchDenominator;
+    }
+    double c_eq = 0.0;
+    double chi = 0.0;
+    for (int a = 0; a < n_fields - 1; ++a) {
+      const double eta = u.ptrs[field_slots[a]][cell];
+      const double h = eta * eta / sum_eta2;
+      c_eq += h * gp_phases[a].c_eq;
+      chi += h * gp_phases[a].chi;
+    }
+    if (!(chi > 0.0) || !gpFinite(chi)) {
+      return GpValidationError::EffectiveChi;
+    }
+    if (gp_beta_mobility < 0.0 || !gpFinite(gp_beta_mobility)) {
+      return GpValidationError::EffectiveMobility;
+    }
+    auto mixture = gp_phases[0];
+    mixture.c_eq = c_eq;
+    mixture.chi = chi;
+    const double mu =
+        (gp_mu_slot >= 0 && u.ptrs[gp_mu_slot] != nullptr)
+            ? u.ptrs[gp_mu_slot][cell]
+            : mixture.deriv(composition);
+    if (!gpFinite(c_eq) || !gpFinite(mu) ||
+        !gpFinite(mixture.deriv(composition))) {
+      return GpValidationError::ChemicalPotential;
+    }
+    if (gp_omega_slot >= 0 && u.ptrs[gp_omega_slot] != nullptr &&
+        !gpFinite(u.ptrs[gp_omega_slot][cell])) {
+      return GpValidationError::WeightedOmega;
+    }
+    return GpValidationError::None;
   }
 
   /**
@@ -262,6 +559,8 @@ struct LocalReactionPod {
   int bulk_law_idx{-1};  ///< Index into `ResolvedSystemData::bulk_laws` when `BulkDerivative`.
   int bulk_arg_idx{-1};  ///< Field argument index within the bulk law when `BulkDerivative`.
   int mu_slot{-1};  ///< Absolute pack slot for the shared GP chemical potential.
+  int sum_slot{-1};  ///< Absolute pack slot for the shared multi-OP denominator.
+  int omega_slot{-1};  ///< Absolute pack slot for shared weighted phase omega.
   double mobility{0.0};  ///< Constant GP chemical mobility M.
   double reference{0.0};  ///< Numerical GP reference diffusivity D_ref.
   double scale{1.0};  ///< Normalized multiplier \verbatim sign * coeff / C \endverbatim.
@@ -290,6 +589,13 @@ struct FieldLinearSymbolPod {
   double stabilization{0.0};  ///< Stabilization constant \verbatim S_a \endverbatim.
 };
 
+/// Pointwise flux evaluator backed by an expression or a shared GP law.
+enum class TransportEvalKind : std::uint8_t {
+  ScalarCoefficient,
+  GrandPotentialCompositionGradient,
+  GrandPotentialPhaseGradient
+};
+
 /// One pointwise flux addend using an already sampled spectral gradient.
 struct TransportPod {
   int target_slot{0};  ///< Evolved target receiving the divergence.
@@ -297,6 +603,11 @@ struct TransportPod {
   bool assign{false};  ///< First addend for this target overwrites its flux.
   double scale{1.0};  ///< Signed inverse time coefficient.
   BoundScalarExprPod coefficient{};  ///< Pointwise scalar flux coefficient.
+  TransportEvalKind eval_kind{TransportEvalKind::ScalarCoefficient};
+  int bulk_law_idx{-1};  ///< Shared GP law for chain-rule flux addends.
+  int mu_slot{-1};       ///< Absolute pack slot for the prepared GP chemical potential.
+  double alpha_mobility{0.0};
+  double beta_mobility{0.0};
 };
 
 /**
@@ -352,6 +663,7 @@ struct DerivedLawIdentity {
   std::string kind;
   std::string bulk_law_id;
   std::string bulk_law_version;
+  std::vector<std::string> dependencies;
 };
 
 /**
@@ -479,13 +791,20 @@ void evalDensityGroupPack(const ReactionGroupPackPod& group,
       const double mobility = term.mobility;
       const double reference = term.reference;
       const double scale = term.scale;
+      const int arg_idx = term.bulk_arg_idx;
+      const int sum_slot = term.sum_slot;
+      const int omega_slot = term.omega_slot;
       Kokkos::parallel_for(
           "alouette::equations::evalGrandPotential",
           RangePolicy<Exec>(0, n_cells),
           KOKKOS_LAMBDA(const std::size_t idx) {
             const double mu = u.ptrs[mu_slot][idx];
+            const double sum_eta2 =
+                sum_slot >= 0 ? u.ptrs[sum_slot][idx] : 0.0;
+            const double omega_mix =
+                omega_slot >= 0 ? u.ptrs[omega_slot][idx] : 0.0;
             const double value = phase
-                ? law.evalGpPhaseDensity(u, idx, mu)
+                ? law.evalGpPhaseDensity(u, idx, mu, arg_idx, sum_eta2, omega_mix)
                 : law.evalGpCompositionDensity(u, idx, mu, mobility, reference);
             if (overwrite) {
               out[idx] = scale * value;

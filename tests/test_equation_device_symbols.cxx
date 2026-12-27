@@ -126,6 +126,22 @@ void checkSymbols() {
       }
     }
   }
+  GrandPotentialParams gp{};
+  gp.alpha = {0.8, 0.7, 0.0};
+  gp.beta = {1.2, 0.2, 0.0};
+  gp.mobility = 0.05;
+  gp.alpha_mobility = 0.025;
+  const auto variable = assembleSpectral(grandPotential(gp));
+  const auto flux = detail::deviceAssembledSpectral(*variable).value();
+  const int composition = variable->fieldSlot("c");
+  variable->nonlinearSymbol(composition, grid, host);
+  flux.symbols(flux.parameters.get(), composition, q, linear, multiplier);
+  result.copyFrom(multiplier);
+  for (int i = 0; i < 3; ++i) {
+    if (host.host(i, 0) != 1.0 || result.host(i, 0) != 1.0) {
+      throw std::runtime_error("variable GP composition requires P_c=1 without a density group");
+    }
+  }
   auto driven = assembleSpectral(EquationSystem("driven")
                                      .addField("c", FieldLayout::Conserved, 0.0, 0.5)
                                      .addBulkEnergy(doubleWellSymmetric("f", "c", 1.0))

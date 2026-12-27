@@ -144,6 +144,94 @@ bool sameRestartInfo(const alouette::CheckpointInfo& a, const alouette::Checkpoi
   return checkpoint(a) == checkpoint(b) && integration(a.integration) == integration(b.integration);
 }
 
+/**
+ * \brief Test maximum GP field capacity and recovery from an invalid local switch.
+ * \param grid Periodic two-dimensional mesh.
+ * \param exec Host or device execution.
+ * \param comm Participating ranks.
+ */
+void checkGpRecovery(const alouette::SpectralGrid& grid, alouette::ExecutionKind exec,
+                     MPI_Comm comm) {
+  alouette::MultiOpGrandPotentialParams params{};
+  params.mobility = 0.05;
+  params.barrier_W = 1.0;
+  params.kappa = 0.02;
+  constexpr int count = 16;
+  for (int a = 0; a < count; ++a) {
+    params.phi_fields.push_back("eta" + std::to_string(a));
+    params.phases.push_back({1.0, 0.2 + 0.01 * a, 0.0});
+  }
+  auto model = alouette::assembleSpectral(alouette::grandPotential(params));
+  void* opaque = reinterpret_cast<void*>(comm);  // MPI_Comm handle as void*.
+  alouette::StabilizedSemiImplicit solver(grid, *model, 0.001, opaque, alouette::FftKind::R2C,
+                                         exec, alouette::DeviceTransport::Staged);
+  auto state = solver.stageHostState();
+  const int nx = state.front().extent(0);
+  const int ny = state.front().extent(1);
+  for (int j = 0; j < ny; ++j) {
+    for (int i = 0; i < nx; ++i) {
+      const double x = (solver.localX0() + i) * grid.dx;
+      const double y = (solver.localY0() + j) * grid.dy;
+      // Exactly one global cell is singular, even after the stage filter.
+      for (int a = 0; a < count; ++a) {
+        state[a].host(i, j) = 0.1 * (2.0 - std::cos(x) - std::cos(y));
+      }
+      state[count].host(i, j) = 0.5;
+    }
+  }
+  solver.restoreHostState(state, 0.0, "", {}, {});
+  for (bool step : {false, true}) {
+    std::string message;
+    try {
+      if (step) {
+        solver.step();
+      } else {
+        (void)solver.lyapunov();
+      }
+    } catch (const std::exception& e) {
+      message = e.what();
+    }
+    int length = static_cast<int>(message.size());
+    MPI_Bcast(&length, 1, MPI_INT, 0, comm);
+    std::string expected = message;
+    expected.resize(length);
+    MPI_Bcast(expected.data(), length, MPI_CHAR, 0, comm);
+    int ok = !message.empty() && message == expected && solver.time() == 0.0;
+    MPI_Allreduce(MPI_IN_PLACE, &ok, 1, MPI_INT, MPI_MIN, comm);
+    require(ok == 1, "invalid GP state must be refused identically on every rank");
+  }
+  for (int a = 0; a < count; ++a) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        state[a].host(i, j) = 0.25;
+      }
+    }
+  }
+  solver.restoreHostState(state, 0.0, "", {}, {});
+  alouette::ConstFields inputs;
+  for (int a = 0; a <= count; ++a) {
+    inputs.push_back(std::cref(solver.field(a)));
+  }
+  alouette::Field<double> mu("mu", nx, ny, 1, solver.field(0).residency());
+  require(model->derivedField("mu", inputs, mu), "maximum GP mu export");
+  alouette::Field<double> host_mu("host_mu", nx, ny, 1);
+  host_mu.copyFrom(mu);
+  // Equal weights: mean equilibrium composition = 0.275, susceptibility = 1.
+  int ok = 1;
+  for (int j = 0; j < ny; ++j) {
+    for (int i = 0; i < nx; ++i) {
+      ok &= std::abs(host_mu.host(i, j) - 0.225) < 1e-12;
+    }
+  }
+  MPI_Allreduce(MPI_IN_PLACE, &ok, 1, MPI_INT, MPI_MIN, comm);
+  require(ok == 1, "maximum GP mu value");
+  const double initial = solver.lyapunov();
+  solver.step();
+  const double final_energy = solver.lyapunov();
+  require(std::isfinite(initial) && std::isfinite(final_energy) && final_energy < initial,
+          "maximum GP state can advance and evaluate energy after refusal");
+}
+
 }  // namespace
 
 /**
@@ -176,6 +264,7 @@ int main(int argc, char** argv) {
   int rc = 0;
   try {
     alouette::SpectralGrid grid(16, 16, kTwoPi, kTwoPi);
+    checkGpRecovery(grid, exec, world);
     auto ref_model = makeRefModel();
     {
       alouette::GrandPotentialParams gp{};
@@ -202,6 +291,18 @@ int main(int argc, char** argv) {
       alouette::StabilizedSemiImplicit other(grid, *changed, 0.01, opaque,
                                             alouette::FftKind::R2C, exec);
       requireRefusedRestore(other, ckpt_ssi, world, "changed GP reference diffusivity");
+      gp.reference_diffusivity = 0.125;
+      gp.alpha_mobility = gp.mobility;
+      auto flux = alouette::assembleSpectral(alouette::grandPotential(gp));
+      alouette::StabilizedSemiImplicit flux_solver(grid, *flux, 0.01, opaque,
+                                                  alouette::FftKind::R2C, exec);
+      requireRefusedRestore(flux_solver, ckpt_ssi, world, "GP diagonal to flux discretization");
+      flux_solver.saveCheckpoint(ckpt_ssi);
+      gp.alpha_mobility = 0.025;
+      auto variable = alouette::assembleSpectral(alouette::grandPotential(gp));
+      alouette::StabilizedSemiImplicit different(grid, *variable, 0.01, opaque,
+                                                alouette::FftKind::R2C, exec);
+      requireRefusedRestore(different, ckpt_ssi, world, "changed GP alpha mobility at fixed split");
     }
 
     // ---- Same-definition SSI save/restore ----

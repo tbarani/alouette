@@ -153,19 +153,33 @@ const char* contributionKindName(ContributionKind kind) noexcept {
       return "grand_potential_phase";
     case ContributionKind::GrandPotentialComposition:
       return "grand_potential_composition";
+    case ContributionKind::GrandPotentialVariableComposition:
+      return "grand_potential_variable_composition";
   }
   return "unknown";
 }
 
 const char* grandPotentialInterpolationName(
     GrandPotentialInterpolation interpolation) noexcept {
-  return interpolation == GrandPotentialInterpolation::Quintic ? "quintic" : "cubic";
+  switch (interpolation) {
+    case GrandPotentialInterpolation::Cubic:
+      return "cubic";
+    case GrandPotentialInterpolation::Quintic:
+      return "quintic";
+    case GrandPotentialInterpolation::MultiPhaseSwitch:
+      return "multi_phase_switch";
+  }
+  return "unknown";
 }
 
 const char* derivedLawKindName(DerivedLawKind kind) noexcept {
   switch (kind) {
     case DerivedLawKind::GrandPotentialChemicalPotential:
       return "grand_potential_chemical_potential";
+    case DerivedLawKind::GrandPotentialSwitchDenominator:
+      return "grand_potential_switch_denominator";
+    case DerivedLawKind::GrandPotentialWeightedOmega:
+      return "grand_potential_weighted_omega";
   }
   return "unknown";
 }
@@ -340,15 +354,21 @@ std::string buildPhysicsDefinition(const detail::ResolvedSystemData& data) {
         t["varField"] = term.var_field;
         t["fieldDeps"] = term.field_deps;
       } else if (term.kind == ContributionKind::GrandPotentialPhase ||
-                 term.kind == ContributionKind::GrandPotentialComposition) {
+                 term.kind == ContributionKind::GrandPotentialComposition ||
+                 term.kind == ContributionKind::GrandPotentialVariableComposition) {
         t["coefficient"] = cleanZero(term.coefficient);
         t["bulkLawId"] = term.bulk_law_id;
         t["bulkLawVersion"] = term.bulk_law_version;
         t["fieldDeps"] = term.field_deps;
         t["derivedDeps"] = term.derived_deps;
-        if (term.kind == ContributionKind::GrandPotentialComposition) {
+        if (term.kind == ContributionKind::GrandPotentialComposition ||
+            term.kind == ContributionKind::GrandPotentialVariableComposition) {
           t["reference"] = cleanZero(term.reference);
           t["normalizedReference"] = cleanZero(term.normalized_reference);
+        }
+        if (term.kind == ContributionKind::GrandPotentialVariableComposition) {
+          t["alphaMobility"] = cleanZero(term.alpha_mobility);
+          t["betaMobility"] = cleanZero(term.coefficient);
         }
         nlohmann::json pvals = nlohmann::json::object();
         for (const auto& [pname, pval] : term.param_deps) {
@@ -436,6 +456,9 @@ std::string buildPhysicsDefinition(const detail::ResolvedSystemData& data) {
       defs[name] = {{"kind", definition.kind},
                     {"bulkLawId", definition.bulk_law_id},
                     {"bulkLawVersion", definition.bulk_law_version}};
+      if (!definition.dependencies.empty()) {
+        defs[name]["dependencies"] = definition.dependencies;
+      }
     }
     doc["derivedLaws"] = std::move(defs);
     doc["derivedEvaluation"] = "filtered_stage_inputs_full_state_output_v1";
@@ -521,6 +544,24 @@ BulkEnergyLaw grandPotentialParabolic(
   law.id_ = std::move(id);
   law.kind_ = BulkEnergyKind::GrandPotentialParabolic;
   law.fields_ = {std::move(phi_field), std::move(comp_field)};
+  law.gp_phases_ = std::move(phases);
+  law.gp_interpolation_ = interpolation;
+  law.gp_mu_eq_ = mu_eq;
+  law.scale_ = std::move(barrier_height);
+  law.interaction_ = ScalarRef(kZero);
+  return law;
+}
+
+BulkEnergyLaw grandPotentialParabolic(
+    std::string id, std::vector<std::string> phi_fields, std::string comp_field,
+    std::vector<GrandPotentialPhase> phases,
+    GrandPotentialInterpolation interpolation, double mu_eq,
+    ScalarRef barrier_height) {
+  BulkEnergyLaw law;
+  law.id_ = std::move(id);
+  law.kind_ = BulkEnergyKind::GrandPotentialParabolic;
+  law.fields_ = std::move(phi_fields);
+  law.fields_.push_back(std::move(comp_field));
   law.gp_phases_ = std::move(phases);
   law.gp_interpolation_ = interpolation;
   law.gp_mu_eq_ = mu_eq;
@@ -650,6 +691,21 @@ Contribution grandPotentialComposition(ScalarRef mobility, ScalarRef reference,
   return c;
 }
 
+Contribution grandPotentialVariableComposition(
+    ScalarRef alpha_mobility, ScalarRef beta_mobility, ScalarRef reference,
+    std::string bulk_law_id, std::string mu_derived) {
+  Contribution c;
+  c.kind_ = ContributionKind::GrandPotentialVariableComposition;
+  c.sign_ = kOne;
+  c.alpha_mobility_ = std::move(alpha_mobility);
+  c.diffusivity_ = std::move(beta_mobility);
+  c.factor_ = std::move(reference);
+  c.has_factor_ = true;
+  c.bulk_law_id_ = std::move(bulk_law_id);
+  c.derived_name_ = std::move(mu_derived);
+  return c;
+}
+
 Contribution operator-(Contribution c) {
   c.sign_ = -c.sign_;
   return c;
@@ -714,16 +770,17 @@ EquationSystem& EquationSystem::addDerived(std::string name, std::string expr) {
   return *this;
 }
 
-EquationSystem& EquationSystem::addDerivedLaw(std::string name,
-                                               std::string bulk_law_id,
-                                               DerivedLawKind kind) {
+EquationSystem& EquationSystem::addDerivedLaw(
+    std::string name, std::string bulk_law_id, DerivedLawKind kind,
+    std::vector<std::string> dependencies) {
   if (derived_.contains(name) ||
       std::any_of(derived_laws_.begin(), derived_laws_.end(),
                   [&](const DerivedLawDecl& decl) { return decl.name == name; })) {
     throw std::invalid_argument("derived['" + name + "']: duplicate derived name");
   }
-  derived_laws_.push_back(
-      DerivedLawDecl{std::move(name), std::move(bulk_law_id), kind});
+  derived_laws_.push_back(DerivedLawDecl{std::move(name),
+                                         std::move(bulk_law_id), kind,
+                                         std::move(dependencies)});
   return *this;
 }
 
@@ -1079,7 +1136,9 @@ ResolvedSystem resolve(const EquationSystem& system) {
         !declared_derived_names.insert(decl.name).second) {
       throw std::invalid_argument(path + ": duplicate or shadowed derived name");
     }
-    if (decl.kind != DerivedLawKind::GrandPotentialChemicalPotential) {
+    if (decl.kind != DerivedLawKind::GrandPotentialChemicalPotential &&
+        decl.kind != DerivedLawKind::GrandPotentialSwitchDenominator &&
+        decl.kind != DerivedLawKind::GrandPotentialWeightedOmega) {
       throw std::invalid_argument(path + ": unsupported law-backed derived kind");
     }
   }
@@ -1118,6 +1177,13 @@ ResolvedSystem resolve(const EquationSystem& system) {
         bound.field_idx[k] = -1;
         bound.const_val[k] = param->second;
         params[dep] = param->second;
+      } else if (const auto derived = derived_slots.find(dep);
+                 derived != derived_slots.end()) {
+        const int index = derived->second;
+        bound.field_idx[k] = kMaxEquationFields + index;
+        mask |= data->derived_masks[static_cast<std::size_t>(index)];
+        fields.insert(derived_fields[static_cast<std::size_t>(index)].begin(),
+                      derived_fields[static_cast<std::size_t>(index)].end());
       } else if (definitions.contains(dep)) {
         const int index = self(self, dep);
         bound.field_idx[k] = kMaxEquationFields + index;
@@ -1142,9 +1208,7 @@ ResolvedSystem resolve(const EquationSystem& system) {
     visiting.pop_back();
     return index;
   };
-  for (const auto& definition : definitions) {
-    visit(visit, definition.first);
-  }
+  // Expression visitation is deferred until after law-backed leaf registration.
 
   // Validate and apply explicit gradient-energy declarations without conflict.
   const auto& raw_grad = system.gradientEnergies();
@@ -1214,13 +1278,38 @@ ResolvedSystem resolve(const EquationSystem& system) {
             std::to_string(kMaxBulkLawFields) + " fields");
       }
     } else if (law.kind() == BulkEnergyKind::GrandPotentialParabolic) {
-      if (lfields.size() != 2 || law.grandPotentialPhases().size() != 2) {
+      const std::size_t n_phases = law.grandPotentialPhases().size();
+      if (lfields.size() < 2 ||
+          lfields.size() > static_cast<std::size_t>(kMaxEquationFields) ||
+          n_phases < 2 ||
+          n_phases > static_cast<std::size_t>(kMaxGrandPotentialPhases)) {
         throw std::invalid_argument(
-            bpath + ": grand potential requires exactly two fields and two phases");
+            bpath + ": GP requires 2.." +
+            std::to_string(kMaxGrandPotentialPhases) +
+            " phases and matching OP fields plus one composition field");
       }
-      if (law.grandPotentialInterpolation() != GrandPotentialInterpolation::Cubic &&
-          law.grandPotentialInterpolation() != GrandPotentialInterpolation::Quintic) {
-        throw std::invalid_argument(bpath + ": unsupported GP interpolation");
+      const std::size_t n_op = lfields.size() - 1;
+      const GrandPotentialInterpolation interpolation =
+          law.grandPotentialInterpolation();
+      if (n_op == 1) {
+        if (n_phases != 2) {
+          throw std::invalid_argument(
+              bpath + ": single-OP GP requires exactly two phases");
+        }
+        if (interpolation != GrandPotentialInterpolation::Cubic &&
+            interpolation != GrandPotentialInterpolation::Quintic) {
+          throw std::invalid_argument(
+              bpath + ": single-OP GP requires cubic or quintic interpolation");
+        }
+      } else {
+        if (n_phases != n_op) {
+          throw std::invalid_argument(
+              bpath + ": multi-OP GP field count must match phase count");
+        }
+        if (interpolation != GrandPotentialInterpolation::MultiPhaseSwitch) {
+          throw std::invalid_argument(
+              bpath + ": multi-OP GP requires multi_phase_switch interpolation");
+        }
       }
       if (!std::isfinite(law.grandPotentialMuEq())) {
         throw std::invalid_argument(bpath + ".muEq: must be finite");
@@ -1253,6 +1342,18 @@ ResolvedSystem resolve(const EquationSystem& system) {
         throw std::invalid_argument(bpath + ".fields[" + std::to_string(fi) +
                                     "]: duplicate field '" + lfields[fi] + "'");
       }
+      if (law.kind() == BulkEnergyKind::GrandPotentialParabolic) {
+        const bool composition = fi + 1 == lfields.size();
+        const FieldLayout layout =
+            data->fields[static_cast<std::size_t>(fit->second)].layout;
+        if ((composition && layout != FieldLayout::Conserved) ||
+            (!composition && layout != FieldLayout::Nonconserved)) {
+          throw std::invalid_argument(
+              bpath + ".fields[" + std::to_string(fi) + "]: GP " +
+              (composition ? "composition field must be conserved"
+                           : "order parameter must be non-conserved"));
+        }
+      }
       rlaw.fields.push_back(lfields[fi]);
       rlaw.field_slots.push_back(fit->second);
       pod.field_slots[fi] = fit->second;
@@ -1281,7 +1382,8 @@ ResolvedSystem resolve(const EquationSystem& system) {
       pod.barrier = MultiPhaseBarrier(scale, 1, kZero);
     } else if (law.kind() == BulkEnergyKind::GrandPotentialParabolic) {
       pod.double_well = DoubleWell(scale);
-      for (std::size_t phase_idx = 0; phase_idx < 2; ++phase_idx) {
+      for (std::size_t phase_idx = 0;
+           phase_idx < law.grandPotentialPhases().size(); ++phase_idx) {
         const auto& phase = law.grandPotentialPhases()[phase_idx];
         const std::string ppath = bpath + ".phases[" +
                                   std::to_string(phase_idx) + "]";
@@ -1316,8 +1418,8 @@ ResolvedSystem resolve(const EquationSystem& system) {
     data->bulk_laws.push_back(pod);
   }
 
-  // Lower law-backed derived values after their law table is available. These
-  // slots read physical fields only; GP contributions bind them explicitly.
+  // Register law-backed leaves before visiting the expression DAG. Dependencies
+  // refer only to earlier law-backed slots and share their transitive stage mask.
   for (const auto& decl : law_definitions) {
     const auto path = "derived['" + decl.name + "']";
     const auto law_it = bulk_id_to_idx.find(decl.bulk_law_id);
@@ -1328,23 +1430,85 @@ ResolvedSystem resolve(const EquationSystem& system) {
     const int law_idx = law_it->second;
     const auto& rlaw =
         data->resolved_bulk_energies[static_cast<std::size_t>(law_idx)];
-    if (rlaw.kind != BulkEnergyKind::GrandPotentialParabolic ||
-        decl.kind != DerivedLawKind::GrandPotentialChemicalPotential) {
-      throw std::invalid_argument(path +
-                                  ": chemical potential requires a GP parabolic law");
+    if (rlaw.kind != BulkEnergyKind::GrandPotentialParabolic) {
+      throw std::invalid_argument(path + ": law-backed derived values require a GP law");
+    }
+    const bool multi_op = rlaw.fields.size() > 2;
+    if ((decl.kind == DerivedLawKind::GrandPotentialSwitchDenominator &&
+         (!multi_op || !decl.dependencies.empty())) ||
+        (decl.kind == DerivedLawKind::GrandPotentialChemicalPotential &&
+         ((!multi_op && !decl.dependencies.empty()) ||
+          (multi_op && decl.dependencies.size() != 1))) ||
+        (decl.kind == DerivedLawKind::GrandPotentialWeightedOmega &&
+         (!multi_op || decl.dependencies.size() != 2))) {
+      throw std::invalid_argument(path + ": invalid GP derived dependency count");
+    }
+
+    detail::LocalTermEvalKind eval_kind{detail::LocalTermEvalKind::ScalarExpr};
+    switch (decl.kind) {
+      case DerivedLawKind::GrandPotentialChemicalPotential:
+        eval_kind = detail::LocalTermEvalKind::GrandPotentialChemicalPotential;
+        break;
+      case DerivedLawKind::GrandPotentialSwitchDenominator:
+        eval_kind = detail::LocalTermEvalKind::GrandPotentialSwitchDenominator;
+        break;
+      case DerivedLawKind::GrandPotentialWeightedOmega:
+        eval_kind = detail::LocalTermEvalKind::GrandPotentialWeightedOmega;
+        break;
     }
     const int index = static_cast<int>(data->derived_names.size());
     detail::BoundScalarExprPod bound{};
-    bound.eval_kind = detail::LocalTermEvalKind::GrandPotentialChemicalPotential;
+    bound.eval_kind = eval_kind;
     bound.bulk_law_idx = law_idx;
+    bound.n_vars = static_cast<int>(decl.dependencies.size());
+    unsigned mask = 1u << index;
+    std::set<std::string> fields(rlaw.fields.begin(), rlaw.fields.end());
+    for (std::size_t k = 0; k < decl.dependencies.size(); ++k) {
+      const auto dep = derived_slots.find(decl.dependencies[k]);
+      if (dep == derived_slots.end()) {
+        throw std::invalid_argument(path + ": dependency must be an earlier law-backed slot");
+      }
+      const auto& dep_expr = data->derived_exprs[static_cast<std::size_t>(dep->second)];
+      if (dep_expr.bulk_law_idx != law_idx) {
+        throw std::invalid_argument(path + ": dependency belongs to a different GP law");
+      }
+      if ((decl.kind == DerivedLawKind::GrandPotentialChemicalPotential &&
+           dep_expr.eval_kind !=
+               detail::LocalTermEvalKind::GrandPotentialSwitchDenominator) ||
+          (decl.kind == DerivedLawKind::GrandPotentialWeightedOmega &&
+           ((k == 0 && dep_expr.eval_kind !=
+                           detail::LocalTermEvalKind::GrandPotentialChemicalPotential) ||
+            (k == 1 && dep_expr.eval_kind !=
+                           detail::LocalTermEvalKind::GrandPotentialSwitchDenominator)))) {
+        throw std::invalid_argument(path + ": invalid GP derived dependency kind");
+      }
+      bound.field_idx[k] = kMaxEquationFields + dep->second;
+      mask |= data->derived_masks[static_cast<std::size_t>(dep->second)];
+      const auto& dep_fields = derived_fields[static_cast<std::size_t>(dep->second)];
+      fields.insert(dep_fields.begin(), dep_fields.end());
+    }
+
     derived_slots.emplace(decl.name, index);
     data->derived_names.push_back(decl.name);
     data->derived_exprs.push_back(bound);
-    data->derived_masks.push_back(1u << index);
-    derived_fields.emplace_back(rlaw.fields.begin(), rlaw.fields.end());
+    data->derived_masks.push_back(mask);
+    derived_fields.push_back(std::move(fields));
+    auto& law_pod = data->bulk_laws[static_cast<std::size_t>(law_idx)];
+    const int absolute_slot = kMaxEquationFields + index;
+    if (decl.kind == DerivedLawKind::GrandPotentialChemicalPotential) {
+      law_pod.gp_mu_slot = absolute_slot;
+    } else if (decl.kind == DerivedLawKind::GrandPotentialSwitchDenominator) {
+      law_pod.gp_sum_slot = absolute_slot;
+    } else {
+      law_pod.gp_omega_slot = absolute_slot;
+    }
     data->derived_law_identity[decl.name] =
         detail::DerivedLawIdentity{derivedLawKindName(decl.kind), rlaw.id,
-                                   rlaw.version};
+                                   rlaw.version, decl.dependencies};
+  }
+
+  for (const auto& definition : definitions) {
+    visit(visit, definition.first);
   }
 
   // Map equations to canonical slots and enforce one writer per evolved field.
@@ -1427,7 +1591,10 @@ ResolvedSystem resolve(const EquationSystem& system) {
     bool has_reaction = false;
     bool has_bulk_deriv = false;
     bool has_gp_composition = false;
+    bool gp_variable_composition = false;
     double gp_composition_reference = 0.0;
+    int self_diffusion_count = 0;
+    double self_diffusion_k2 = 0.0;
 
     auto append_to_group = [&](MultiplierKind mkind, double cfac, double k2fac,
                                const detail::LocalReactionPod& pod,
@@ -1701,6 +1868,8 @@ ResolvedSystem resolve(const EquationSystem& system) {
         }
         rc.coefficient = eff_d;
         rc.normalized_coefficient = norm_d;
+        ++self_diffusion_count;
+        self_diffusion_k2 = cleanZero(self_diffusion_k2 + norm_d);
         req.linear_coeff_k2 = cleanZero(req.linear_coeff_k2 - norm_d);
         read_field_set.insert(rf.name);
         req.rhs.push_back(std::move(rc));
@@ -1862,9 +2031,16 @@ ResolvedSystem resolve(const EquationSystem& system) {
         const auto [law_idx, mu_slot] = bind_gp(rhs_base);
         const auto& rlaw =
             data->resolved_bulk_energies[static_cast<std::size_t>(law_idx)];
-        if (slot != rlaw.field_slots[0]) {
+        int op_arg = -1;
+        for (std::size_t fi = 0; fi + 1 < rlaw.field_slots.size(); ++fi) {
+          if (slot == rlaw.field_slots[fi]) {
+            op_arg = static_cast<int>(fi);
+            break;
+          }
+        }
+        if (op_arg < 0) {
           throw std::invalid_argument(
-              rhs_base + ": GP phase term must target the law order parameter");
+              rhs_base + ": GP phase term must target a law order parameter");
         }
         const double raw_s =
             resolveScalarRef(c.coefficient(), data->parameters, seen_fields,
@@ -1886,10 +2062,25 @@ ResolvedSystem resolve(const EquationSystem& system) {
           pod.target_slot = slot;
           pod.eval_kind = detail::LocalTermEvalKind::GrandPotentialPhase;
           pod.bulk_law_idx = law_idx;
+          pod.bulk_arg_idx = op_arg;
           pod.mu_slot = mu_slot;
+          const auto& law_pod =
+              data->bulk_laws[static_cast<std::size_t>(law_idx)];
+          pod.sum_slot = law_pod.gp_sum_slot;
+          pod.omega_slot = law_pod.gp_omega_slot;
+          if (rlaw.field_slots.size() > 2 &&
+              (pod.sum_slot < 0 || pod.omega_slot < 0)) {
+            throw std::invalid_argument(
+                rhs_base +
+                ": multi-OP GP requires shared denominator and weighted-omega derived laws");
+          }
           pod.scale = norm_s;
-          pod.expr.n_vars = 1;
+          pod.expr.n_vars = pod.sum_slot >= 0 ? 3 : 1;
           pod.expr.field_idx[0] = mu_slot;
+          if (pod.sum_slot >= 0) {
+            pod.expr.field_idx[1] = pod.sum_slot;
+            pod.expr.field_idx[2] = pod.omega_slot;
+          }
           append_to_group(MultiplierKind::Identity, kOne, kZero, pod,
                           static_cast<int>(rhs_j), rhs_base);
         }
@@ -1908,7 +2099,7 @@ ResolvedSystem resolve(const EquationSystem& system) {
         const auto [law_idx, mu_slot] = bind_gp(rhs_base);
         const auto& rlaw =
             data->resolved_bulk_energies[static_cast<std::size_t>(law_idx)];
-        if (slot != rlaw.field_slots[1]) {
+        if (slot != rlaw.field_slots.back()) {
           throw std::invalid_argument(
               rhs_base + ": GP composition term must target the law composition field");
         }
@@ -1929,6 +2120,11 @@ ResolvedSystem resolve(const EquationSystem& system) {
           throw std::invalid_argument(
               rhs_base + ": normalized GP composition coefficients are not finite");
         }
+        auto& law_pod = data->bulk_laws[static_cast<std::size_t>(law_idx)];
+        law_pod.gp_variable_mobility = false;
+        law_pod.gp_alpha_mobility = raw_m;
+        law_pod.gp_beta_mobility = raw_m;
+        gp_variable_composition = false;
         rc.coefficient = cleanZero(raw_m);
         rc.normalized_coefficient = k2_factor;
         rc.reference = cleanZero(raw_reference);
@@ -1947,6 +2143,100 @@ ResolvedSystem resolve(const EquationSystem& system) {
           append_to_group(MultiplierKind::ScaledLaplacian, kZero, k2_factor,
                           pod, static_cast<int>(rhs_j), rhs_base);
         }
+        has_gp_composition = true;
+        gp_composition_reference = raw_reference;
+        req.rhs.push_back(std::move(rc));
+      } else if (c.kind() == ContributionKind::GrandPotentialVariableComposition) {
+        if (has_gp_composition) {
+          throw std::invalid_argument(
+              rhs_base + ": duplicate GP composition term for target '" +
+              rf.name + "'");
+        }
+        if (c.sign() != kOne) {
+          throw std::invalid_argument(
+              rhs_base + ": variable GP composition requires a positive conservative term");
+        }
+        const auto [law_idx, mu_slot] = bind_gp(rhs_base);
+        const auto& rlaw =
+            data->resolved_bulk_energies[static_cast<std::size_t>(law_idx)];
+        if (rlaw.field_slots.size() != 2 || rlaw.gp_phases.size() != 2) {
+          throw std::invalid_argument(
+              rhs_base +
+              ": variable GP mobility requires two phases and one order parameter");
+        }
+        const int comp_slot = rlaw.field_slots.back();
+        const int phi_slot = rlaw.field_slots[0];
+        if (slot != comp_slot) {
+          throw std::invalid_argument(
+              rhs_base +
+              ": variable GP composition term must target the law composition field");
+        }
+        const double raw_alpha =
+            resolveScalarRef(c.alphaMobility(), data->parameters, seen_fields,
+                             rhs_base + ".alphaMobility");
+        const double raw_beta =
+            resolveScalarRef(c.coefficient(), data->parameters, seen_fields,
+                             rhs_base + ".coefficient");
+        const double raw_reference =
+            resolveScalarRef(c.factor(), data->parameters, seen_fields,
+                             rhs_base + ".reference");
+        if (!std::isfinite(raw_alpha) || raw_alpha < kZero ||
+            !std::isfinite(raw_beta) || raw_beta < kZero ||
+            !std::isfinite(raw_reference) || raw_reference < kZero) {
+          throw std::invalid_argument(
+              rhs_base +
+              ": endpoint mobilities and reference must be finite and non-negative");
+        }
+        const double scale = cleanZero(c.sign() / time_coeff);
+        const double normalized_reference =
+            cleanZero(raw_reference / time_coeff);
+        if (!std::isfinite(scale) || !std::isfinite(normalized_reference)) {
+          throw std::invalid_argument(
+              rhs_base + ": normalized variable GP coefficients are not finite");
+        }
+        rc.coefficient = cleanZero(raw_beta);
+        rc.alpha_mobility = cleanZero(raw_alpha);
+        rc.normalized_coefficient = scale;
+        rc.reference = cleanZero(raw_reference);
+        rc.normalized_reference = normalized_reference;
+        rc.transport_input = rlaw.fields.back();
+
+        detail::BoundScalarExprPod mu_dependency{};
+        mu_dependency.n_vars = 1;
+        mu_dependency.field_idx[0] = mu_slot;
+        require_stage_derived(mu_dependency);
+        auto& law_pod = data->bulk_laws[static_cast<std::size_t>(law_idx)];
+        law_pod.gp_variable_mobility = true;
+        law_pod.gp_alpha_mobility = raw_alpha;
+        law_pod.gp_beta_mobility = raw_beta;
+        gp_variable_composition = true;
+
+        const auto append_flux = [&](int input_slot,
+                                     detail::TransportEvalKind eval_kind,
+                                     bool assign) {
+          detail::TransportPod pod{};
+          pod.target_slot = slot;
+          pod.input_slot = input_slot;
+          pod.assign = assign;
+          pod.scale = scale;
+          pod.eval_kind = eval_kind;
+          pod.bulk_law_idx = law_idx;
+          pod.mu_slot = mu_slot;
+          pod.alpha_mobility = raw_alpha;
+          pod.beta_mobility = raw_beta;
+          data->transport_terms.push_back(pod);
+          data->fields[static_cast<std::size_t>(input_slot)].needs_gradient = true;
+        };
+        append_flux(comp_slot,
+                    detail::TransportEvalKind::GrandPotentialCompositionGradient,
+                    !data->fields[static_cast<std::size_t>(slot)].has_flux);
+        data->fields[static_cast<std::size_t>(slot)].has_flux = true;
+        append_flux(phi_slot, detail::TransportEvalKind::GrandPotentialPhaseGradient,
+                    false);
+        data->transport_reference[slot] =
+            cleanZero(data->transport_reference[slot] + normalized_reference);
+        req.linear_coeff_k2 =
+            cleanZero(req.linear_coeff_k2 - normalized_reference);
         has_gp_composition = true;
         gp_composition_reference = raw_reference;
         req.rhs.push_back(std::move(rc));
@@ -1979,12 +2269,25 @@ ResolvedSystem resolve(const EquationSystem& system) {
     }
 
     if (has_gp_composition) {
-      const double expected_linear =
-          cleanZero(-gp_composition_reference / time_coeff);
+      const double expected_reference =
+          cleanZero(gp_composition_reference / time_coeff);
+      const double expected_linear = -expected_reference;
       if (req.linear_coeff_k2 != expected_linear) {
         throw std::invalid_argument(
+            eq_base + ": GP composition reference must match its resolved linear split");
+      }
+      if (!gp_variable_composition &&
+          (self_diffusion_count != 1 ||
+           self_diffusion_k2 != expected_reference ||
+           data->transport_reference[slot] != kZero)) {
+        throw std::invalid_argument(
             eq_base +
-            ": GP composition reference must match its selfDiffusion linear split");
+            ": constant GP composition requires one dedicated selfDiffusion and no transport reference");
+      }
+      if (gp_variable_composition &&
+          data->transport_reference[slot] != expected_reference) {
+        throw std::invalid_argument(
+            eq_base + ": variable GP composition has an inconsistent transport reference");
       }
     }
 

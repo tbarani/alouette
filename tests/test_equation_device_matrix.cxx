@@ -12,6 +12,7 @@
 #include "alouette/models/ThermalPhaseField.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
 #include "free_energy_gp_fixture.h"
+#include "free_energy_gp_varmob.h"
 
 #include <mpi.h>
 
@@ -477,9 +478,14 @@ int main(int argc, char** argv) {
       gp.kappa = 0.02;
       alouette::generated::FreeEnergy_gp_fixture generated;
       auto gp_model = alouette::assembleSpectral(alouette::grandPotential(gp));
+      // gp_varmob uses M(phi) = 0.05 * (1 - 0.5 h(phi)).
+      gp.alpha_mobility = 0.025;
+      alouette::generated::FreeEnergy_gp_varmob variable;
+      auto variable_model = alouette::assembleSpectral(alouette::grandPotential(gp));
       for (auto fft : {FftKind::R2C, FftKind::C2C}) {
         checkRecipeDevice("thermal", thermal, *heat_model, 1.3, grid, fft, comm, residency);
         checkRecipeDevice("gp", generated, *gp_model, 0.45, grid, fft, comm, residency);
+        checkRecipeDevice("gp_varmob", variable, *variable_model, 0.45, grid, fft, comm, residency);
       }
     }
     for (auto equation : {EquationKind::Heat, EquationKind::AllenCahn, EquationKind::ClosedCH,

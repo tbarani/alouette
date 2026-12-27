@@ -34,6 +34,7 @@ class StepOpsBase {
   bool use_grouped_density{false};            ///< True for assembled grouped-density execution.
   std::vector<ReactionGroupPackPod> density_groups;  ///< Lowered density groups in canonical order.
   std::vector<BulkLawPod> bulk_laws;  ///< Lowered bulk free-energy laws declared once per system.
+  bool distributed_gp{false};  ///< Coordinate constitutive failures before collective transforms.
   std::vector<BoundScalarExprPod> derived_exprs;  ///< Ordered stage derived definitions.
   unsigned stage_derived_mask{0};  ///< Derived slots needed by density groups.
   std::vector<Field<double>> derived_scratch;  ///< Reused pointwise stage slabs.

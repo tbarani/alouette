@@ -66,13 +66,16 @@ ConstFieldPack prepareDerivedStage(const std::vector<BoundScalarExprPod>& exprs,
 /**
  * \brief Evaluate all transport addends from an already prepared stage snapshot.
  * \param terms Ordered transport descriptors.
+ * \param bulk_laws Shared lowered bulk-law table for law-backed fluxes.
  * \param u Stage pointer pack returned by `prepareDerivedStage`.
  * \param d Derivatives of the same snapshot.
  * \param J Writable flux components for active targets.
  * \param exec Execution space.
  */
-void evalAssembledFlux(const std::vector<TransportPod>& terms, const ConstFieldPack& u,
-                       const FieldDerivatives& d, const Fields& J, ExecutionKind exec);
+void evalAssembledFlux(const std::vector<TransportPod>& terms,
+                       const std::vector<BulkLawPod>& bulk_laws,
+                       const ConstFieldPack& u, const FieldDerivatives& d,
+                       const Fields& J, ExecutionKind exec);
 
 /**
  * \brief Evaluate a group using an already prepared stage snapshot.

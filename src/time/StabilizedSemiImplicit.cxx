@@ -323,6 +323,14 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     step_ops_->use_grouped_density = true;
     step_ops_->density_groups = rdata.reaction_groups;
     step_ops_->bulk_laws = rdata.bulk_laws;
+    for (const auto& law : rdata.bulk_laws) {
+      if (law.kind == BulkEnergyKind::GrandPotentialParabolic) {
+        int ranks = 1;
+        MPI_Comm_size(core::toMpiComm(mpi_comm_), &ranks);
+        step_ops_->distributed_gp = ranks > 1;
+        break;
+      }
+    }
     step_ops_->derived_exprs = rdata.derived_exprs;
     step_ops_->stage_derived_mask = rdata.stage_derived_mask;
     step_ops_->transport_terms = rdata.transport_terms;
@@ -717,11 +725,17 @@ void StabilizedSemiImplicit::computeNhat(double t) {
     // shared band-limited snapshot ublView(), transform, and accumulate with
     // one fused filter + scale + assign/add kernel.
     if (prepared_stage) {
-      cudaGuard("equation stage inputs", [&] {
-        stage = detail::prepareDerivedStage(step_ops_->derived_exprs, step_ops_->stage_derived_mask,
-                                            step_ops_->band, step_ops_->derived_scratch, execution(),
-                                            step_ops_->bulk_laws);
-      });
+      const auto prepare_stage = [&] {
+        stage = detail::prepareDerivedStage(
+            step_ops_->derived_exprs, step_ops_->stage_derived_mask,
+            step_ops_->band, step_ops_->derived_scratch, execution(),
+            step_ops_->bulk_laws);
+      };
+      if (step_ops_->distributed_gp) {
+        core::collectiveGuard(mpi_comm_, "equation stage inputs", prepare_stage);
+      } else {
+        cudaGuard("equation stage inputs", prepare_stage);
+      }
     }
     for (int a = 0; a < nf; ++a) {
       if (caps_[static_cast<std::size_t>(a)].frozen) {
@@ -813,7 +827,8 @@ void StabilizedSemiImplicit::computeNhat(double t) {
   if (any_active_flux) {
     Fields J = fluxView();
     if (step_ops_->use_grouped_density) {
-      detail::evalAssembledFlux(step_ops_->transport_terms, stage, derivs_, J, execution());
+      detail::evalAssembledFlux(step_ops_->transport_terms, step_ops_->bulk_laws,
+                                stage, derivs_, J, execution());
     } else if (step_ops_->model.has_value()) {
       const auto& dev_model = *step_ops_->model;
       auto eval_flux = [&] {
@@ -1059,9 +1074,16 @@ double StabilizedSemiImplicit::lyapunov() const {
       local_grad += step_ops_->gradientSum(grid_, *lyap_hat_, kappa);
     }
   } else {
-    model_->bulkDensity(step_ops_->state, *lyap_bulk_);
-    const auto [bulk, finite] = step_ops_->sumFinite(*lyap_bulk_);
-    local_bulk = finite ? bulk : std::numeric_limits<double>::quiet_NaN();
+    const auto evaluate_bulk = [&] {
+      model_->bulkDensity(step_ops_->state, *lyap_bulk_);
+      const auto [bulk, finite] = step_ops_->sumFinite(*lyap_bulk_);
+      local_bulk = finite ? bulk : std::numeric_limits<double>::quiet_NaN();
+    };
+    if (step_ops_->distributed_gp) {
+      core::collectiveGuard(mpi_comm_, "GP Lyapunov bulk", evaluate_bulk);
+    } else {
+      evaluate_bulk();
+    }
     for (int a = 0; a < nFields(); ++a) {
       const double kappa = model_->gradientCoeff(a);
       if (kappa == 0.0) continue;

@@ -58,15 +58,16 @@ enum class BulkEnergyKind {
   DoubleWellZeroOne,    ///< \verbatim W * phi^2 * (1 - phi)^2 \endverbatim (`MaterialLaw::DoubleWell`).
   DoubleWellSymmetric,  ///< \verbatim scale * (u^2 - 1)^2 / 4 \endverbatim (`spinodal_ch` convention).
   MultiPhaseBarrier,    ///< \verbatim m * [sum (eta_i^4/4 - eta_i^2/2) + sum gamma eta_i^2 eta_j^2 + 1/4] \endverbatim.
-  GrandPotentialParabolic,  ///< Two parabolic phases with one order parameter.
+  GrandPotentialParabolic,  ///< Parabolic phases with one OP or a multi-OP switch.
 };
 
 /**
- * \brief Interpolation choices for the two-phase grand-potential recipe.
+ * \brief Interpolation choices for parabolic grand-potential laws.
  */
 enum class GrandPotentialInterpolation {
-  Cubic,   ///< \verbatim h(phi) = phi^2 * (3 - 2 * phi) \endverbatim.
-  Quintic  ///< \verbatim h(phi) = phi^3 * (10 - 15 * phi + 6 * phi^2) \endverbatim.
+  Cubic,            ///< \verbatim h(phi) = phi^2 * (3 - 2 * phi) \endverbatim.
+  Quintic,          ///< \verbatim h(phi) = phi^3 * (10 - 15 * phi + 6 * phi^2) \endverbatim.
+  MultiPhaseSwitch  ///< \verbatim h_a = eta_a^2 / sum_b eta_b^2 \endverbatim.
 };
 
 /**
@@ -97,6 +98,7 @@ enum class ContributionKind {
   ConservativeTransport,           ///< Divergence of a scalar-weighted field gradient.
   GrandPotentialPhase,             ///< Two-phase grand-potential order-parameter driving density.
   GrandPotentialComposition,       ///< Compensated constant-mobility grand-potential composition density.
+  GrandPotentialVariableComposition  ///< Chain-rule flux with endpoint mobilities and one reference split.
 };
 
 /**
@@ -178,6 +180,11 @@ class BulkEnergyLaw {
                                          ScalarRef scale, ScalarRef gamma);
   friend BulkEnergyLaw grandPotentialParabolic(
       std::string id, std::string phi_field, std::string comp_field,
+      std::vector<GrandPotentialPhase> phases,
+      GrandPotentialInterpolation interpolation, double mu_eq,
+      ScalarRef barrier_height);
+  friend BulkEnergyLaw grandPotentialParabolic(
+      std::string id, std::vector<std::string> phi_fields, std::string comp_field,
       std::vector<GrandPotentialPhase> phases,
       GrandPotentialInterpolation interpolation, double mu_eq,
       ScalarRef barrier_height);
@@ -264,6 +271,28 @@ BulkEnergyLaw grandPotentialParabolic(
     ScalarRef barrier_height = ScalarRef(1.0));
 
 /**
+ * \brief Declare a multi-order-parameter parabolic grand-potential law.
+ *
+ * The ordered fields are `(eta_0, ..., eta_{N-1}, c)`, with one phase per OP
+ * and `interpolation == MultiPhaseSwitch`. The barrier scale multiplies the
+ * sum of zero-one double wells on the OP fields.
+ *
+ * \param id             Unique law identifier within `EquationSystem`.
+ * \param phi_fields     Ordered non-conserved OP field names.
+ * \param comp_field     Distinct conserved composition field name.
+ * \param phases         One parabolic phase per OP, in matching order.
+ * \param interpolation  Must be `MultiPhaseSwitch`.
+ * \param mu_eq          Finite common chemical-potential shift.
+ * \param barrier_height Non-negative finite double-well barrier height.
+ * \return Configured `BulkEnergyLaw` descriptor.
+ */
+BulkEnergyLaw grandPotentialParabolic(
+    std::string id, std::vector<std::string> phi_fields, std::string comp_field,
+    std::vector<GrandPotentialPhase> phases,
+    GrandPotentialInterpolation interpolation, double mu_eq = 0.0,
+    ScalarRef barrier_height = ScalarRef(1.0));
+
+/**
  * \brief One signed mathematical contribution to an equation's RHS.
  *
  * `Contribution` is an immutable-style value type carrying no memory ownership,
@@ -303,6 +332,8 @@ class Contribution {
   const std::string& varField() const noexcept { return var_field_; }
   /// \return Law-backed derived slot read by a grand-potential contribution.
   const std::string& derivedName() const noexcept { return derived_name_; }
+  /// \return Alpha-endpoint mobility for variable GP composition transport.
+  const ScalarRef& alphaMobility() const noexcept { return alpha_mobility_; }
   /// \return Scalar expression formula (used for `LocalReaction` and `ScaledLaplacian`).
   const std::string& expr() const noexcept { return expr_; }
   /// \return Optional explicit variable dependency list.
@@ -331,12 +362,16 @@ class Contribution {
                                                 ScalarRef reference,
                                                 std::string bulk_law_id,
                                                 std::string mu_derived);
+  friend Contribution grandPotentialVariableComposition(
+      ScalarRef alpha_mobility, ScalarRef beta_mobility, ScalarRef reference,
+      std::string bulk_law_id, std::string mu_derived);
   friend Contribution operator-(Contribution c);
 
   ContributionKind kind_{ContributionKind::SelfDiffusion};
   double sign_{1.0};
   ScalarRef diffusivity_{};
   ScalarRef factor_{1.0};
+  ScalarRef alpha_mobility_{};
   bool has_factor_{false};
   std::string bulk_law_id_{};
   std::string var_field_{};
@@ -460,6 +495,26 @@ Contribution grandPotentialPhase(ScalarRef scale, std::string bulk_law_id,
 Contribution grandPotentialComposition(ScalarRef mobility, ScalarRef reference,
                                        std::string bulk_law_id,
                                        std::string mu_derived);
+
+/**
+ * \brief Create the two-phase variable-mobility GP composition transport.
+ *
+ * The sampled flux is\verbatim
+ *   J = M(phi) / chi(phi) * [grad(c) - h'(phi) (c_alpha-c_beta) grad(phi)]
+ * \endverbatim
+ * with `M = h*alpha_mobility + (1-h)*beta_mobility`. The reference enters only
+ * the implicit/explicit split and is compensated once by the integrator.
+ *
+ * \param alpha_mobility Non-negative finite alpha-endpoint mobility.
+ * \param beta_mobility  Non-negative finite beta-endpoint mobility.
+ * \param reference      Non-negative finite numerical reference diffusivity.
+ * \param bulk_law_id    Identifier of a two-phase, one-OP GP law.
+ * \param mu_derived     Name of the law-backed chemical-potential slot.
+ * \return Conservative chain-rule flux contribution.
+ */
+Contribution grandPotentialVariableComposition(
+    ScalarRef alpha_mobility, ScalarRef beta_mobility, ScalarRef reference,
+    std::string bulk_law_id, std::string mu_derived);
 
 /**
  * \brief Negate the sign of a contribution.

@@ -23,6 +23,7 @@
 #include <complex>
 #include <cstddef>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -66,12 +67,39 @@ void materializeDerived(const std::vector<detail::BoundScalarExprPod>& exprs,
     }
     const auto expr = exprs[i];
     auto view = detail::FieldAccess::view<Exec>(scratch[i], false);
-    if (expr.eval_kind == detail::LocalTermEvalKind::GrandPotentialChemicalPotential) {
+    if (expr.eval_kind ==
+        detail::LocalTermEvalKind::GrandPotentialChemicalPotential) {
+      const auto law = bulk_laws.at(static_cast<std::size_t>(expr.bulk_law_idx));
+      const int sum_slot = expr.n_vars > 0 ? expr.field_idx[0] : -1;
+      Kokkos::parallel_for(
+          "alouette::assembly::evalGpMu",
+          detail::RangePolicy<Exec>(0, shape.size()),
+          KOKKOS_LAMBDA(const std::size_t cell) {
+            view(cell) = sum_slot >= 0
+                             ? law.evalGpMu(pack, cell, pack.ptrs[sum_slot][cell])
+                             : law.evalGpMu(pack, cell);
+          });
+    } else if (expr.eval_kind ==
+               detail::LocalTermEvalKind::GrandPotentialSwitchDenominator) {
       const auto law = bulk_laws.at(static_cast<std::size_t>(expr.bulk_law_idx));
       Kokkos::parallel_for(
-          "alouette::assembly::evalGpDerived",
+          "alouette::assembly::evalGpDenominator",
           detail::RangePolicy<Exec>(0, shape.size()),
-          KOKKOS_LAMBDA(const std::size_t cell) { view(cell) = law.evalGpMu(pack, cell); });
+          KOKKOS_LAMBDA(const std::size_t cell) {
+            view(cell) = law.evalGpDenominator(pack, cell);
+          });
+    } else if (expr.eval_kind ==
+               detail::LocalTermEvalKind::GrandPotentialWeightedOmega) {
+      const auto law = bulk_laws.at(static_cast<std::size_t>(expr.bulk_law_idx));
+      const int mu_slot = expr.field_idx[0];
+      const int sum_slot = expr.field_idx[1];
+      Kokkos::parallel_for(
+          "alouette::assembly::evalGpWeightedOmega",
+          detail::RangePolicy<Exec>(0, shape.size()),
+          KOKKOS_LAMBDA(const std::size_t cell) {
+            view(cell) = law.evalGpWeightedOmega(
+                pack, cell, pack.ptrs[mu_slot][cell], pack.ptrs[sum_slot][cell]);
+          });
     } else {
       Kokkos::parallel_for(
           "alouette::assembly::evalDerived", detail::RangePolicy<Exec>(0, shape.size()),
@@ -81,6 +109,24 @@ void materializeDerived(const std::vector<detail::BoundScalarExprPod>& exprs,
     detail::FieldAccess::markWritten<Exec>(scratch[i]);
     pack.ptrs[kMaxEquationFields + i] = view.data();
   }
+}
+
+/**
+ * \brief Select the constant multiplier when no density group is allocated.
+ * \param data Resolved equation plan.
+ * \param field Canonical slot, possibly a frozen input.
+ * \return Identity for variable GP composition, zero otherwise.
+ */
+double ungroupedMultiplier(const detail::ResolvedSystemData& data, int field) {
+  const int index = data.slot_to_eq_index[field];
+  if (index >= 0) {
+    for (const auto& term : data.equations[index].rhs) {
+      if (term.kind == ContributionKind::GrandPotentialVariableComposition) {
+        return kOne;
+      }
+    }
+  }
+  return kZero;
 }
 
 /**
@@ -112,7 +158,7 @@ void fillAssembledSymbols(const detail::ResolvedSystemData& data, int field,
   if (write_multiplier && count > 1) {
     throw std::logic_error("multiple density multiplier groups require grouped execution");
   }
-  double offset = 0.0;
+  double offset = write_multiplier && count == 0 ? ungroupedMultiplier(data, field) : kZero;
   double slope = 0.0;
   if (write_multiplier && count == 1) {
     const auto& group = data.reaction_groups[data.slot_group_offset[field]];
@@ -141,6 +187,63 @@ void fillAssembledSymbols(const detail::ResolvedSystemData& data, int field,
   }
 }
 
+/// \param error Reduced validation code.
+/// \return Host-readable text for a reduced GP validation error.
+const char* gpValidationReason(detail::GpValidationError error) noexcept {
+  switch (error) {
+    case detail::GpValidationError::None:
+      return "no error";
+    case detail::GpValidationError::NonfiniteState:
+      return "non-finite GP field state";
+    case detail::GpValidationError::SwitchDenominator:
+      return "multi-OP GP switch denominator must be finite and > 1e-30";
+    case detail::GpValidationError::EffectiveChi:
+      return "GP effective chi must be positive and finite";
+    case detail::GpValidationError::ChemicalPotential:
+      return "GP effective chemical potential must be finite";
+    case detail::GpValidationError::EffectiveMobility:
+      return "GP effective mobility must be non-negative and finite";
+    case detail::GpValidationError::WeightedOmega:
+      return "GP weighted phase omega must be finite";
+  }
+  return "unknown GP validation error";
+}
+
+/**
+ * \brief Reduce GP validation over all cells, then throw on the host.
+ * \tparam Exec     Selected execution space.
+ * \param bulk_laws Lowered bulk-law table.
+ * \param u        Field pointer pack accessible from `Exec`.
+ */
+template <class Exec>
+void validateAssembledGpStates(const std::vector<detail::BulkLawPod>& bulk_laws,
+                               const detail::ConstFieldPack& u) {
+  for (std::size_t law_idx = 0; law_idx < bulk_laws.size(); ++law_idx) {
+    const auto law = bulk_laws[law_idx];
+    if (law.kind != BulkEnergyKind::GrandPotentialParabolic) {
+      continue;
+    }
+    int error = 0;
+    Kokkos::parallel_reduce(
+        "alouette::assembly::validateGpStates",
+        detail::RangePolicy<Exec>(0, u.n_cells),
+        KOKKOS_LAMBDA(const std::size_t cell, int& local_error) {
+          const int current =
+              static_cast<int>(law.evalGpValidationError(u, cell));
+          if (current > local_error) {
+            local_error = current;
+          }
+        },
+        Kokkos::Max<int>(error));
+    Exec().fence();
+    if (error != static_cast<int>(detail::GpValidationError::None)) {
+      throw std::invalid_argument(
+          "GP bulk law " + std::to_string(law_idx) + ": " +
+          gpValidationReason(static_cast<detail::GpValidationError>(error)));
+    }
+  }
+}
+
 /**
  * \brief Portable density evaluator zeroing evolved outputs and summing groups.
  * \tparam Exec Execution space (`HostExec` or `DeviceExec`).
@@ -162,6 +265,7 @@ void evalAssembledDensities(const detail::ResolvedSystemData& data,
   const std::size_t n_cells = u[0].get().size();
   detail::ConstFieldPack u_pack{};
   u_pack.n_fields = static_cast<int>(nf);
+  u_pack.n_cells = n_cells;
 
   for (std::size_t a = 0; a < nf; ++a) {
     if (u[a].get().size() != n_cells || N[a].get().size() != n_cells) {
@@ -175,6 +279,7 @@ void evalAssembledDensities(const detail::ResolvedSystemData& data,
   std::vector<Field<double>> scratch;
   materializeDerived<Exec>(data.derived_exprs, data.stage_derived_mask, u[0].get(),
                            u_pack, scratch, data.bulk_laws);
+  validateAssembledGpStates<Exec>(data.bulk_laws, u_pack);
 
   for (std::size_t a = 0; a < nf; ++a) {
     if (data.fields[a].isFrozen()) {
@@ -225,6 +330,7 @@ void evalAssembledBulkEnergy(const detail::ResolvedSystemData& data,
   const std::size_t n_cells = out.size();
   detail::ConstFieldPack u_pack{};
   u_pack.n_fields = static_cast<int>(nf);
+  u_pack.n_cells = n_cells;
   for (std::size_t a = 0; a < nf; ++a) {
     if (u[a].get().size() != n_cells) {
       throw std::invalid_argument(
@@ -233,6 +339,19 @@ void evalAssembledBulkEnergy(const detail::ResolvedSystemData& data,
     const auto uv = detail::FieldAccess::view<Exec>(u[a].get(), true);
     u_pack.ptrs[a] = uv.data();
   }
+  unsigned gp_mask = 0;
+  for (std::size_t i = 0; i < data.derived_exprs.size(); ++i) {
+    const auto kind = data.derived_exprs[i].eval_kind;
+    if (kind == detail::LocalTermEvalKind::GrandPotentialChemicalPotential ||
+        kind == detail::LocalTermEvalKind::GrandPotentialSwitchDenominator ||
+        kind == detail::LocalTermEvalKind::GrandPotentialWeightedOmega) {
+      gp_mask |= data.derived_masks[i];
+    }
+  }
+  std::vector<Field<double>> scratch;
+  materializeDerived<Exec>(data.derived_exprs, gp_mask, u[0].get(), u_pack,
+                           scratch, data.bulk_laws);
+  validateAssembledGpStates<Exec>(data.bulk_laws, u_pack);
   auto out_v = detail::FieldAccess::view<Exec>(out, false);
   detail::evalBulkEnergyPack<Exec>(data.bulk_laws, u_pack, out_v.data(),
                                    n_cells);
@@ -375,6 +494,9 @@ EquationSystem grandPotential(const GrandPotentialParams& params) {
     throw std::invalid_argument("grandPotential: mu_eq must be finite");
   }
   validate_nonnegative(params.mobility, "mobility");
+  if (params.alpha_mobility.has_value()) {
+    validate_nonnegative(*params.alpha_mobility, "alpha_mobility");
+  }
   validate_nonnegative(params.phi_mobility, "phi_mobility");
   validate_nonnegative(params.barrier_W, "barrier_W");
   validate_nonnegative(params.kappa, "kappa");
@@ -390,7 +512,10 @@ EquationSystem grandPotential(const GrandPotentialParams& params) {
         "grandPotential: reference_diffusivity must be -1 or finite and non-negative");
   }
   if (reference == -1.0) {
-    reference = params.mobility / std::min(params.alpha.chi, params.beta.chi);
+    const double mobility = params.alpha_mobility.has_value()
+                                ? std::max(*params.alpha_mobility, params.mobility)
+                                : params.mobility;
+    reference = mobility / std::min(params.alpha.chi, params.beta.chi);
   }
 
   EquationSystem sys("grand_potential_recipe");
@@ -407,7 +532,117 @@ EquationSystem grandPotential(const GrandPotentialParams& params) {
                                .withOrigin("recipe:grand_potential"))
                       .add((-grandPotentialPhase(params.phi_mobility, "gp", "mu"))
                                .withOrigin("recipe:grand_potential")));
-  sys.addEquation(Equation("c")
+  Equation composition("c");
+  if (params.alpha_mobility.has_value()) {
+    composition.add(grandPotentialVariableComposition(
+                        *params.alpha_mobility, params.mobility, reference,
+                        "gp", "mu")
+                        .withOrigin("recipe:grand_potential"));
+  } else {
+    composition.add(selfDiffusion(reference)
+                        .withOrigin("recipe:grand_potential"))
+        .add(grandPotentialComposition(params.mobility, reference, "gp", "mu")
+                 .withOrigin("recipe:grand_potential"));
+  }
+  sys.addEquation(std::move(composition));
+  return sys;
+}
+
+EquationSystem grandPotential(const MultiOpGrandPotentialParams& params) {
+  const std::size_t n_op = params.phi_fields.size();
+  if (n_op < 2 ||
+      n_op > static_cast<std::size_t>(kMaxGrandPotentialPhases)) {
+    throw std::invalid_argument(
+        "grandPotential: multi-OP requires 2.." +
+        std::to_string(kMaxGrandPotentialPhases) + " order parameters");
+  }
+  if (params.phases.size() != n_op) {
+    throw std::invalid_argument(
+        "grandPotential: multi-OP field count must match phase count");
+  }
+  if (params.comp_field.empty()) {
+    throw std::invalid_argument(
+        "grandPotential: composition field name must not be empty");
+  }
+  if (params.interpolation != GrandPotentialInterpolation::MultiPhaseSwitch) {
+    throw std::invalid_argument(
+        "grandPotential: multi-OP requires multi_phase_switch interpolation");
+  }
+  std::set<std::string> seen;
+  for (const auto& name : params.phi_fields) {
+    if (name.empty()) {
+      throw std::invalid_argument(
+          "grandPotential: order-parameter field name must not be empty");
+    }
+    if (name == params.comp_field) {
+      throw std::invalid_argument(
+          "grandPotential: composition field must be distinct from order parameters");
+    }
+    if (!seen.insert(name).second) {
+      throw std::invalid_argument(
+          "grandPotential: duplicate order-parameter field");
+    }
+  }
+  const auto validate_nonnegative = [](double value, const std::string& name) {
+    if (!std::isfinite(value) || value < kZero) {
+      throw std::invalid_argument("grandPotential: " + name +
+                                  " must be finite and non-negative");
+    }
+  };
+  double min_chi = params.phases[0].chi;
+  for (std::size_t a = 0; a < params.phases.size(); ++a) {
+    const auto& phase = params.phases[a];
+    if (!std::isfinite(phase.chi) || phase.chi <= kZero) {
+      throw std::invalid_argument(
+          "grandPotential: phase chi must be finite and strictly positive");
+    }
+    if (!std::isfinite(phase.c_eq) || !std::isfinite(phase.offset)) {
+      throw std::invalid_argument(
+          "grandPotential: phase c_eq and offset must be finite");
+    }
+    min_chi = std::min(min_chi, phase.chi);
+  }
+  if (!std::isfinite(params.mu_eq)) {
+    throw std::invalid_argument("grandPotential: mu_eq must be finite");
+  }
+  validate_nonnegative(params.mobility, "mobility");
+  validate_nonnegative(params.phi_mobility, "phi_mobility");
+  validate_nonnegative(params.barrier_W, "barrier_W");
+  validate_nonnegative(params.kappa, "kappa");
+  validate_nonnegative(params.stabilization, "stabilization");
+  double reference = params.reference_diffusivity;
+  if (!std::isfinite(reference) ||
+      (reference < kZero && reference != -1.0)) {
+    throw std::invalid_argument(
+        "grandPotential: reference_diffusivity must be -1 or finite and non-negative");
+  }
+  if (reference == -1.0) {
+    reference = params.mobility / min_chi;
+  }
+
+  EquationSystem sys("grand_potential_multi_op_recipe");
+  for (const auto& name : params.phi_fields) {
+    sys.addField(name, FieldLayout::Nonconserved, params.stabilization,
+                 params.kappa);
+  }
+  sys.addField(params.comp_field, FieldLayout::Conserved);
+  sys.addBulkEnergy(grandPotentialParabolic(
+      "gp", params.phi_fields, params.comp_field, params.phases,
+      params.interpolation, params.mu_eq, ScalarRef(params.barrier_W)));
+  sys.addDerivedLaw("gp_sum_eta2", "gp",
+                    DerivedLawKind::GrandPotentialSwitchDenominator);
+  sys.addDerivedLaw("mu", "gp", DerivedLawKind::GrandPotentialChemicalPotential,
+                    {"gp_sum_eta2"});
+  sys.addDerivedLaw("gp_omega", "gp", DerivedLawKind::GrandPotentialWeightedOmega,
+                    {"mu", "gp_sum_eta2"});
+  for (const auto& name : params.phi_fields) {
+    sys.addEquation(Equation(name)
+                        .add(selfDiffusion(params.phi_mobility, params.kappa)
+                                 .withOrigin("recipe:grand_potential"))
+                        .add((-grandPotentialPhase(params.phi_mobility, "gp", "mu"))
+                                 .withOrigin("recipe:grand_potential")));
+  }
+  sys.addEquation(Equation(params.comp_field)
                       .add(selfDiffusion(reference)
                                .withOrigin("recipe:grand_potential"))
                       .add(grandPotentialComposition(params.mobility, reference,
@@ -576,10 +811,11 @@ void SpectralModel::nonlinearSymbol(int field, const SpectralGrid2D& grid,
         "StabilizedSemiImplicit / AdamsBashforthMoulton grouped execution");
   }
   if (g_count == 0) {
+    const double value = ungroupedMultiplier(data, field);
     for (int k = 0; k < nz; ++k) {
       for (int j = 0; j < ny; ++j) {
         for (int i = 0; i < nx; ++i) {
-          P.host(i, j, k) = std::complex<double>(kZero, kZero);
+          P.host(i, j, k) = std::complex<double>(value, kZero);
         }
       }
     }
@@ -647,7 +883,8 @@ void SpectralModel::fluxDensity(const ConstFields& u, const FieldDerivatives& d,
   const auto pack = detail::prepareDerivedStage(data.derived_exprs, data.stage_derived_mask,
                                                  u, scratch, ExecutionKind::Host,
                                                  data.bulk_laws);
-  detail::evalAssembledFlux(data.transport_terms, pack, d, J, ExecutionKind::Host);
+  detail::evalAssembledFlux(data.transport_terms, data.bulk_laws, pack, d, J,
+                            ExecutionKind::Host);
 }
 
 double SpectralModel::stabilization(int field) const {
@@ -761,6 +998,7 @@ ConstFieldPack prepareDerivedStage(const std::vector<BoundScalarExprPod>& exprs,
       pack.ptrs[a] = FieldAccess::view<Exec>(input, true).data();
     }
     materializeDerived<Exec>(exprs, mask, shape, pack, scratch, bulk_laws);
+    validateAssembledGpStates<Exec>(bulk_laws, pack);
   });
   return pack;
 }
@@ -772,9 +1010,20 @@ struct TransportFluxKernel {
   int dim;
   const double* grad[3]{};
   double* flux[3]{};
+  BulkLawPod law{};
 
   KOKKOS_INLINE_FUNCTION void operator()(std::size_t cell) const {
-    const double a = descriptor.scale * descriptor.coefficient.eval(u, cell);
+    double a = 0.0;
+    if (descriptor.eval_kind == TransportEvalKind::ScalarCoefficient) {
+      a = descriptor.scale * descriptor.coefficient.eval(u, cell);
+    } else {
+      const double mu = u.ptrs[descriptor.mu_slot][cell];
+      a = descriptor.scale * law.evalGpFluxCoefficient(
+                              u, cell, mu, descriptor.alpha_mobility,
+                              descriptor.beta_mobility,
+                              descriptor.eval_kind ==
+                                  TransportEvalKind::GrandPotentialPhaseGradient);
+    }
     for (int c = 0; c < dim; ++c) {
       const double value = a * grad[c][cell];
       if (descriptor.assign) {
@@ -786,8 +1035,10 @@ struct TransportFluxKernel {
   }
 };
 
-void evalAssembledFlux(const std::vector<TransportPod>& terms, const ConstFieldPack& u,
-                       const FieldDerivatives& d, const Fields& J, ExecutionKind exec) {
+void evalAssembledFlux(const std::vector<TransportPod>& terms,
+                       const std::vector<BulkLawPod>& bulk_laws,
+                       const ConstFieldPack& u, const FieldDerivatives& d,
+                       const Fields& J, ExecutionKind exec) {
   const int dim = d.dim;
   if ((dim != 2 && dim != 3) || d.n_fields != u.n_fields ||
       J.size() != static_cast<std::size_t>(d.n_fields) * dim) {
@@ -797,6 +1048,13 @@ void evalAssembledFlux(const std::vector<TransportPod>& terms, const ConstFieldP
     using Exec = typename decltype(tag)::type;
     for (const auto& term : terms) {
       TransportFluxKernel kernel{term, u, dim};
+      if (term.eval_kind != TransportEvalKind::ScalarCoefficient) {
+        if (term.bulk_law_idx < 0 ||
+            static_cast<std::size_t>(term.bulk_law_idx) >= bulk_laws.size()) {
+          throw std::invalid_argument("evalAssembledFlux: missing GP bulk law");
+        }
+        kernel.law = bulk_laws[static_cast<std::size_t>(term.bulk_law_idx)];
+      }
       const auto begin = static_cast<std::size_t>(term.target_slot) * dim;
       for (int c = 0; c < dim; ++c) {
         const auto& g = d.d(term.input_slot, c);
