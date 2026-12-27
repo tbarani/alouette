@@ -284,7 +284,7 @@ struct ResolvedContribution {
   std::string var_field;  ///< Differentiation field name for bulk-derivative terms.
   std::string transport_input;  ///< Physical gradient operand for transport.
   double normalized_reference{0.0};  ///< Reference divided by the time coefficient.
-  double reference{0.0};  ///< Unnormalized numerical reference (GP composition).
+  double reference{0.0};  ///< Unnormalized numerical reference (transport or GP composition).
   double alpha_mobility{0.0};  ///< Alpha-endpoint mobility (variable GP composition).
   std::vector<std::string> field_deps;  ///< Referenced semantic field names.
   std::vector<int> field_dep_slots;  ///< Canonical slots matching `field_deps`.

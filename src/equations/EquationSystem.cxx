@@ -1822,6 +1822,7 @@ ResolvedSystem resolve(const EquationSystem& system) {
         req.linear_coeff_k2 = linear;
         rc.transport_input = input;
         rc.coefficient = cleanZero(reference);
+        rc.reference = rc.coefficient;
         rc.normalized_coefficient = scale;
         rc.normalized_reference = normalized;
         if (std::find(rc.field_dep_slots.begin(), rc.field_dep_slots.end(), it->second) ==

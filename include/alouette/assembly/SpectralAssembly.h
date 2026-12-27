@@ -113,6 +113,15 @@ class SpectralModel final : public Model {
    */
   void explicitRhs(const ConstFields& u, const Fields& N) const override;
   /**
+   * \brief Evaluate explicit real-space densities from one simultaneous snapshot.
+   * \param u Read-only real fields in canonical slot order.
+   * \param d Field derivatives (unused by single-group density evaluation).
+   * \param N Writable real-space densities in canonical slot order.
+   * \throws std::logic_error If any slot needs multiple density multipliers.
+   */
+  void explicitRhs(const ConstFields& u, const FieldDerivatives& d,
+                   const Fields& N) const override;
+  /**
    * \brief Evaluate a named pointwise derived output from the supplied full state.
    * \param name Derived output identifier.
    * \param u Unfiltered real state in canonical field order.

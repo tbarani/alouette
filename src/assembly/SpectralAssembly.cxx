@@ -845,6 +845,12 @@ void SpectralModel::explicitRhs(const ConstFields& u, const Fields& N) const {
   evalAssembledDensities<detail::HostExec>(data, u, N);
 }
 
+void SpectralModel::explicitRhs(const ConstFields& u,
+                                const FieldDerivatives& /*d*/,
+                                const Fields& N) const {
+  explicitRhs(u, N);
+}
+
 bool SpectralModel::derivedField(const std::string& name, const ConstFields& u,
                                  Field<double>& out) const {
   const auto& data = detail::resolvedData(resolved_);

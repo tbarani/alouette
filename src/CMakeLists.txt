@@ -55,6 +55,7 @@ add_library(alouette_core
   physics/MaterialLaw.cxx
   physics/ComposedModel.cxx
   equations/EquationSystem.cxx
+  equations/Runtime.cxx
   assembly/SpectralAssembly.cxx
   problems/PostProcessing.cxx
   problems/Problem.cxx
