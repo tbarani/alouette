@@ -531,6 +531,51 @@ with alouette.session():
 As with the periodic snippet above, run this inside a helper function (or
 release `prob`, `state`, and `grid`) before exiting `alouette.session()`.
 
+#### Execution, transport, and hardware capability matrix
+
+The tables below summarize supported execution spaces, integrator/checkpoint
+combinations, transfer boundaries, and qualification status for runtime
+equations and composable solvers. Fresh qualification evidence comes from the
+current test suite (for example, `eq.host_2d_qualification`,
+`eq.device_2d_qualification`, `eq.device_3d_qualification`,
+`eq.device_residency_{2d,3d}_qualification`, and
+`eq.device_mpi_{2d,3d}_qualification`).
+
+**Per-operator & lowering matrix**
+
+| Surface / operators | Execution | Residency & boundary notes |
+|---|---|---|
+| Spectral runtime operators (`self_diffusion`, `biharmonic`, `reaction`, `scaled_laplacian`, `bulk_derivative`, `scaled_laplacian_bulk_derivative`, `transport`, `derived` expressions & laws, `allen_cahn`, `cahn_hilliard`, `double_well_zero_one`, `symmetric_double_well`, `multi_phase_barrier`) | Host + Device (portable Kokkos) | Resident warmed steps |
+| Spectral C++/Python recipes (`thermalPhaseField`, constant/variable/multi-OP `grandPotential`) | Host + Device (portable Kokkos) | Resident warmed steps and resident `derivedField` export |
+| 2D mixed-boundary FV lowering (`lowerBoundaryFv` / `assembleBoundaryFv`, `boundary_evolution`) | Host-only | Device execution and Device-resident `FieldState` are refused without silent staging |
+| Legacy arbitrary Host callbacks and MFront/MGIS (`materials/`) | Host-only | Explicit exemption; MGIS requires `ALOUETTE_WITH_MGIS=ON` |
+
+**FFT kind, integrator & checkpoint matrix**
+
+| Feature | Supported combinations / behavior | Refusals & limits |
+|---|---|---|
+| FFT kind × integrator | `R2C` (default) and `C2C` × `StabilizedSemiImplicit` (SSI) and `AdamsBashforthMoulton` (ABM), including repeated correctors and ABM prescribed-source caching | — |
+| Direct solver HDF5 checkpoints (`saveCheckpoint` / `loadCheckpoint`) | Host↔Host, Device↔Device, and Host↔Device for SSI and ABM (history preserved) | Incompatible model/options are refused transactionally |
+| Problem `FieldState` checkpoints (`SpectralEvolutionProblem::saveStateCheckpoint` / `loadStateCheckpoint`) | Assembled SSI across Host↔Host, Device↔Device, and Host↔Device | Exact ABM `FieldState` continuation is explicitly refused |
+| Energy policy (`lyapunov()`) | Supported when an energy law is attached (`Dissipation` or `Diagnostic`) | Refused when `EnergyPolicy::None` (e.g., heat or reaction–diffusion) |
+
+**Build, execution, transport & transfer boundaries**
+
+| Dimension | Contract |
+|---|---|
+| CPU-only build (`ALOUETTE_WITH_GPU=OFF`) | Host only; `device` execution is refused cleanly; `host` + `aware` transport is refused cleanly |
+| GPU build (`ALOUETTE_WITH_GPU=ON`) | `host` remains default; opt-in `device` (`"cuda"` is accepted as an input alias only; reporting uses `"host"` / `"device"`) |
+| MPI transport (`DeviceTransport`) | `Staged` (default) vs `Aware` (requires verified GPU-aware MPI; refused on Host or non-GPU-aware MPI without silent downgrade) |
+| Explicit transfer boundaries | Warmed, output-free, single-rank periodic steps perform **0** explicit full-field H2D/D2H transfers; explicit transfers occur only at initialization, host staging leases (`editHost`/`readHost`), output/VTI/HDF5 writes, checkpoints, and staged distributed MPI FFT/halo exchange. Note: `workloadReport().execution` currently reports `"cuda"` on legacy CUDA paths for compatibility with existing CLI tests |
+
+**Source portability vs hardware qualification**
+
+| Category | Status | Scope & notes |
+|---|---|---|
+| Source portability | CUDA, HIP, SYCL (source-level) | Portable Kokkos kernels; vendor GPU APIs remain isolated inside `src/core/DeviceRuntime.cxx`, `src/fft/BatchedR2C.cxx`, and `src/fft/FieldFft.cxx` |
+| Hardware-qualified | Single-GPU NVIDIA CUDA | Includes shared-GPU multi-rank MPI correctness. `cuda_arch` must match the installed GPU; `spack-gpu.yaml` defaults to `sm_70` (GV100) |
+| Unqualified / out of scope | Not qualified | HIP/SYCL hardware execution, separate-device / multi-GPU / inter-node GPU scaling, `>=1024`-rank weak scaling, MGIS on GPU, and SLOTH GPU coupling |
+
 ### 9.2 Composable C++ API
 
 - **Foundation (`include/alouette/core/`):** `Parameters` (typed hierarchical

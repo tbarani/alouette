@@ -2805,15 +2805,72 @@ foreach(pair IN ITEMS "input_layout;layout" "trial_retry;retry" "problem_restart
   if(ALOUETTE_WITH_GPU)
     add_test(NAME eq.${name}_device COMMAND test_equation_problem ${mode} --device)
     set_tests_properties(eq.${name}_device PROPERTIES
-      TIMEOUT 120 LABELS gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+      TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     if(ALOUETTE_MPIRUN)
       add_test(NAME eq.${name}_device_mpi
         COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_problem> ${mode} --device)
       set_tests_properties(eq.${name}_device_mpi PROPERTIES
-        TIMEOUT 120 LABELS "gpu;mpi" ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+        TIMEOUT 120 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     endif()
   endif()
 endforeach()
+
+# P10: Comprehensive Host/Device qualification (barrier, P6/P7 recipes, SSI/ABM,
+# resident derivedField, selective memory, scratch reuse, concurrent instances,
+# staged/aware distributed transport).
+add_executable(test_equation_device_qualification
+  test_equation_device_qualification.cxx)
+target_include_directories(test_equation_device_qualification PRIVATE
+  "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(test_equation_device_qualification PRIVATE
+  alouette_test_free_energies alouette_core MPI::MPI_CXX)
+if(NOT ALOUETTE_WITH_GPU)
+  add_test(NAME eq.host_2d_qualification
+    COMMAND test_equation_device_qualification host_2d)
+  set_tests_properties(eq.host_2d_qualification PROPERTIES
+    TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME eq.device_2d_qualification
+    COMMAND test_equation_device_qualification device_2d)
+  add_test(NAME eq.device_3d_qualification
+    COMMAND test_equation_device_qualification device_3d)
+  add_test(NAME eq.device_residency_2d_qualification
+    COMMAND test_equation_device_qualification residency_2d)
+  add_test(NAME eq.device_residency_3d_qualification
+    COMMAND test_equation_device_qualification residency_3d)
+  set_tests_properties(
+    eq.device_2d_qualification
+    eq.device_3d_qualification
+    eq.device_residency_2d_qualification
+    eq.device_residency_3d_qualification
+    PROPERTIES TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  set_tests_properties(
+    eq.device_3d_qualification
+    eq.device_residency_2d_qualification
+    eq.device_residency_3d_qualification
+    PROPERTIES DEPENDS eq.device_2d_qualification)
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME eq.device_mpi_2d_qualification
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+        $<TARGET_FILE:test_equation_device_qualification> mpi_2d)
+    add_test(NAME eq.device_mpi_3d_qualification
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+        $<TARGET_FILE:test_equation_device_qualification> mpi_3d)
+    set_tests_properties(
+      eq.device_mpi_2d_qualification
+      eq.device_mpi_3d_qualification
+      PROPERTIES TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    set_tests_properties(eq.device_mpi_2d_qualification
+      PROPERTIES DEPENDS eq.device_3d_qualification)
+    set_tests_properties(eq.device_mpi_3d_qualification
+      PROPERTIES DEPENDS eq.device_mpi_2d_qualification)
+  endif()
+endif()
 
 # Wave 3: MFEM/MGIS-style Problem, PostProcessing, and Coupling hierarchy.
 add_executable(test_problems_coupling test_problems_coupling.cxx)

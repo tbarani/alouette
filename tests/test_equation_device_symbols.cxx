@@ -37,6 +37,184 @@ void requireRefusal(Fn call) {
   throw std::runtime_error("single-density access accepted multiple groups");
 }
 
+template <class Exception, class Fn>
+void requireThrows(Fn call, const std::string& expected,
+                   const std::string& label) {
+  try {
+    call();
+  } catch (const Exception& error) {
+    if (expected.empty() ||
+        std::string(error.what()).find(expected) != std::string::npos) {
+      return;
+    }
+    throw std::runtime_error(label + ": unexpected error: " + error.what());
+  }
+  throw std::runtime_error(label + ": expected exception was not thrown");
+}
+
+void checkContractsAndDerived(const alouette::SpectralGrid& grid,
+                              const alouette::detail::DeviceThermodynamics& non_gp_hooks,
+                              const alouette::SpectralModel& gp_model,
+                              const alouette::detail::DeviceThermodynamics& gp_hooks,
+                              const alouette::detail::DeviceThermodynamics& multi_hooks) {
+  using namespace alouette;
+  constexpr auto device = FieldResidency::Device;
+  if (non_gp_hooks.can_fail_locally) {
+    throw std::runtime_error("non-GP model must report can_fail_locally=false");
+  }
+  if (!gp_hooks.can_fail_locally) {
+    throw std::runtime_error("GP model must report can_fail_locally=true");
+  }
+  if (multi_hooks.can_fail_locally) {
+    throw std::runtime_error("multi-group non-GP model must report can_fail_locally=false");
+  }
+
+  Field<double> q_dev("q_dev", 3, 1, 1, device);
+  Field<double> q_host("q_host", 3, 1, 1);
+  Spectrum l_dev("l_dev", 3, 1, 1, device), p_dev("p_dev", 3, 1, 1, device);
+  Spectrum l_host("l_host", 3, 1, 1), p_host("p_host", 3, 1, 1);
+  const int comp = gp_model.fieldSlot("c");
+  const int phi = gp_model.fieldSlot("phi");
+
+  // Symbol aliasing and bad residency.
+  requireThrows<std::invalid_argument>(
+      [&] { gp_hooks.symbols(gp_hooks.parameters.get(), comp, q_dev, l_dev, l_dev); },
+      "alias", "symbol L==P aliasing");
+  requireThrows<std::logic_error>(
+      [&] { gp_hooks.symbols(gp_hooks.parameters.get(), comp, q_host, l_dev, p_dev); },
+      "", "host k2 passed to device symbols");
+  requireThrows<std::logic_error>(
+      [&] { gp_hooks.symbols(gp_hooks.parameters.get(), comp, q_dev, l_host, p_dev); },
+      "", "host L passed to device symbols");
+  requireThrows<std::logic_error>(
+      [&] { gp_hooks.symbols(gp_hooks.parameters.get(), comp, q_dev, l_dev, p_host); },
+      "", "host P passed to device symbols");
+
+  Field<double> phi_host("phi_host", grid.Nx, grid.Ny, grid.Nz);
+  Field<double> c_host("c_host", grid.Nx, grid.Ny, grid.Nz);
+  Field<double> n0_host("n0_host", grid.Nx, grid.Ny, grid.Nz);
+  Field<double> n1_host("n1_host", grid.Nx, grid.Ny, grid.Nz);
+  Field<double> out_host("out_host", grid.Nx, grid.Ny, grid.Nz);
+  for (int j = 0; j < grid.Ny; ++j) {
+    for (int i = 0; i < grid.Nx; ++i) {
+      const double x = static_cast<double>(i) / static_cast<double>(grid.Nx);
+      const double y = static_cast<double>(j) / static_cast<double>(grid.Ny);
+      phi_host.host(i, j) = 0.25 + 0.5 * std::sin(2.0 * std::numbers::pi * x) *
+                                       std::sin(2.0 * std::numbers::pi * x);
+      c_host.host(i, j) = 0.3 + 0.35 * y;
+    }
+  }
+  Field<double> phi_dev("phi_dev", grid.Nx, grid.Ny, grid.Nz, device);
+  Field<double> c_dev("c_dev", grid.Nx, grid.Ny, grid.Nz, device);
+  Field<double> n0_dev("n0_dev", grid.Nx, grid.Ny, grid.Nz, device);
+  Field<double> n1_dev("n1_dev", grid.Nx, grid.Ny, grid.Nz, device);
+  Field<double> out_dev("out_dev", grid.Nx, grid.Ny, grid.Nz, device);
+  phi_dev.copyFrom(phi_host);
+  c_dev.copyFrom(c_host);
+
+  ConstFields u_host(2, std::cref(phi_host));
+  u_host[phi] = std::cref(phi_host);
+  u_host[comp] = std::cref(c_host);
+  Fields n_host(2, std::ref(n0_host));
+  n_host[phi] = std::ref(n0_host);
+  n_host[comp] = std::ref(n1_host);
+
+  ConstFields u_dev(2, std::cref(phi_dev));
+  u_dev[phi] = std::cref(phi_dev);
+  u_dev[comp] = std::cref(c_dev);
+  Fields n_dev(2, std::ref(n0_dev));
+  n_dev[phi] = std::ref(n0_dev);
+  n_dev[comp] = std::ref(n1_dev);
+
+  // Bad residency across hooks and host model methods.
+  requireThrows<std::logic_error>(
+      [&] { gp_hooks.density(gp_hooks.parameters.get(), u_host, n_dev); },
+      "", "host u passed to device density");
+  requireThrows<std::logic_error>(
+      [&] { gp_hooks.bulk(gp_hooks.parameters.get(), u_host, out_dev); },
+      "", "host u passed to device bulk");
+  requireThrows<std::logic_error>(
+      [&] { gp_hooks.derivedField("mu", u_host, out_dev); },
+      "", "host u passed to device derived");
+  requireThrows<std::logic_error>(
+      [&] { gp_model.explicitRhs(u_dev, n_host); },
+      "", "device u passed to host explicitRhs");
+  requireThrows<std::logic_error>(
+      [&] { gp_model.bulkDensity(u_dev, out_host); },
+      "", "device u passed to host bulkDensity");
+
+  // Active staging lease checks on u and out.
+  {
+    auto lease = phi_dev.readHost();
+    requireThrows<std::logic_error>(
+        [&] { gp_hooks.density(gp_hooks.parameters.get(), u_dev, n_dev); },
+        "lease", "leased input passed to device density");
+    requireThrows<std::logic_error>(
+        [&] { gp_hooks.bulk(gp_hooks.parameters.get(), u_dev, out_dev); },
+        "lease", "leased input passed to device bulk");
+    requireThrows<std::logic_error>(
+        [&] { gp_hooks.derivedField("mu", u_dev, out_dev); },
+        "lease", "leased input passed to device derived");
+  }
+  {
+    auto lease = n0_dev.editHost();
+    requireThrows<std::logic_error>(
+        [&] { gp_hooks.density(gp_hooks.parameters.get(), u_dev, n_dev); },
+        "lease", "leased output passed to device density");
+  }
+  {
+    auto lease = out_dev.editHost();
+    requireThrows<std::logic_error>(
+        [&] { gp_hooks.bulk(gp_hooks.parameters.get(), u_dev, out_dev); },
+        "lease", "leased output passed to device bulk");
+    requireThrows<std::logic_error>(
+        [&] { gp_hooks.derivedField("mu", u_dev, out_dev); },
+        "lease", "leased output passed to device derived");
+  }
+
+  // Input/output aliasing checks.
+  Fields n_alias = n_dev;
+  n_alias[phi] = std::ref(phi_dev);
+  requireThrows<std::invalid_argument>(
+      [&] { gp_hooks.density(gp_hooks.parameters.get(), u_dev, n_alias); },
+      "alias", "density output aliases input");
+  requireThrows<std::invalid_argument>(
+      [&] { gp_hooks.bulk(gp_hooks.parameters.get(), u_dev, phi_dev); },
+      "alias", "bulk output aliases input");
+  requireThrows<std::invalid_argument>(
+      [&] { gp_hooks.derivedField("mu", u_dev, phi_dev); },
+      "alias", "derived output aliases input");
+
+  // Positive Device derivedField("mu") and absent name with zero H2D/D2H transfers.
+  if (gp_hooks.derivedField("absent", u_dev, out_dev)) {
+    throw std::runtime_error("derivedField must return false for absent name");
+  }
+  const bool host_ok = gp_model.derivedField("mu", u_host, out_host);
+  if (!host_ok) {
+    throw std::runtime_error("host GP model must provide derivedField(\"mu\")");
+  }
+  const auto before = fieldTransfers();
+  const bool dev_ok = gp_hooks.derivedField("mu", u_dev, out_dev);
+  const auto after = fieldTransfers();
+  if (!dev_ok) {
+    throw std::runtime_error("device GP hooks must provide derivedField(\"mu\")");
+  }
+  if (after.host_to_device_calls != before.host_to_device_calls ||
+      after.host_to_device_bytes != before.host_to_device_bytes ||
+      after.device_to_host_calls != before.device_to_host_calls ||
+      after.device_to_host_bytes != before.device_to_host_bytes) {
+    throw std::runtime_error("device derivedField must not perform H2D or D2H transfers");
+  }
+  Field<double> dev_to_host("dev_to_host", grid.Nx, grid.Ny, grid.Nz);
+  dev_to_host.copyFrom(out_dev);
+  for (std::size_t i = 0; i < out_host.size(); ++i) {
+    const double diff = std::abs(dev_to_host.hostData()[i] - out_host.hostData()[i]);
+    if (!(diff < 1e-13)) {
+      throw std::runtime_error("device derivedField(\"mu\") differs from host value");
+    }
+  }
+}
+
 void checkAccumulation(const alouette::SpectralGrid& grid,
                        const alouette::detail::DeviceThermodynamics& hooks) {
   using namespace alouette;
@@ -152,6 +330,7 @@ void checkSymbols() {
   requireRefusal([&] { multi.symbols(multi.parameters.get(), 0, q, linear, multiplier); });
   requireRefusal([&] { driven->explicitRhs({}, {}); });
   requireRefusal([&] { multi.density(multi.parameters.get(), {}, {}); });
+  checkContractsAndDerived(grid, hooks, *variable, flux, multi);
   for (const auto kind : {FftKind::R2C, FftKind::C2C}) {
     StabilizedSemiImplicit solver(grid, *driven, 0.01, nullptr, kind, ExecutionKind::Device);
     solver.step();

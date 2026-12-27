@@ -387,6 +387,61 @@ void problemRestart(ExecutionKind exec, const std::string& path, int rank) {
                                             uninterrupted.state->current("result"));
   requireAll(state_only_error < tolerance && resumed.problem.solver().time() == t,
              "legacy state-only data cannot mutate a composed problem");
+#ifdef ALOUETTE_HAVE_GPU
+  if (exec == ExecutionKind::Device) {
+    const auto check_cross = [&](ExecutionKind src_exec, ExecutionKind dst_exec,
+                                 const std::string& ckpt_path, const char* label) {
+      Fixture src(src_exec, false), dst(dst_exec, false),
+          dst_wrong(dst_exec, false, true),
+          dst_wrong_physics(dst_exec, false, false, "T + b - 2*u*u");
+      double tc = 0.0;
+      for (int k = 0; k < 3; ++k) {
+        src.problem.solve(*src.state, tc, h);
+        tc += h;
+        src.state->update();
+      }
+      src.problem.saveStateCheckpoint(ckpt_path, *src.state);
+      refuse([&] { dst_wrong.problem.loadStateCheckpoint(ckpt_path, *dst_wrong.state); },
+             "identity mismatch");
+      refuse([&] {
+        dst_wrong_physics.problem.loadStateCheckpoint(ckpt_path, *dst_wrong_physics.state);
+      }, "identity mismatch");
+      requireAll(matches(dst_wrong.state->current("result"), 0.5, 0.0) &&
+                     matches(dst_wrong_physics.state->current("result"), 0.5, 0.0) &&
+                     dst_wrong.problem.solver().time() == 0.0 &&
+                     dst_wrong_physics.problem.solver().time() == 0.0,
+                 "cross-residency checkpoint refusal before state or clock mutation");
+      fill(dst.state->current("forcing"), 0.75);
+      dst.problem.loadStateCheckpoint(ckpt_path, *dst.state);
+      const double prev_err = fieldError(dst.state->previous("result"),
+                                         src.state->previous("result"));
+      requireAll(dst.problem.solver().time() == tc && dst.problem.solver().dt() == h &&
+                     matches(dst.state->current("forcing"), 0.75, 0.0) &&
+                     prev_err == 0.0,
+                 label);
+      double cross_error = 0.0;
+      for (int k = 0; k < 2; ++k) {
+        for (auto* run : {&dst, &src}) {
+          fill(run->state->current("forcing"), 0.375 + k * 0.125);
+          run->problem.solve(*run->state, tc, h);
+        }
+        tc += h;
+        cross_error = std::max(cross_error, fieldError(dst.state->current("result"),
+                                                       src.state->current("result")));
+        requireAll(cross_error < tolerance && dst.problem.solver().time() == tc,
+                   "cross-residency SSI replay after checkpoint");
+      }
+      if (rank == 0) {
+        std::remove(ckpt_path.c_str());
+      }
+      max_error = std::max(max_error, cross_error);
+    };
+    check_cross(ExecutionKind::Host, ExecutionKind::Device, path + ".h2d.h5",
+                "host-to-device restart clock, previous field and inputs");
+    check_cross(ExecutionKind::Device, ExecutionKind::Host, path + ".d2h.h5",
+                "device-to-host restart clock, previous field and inputs");
+  }
+#endif
   if (rank == 0) {
     std::remove(path.c_str());
     std::printf("problem_restart: max_error=%.3e\n", max_error);

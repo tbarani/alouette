@@ -153,6 +153,10 @@ void fillAssembledSymbols(const detail::ResolvedSystemData& data, int field,
     throw std::invalid_argument(
         "fillAssembledSymbols: L, P, and k2 extents must match");
   }
+  if (P && &L == P) {
+    throw std::invalid_argument(
+        "fillAssembledSymbols: L and P must not alias");
+  }
   const bool write_multiplier = P != nullptr;
   const int count = data.slot_group_count[field];
   if (write_multiplier && count > 1) {
@@ -262,16 +266,33 @@ void evalAssembledDensities(const detail::ResolvedSystemData& data,
   if (nf == 0) {
     return;
   }
+  const auto shape = u[0].get().shape3();
   const std::size_t n_cells = u[0].get().size();
   detail::ConstFieldPack u_pack{};
   u_pack.n_fields = static_cast<int>(nf);
   u_pack.n_cells = n_cells;
 
   for (std::size_t a = 0; a < nf; ++a) {
-    if (u[a].get().size() != n_cells || N[a].get().size() != n_cells) {
+    if (u[a].get().shape3() != shape || N[a].get().shape3() != shape) {
       throw std::invalid_argument(
           "evalAssembledDensities: all field extents must match");
     }
+    if (!data.fields[a].isFrozen()) {
+      for (std::size_t b = 0; b < nf; ++b) {
+        if (&N[a].get() == &u[b].get()) {
+          throw std::invalid_argument(
+              "evalAssembledDensities: output aliases input");
+        }
+      }
+      for (std::size_t b = 0; b < a; ++b) {
+        if (!data.fields[b].isFrozen() && &N[a].get() == &N[b].get()) {
+          throw std::invalid_argument(
+              "evalAssembledDensities: duplicate output alias");
+        }
+      }
+    }
+  }
+  for (std::size_t a = 0; a < nf; ++a) {
     const auto uv = detail::FieldAccess::view<Exec>(u[a].get(), true);
     u_pack.ptrs[a] = uv.data();
   }
@@ -327,15 +348,22 @@ void evalAssembledBulkEnergy(const detail::ResolvedSystemData& data,
     throw std::invalid_argument(
         "evalAssembledBulkEnergy: field count mismatch");
   }
+  const auto out_shape = out.shape3();
   const std::size_t n_cells = out.size();
   detail::ConstFieldPack u_pack{};
   u_pack.n_fields = static_cast<int>(nf);
   u_pack.n_cells = n_cells;
   for (std::size_t a = 0; a < nf; ++a) {
-    if (u[a].get().size() != n_cells) {
+    if (u[a].get().shape3() != out_shape) {
       throw std::invalid_argument(
           "evalAssembledBulkEnergy: all field extents must match");
     }
+    if (&out == &u[a].get()) {
+      throw std::invalid_argument(
+          "evalAssembledBulkEnergy: output aliases input");
+    }
+  }
+  for (std::size_t a = 0; a < nf; ++a) {
     const auto uv = detail::FieldAccess::view<Exec>(u[a].get(), true);
     u_pack.ptrs[a] = uv.data();
   }
@@ -385,6 +413,47 @@ void deviceDensityCallback(const void* ptr, const ConstFields& u,
     }
   }
   evalAssembledDensities<detail::DeviceExec>(data, u, N);
+}
+
+/**
+ * \brief Evaluate a named derived field directly on Device without host fallback.
+ * \param ptr  Type-erased `AssembledDeviceParams` pointer.
+ * \param name Derived-field name to evaluate.
+ * \param u    Device-resident input fields in canonical slot order.
+ * \param out  Device-resident output field receiving the derived values.
+ * \return True when `name` is declared by the assembled system.
+ */
+bool deviceDerivedCallback(const void* ptr, const std::string& name,
+                           const ConstFields& u, Field<double>& out) {
+  const auto* params = static_cast<const AssembledDeviceParams*>(ptr);
+  const auto& data = detail::resolvedData(params->resolved);
+  const auto it = std::find(data.derived_names.begin(), data.derived_names.end(), name);
+  if (it == data.derived_names.end()) {
+    return false;
+  }
+  if (u.size() != data.fields.size()) {
+    throw std::invalid_argument("deviceDerivedCallback: field count mismatch");
+  }
+  detail::FieldAccess::check<detail::DeviceExec>(out);
+  if (u.empty()) {
+    throw std::invalid_argument("deviceDerivedCallback: input fields must not be empty");
+  }
+  const auto out_shape = out.shape3();
+  for (const auto& input : u) {
+    detail::FieldAccess::check<detail::DeviceExec>(input.get());
+    if (input.get().shape3() != out_shape) {
+      throw std::invalid_argument("deviceDerivedCallback: field shapes must match");
+    }
+    if (&out == &input.get()) {
+      throw std::invalid_argument("deviceDerivedCallback: output aliases input");
+    }
+  }
+  const auto index = static_cast<std::size_t>(it - data.derived_names.begin());
+  std::vector<Field<double>> scratch;
+  detail::prepareDerivedStage(data.derived_exprs, data.derived_masks[index], u,
+                              scratch, ExecutionKind::Device, data.bulk_laws);
+  out.copyFrom(scratch[index]);
+  return true;
 }
 
 void deviceBulkCallback(const void* ptr, const ConstFields& u,
@@ -861,6 +930,18 @@ bool SpectralModel::derivedField(const std::string& name, const ConstFields& u,
   if (u.size() != data.fields.size()) {
     throw std::invalid_argument("SpectralModel::derivedField: field count mismatch");
   }
+  if (u.empty()) {
+    throw std::invalid_argument("SpectralModel::derivedField: input fields must not be empty");
+  }
+  const auto out_shape = out.shape3();
+  if (out_shape != u.front().get().shape3()) {
+    throw std::invalid_argument("SpectralModel::derivedField: output shape mismatch");
+  }
+  for (const auto& input : u) {
+    if (&out == &input.get()) {
+      throw std::invalid_argument("SpectralModel::derivedField: output aliases input");
+    }
+  }
   const auto index = static_cast<std::size_t>(it - data.derived_names.begin());
   const auto exec = u.front().get().residency() == FieldResidency::Host
                         ? ExecutionKind::Host : ExecutionKind::Device;
@@ -974,11 +1055,16 @@ std::optional<DeviceThermodynamics> deviceAssembledSpectral(
   hooks.symbols = &deviceSymbolsCallback;
   hooks.density = &deviceDensityCallback;
   hooks.bulk = &deviceBulkCallback;
+  const auto& bulk_laws = resolvedData(params->resolved).bulk_laws;
+  const bool has_gp = std::any_of(
+      bulk_laws.begin(), bulk_laws.end(), [](const BulkLawPod& law) {
+        return law.kind == BulkEnergyKind::GrandPotentialParabolic;
+      });
   hooks.source = nullptr;
-  hooks.derived = nullptr;
+  hooks.derived = &deviceDerivedCallback;
   hooks.density3 = nullptr;
   hooks.flux = nullptr;
-  hooks.can_fail_locally = false;
+  hooks.can_fail_locally = has_gp;
   return hooks;
 #else
   return std::nullopt;
@@ -1068,8 +1154,45 @@ void evalAssembledFlux(const std::vector<TransportPod>& terms,
         if (g.size() != u.n_cells || j.size() != u.n_cells) {
           throw std::invalid_argument("evalAssembledFlux: active gradient or flux slab size mismatch");
         }
+        for (int c2 = 0; c2 < dim; ++c2) {
+          if (&j == &d.d(term.input_slot, c2)) {
+            throw std::invalid_argument("evalAssembledFlux: output aliases gradient input");
+          }
+        }
+        for (int c2 = 0; c2 < c; ++c2) {
+          if (&j == &J[begin + c2].get()) {
+            throw std::invalid_argument("evalAssembledFlux: duplicate output component alias");
+          }
+        }
+      }
+      for (int c = 0; c < dim; ++c) {
+        const auto& g = d.d(term.input_slot, c);
+        auto& j = J[begin + c].get();
         kernel.grad[c] = FieldAccess::view<Exec>(g, true).data();
         kernel.flux[c] = FieldAccess::view<Exec>(j, !term.assign).data();
+        for (int a = 0; a < u.n_fields; ++a) {
+          if (kernel.flux[c] == u.ptrs[a]) {
+            throw std::invalid_argument("evalAssembledFlux: output aliases input");
+          }
+        }
+        for (int i = 0; i < kMaxEquationDerived; ++i) {
+          if (u.ptrs[kMaxEquationFields + i] != nullptr &&
+              kernel.flux[c] == u.ptrs[kMaxEquationFields + i]) {
+            throw std::invalid_argument("evalAssembledFlux: output aliases derived input");
+          }
+        }
+      }
+      for (int c = 0; c < dim; ++c) {
+        for (int c2 = 0; c2 < dim; ++c2) {
+          if (kernel.flux[c] == kernel.grad[c2]) {
+            throw std::invalid_argument("evalAssembledFlux: output aliases gradient input");
+          }
+        }
+        for (int c2 = 0; c2 < c; ++c2) {
+          if (kernel.flux[c] == kernel.flux[c2]) {
+            throw std::invalid_argument("evalAssembledFlux: duplicate output component alias");
+          }
+        }
       }
       Kokkos::parallel_for("alouette::assembly::transportFlux", RangePolicy<Exec>(0, u.n_cells),
                            kernel);
@@ -1143,14 +1266,21 @@ void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
   }
   dispatchExec(exec, [&](auto tag) {
     using Exec = typename decltype(tag)::type;
+    const auto out_shape = out.shape3();
     const std::size_t n_cells = out.size();
     ConstFieldPack u_pack{};
     u_pack.n_fields = static_cast<int>(u.size());
     for (std::size_t a = 0; a < u.size(); ++a) {
-      if (u[a].get().size() != n_cells) {
+      if (u[a].get().shape3() != out_shape) {
         throw std::invalid_argument(
             "evalAssembledDensityGroup: field extents must match");
       }
+      if (&out == &u[a].get()) {
+        throw std::invalid_argument(
+            "evalAssembledDensityGroup: output aliases input");
+      }
+    }
+    for (std::size_t a = 0; a < u.size(); ++a) {
       const auto uv = FieldAccess::view<Exec>(u[a].get(), true);
       u_pack.ptrs[a] = uv.data();
     }
