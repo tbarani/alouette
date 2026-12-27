@@ -36,9 +36,9 @@ qualifies the other.
    [commands](#8-reproducible-gates-and-build-separation) and the
    [handoff template](#9-agent-handoff-and-review-rules). Start with **P0**, not a
    directory reorganization.
-3. **Current handoff: P4R PASSED (2026-12-27, candidate `952366a`).**
-   P4R.1–7 remediation and P10/P11/§8A–C qualification are complete on an
-   additive C++ spectral release candidate; **P5 is unblocked** (not started).
+3. **Current handoff: P4R qualification passed; two review items remain open.**
+   The §10 results for candidate `952366a` stand. **P5 is unblocked** (not
+   started). See the P4R static review below for the remaining compliance checks.
    **P5–P8** add coupled problems and frontends with the same requirements.
    **P9** (FV) and **P12** (SLOTH adoption) are independent extensions. §10 is
    for executed evidence only.
@@ -723,8 +723,9 @@ for both targets. Do not claim SLOTH itself now accepts driven CH.
 
 ### P4R — Remediation and qualification before P5
 
-**Needs:** P4 implementation. **Status:** PASSED (2026-12-27, candidate
-`952366a`; see the final §10 record). Start with P4R.1. P4R.2 may proceed
+**Needs:** P4 implementation. **Status:** Qualification passed (2026-12-27,
+candidate `952366a`; see §10). Two static review items remain open.
+Start with P4R.1. P4R.2 may proceed
 independently. Coordinate test registration through one `tests/CMakeLists.txt`
 owner. Complete P4R.3–4 before tuning; run P4R.6 on the settled implementation.
 Each owner supplies focused tests and §9 evidence. No SLOTH source changes.
@@ -816,6 +817,31 @@ Each owner supplies focused tests and §9 evidence. No SLOTH source changes.
    with revision, exact commands, exit codes, logs, hardware matrix, numerical
    errors, timing distributions and trace locations. Reconcile each item above
    as passed, failed or blocked. Keep historical results separate from reruns.
+
+#### P4R static review — 2026-12-27
+
+The review of `952366a` did not rerun qualification or identify a solver
+failure. P5 may proceed. Before declaring full compliance, close both items
+below and record focused verification in §10:
+
+* **P4R.3 — Populated ABM history (open).** `tests/test_equation_restart.cxx`
+  injects invalid restores immediately after `loadCheckpoint`, which resets
+  history (`AdamsBashforthMoulton::resetCheckpointHistory`). A second reset
+  on rejection would go undetected. Advance the test solver and an identical
+  clean control until multistep history is in use **before** injecting failures.
+  Verify unchanged fields, clock and restart metadata after each refusal, and
+  compare the next valid step against the control on Host and Device, including
+  the one-rank fault cases in MPI. The test must detect a reset on refusal.
+* **P4R.4 — Missing memory metrics (open).** In `tests/bench_p4_phase_field.cxx`,
+  `procStatusKb` and `printMemSnapshot` currently report missing metrics as
+  `0KiB`. Distinguish unreadable, absent or malformed `VmRSS` and `VmHWM`
+  values from a measured zero. Verify that each unavailable value prints
+  `unavailable` independently and a valid zero still prints `0KiB`.
+
+**Recommended, not a gate:** Extend the Host-only bounds cases in
+`tests/test_equation_groups.cxx` to explicit Device execution. Check the
+maximum valid pack, one over capacity and missing referenced slots. The
+current validation precedes execution dispatch; retain that ordering.
 
 **Exit:** P5 and release-candidate status require reviewed P4R.1–7 evidence,
 including real Device execution and P11 measurements. Missing hardware or
