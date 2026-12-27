@@ -1367,6 +1367,39 @@ if(ALOUETTE_HAS_PYTHON)
   set_tests_properties(m8.binding_contract PROPERTIES
     TIMEOUT 120 SKIP_RETURN_CODE 77)
 
+  add_test(NAME eq.python COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_equation_python.py)
+  add_test(NAME eq.frontend_parity COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_equation_frontends.py parity
+    $<TARGET_FILE:alouette> $<TARGET_FILE:equation_frontends>)
+  set_tests_properties(eq.python eq.frontend_parity PROPERTIES TIMEOUT 120
+    ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME eq.python_ownership_mpi COMMAND ${ALOUETTE_MPIRUN} -np 2
+      ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_equation_python.py)
+    set_tests_properties(eq.python_ownership_mpi PROPERTIES TIMEOUT 90 LABELS mpi
+      ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    add_test(NAME eq.python_mpi COMMAND ${ALOUETTE_MPIRUN} -np 2
+      ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_equation_frontends.py mpi)
+    set_tests_properties(eq.python_mpi PROPERTIES TIMEOUT 60 LABELS mpi
+      ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
+  if(ALOUETTE_WITH_GPU)
+    add_test(NAME eq.device_frontends COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_equation_frontends.py device
+      $<TARGET_FILE:alouette> $<TARGET_FILE:equation_frontends>)
+    set_tests_properties(eq.device_frontends PROPERTIES TIMEOUT 180
+      LABELS gpu RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    if(ALOUETTE_MPIRUN)
+      add_test(NAME eq.device_python_mpi COMMAND ${ALOUETTE_MPIRUN} -np 2
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_equation_frontends.py mpi device)
+      set_tests_properties(eq.device_python_mpi PROPERTIES TIMEOUT 90 LABELS "gpu;mpi"
+        RESOURCE_LOCK alouette_gpu
+        ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    endif()
+  endif()
+
   # Wave 5: Python problems/coupling API and M5/M6 mechanics/composite bindings.
   add_test(NAME wave5.problems_api
     COMMAND ${CMAKE_COMMAND} -E env
@@ -2595,6 +2628,14 @@ add_executable(bench_p0_baseline bench_p0_baseline.cxx)
 target_link_libraries(bench_p0_baseline PRIVATE alouette_core)
 
 # P1: Pure equation descriptors, resolver, canonical identity, and POD packs.
+add_executable(test_equation_runtime test_equation_runtime.cxx)
+target_link_libraries(test_equation_runtime PRIVATE alouette_core MPI::MPI_CXX)
+add_test(NAME eq.runtime COMMAND test_equation_runtime)
+add_test(NAME eq.cli COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+  ${CMAKE_CURRENT_SOURCE_DIR}/test_equation_frontends.py cli $<TARGET_FILE:alouette>)
+set_tests_properties(eq.runtime eq.cli PROPERTIES TIMEOUT 120
+  ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
 add_executable(test_equation_resolution test_equation_resolution.cxx)
 target_link_libraries(test_equation_resolution PRIVATE alouette_core MPI::MPI_CXX)
 target_include_directories(test_equation_resolution PRIVATE
