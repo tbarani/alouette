@@ -62,6 +62,9 @@ void run(int nz, alouette::FftKind kind) {
   require(report["runtime"]["mpi_size"] == size &&
           report["runtime"]["ranks"].size() == static_cast<std::size_t>(size),
           "wrong communicator size");
+  require(report["runtime"]["execution"] == "host" &&
+          report["runtime"]["field_residency"] == "host",
+          "host manifest reports host execution and field residency");
   int total = 0;
   for (const auto& r : report["runtime"]["ranks"]) {
     const auto& shape = r["real_shape_xyz"];

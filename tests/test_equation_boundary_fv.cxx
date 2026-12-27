@@ -1200,7 +1200,25 @@ void testNegativeControls(void* opaque_comm) {
         "periodic solver_params key '" + key + "'");
   }
 
-  // 9. Empty, incomplete, and mismatched BCs.
+  // 9. A face has one value, not a profile sampled at its midpoint.
+  using Bc = alouette::BoundaryCondition;
+  using Side = alouette::BoundarySide;
+  const auto insulated_y = Bc::insulated(Side::YBoth);
+  const auto ramp = std::make_shared<alouette::RampCoefficient>(0.0, 0.0, 1.0);
+  expectInvalidArg(
+      [&] {
+        (void)alouette::assembleBoundaryFv(
+            valid, grid, {Bc::dirichlet(Side::XBoth, ramp), insulated_y});
+      },
+      "spatial Dirichlet profile along vertical faces");
+  expectInvalidArg(
+      [&] {
+        (void)alouette::assembleBoundaryFv(
+            valid, grid, {Bc::insulated(Side::All), Bc::dirichlet(Side::XBoth, 1.0)});
+      },
+      "overlapping all-face and axis declarations");
+
+  // Empty, incomplete, and mismatched BCs.
   expectInvalidArg(
       [&] { (void)alouette::assembleBoundaryFv(valid, grid, {}); },
       "empty BCs");

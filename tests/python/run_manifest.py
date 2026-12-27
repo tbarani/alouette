@@ -81,6 +81,8 @@ def main():
     report = solver.runManifest({"purpose": "python"})
     assert report["integration"]["scheme"] == "adams_bashforth_moulton"
     assert report["driver"] == {"purpose": "python"}
+    assert report["runtime"]["execution"] == "host"
+    assert report["runtime"]["field_residency"] == "host"
     solver.writeRunManifest("manifest_python.json", {"purpose": "python"})
     assert json.loads(Path("manifest_python.json").read_text()) == report
     try:

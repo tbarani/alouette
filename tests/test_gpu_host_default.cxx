@@ -122,6 +122,9 @@ void checkSolver(const int nz, const alouette::FftKind kind) {
   const auto space = manifest["runtime"]["execution_space"].get<std::string>();
   require(space == "OpenMP" || space == "Serial" || space == "Threads",
           "default host solver is advertised as a device execution space");
+  require(manifest["runtime"]["execution"] == "host" &&
+          manifest["runtime"]["field_residency"] == "host",
+          "default host solver must report host execution and field residency");
   require(manifest["fft"]["implementation"] == "heffte_fftw",
           "default FFT backend changed");
 }

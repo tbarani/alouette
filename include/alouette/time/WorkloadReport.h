@@ -78,7 +78,7 @@ struct SolverWorkload {
   std::size_t flux_bytes = 0;
   /// Bytes in the scheme's own history (ABM only today).
   std::size_t scheme_history_bytes = 0;
-  /// Solver field residency ("host" or "cuda").
+  /// Solver field residency ("host" or "device").
   std::string execution = "host";
   /// Explicit CUDA FFT scratch and workspace, separate from totalBytes().
   std::size_t cuda_fft_workspace_bytes = 0;

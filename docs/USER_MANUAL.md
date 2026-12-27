@@ -448,6 +448,9 @@ un-normalized** values (`setMassScale(C)`, `setDiffusivity(D)` or lagged
 harmonic interior face conductances, the SPD operator contract, and PCG
 tolerances are preserved. All four domain faces must be covered by explicit
 boundary conditions with matching kind (`Insulated` or `Dirichlet`) per axis.
+Specify each face exactly once. The assembled FV solver supports one constant
+Dirichlet value per face, not spatial or temporal expressions. For example,
+use `"x": [0.0, 1.0]` without also specifying `"xmin"` or `"xmax"`.
 
 The published capability table (source of truth:
 `boundaryFvCapabilityTable()` in
@@ -461,7 +464,7 @@ The published capability table (source of truth:
 | Conservative transport `+div(D(u) grad u)` | supported | Constant `D >= 0` summed into `setDiffusivity(D)`; target-only lagged `D(u^n) >= 0` (including expression derived values of `u`) mapped to `setDiffusivityFn`; reference split must be zero |
 | Constant reaction/source `+Q` | supported | Constant expressions (and constant derived values) mapped un-normalized to `setReaction(ConstantCoefficient(Q))` |
 | Prescribed source `Coefficient` | supported | Opt-in C++ assembly option added to any constant reaction |
-| Explicit boundary conditions | supported | All four faces must be declared explicitly (matching `Insulated` or `Dirichlet` kind per axis); `SteadyConductionProblem` stays distinct |
+| Explicit boundary conditions | supported | Declare each face exactly once, with matching kinds per axis: `Insulated` or constant `Dirichlet`. `SteadyConductionProblem` stays distinct |
 | Execution & residency | host-only | `FVOperator2D`/PCG run on Host slabs; Device execution and Device-resident `FieldState` are refused without silent staging |
 | State-dependent reaction `r(u)` | refused | Not representable by `BoundaryEvolutionProblem::setReaction(Coefficient)` |
 | Frozen inputs / multi-field coupling | refused | `setDiffusivityFn` takes only the scalar target value; extra read names do not supply a general coupled evaluator |
@@ -536,7 +539,7 @@ release `prob`, `state`, and `grid`) before exiting `alouette.session()`.
 The tables below summarize supported execution spaces, integrator/checkpoint
 combinations, transfer boundaries, and qualification status for runtime
 equations and composable solvers. Fresh qualification evidence comes from the
-current test suite (for example, `eq.host_2d_qualification`,
+current test suite (CPU-only: `eq.host_{2d,3d}_qualification`; GPU builds:
 `eq.device_2d_qualification`, `eq.device_3d_qualification`,
 `eq.device_residency_{2d,3d}_qualification`, and
 `eq.device_mpi_{2d,3d}_qualification`).
@@ -546,7 +549,7 @@ current test suite (for example, `eq.host_2d_qualification`,
 | Surface / operators | Execution | Residency & boundary notes |
 |---|---|---|
 | Spectral runtime operators (`self_diffusion`, `biharmonic`, `reaction`, `scaled_laplacian`, `bulk_derivative`, `scaled_laplacian_bulk_derivative`, `transport`, `derived` expressions & laws, `allen_cahn`, `cahn_hilliard`, `double_well_zero_one`, `symmetric_double_well`, `multi_phase_barrier`) | Host + Device (portable Kokkos) | Resident warmed steps |
-| Spectral C++/Python recipes (`thermalPhaseField`, constant/variable/multi-OP `grandPotential`) | Host + Device (portable Kokkos) | Resident warmed steps and resident `derivedField` export |
+| Spectral C++/Python recipes (`thermalPhaseField`, constant/variable/multi-OP `grandPotential`) | Host + Device (portable Kokkos) | Warmed steps are resident. Assembled C++ models can evaluate `derivedField` on Device. Python stages the input fields on Host and returns an owned NumPy array. |
 | 2D mixed-boundary FV lowering (`lowerBoundaryFv` / `assembleBoundaryFv`, `boundary_evolution`) | Host-only | Device execution and Device-resident `FieldState` are refused without silent staging |
 | Legacy arbitrary Host callbacks and MFront/MGIS (`materials/`) | Host-only | Explicit exemption; MGIS requires `ALOUETTE_WITH_MGIS=ON` |
 
@@ -566,7 +569,7 @@ current test suite (for example, `eq.host_2d_qualification`,
 | CPU-only build (`ALOUETTE_WITH_GPU=OFF`) | Host only; `device` execution is refused cleanly; `host` + `aware` transport is refused cleanly |
 | GPU build (`ALOUETTE_WITH_GPU=ON`) | `host` remains default; opt-in `device` (`"cuda"` is accepted as an input alias only; reporting uses `"host"` / `"device"`) |
 | MPI transport (`DeviceTransport`) | `Staged` (default) vs `Aware` (requires verified GPU-aware MPI; refused on Host or non-GPU-aware MPI without silent downgrade) |
-| Explicit transfer boundaries | Warmed, output-free, single-rank periodic steps perform **0** explicit full-field H2D/D2H transfers; explicit transfers occur only at initialization, host staging leases (`editHost`/`readHost`), output/VTI/HDF5 writes, checkpoints, and staged distributed MPI FFT/halo exchange. Note: `workloadReport().execution` currently reports `"cuda"` on legacy CUDA paths for compatibility with existing CLI tests |
+| Explicit transfer boundaries | Warmed, output-free, single-rank periodic steps perform **0** explicit full-field H2D/D2H transfers. Transfers can occur at initialization, host staging leases (`editHost`/`readHost`), Python snapshots and derived-field queries, output, checkpoints, and staged distributed MPI FFT/halo exchange. |
 
 **Source portability vs hardware qualification**
 

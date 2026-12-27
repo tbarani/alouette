@@ -82,7 +82,10 @@ struct BoundaryCondition {
   }
 
   /**
-   * \brief Create a spatially or temporally varying Dirichlet boundary condition.
+   * \brief Create a coefficient-backed Dirichlet boundary condition.
+   *
+   * The direct FV problems evaluate one value at each face midpoint, not
+   * a profile along the face. The assembled FV subset requires constant data.
    * \param side  Target boundary face selection.
    * \param coeff Non-null coefficient providing boundary values.
    * \return Configured Dirichlet `BoundaryCondition`.

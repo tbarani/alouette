@@ -99,7 +99,7 @@ std::string formatWorkloadReport(const SolverWorkload& report) {
       << mib(report.flux_bytes) << " MiB)\n";
   out << "    scheme history    = " << report.scheme_history_bytes << " bytes ("
       << mib(report.scheme_history_bytes) << " MiB)\n";
-  if (report.execution == "cuda") {
+  if (report.execution == "device") {
     out << "  CUDA FFT scratch    = " << report.cuda_fft_workspace_bytes << " bytes (separate)\n"
         << "  full state payload  = " << report.state_payload_bytes << " bytes per full-state transfer\n"
         << "  CUDA restart extra  = " << report.cuda_restart_host_staging_bytes

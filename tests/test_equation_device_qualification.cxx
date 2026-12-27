@@ -1020,10 +1020,11 @@ int main(int argc, char** argv) {
     if (argc != 2) {
       throw std::invalid_argument("expected qualification mode argument");
     }
-    const bool host_only = mode == "host_2d";
+    const bool host_only = mode == "host_2d" || mode == "host_3d";
     const bool mpi_mode = mode == "mpi_2d" || mode == "mpi_3d";
     const bool residency = mode == "residency_2d" || mode == "residency_3d";
-    const bool is_3d = mode == "device_3d" || mode == "residency_3d" || mode == "mpi_3d";
+    const bool is_3d = mode == "host_3d" || mode == "device_3d" || mode == "residency_3d" ||
+                       mode == "mpi_3d";
     if (!host_only && !device_mode) {
       throw std::invalid_argument("unknown qualification mode: " + mode);
     }
@@ -1081,8 +1082,7 @@ int main(int argc, char** argv) {
                    [](const StabilizedSemiImplicit& s) { return initThreeOp(s, true); }, 3,
                    {"mu", "gp_sum_eta2", "gp_omega"}, grid, comm, rank, device_mode, residency);
 
-    if (mode == "host_2d" || mode == "device_2d" || mode == "residency_2d" ||
-        mode == "residency_3d") {
+    if (host_only || mode == "device_2d" || residency) {
       runMemoryScratchAndConcurrency(grid, comm, rank, device_mode, residency);
     }
 

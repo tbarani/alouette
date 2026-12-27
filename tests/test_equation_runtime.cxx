@@ -59,7 +59,7 @@ void requireThrowsInvalid(Fn&& fn, const std::string& substr, const std::string&
   require(caught, label + ": expected std::invalid_argument containing '" + substr + "'");
 }
 
-/// The exact driven fragment of docs/DESIGN_COMPOSABLE_EQUATIONS.md P8a.
+/// Driven equation-system fragment for runtime conversion tests.
 const char* kDrivenFragment = R"json({
   "version": 1,
   "name": "driven",

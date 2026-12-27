@@ -620,8 +620,8 @@ py::array_t<double> derivedField(const alouette::Model& model,
         std::to_string(model.nFields()) + " field(s) but the solver carries " +
         std::to_string(solver.solver().nFields()) + " field(s)");
   }
-  // CUDA state is staged to Host scratch first: Model::derivedField is a Host
-  // callback and must never see a device Field. The returned array is owned.
+  // This generic NumPy export stages inputs on Host to support models without
+  // a Device derived-field hook. The returned array is owned.
   bool ok = false;
   alouette::Field<double> scratch(name, solver.solver().field(0).extent(0),
                                   solver.solver().field(0).extent(1),

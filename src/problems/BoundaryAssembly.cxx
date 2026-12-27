@@ -21,15 +21,30 @@ struct FaceCoverage {
   BoundaryKind kind{BoundaryKind::Insulated};
 };
 
-void recordFace(FaceCoverage& face, const BoundaryCondition& bc) {
+void recordFace(FaceCoverage& face, const BoundaryCondition& bc,
+                const char* face_name) {
+  if (face.set) {
+    throw std::invalid_argument(
+        std::string("boundary_fv: overlapping boundary conditions on the ") +
+        face_name + " face; declare each face exactly once");
+  }
   if (bc.kind != BoundaryKind::Insulated &&
       bc.kind != BoundaryKind::Dirichlet) {
     throw std::invalid_argument("boundary_fv: unknown BoundaryKind");
   }
-  if (bc.kind == BoundaryKind::Dirichlet && !bc.coefficient &&
-      !std::isfinite(bc.value)) {
-    throw std::invalid_argument(
-        "boundary_fv: Dirichlet boundary value must be finite");
+  if (bc.kind == BoundaryKind::Dirichlet) {
+    if (bc.coefficient &&
+        dynamic_cast<const ConstantCoefficient*>(bc.coefficient.get()) ==
+            nullptr) {
+      throw std::invalid_argument(
+          std::string(
+              "boundary_fv: nonconstant Dirichlet coefficient on the ") +
+          face_name + " face is unsupported; use a literal constant value");
+    }
+    if (!bc.coefficient && !std::isfinite(bc.value)) {
+      throw std::invalid_argument(
+          "boundary_fv: Dirichlet boundary value must be finite");
+    }
   }
   face.set = true;
   face.kind = bc.kind;
@@ -50,30 +65,30 @@ void validateBoundaryConditions(const std::vector<BoundaryCondition>& bcs) {
   for (const auto& bc : bcs) {
     switch (bc.side) {
       case BoundarySide::XMin:
-        recordFace(left, bc);
+        recordFace(left, bc, "xmin");
         break;
       case BoundarySide::XMax:
-        recordFace(right, bc);
+        recordFace(right, bc, "xmax");
         break;
       case BoundarySide::YMin:
-        recordFace(bottom, bc);
+        recordFace(bottom, bc, "ymin");
         break;
       case BoundarySide::YMax:
-        recordFace(top, bc);
+        recordFace(top, bc, "ymax");
         break;
       case BoundarySide::XBoth:
-        recordFace(left, bc);
-        recordFace(right, bc);
+        recordFace(left, bc, "xmin");
+        recordFace(right, bc, "xmax");
         break;
       case BoundarySide::YBoth:
-        recordFace(bottom, bc);
-        recordFace(top, bc);
+        recordFace(bottom, bc, "ymin");
+        recordFace(top, bc, "ymax");
         break;
       case BoundarySide::All:
-        recordFace(left, bc);
-        recordFace(right, bc);
-        recordFace(bottom, bc);
-        recordFace(top, bc);
+        recordFace(left, bc, "xmin");
+        recordFace(right, bc, "xmax");
+        recordFace(bottom, bc, "ymin");
+        recordFace(top, bc, "ymax");
         break;
     }
   }

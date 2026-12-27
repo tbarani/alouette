@@ -430,7 +430,7 @@ int run(const Options& opt) {
     std::printf(
         "fission_gas: %dx%d cells, dx = %.3g nm, dt = %.3g s, %d steps\n",
         kNx, kNy, grid.dx * 1e9, opt.dt, opt.steps);
-    std::printf("  execution: %s", device ? "cuda" : "host");
+    std::printf("  execution: %s", device ? "device" : "host");
     if (device && opt.transport == alouette::CudaTransport::Aware) {
       std::printf(" (CUDA-aware MPI buffers)");
     }

@@ -171,7 +171,7 @@ def verify(work, dimension, fft, payload):
         data = json.loads((work / label / "runManifest.json").read_text())
         runtime = data["runtime"]
         require(runtime["mpi_size"] == expected_size, f"{label}: wrong rank count")
-        require(runtime["execution"] == runtime["field_residency"] == "cuda", "bad residency")
+        require(runtime["execution"] == runtime["field_residency"] == "device", "bad residency")
         require(data["fft"]["implementation"] == "heffte_cufft", "bad distributed FFT backend")
         require(data["fft"]["representation"] == fft, "bad FFT kind")
         require(data["fft"]["mpi_transport"] == transport, "bad transport provenance")

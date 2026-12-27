@@ -74,6 +74,16 @@ def runFft(cli, work, fft):
     device = alouette.Solver(grid, model, dt=DT, fft=fft, device="cuda")
     require(host.execution() == "host", "Host is not the default execution")
     require(device.execution() == "device", "device='cuda' was not selected")
+    require(host.workloadReport()["execution"] == "host" and
+            device.workloadReport()["execution"] == "device",
+            "workload report execution provenance wrong")
+    host_manifest = host.runManifest()
+    device_manifest = device.runManifest()
+    require(host_manifest["runtime"]["execution"] == "host" and
+            host_manifest["runtime"]["field_residency"] == "host" and
+            device_manifest["runtime"]["execution"] == "device" and
+            device_manifest["runtime"]["field_residency"] == "device",
+            "manifest execution/field_residency provenance wrong")
 
     # Host keeps the live zero-copy view, with a write-through negative control.
     u = u0()

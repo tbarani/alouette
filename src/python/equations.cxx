@@ -4,7 +4,7 @@
  * \file equations.cxx
  * \brief The P8c composable-equation bindings: value types, builders, recipe
  *        factories, the resolver, the JSON runtime converter and the owning
- *        spectral assembly (docs/DESIGN_COMPOSABLE_EQUATIONS.md, section P8c).
+ *        spectral assembly (see docs/USER_MANUAL.md).
  * \author Tommaso Barani
  */
 #include "alouette/assembly/BoundaryFvLowering.h"

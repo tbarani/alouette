@@ -28,18 +28,6 @@ namespace alouette {
 namespace {
 using Json = nlohmann::json;
 
-const char* deviceBackendName() noexcept {
-#if defined(ALOUETTE_GPU_BACKEND_CUDA)
-  return "cuda";
-#elif defined(ALOUETTE_GPU_BACKEND_HIP)
-  return "hip";
-#elif defined(ALOUETTE_GPU_BACKEND_SYCL)
-  return "sycl";
-#else
-  return "device";
-#endif
-}
-
 const char* deviceFftImplementation() noexcept {
 #if defined(ALOUETTE_GPU_BACKEND_CUDA)
   return "heffte_cufft";
@@ -203,8 +191,8 @@ std::string buildRunManifest(const StabilizedSemiImplicit& solver,
     }
     manifest["runtime"] = {{"mpi_size", size},
         {"mpi_library_rank0", std::string(mpi_version, static_cast<std::size_t>(length))},
-        {"execution", device ? deviceBackendName() : "host"},
-        {"field_residency", device ? deviceBackendName() : "host"},
+        {"execution", device ? "device" : "host"},
+        {"field_residency", device ? "device" : "host"},
         {"execution_space", execution_space}, {"ranks", ranks}};
     result = manifest.dump(2) + "\n";
   });

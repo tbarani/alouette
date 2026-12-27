@@ -395,8 +395,7 @@ void printCharacteristics(const Options& opt, const alouette::FieldState& state,
   std::printf("   grid: %d x %d cells, Lx = Ly = %g (h = %g)\n", kNx, kNy,
               kLx, kLx / static_cast<double>(kNx));
   std::printf("   execution: %s\n",
-              (opt.execution == alouette::ExecutionKind::Cuda) ? "cuda"
-                                                               : "host");
+              opt.execution == alouette::ExecutionKind::Device ? "device" : "host");
   std::printf(
       "   coexistence pair (c1, c2) = (%g, %g): band is {c1 < phi < c2}; "
       "f2 = (phi - c1)/(c2 - c1) at the conserved mean composition\n",

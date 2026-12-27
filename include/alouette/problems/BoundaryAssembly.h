@@ -44,7 +44,7 @@ struct BoundaryFvAssemblyOptions {
  *
  * \param resolved Immutable resolved system snapshot.
  * \param grid     Distributed 2D cell-centred boundary grid.
- * \param bcs      Explicit boundary conditions covering all four faces.
+ * \param bcs      Insulated or constant Dirichlet conditions covering each face exactly once.
  * \param options  Optional name, field rename, PCG parameters, and prescribed source.
  * \return Owning `BoundaryEvolutionProblem` configured with strict Host residency.
  * \throws std::invalid_argument On unsupported operators, Device execution,
@@ -60,7 +60,7 @@ std::unique_ptr<BoundaryEvolutionProblem> assembleBoundaryFv(
  *
  * \param system  Equation system builder to resolve and lower.
  * \param grid    Distributed 2D cell-centred boundary grid.
- * \param bcs     Explicit boundary conditions covering all four faces.
+ * \param bcs     Insulated or constant Dirichlet conditions covering each face exactly once.
  * \param options Optional name, field rename, PCG parameters, and prescribed source.
  * \return Owning `BoundaryEvolutionProblem` configured with strict Host residency.
  * \throws std::invalid_argument Propagated from `resolve()` or `assembleBoundaryFv()`.

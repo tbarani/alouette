@@ -54,6 +54,7 @@ class CliWorkloadReport(unittest.TestCase):
             first.stdout, second.stdout,
             "--report-only output is not byte-identical between two runs")
         self.assertIn("alouette solver workload report", first.stdout)
+        self.assertIn("execution           = host", first.stdout)
         self.assertIn("transforms/advance  = 4", first.stdout)
         self.assertIn("solver buffers", first.stdout)
         self.assertIn("excluded", first.stdout)

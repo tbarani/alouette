@@ -196,8 +196,8 @@ std::vector<BoundaryFvCapabilityEntry> boundaryFvCapabilityTable() {
       {"Prescribed source Coefficient", "supported",
        "Opt-in C++ assembly option added to any constant reaction"},
       {"Explicit boundary conditions", "supported",
-       "All four faces must be declared explicitly (matching Insulated or "
-       "Dirichlet kind per axis); SteadyConductionProblem stays distinct"},
+       "Declare each face exactly once, with matching kinds per axis: "
+       "Insulated or constant Dirichlet. SteadyConductionProblem stays distinct"},
       {"Execution & residency", "host-only",
        "FVOperator2D/PCG run on Host slabs; Device execution and "
        "Device-resident FieldState are refused without silent staging"},

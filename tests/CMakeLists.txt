@@ -2829,8 +2829,11 @@ target_link_libraries(test_equation_device_qualification PRIVATE
 if(NOT ALOUETTE_WITH_GPU)
   add_test(NAME eq.host_2d_qualification
     COMMAND test_equation_device_qualification host_2d)
-  set_tests_properties(eq.host_2d_qualification PROPERTIES
+  add_test(NAME eq.host_3d_qualification
+    COMMAND test_equation_device_qualification host_3d)
+  set_tests_properties(eq.host_2d_qualification eq.host_3d_qualification PROPERTIES
     TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  set_tests_properties(eq.host_3d_qualification PROPERTIES DEPENDS eq.host_2d_qualification)
 endif()
 if(ALOUETTE_WITH_GPU)
   add_test(NAME eq.device_2d_qualification

@@ -447,7 +447,7 @@ int phaseFieldRunMain(int argc, char** argv) {
       std::printf(
           "alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
           name.c_str(), Nx, Ny, dt, steps);
-      std::printf("  execution       = %s (Nz=%d)\n", device ? "cuda" : "host", Nz);
+      std::printf("  execution       = %s (Nz=%d)\n", device ? "device" : "host", Nz);
       std::printf("  compiled physics = %s\n",
                   alouette::physicsFingerprint(model->physicsDefinition()).c_str());
       if (!restart_path.empty()) {

@@ -257,6 +257,18 @@ def check_cli(cli, work):
         max_err = max(abs(a - b) for a, b in zip(frame["phi"], expected, strict=True))
         assert max_err < 1e-9, f"lagged step {step} max_err={max_err}"
 
+    # 3b. Literal constant Dirichlet forms remain accepted (retention controls).
+    for label, bcs in (
+        ("number", {"x": "insulated", "y": {"dirichlet": 0.25}}),
+        ("value", {"x": "insulated", "y": {"dirichlet": {"value": 0.25}}}),
+    ):
+        s = _constant_spec()
+        s["problems"][0]["bcs"] = bcs
+        ret_cfg = work / f"retention_{label}.json"
+        ret_out = work / f"retention_{label}_out"
+        ret_cfg.write_text(json.dumps(s))
+        _run(cli, "run", str(ret_cfg), "--out", str(ret_out), "--dry-run")
+
     # 4. CLI refusal controls.
     bad_cfg = work / "bad.json"
     bad_out = work / "bad_out"
@@ -341,6 +353,21 @@ def check_cli(cli, work):
     s["problems"][0]["solver_params"] = {"fft": "r2c"}
     bad_cfg.write_text(json.dumps(s))
     _run(cli, "run", str(bad_cfg), "--out", str(bad_out), "--dry-run", fail=True)
+
+    # A y profile on vertical faces must not silently become the midpoint value.
+    overlap = "overlapping boundary conditions"
+    for bcs, reason in (
+        ({"x": {"dirichlet": {"expr": "y"}}, "y": "insulated"},
+         "nonconstant dirichlet coefficient"),
+        ({"all": "insulated", "x": [0.0, 1.0]}, overlap),
+        ({"x": "insulated", "xmin": "insulated", "y": "insulated"}, overlap),
+        ({"x": "insulated", "y": [0.0, 0.0], "ymax": {"dirichlet": 0.0}}, overlap),
+    ):
+        s = _constant_spec(lx=1.0, ly=1.0)
+        s["problems"][0]["bcs"] = bcs
+        bad_cfg.write_text(json.dumps(s))
+        out = _run(cli, "run", str(bad_cfg), "--out", str(bad_out), "--dry-run", fail=True)
+        assert reason in out.lower(), out
 
     assert not bad_out.exists()
 
@@ -456,6 +483,44 @@ def check_python():
             lambda: al.assembleBoundaryFv(sys_b, pgrid, bcs),
             "assembleBoundaryFv periodic Grid",
         )
+        # P9 safe subset: nonconstant Dirichlet coefficients and overlapping
+        # faces are refused; literal constants remain accepted.
+        varying = al.ExprCoefficient("0.1 * x + 0.2 * y")
+        _expect_raises(
+            ValueError,
+            lambda: al.assembleBoundaryFv(sys_b, bgrid, [
+                al.BoundaryCondition.insulated(al.BoundarySide.XBoth),
+                al.BoundaryCondition.dirichlet(al.BoundarySide.YBoth, varying),
+            ]),
+            "assembleBoundaryFv nonconstant Dirichlet coefficient on y",
+        )
+        _expect_raises(
+            ValueError,
+            lambda: al.assembleBoundaryFv(sys_b, bgrid, [
+                al.BoundaryCondition.insulated(al.BoundarySide.All),
+                al.BoundaryCondition.insulated(al.BoundarySide.XBoth),
+            ]),
+            "assembleBoundaryFv overlapping faces (all + x)",
+        )
+        _expect_raises(
+            ValueError,
+            lambda: al.assembleBoundaryFv(sys_b, bgrid, [
+                al.BoundaryCondition.insulated(al.BoundarySide.XBoth),
+                al.BoundaryCondition.dirichlet(al.BoundarySide.YBoth, 0.0),
+                al.BoundaryCondition.dirichlet(al.BoundarySide.YMin, 0.0),
+            ]),
+            "assembleBoundaryFv overlapping faces (y + ymin)",
+        )
+        prob_literal = al.assembleBoundaryFv(sys_b, bgrid, [
+            al.BoundaryCondition.insulated(al.BoundarySide.XBoth),
+            al.BoundaryCondition.dirichlet(al.BoundarySide.YBoth, 0.0),
+        ], solver_params=params)
+        prob_const = al.assembleBoundaryFv(sys_b, bgrid, [
+            al.BoundaryCondition.insulated(al.BoundarySide.XBoth),
+            al.BoundaryCondition.dirichlet(
+                al.BoundarySide.YBoth, al.ConstantCoefficient(0.0)),
+        ], solver_params=params)
+        del varying, prob_literal, prob_const
         del coupling, prob, state, pgrid, bgrid
 
 

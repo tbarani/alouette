@@ -530,7 +530,7 @@ SolverWorkload StabilizedSemiImplicit::workloadReport() const {
   report.shared_spectral_bytes = (1 + static_cast<int>(in_cplx_ != nullptr)) * spectral_bytes;
   if (cudaExecution()) {
     report.shared_spectral_bytes += step_ops_->metadataBytes();
-    report.execution = "cuda";
+    report.execution = "device";
     report.cuda_fft_workspace_bytes = step_ops_->fft.workspaceBytes();
     report.cuda_restart_host_staging_bytes = 2 * report.state_payload_bytes;
     report.cuda_restart_candidate_bytes = report.state_payload_bytes;

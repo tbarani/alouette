@@ -61,7 +61,7 @@ def runMatrix(host_cli, cuda_cli, root, dimension, fft):
             p = subprocess.run(args, env=env, text=True, capture_output=True)
             require(p.returncode == 0, f"{label} failed:\n{p.stdout}\n{p.stderr}")
             if backend == "cuda":
-                require("execution           = cuda" in p.stdout and "CUDA FFT scratch" in p.stdout
+                require("execution           = device" in p.stdout and "CUDA FFT scratch" in p.stdout
                         and "CUDA restart extra" in p.stdout, "missing CUDA workload accounting")
 
         run("host_first", "host", 4)
@@ -158,7 +158,9 @@ def verify(work, dimension, fft):
     def manifest(label, backend):
         data = json.loads((work / label / "runManifest.json").read_text())
         runtime = data["runtime"]
-        require(runtime["execution"] == runtime["field_residency"] == backend, "bad execution provenance")
+        expected = "device" if backend == "cuda" else "host"
+        require(runtime["execution"] == runtime["field_residency"] == expected,
+                "bad execution provenance")
         require(runtime["mpi_size"] == 1 and runtime["ranks"][0]["real_origin_xyz"] == [0, 0, 0],
                 "bad rank/origin provenance")
         require(runtime["ranks"][0]["real_shape_xyz"] == list(cfg["shape"]), "bad rank box")
