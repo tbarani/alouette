@@ -36,8 +36,9 @@ qualifies the other.
    [commands](#8-reproducible-gates-and-build-separation) and the
    [handoff template](#9-agent-handoff-and-review-rules). Start with **P0**, not a
    directory reorganization.
-3. **Current handoff: P4R.** Complete remediation and P10/P11 qualification
-   before declaring a C++ spectral release candidate or starting P5.
+3. **Current handoff: P4R PASSED (2026-12-27, candidate `952366a`).**
+   P4R.1–7 remediation and P10/P11/§8A–C qualification are complete on an
+   additive C++ spectral release candidate; **P5 is unblocked** (not started).
    **P5–P8** add coupled problems and frontends with the same requirements.
    **P9** (FV) and **P12** (SLOTH adoption) are independent extensions. §10 is
    for executed evidence only.
@@ -722,8 +723,8 @@ for both targets. Do not claim SLOTH itself now accepts driven CH.
 
 ### P4R — Remediation and qualification before P5
 
-**Needs:** P4 implementation. **Status:** open. The §10 Host results are a
-baseline, not dual-target acceptance. Start with P4R.1. P4R.2 may proceed
+**Needs:** P4 implementation. **Status:** PASSED (2026-12-27, candidate
+`952366a`; see the final §10 record). Start with P4R.1. P4R.2 may proceed
 independently. Coordinate test registration through one `tests/CMakeLists.txt`
 owner. Complete P4R.3–4 before tuning; run P4R.6 on the settled implementation.
 Each owner supplies focused tests and §9 evidence. No SLOTH source changes.
@@ -1946,3 +1947,190 @@ copies are not captured by Field counters.
 results, not the full P11 size/coupling sweep, peak restart audit or §8
 integration rerun. Real SLOTH ON/OFF and the final release review remain
 outstanding; do not start P5 from this evidence alone.
+
+### 2026-12-27 — P4R final qualification, P11 sweep, restart-memory audit and release decision
+
+* **Candidate & downstream SHAs:** Alouette `feat/composable-equations` locked
+  at `952366a3853a1a475cae084aa43f01f052007009` (library code unchanged from
+  `9d3fbbc`; `952366a` extends only `tests/bench_p4_phase_field.cxx`). Sibling
+  SLOTH branch `fft` unmodified at `623d78cb5eb5d9e4b99010f7e4ad646698270303`.
+* **Changed paths (since `b480f74`):** `tests/bench_p4_phase_field.cxx`
+  (`--sweep`, `--restart-audit`, `--all` modes) and this §10 record plus P4R
+  status lines. Zero library, public API, ABI, schema, or SLOTH edits.
+* **Hardware, toolchain & FFTW-free verification:** `pleiades1238`, 2× Intel
+  Xeon Gold 6226R (32 physical cores / 64 threads), 251 GiB RAM, 1× NVIDIA
+  T400 4 GB (`sm_75`, running Kokkos `sm_70` PTX). GCC 11.4.0, CMake 3.28.6,
+  OpenMPI 4.1.8, Kokkos 4.7.04, `local.heffte@2.4.1 ~fftw +avx +avx512`,
+  PocketFFT direct host backend, HDF5 1.14.6 (`+mpi`), SymPy 1.14.0, CUDA
+  12.9.86 (`alouette-gpu`). Isolated `alouette-sloth` Spack env adds
+  `mfem@4.9.0 +mpi +exceptions ~mumps ^hypre@3.1.0 +shared`, `catch2@3.8.0`,
+  `voropp@0.4.6` (`voro++.hh`). `readelf -d` confirms **`0` `libfftw3`**
+  entries in native, GPU, and §8B Alouette binaries. Profiler host limits:
+  `RmProfilingAdminOnly: 1` (`ncu` returns `ERR_NVGPUCTRPERM`) and
+  `perf_event_paranoid: 4` (`perf stat` blocked). Logs and traces reside in
+  `/tmp/opencode/p4r-final/`.
+
+#### P11 uncontended sweeps & Host/Device crossover (`952366a`, 5 alternating trials, 2 warm-ups)
+
+Commands (run sequentially with zero background load, `OMP_PLACES=cores OMP_PROC_BIND=close`,
+all exit 0):
+
+```sh
+OMP_NUM_THREADS=1 build-p4r-host/tests/bench_p4_phase_field --host --sweep
+OMP_NUM_THREADS=4 build-p4r-host/tests/bench_p4_phase_field --host --sweep
+OMP_NUM_THREADS=1 build-p4r-host/tests/bench_p0_baseline
+OMP_NUM_THREADS=1 OMPI_MCA_opal_cuda_support=0 build-gpu/tests/bench_p4_phase_field --both --sweep
+OMP_NUM_THREADS=1 OMPI_MCA_opal_cuda_support=0 build-gpu/benchmarks/gpu_step_benchmark
+```
+
+| Case (R2C unless noted) | Native 1t `asm` / `asm÷gen` | Native 4t `asm` / `asm÷gen` | CUDA Host 1t `asm` / `asm÷gen` | CUDA Device `base` / `cand` (`ms`) | Device `cand÷base` | Host 1t ÷ Device (`cand`) |
+|---|---:|---:|---:|---:|---:|---:|
+| CH `64²` R2C | `0.1742` / `0.679` | `0.1967` / `0.877` | `0.1859` / `0.728` | `0.4882` / `0.5178` | `1.061` | `0.34×` (Host faster) |
+| CH `128²` R2C | `0.9910` / `0.795` | `1.0312` / `0.922` | `1.0271` / `0.790` | `0.7931` / `0.8321` | `1.049` | `1.19×` |
+| CH `256²` R2C | `3.4016` / `0.755` | `3.3145` / `0.900` | `3.4969` / `0.744` | `1.3714` / `1.4292` | `1.042` | `2.38×` |
+| CH `512²` R2C | `24.1532` / `0.793` | `23.6903` / `0.926` | `24.4249` / `0.808` | `5.8048` / `5.9772` | `1.030` | `4.04×` |
+| CH `1024²` R2C | `100.1217` / `0.731` | `96.2266` / `0.835` | `101.3425` / `0.750` | `24.8695` / `25.4861` | `1.025` | `3.93×` |
+| CH `64³` R2C | `16.4207` / `0.745` | `15.5331` / `0.930` | `16.7597` / `0.770` | `9.3957` / `9.5672` | `1.018` | `1.72×` |
+| CH `128³` R2C | `239.7730` / `0.763` | `232.6102` / `0.876` | `241.1353` / `0.763` | `51.8158` / `53.0264` | `1.023` | `4.52×` |
+| CH `64²` C2C | `0.2706` / `0.787` | `0.2915` / `0.941` | `0.2919` / `0.807` | `0.2093` / `0.2320` | **`1.108`** | `1.17×` |
+| CH `256²` C2C | `7.3990` / `0.871` | `7.1615` / `0.952` | `7.3465` / `0.845` | `1.9716` / `2.0086` | `1.019` | `3.68×` |
+| Driven CH `10` vs `1` `64²` | `0.3754` / `1.030` | `0.3456` / `1.012` | `0.4072` / `1.059` | `0.3914` / `0.3923` | `1.002` | `0.96×` (Host faster) |
+| Driven CH `10` vs `1` `256²` | `6.9700` / `1.020` | `6.0735` / `0.993` | `7.4245` / `1.046` | `2.7711` / `2.7735` | `1.001` | `2.51×` |
+| Driven CH `10` vs `1` `512²` | `47.0209` / `1.027` | `43.0556` / `1.006` | `48.7034` / `1.036` | `11.9281` / `11.9383` | `1.001` | `3.94×` |
+| Driven CH `10` vs `1` `1024²` | `184.9132` / `1.013` | `177.6811` / `1.019` | `192.2829` / `1.026` | `50.5355` / `50.5060` | `0.999` | `3.66×` |
+| Driven CH `10` vs `1` `64³` | `33.0846` / `1.032` | `29.3399` / `1.036` | `34.9467` / `1.052` | `18.2293` / `18.2185` | `0.999` | `1.82×` |
+| `ThermalPhaseField` `64²` | `0.6630` (`1.025` vs Comp.) | `0.7406` (`1.031`) | `0.7523` (`1.071`) | `0.7777` | — | `0.85×` (Host faster) |
+| `ThermalPhaseField` `512²` | `100.4757` (`1.017` vs Comp.) | `100.3270` (`1.023`) | `102.3308` (`1.050`) | `24.8260` | — | `4.05×` |
+
+All paired checks passed (`max_field_error` `~2e-16` CH/driven, `<= 1e-12`
+thermal; exact FFT counts `4` closed CH, `7` driven CH, `16` thermal; `0`
+warmed single-rank H2D/D2H transfers; `128³` fit on 4 GB T400 without OOM).
+
+* **P11.3 review note (`64²` C2C Device `1.108`):** exceeds the 10% assembled
+  review trigger on this tiny launch-latency-bound grid (`0.2320` vs `0.2093 ms`,
+  `+22.7 µs` absolute from the extra `zeroDensity` + `accumulateFilteredScaled`
+  launches vs generated `spinodal_ch`'s single density kernel). Ratio drops to
+  `1.019` at `256²` C2C and `1.018–1.049` on `128²–128³` R2C. Retained as a
+  documented optimization candidate (fusing `zeroDensity` + single-law
+  `bulkDerivative`), with legacy remaining default and library code unchanged.
+* **Legacy `bench_p0_baseline` (quiet, 1t, `h2d=0 d2h=0`):** `spinodal_ch`
+  `64²` r2c `0.2411 ms`, c2c `0.3398 ms`, `512²` r2c `30.4706 ms`, c2c
+  `51.3484 ms`, `64³` r2c `21.4388 ms`; `ThermalPhaseField` `64²` r2c
+  `0.6598 ms`, `512²` r2c `100.6410 ms`; paired `thermal_64x64` ratio `1.007`
+  (`0.6635` vs `0.6679 ms`, `max_diff=1.110e-15`, `xforms=16`, `bytes=862208`).
+* **Multi-cell (`2×` concurrent `64²` driven CH, independent `c0,T`):**
+  Native 1t `0.3640` / `0.3676 ms`; Native 4t `0.3502` / `0.3507 ms`; CUDA Host
+  `0.3850` / `0.3928 ms`; Device `0.3894` / `0.3882 ms` (`combined_payload_delta`
+  `dev=1,335,296 B`, `solver_est_sum=1,339,520 B`, `7` xforms/cell, `0` warmed
+  H2D/D2H, both means matched analytic recurrence `< 1e-10`).
+* **Repeated coupling (`64²` driven CH, 10 outer iters, `T_k = 0.8 - 0.03 k`):**
+
+| Microsteps `M` | Native 1t total (`stage`) ms | Native 4t total (`stage`) ms | Device microsteps / stage / total ms | Device H2D & D2H per trial |
+|---:|---:|---:|---:|---:|
+| `1` | `0.3763` (`0.0019`) | `0.3704` (`0.0020`) | `0.3906` / `0.0399` / `0.4459` | `10` / `327,680 B` each way |
+| `5` | `1.8273` (`0.0020`) | `1.7553` (`0.0020`) | `1.9448` / `0.0402` / `1.9989` | `10` / `327,680 B` each way |
+| `20` | `7.4038` (`0.0022`) | `6.9912` (`0.0021`) | `7.7762` / `0.0408` / `7.8313` | `10` / `327,680 B` each way |
+
+  At `64²`, Host beats Device across `M ∈ {1, 5, 20}` (single-core PocketFFT +
+  stock AVX-512 vs launch/staging overhead on T400).
+* **Existing `gpu_step_benchmark` (§8C, `spinodal_ch`, `max_abs_error <= 1.72e-14`):**
+  `256²` r2c `8.90×` (`11.89` vs `1.34 ms`), c2c `5.67×`; `1024²` r2c `10.71×`
+  (`301.09` vs `28.12 ms`), c2c `9.47×`; `128³` r2c `10.84×` (`575.87` vs
+  `53.14 ms`), c2c `8.41×` (note: ran alongside `alouette-sloth` build; see
+  `gpu-step-benchmark.log`).
+
+#### Restart-memory & plan/history audit (driven CH R2C, 2 fields `c, T`, `hist_len=3` for ABM)
+
+| Target / scheme / grid | `WorkloadReport` `total` / `hist` / `payload` / `restart_cand` (B) | Measured Device `ctor` / `save` / `load_same` peak delta (B) | Continuation `max_err` (same / cross) |
+|---|---|---|---:|
+| Device SSI `64²` | `669,760` / `0` / `65,536` / `65,536` | `904,937` / `0` / `65,792` | `0.000e+00` / `1.443e-15` |
+| Device ABM(2,2,2) `64²` | `1,007,680` / `337,920` / `65,536` / `65,536` | `1,112,640` / `32,896` / `269,360` | `5.551e-17` / `1.332e-15` |
+| Device SSI `512²` | `42,172,928` / `0` / `4,194,304` / `4,194,304` | `48,484,096` / `0` / `4,194,560` | `0.000e+00` / `2.276e-15` |
+| Device ABM(2,2,2) `512²` | `63,226,368` / `21,053,440` / `4,194,304` / `4,194,304` | `69,538,816` / `2,097,280` / **`16,827,440`** | `1.110e-16` / `2.220e-15` |
+| Device SSI `64³` | `42,864,640` / `0` / `4,194,304` / `4,194,304` | `49,290,496` / `0` / `4,194,560` | `0.000e+00` / `1.721e-15` |
+| Device ABM(2,2,2) `64³` | `64,491,520` / `21,626,880` / `4,194,304` / `4,194,304` | `70,918,656` / `2,097,280` / **`17,171,504`** | `1.110e-16` / `1.749e-15` |
+
+* **Documented `WorkloadReport` gap (library unchanged per review decision):**
+  `WorkloadReport::cuda_restart_candidate_bytes` and
+  `cuda_restart_host_staging_bytes` accurately match SSI (`4,194,304 B`
+  candidate vs `4,194,560 B` measured including `2×128 B` Kokkos metadata;
+  `save` = `0 B`), but omit ABM's saved-history overlap: `saveCheckpoint`
+  allocates one real Device field (`2,097,280 B` at `512²`/`64³`), and
+  `loadCheckpoint` stages `hist_len × n_fields` spectral Device slots plus
+  `dev_real` scratch alongside candidate fields (`16,827,440 B` at `512²` and
+  `17,171,504 B` at `64³`, ~`4.0–4.1×` `state_payload_bytes`). `load_x_host`
+  used `0 B` Device allocation for both SSI and ABM. Native Host `VmHWM`
+  reached `204,940 KiB` during concurrent `64³` ABM `peer` restore
+  (`native-restart-audit.log`).
+
+#### Profiler evidence (`nsys`, `cuobjdump`, `-Xptxas=-v`, GCC vectorization)
+
+* **`nsys` sweep (`sweep-gpu.sqlite`, `p4rtrace.so`):** across all **175**
+  NVTX `p4/warmed/` ranges, non-coupling warmed ranges recorded **`allocs=0`**,
+  **`d2h_events=0`**, and **`max_h2d_bytes=968 B`** (scalar/struct uploads only;
+  no full-field slabs). Overall tracked CUDA peak: `583,813,369 B`.
+* **Per-kernel GPU time breakdown (cuFFT vs Alouette):** CH `64²` r2c `88.9%`
+  FFT / `11.1%` Alouette; `512²` r2c `88.8%` / `11.2%`; `1024²` r2c `89.8%` /
+  `10.2%`; `64³` r2c `93.0%` / `7.0%`; `128³` r2c `90.2%` / `9.8%`; `64²` c2c
+  `81.0%` / `19.0%`; `ThermalPhaseField 512²` r2c `86.1%` / `13.9%`; driven CH
+  `64²` r2c both `1`-rx and `10`-rx launched exactly **`620` kernels / 20 steps
+  = `31` kernels/step (`24` FFT + `7` Alouette)**, `82.4%` vs `82.2%` FFT time.
+* **`cuobjdump --dump-resource-usage` + `-Xptxas=-v` (`sm_70`):** **`0` register
+  spill lines** in `SpectralAssembly.cxx` and `DeviceStep.cxx`. `DeviceStep`
+  kernels (`updateImpl` `36`, `abmCombineImpl` `42`, `accumulateFilteredScaledImpl`
+  `28`, `copyFilteredImpl`/`multiplyImpl` `18`, `zeroSpectrumImpl` `12` regs)
+  and `ThermalPhaseField` kernels (`18–40` regs) use **`0 B` stack**. Generated
+  `spinodal_ch` bulk/density use `16` regs / `0 B` stack; assembled
+  `evalDensityGroupPack` uses `40–46` regs / `64–432 B` cumulative static stack
+  (`ScalarExpr` stack + `BulkLawPod` + math helpers) and `evalBulkEnergyPack`
+  uses `32` regs / `64 B` stack.
+* **Host GCC vectorization (`vec-report.txt`, `-fopt-info-vec-*`):**
+  `KernelDescriptors.h:85` and `:108` inner loops vectorized with 16/32-byte
+  vectors (exit 0); setup/control-flow loops missed as expected.
+* **Blocked hardware counters:** `ncu` failed with `ERR_NVGPUCTRPERM`
+  (`RmProfilingAdminOnly: 1`); `perf stat true` failed with
+  `perf_event_paranoid setting is 4`.
+
+#### §8A–C integration gates on locked candidate `952366a`
+
+| Gate | Command / env | Result | Time / log |
+|---|---|---|---|
+| §8A Native Phase 1 serial | `OMP_NUM_THREADS=1 cmake --build build-p4r-host --target run-ctest` | **178/178 PASS** (0 skip) | `111.75 s` (`native-run-ctest.log`) |
+| §8A Native Phase 2 MPI | Same `run-ctest` | **108/109 PASS** (sole: un-oversubscribed `np40`) | `238.80 s` (`native-run-ctest.log`) |
+| §8A `fft.r2c_ceiling_2d_np40` | `OMPI_MCA_rmaps_base_oversubscribe=1 ctest -R '^fft\.r2c_ceiling_2d_np40$'` | **1/1 PASS** (correctness only) | `0.78 s` (`native-np40.log`) |
+| §8A `t.monotone_schedule` | non-strict / `ALOUETTE_MONOTONE_STRICT=1` | **PASS** (byte-identical) / expected **FFTW-hash MISMATCH** (`0x705d89333f073553` vs `0x4170ce4ef95557a7`) | `0.87 s` / `0.94 s` (`native-monotone*.log`) |
+| §8A Baselines & docs | `check_docs.sh`, `check_codegen_baseline.sh`, `check_fission_gas_baseline.sh`, `git diff --check` | **ALL PASS** (Doxygen 1.9.1 clean, 16 decls byte-identical) | exit 0 |
+| §8A CPU installed consumer | staged `prefix-cpu` → `tests/installed_consumer` | **7/7 PASS** | `2.33 s` (`client-cpu-ctest.log`) |
+| §8B Alouette + client (`alouette-sloth`) | clean build/install `sloth-gate/prefix` (`0 libfftw3`) → `installed_consumer` | **7/7 PASS** | `1.93 s` (`sloth-gate/client-ctest.log`) |
+| §8B Real SLOTH ON 2D+Unit | unmodified `SLOTH` `623d78cb`, `SLOTH_USE_ALOUETTE=ON`, `SLOTH_USE_VORO=ON` | **42/42 PASS** (`18` `FFT2D*`, `9` `FissionGas2D*`, `15` `Unit.*`) | `13.81 s` (`sloth-gate/sloth-on-2d.log`) |
+| §8B Real SLOTH ON 3D | `ctest -R '^FissionGas3Dtest3fft'` | **9/9 PASS** | `4.43 s` (`sloth-gate/sloth-on-3d.log`) |
+| §8B External `find_package(Sloth)` client | `find_package(Alouette)` + `find_package(Sloth)` (`Sloth::Sloth`) | **PASS** | exit 0 (`sloth-gate/ext-client-b/ext_client`) |
+| §8B Real SLOTH OFF Unit | `SLOTH_USE_ALOUETTE=OFF`, `Unit.(FFT\|Anisotropic\|Coefficients)` | **9/9 PASS** (built `Unit_*` targets after `/tmp` filled on full `sloth_tests` LTO link) | `2.95 s` (`sloth-gate/sloth-off-unit.log`) |
+| §8C GPU CTest (initial) | `OMP_NUM_THREADS=1 OMPI_MCA_opal_cuda_support=0 OMPI_MCA_rmaps_base_oversubscribe=1 ctest ...` | **100/117 PASS** (all `15/15` `eq.*`; 4+13 deps failed only because `opal_cuda_support=0` disabled CUDA pointers in `MPI_Sendrecv`) | `353.11 s` (`gpu-ctest.log`) |
+| §8C GPU CUDA-aware MPI | without `opal_cuda_support=0`, `^(gpu\.distributed_\|gpu\.thermal_distributed_\|track_b\.gpu_mpi_np2$)` | **17/17 PASS** (combined GPU CTest **117/117 PASS**, 0 skip) | `70.38 s` (`gpu-ctest-aware.log`) |
+| §8C Standalone `gpu.host_default` | `ctest --test-dir build-gpu -R '^gpu\.host_default$'` | **1/1 PASS** | `0.73 s` (`gpu-host-default.log`) |
+| §8C `compute-sanitizer` | `OMPI_MCA_opal_cuda_support=0` `memcheck` & `racecheck` on `test_equation_device_matrix 2d 1` | **0 errors / 0 hazards** | exit 0 (`gpu-{mem,race}check.log`) |
+| §8C GPU codegen & client | `check_codegen_baseline.sh` (`alouette-gpu` Python) + staged `prefix-gpu` (`nvcc_wrapper`) | **PASS** (16 decls) / **11/11 PASS** | `8.37 s` (`client-gpu-ctest.log`) |
+
+#### P4R.1–P4R.7 reconciliation and release decision
+
+| Item | Status | Evidence |
+|---|---|---|
+| P4R.1 — Collective setup | **PASSED** | `6d645d4`; re-verified in `eq.collective` (native & GPU) |
+| P4R.2 — Energy semantics | **PASSED** | `6d645d4`; re-verified in `eq.resolve*`, `eq.ch_production*` |
+| P4R.3 — Positive Device tests & 4 checks | **PASSED** | `d667cc4`, `9d3fbbc`; `15/15` `eq.*` in GPU build, sanitizer 0/0, `11/11` GPU client |
+| P4R.4 — Benchmark instrumentation & P11 audit | **PASSED** | `9d3fbbc`, `952366a`; uncontended sweeps, SSI/ABM restart audit, `nsys`/`cuobjdump`/`ptxas`/vec; `64² c2c` (`1.108`) & ABM `WorkloadReport` gap documented |
+| P4R.5 — Compatible local reactions | **PASSED** | `9d3fbbc`, `952366a`; `10`-vs-`1` Device `0.999–1.002`, Host `0.993–1.059`, `31` kernels/step |
+| P4R.6 — Integration (§8A–C, SLOTH ON/OFF) | **PASSED** | Native `287/287` (np40 oversubscribed) + `7/7`, SLOTH ON `51/51` + ext client, SLOTH OFF `9/9`, GPU `117/117` + `11/11` |
+| P4R.7 — Release decision | **PASSED** | This dated §10 record |
+
+* **Explicit limitations / non-claims:** Single shared T400 (`sm_75` running
+  `sm_70` PTX) — no multi-GPU or `>=1024`-rank scaling; no HIP/SYCL hardware
+  qualification; no MGIS on GPU; no `ncu`/`perf` hardware counters due to host
+  permissions; no FFTW3/MGIS optional rebuilds in this run; `ALOUETTE_MONOTONE_STRICT=1`
+  remains mismatched on the FFTW-free default stack against historical FFTW
+  hashes; `WorkloadReport` restart estimates cover SSI only (not ABM history
+  overlap); SLOTH itself does not yet accept driven CH (P12).
+* **Release Decision:** **P4R PASSED** as an additive C++ spectral release
+  candidate (`952366a`, legacy path unchanged as default, SLOTH unmodified).
+  **P5 is unblocked** (not started here). Nothing pushed.
