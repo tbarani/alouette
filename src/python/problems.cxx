@@ -5,6 +5,7 @@
  * \brief Python bindings for the composable multiphysics problems API.
  * \author Tommaso Barani
  */
+#include "alouette/assembly/SpectralAssembly.h"
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Coefficient.h"
 #include "alouette/core/Execution.h"
@@ -134,7 +135,7 @@ class PyFieldState {
   const alouette::FieldState& state() const { return *state_; }
 
   std::string execution() const {
-    return execution_ == alouette::ExecutionKind::Device ? "cuda" : "host";
+    return execution_ == alouette::ExecutionKind::Device ? "device" : "host";
   }
 
   std::array<int, 3> localShape() const { return state_->localShape(); }
@@ -1008,6 +1009,27 @@ void bindProblems(py::module_& m) {
            py::arg("model"),
            py::arg("field_names") = std::vector<std::string>{})
       .def("setModel",
+           [](alouette::SpectralEvolutionProblem& prob,
+              const alouette::SpectralModel& model,
+              const std::vector<std::string>& field_names) {
+             // Assembled models are immutable and value-semantic: hand the
+             // problem its OWN copy of the resolved snapshot instead of
+             // borrowing the Python object. No keep_alive is attached to this
+             // overload, so rebinding never accumulates references to
+             // superseded assembled models; the C++ setModel resets the solver
+             // and releases the previous model on rebind.
+             prob.setModel(
+                 std::make_shared<alouette::SpectralModel>(model.resolvedSystem()),
+                 field_names);
+           },
+           py::arg("model"),
+           py::arg("field_names") = std::vector<std::string>{},
+           "Bind an assembled model by value: the problem owns a copy of the "
+           "immutable resolved system, so the Python object can be freed "
+           "right after the call.")
+      // Legacy (non-assembled) models stay borrowed: keep_alive ties the
+      // Python object to the problem for as long as the model is held.
+      .def("setModel",
            [](alouette::SpectralEvolutionProblem& prob, py::object model_obj,
               const std::vector<std::string>& field_names) {
              if (!py::isinstance<alouette::Model>(model_obj)) {
@@ -1026,10 +1048,44 @@ void bindProblems(py::module_& m) {
       .def("setTimeIntegrator",
            &alouette::SpectralEvolutionProblem::setTimeIntegrator,
            py::arg("scheme"), py::arg("params") = alouette::Parameters{})
+      .def("execution",
+           [](const alouette::SpectralEvolutionProblem& prob) {
+             return prob.execution() == alouette::ExecutionKind::Device
+                        ? "device"
+                        : "host";
+           },
+           "Configured execution backend: 'host' (default) or 'device'.")
+      .def("transport",
+           [](const alouette::SpectralEvolutionProblem& prob) {
+             return prob.transport() == alouette::DeviceTransport::Aware
+                        ? "aware"
+                        : "staged";
+           },
+           "Effective device MPI transport policy: 'staged' or 'aware'.")
       .def("lyapunov", [](const alouette::SpectralEvolutionProblem& prob) {
         py::gil_scoped_release release;
         return prob.lyapunov();
-      });
+      })
+      .def("saveStateCheckpoint",
+           [](const alouette::SpectralEvolutionProblem& prob,
+              const std::string& path, PyFieldState& state) {
+             py::gil_scoped_release release;
+             prob.saveStateCheckpoint(path, state.state());
+           },
+           py::arg("path"), py::arg("state"),
+           "COLLECTIVE. Save the accepted assembled SSI problem and its evolved "
+           "fields to an HDF5 state checkpoint. Requires an initialized problem "
+           "whose model is assembled (SpectralModel); refuses otherwise.")
+      .def("loadStateCheckpoint",
+           [](alouette::SpectralEvolutionProblem& prob, const std::string& path,
+              PyFieldState& state) {
+             py::gil_scoped_release release;
+             prob.loadStateCheckpoint(path, state.state());
+           },
+           py::arg("path"), py::arg("state"),
+           "COLLECTIVE. Restore an assembled SSI problem from a state checkpoint "
+           "after validating identity (name, slots, physics, scheme, integrator, "
+           "fft). Refuses with RuntimeError on mismatch before mutating state.");
 
   py::class_<alouette::BoundaryEvolutionProblem, alouette::Problem,
              std::shared_ptr<alouette::BoundaryEvolutionProblem>>(

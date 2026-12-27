@@ -64,7 +64,7 @@ def main():
     host = alouette.Solver(grid, model, dt=DT, fft="r2c", comm=sub)
     device = alouette.Solver(grid, model, dt=DT, fft="r2c", device="cuda",
                               comm=sub)
-    require(host.execution() == "host" and device.execution() == "cuda",
+    require(host.execution() == "host" and device.execution() == "device",
             "execution selection wrong on a subcommunicator")
     host.setField(0, u)
     device.setField(0, u)

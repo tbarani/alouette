@@ -55,7 +55,7 @@ def main():
 
     host = alouette.ThermalCell(grid, lam, device="host")
     device = alouette.ThermalCell(grid, lam, device="cuda")
-    require(host.execution() == "host" and device.execution() == "cuda",
+    require(host.execution() == "host" and device.execution() == "device",
             "execution selection wrong")
 
     try:

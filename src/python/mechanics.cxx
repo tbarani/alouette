@@ -664,7 +664,7 @@ class PyMechanicsCell {
   double lambda0() const { return cell_->lambda0(); }
   double mu0() const { return cell_->mu0(); }
   std::string execution() const {
-    return execution_ == alouette::ExecutionKind::Device ? "cuda" : "host";
+    return execution_ == alouette::ExecutionKind::Device ? "device" : "host";
   }
 
   py::array_t<double> strainSnapshot(int component) const {

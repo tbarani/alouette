@@ -463,10 +463,10 @@ class PyThermalCell {
 
   /**
    * \brief The resolved execution device.
-   * \return "host" (default) or "cuda".
+   * \return "host" (default) or "device".
    */
   std::string execution() const {
-    return execution_ == alouette::ExecutionKind::Cuda ? "cuda" : "host";
+    return execution_ == alouette::ExecutionKind::Device ? "device" : "host";
   }
 
  private:
@@ -715,7 +715,7 @@ void bindThermalCell(py::module_& m) {
            "The global mean current <J_axis> after the last solve() "
            "(globally reduced). Refuses (IndexError) an axis outside 0..2.")
       .def("execution", &PyThermalCell::execution,
-           "The resolved execution device: 'host' (default) or 'cuda'.")
+           "The resolved execution device: 'host' (default) or 'device'.")
       .def("gradient", &gradientView, py::arg("axis"),
            py::keep_alive<0, 1>(),  // the view (return) keeps self alive
            "LIVE zero-copy Host view of this rank's iterate along `axis`, "

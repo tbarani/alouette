@@ -73,7 +73,7 @@ def runFft(cli, work, fft):
     host = alouette.Solver(grid, model, dt=DT, fft=fft)
     device = alouette.Solver(grid, model, dt=DT, fft=fft, device="cuda")
     require(host.execution() == "host", "Host is not the default execution")
-    require(device.execution() == "cuda", "device='cuda' was not selected")
+    require(device.execution() == "device", "device='cuda' was not selected")
 
     # Host keeps the live zero-copy view, with a write-through negative control.
     u = u0()

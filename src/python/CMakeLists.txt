@@ -36,6 +36,7 @@ pybind11_add_module(alouette_py ${_alouette_python_extras}
   problems.cxx
   solver.cxx
   output.cxx
+  equations.cxx
 )
 
 target_link_libraries(alouette_py

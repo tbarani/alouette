@@ -265,6 +265,7 @@ PYBIND11_MODULE(_alouette, m) {
   alouette::python::bindSolver(m);
   alouette::python::bindOutputSeries(m);
   alouette::python::bindMechanics(m);  // after Grid
+  alouette::python::bindEquations(m);  // after Model, before setModel(SpectralModel)
   alouette::python::bindProblems(m);   // after Grid, Model, mechanics (ScalarMap)
 
   // Best-effort shutdown hook (docs/DESIGN_M8_PYTHON.md sec 4.4 rule 2).

@@ -106,6 +106,16 @@ void bindMechanics(pybind11::module_& m);
 void bindProblems(pybind11::module_& m);
 
 /**
+ * \brief Bind the P8c composable-equation surface (ScalarRef, Contribution,
+ *        Equation, BulkEnergyLaw, EquationSystem, ResolvedSystem,
+ *        SpectralModel, the recipe factories, the resolver and the P8a JSON
+ *        runtime converter). Defined in equations.cxx. Must run AFTER
+ *        bindModel (SpectralModel derives from Model).
+ * \param m The pybind11 module to register the classes and functions on.
+ */
+void bindEquations(pybind11::module_& m);
+
+/**
  * \brief Bind the `alouette.VoxelStructure` / `alouette.PhaseMap` classes and
  *        the free `alouette.readStructure` function. Defined in voxel.cxx.
  *

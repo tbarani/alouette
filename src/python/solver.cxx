@@ -741,9 +741,15 @@ void bindSolver(py::module_& m) {
            "Total field count.")
       .def("execution",
            [](const PySolver& s) {
-             return s.solver().execution() == ExecutionKind::Cuda ? "cuda" : "host";
+             return s.solver().execution() == ExecutionKind::Device ? "device" : "host";
            },
-           "The resolved execution device: 'host' (default) or 'cuda'.")
+           "The resolved execution device: 'host' (default) or 'device'.")
+      .def("transport",
+           [](const PySolver& s) {
+             return s.solver().cudaTransport() == alouette::DeviceTransport::Aware ? "aware"
+                                                                                  : "staged";
+           },
+           "Resolved MPI buffer policy: 'staged' or 'aware'.")
       .def("time", [](const PySolver& s) { return s.solver().time(); },
            "Current physical time.")
       .def("dt", [](const PySolver& s) { return s.solver().dt(); },
