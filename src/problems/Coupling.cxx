@@ -12,6 +12,7 @@
 #include "StateFieldPreflight.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Field.h"
+#include "alouette/problems/HomogenizationProblem.h"
 #include "alouette/problems/SpectralEvolutionProblem.h"
 
 #include <mpi.h>
@@ -37,6 +38,12 @@ void rollbackAll(FieldState& state, const std::vector<Problem*>& problems) {
 }
 
 void commitAll(FieldState& state, const std::vector<Problem*>& problems) {
+  for (const auto* problem : problems) {
+    if (const auto* homogenization =
+            dynamic_cast<const HomogenizationProblem*>(problem)) {
+      homogenization->validateTrialCommit();
+    }
+  }
   state.update();
   for (auto* problem : problems) {
     problem->update(state);
@@ -58,21 +65,36 @@ std::vector<std::string> collectWrittenFields(
 }
 
 void validateEquationCommunicators(const std::vector<Problem*>& problems, void* comm) {
-  const bool assembled = std::any_of(problems.begin(), problems.end(), [](const auto* problem) {
-    const auto* spectral = dynamic_cast<const SpectralEvolutionProblem*>(problem);
-    return spectral && spectral->usesEquationSystem();
-  });
-  if (!assembled) {
+  const bool has_assembled_spectral =
+      std::any_of(problems.begin(), problems.end(), [](const auto* problem) {
+        const auto* spectral = dynamic_cast<const SpectralEvolutionProblem*>(problem);
+        return spectral && spectral->usesEquationSystem();
+      });
+  const bool has_legacy_spectral =
+      std::any_of(problems.begin(), problems.end(), [](const auto* problem) {
+        const auto* spectral = dynamic_cast<const SpectralEvolutionProblem*>(problem);
+        return spectral && !spectral->usesEquationSystem();
+      });
+  const bool has_homogenization =
+      std::any_of(problems.begin(), problems.end(), [](const auto* problem) {
+        return dynamic_cast<const HomogenizationProblem*>(problem) != nullptr;
+      });
+  if (!has_assembled_spectral &&
+      (!has_homogenization || has_legacy_spectral)) {
     return;
   }
   core::collectiveGuard(comm, "Coupling", [&] {
     for (const auto* problem : problems) {
       if (const auto* spectral = dynamic_cast<const SpectralEvolutionProblem*>(problem)) {
-        if (!spectral->usesEquationSystem()) {
+        if (has_assembled_spectral && !spectral->usesEquationSystem()) {
           throw std::invalid_argument(
               "Coupling: legacy spectral problem does not support assembled trial rollback");
         }
         spectral->validateCouplingCommunicator(comm);
+      }
+      if (const auto* homogenization =
+              dynamic_cast<const HomogenizationProblem*>(problem)) {
+        homogenization->validateCouplingCommunicator(comm);
       }
     }
   });
@@ -84,17 +106,33 @@ void validateEquationCommunicators(const std::vector<Problem*>& problems, void* 
 class EquationTrials {
  public:
   explicit EquationTrials(const std::vector<Problem*>& problems) {
+    const bool has_legacy_spectral =
+        std::any_of(problems.begin(), problems.end(), [](const auto* problem) {
+          const auto* spectral =
+              dynamic_cast<const SpectralEvolutionProblem*>(problem);
+          return spectral && !spectral->usesEquationSystem();
+        });
+    const bool has_assembled_spectral =
+        std::any_of(problems.begin(), problems.end(), [](const auto* problem) {
+          const auto* spectral =
+              dynamic_cast<const SpectralEvolutionProblem*>(problem);
+          return spectral && spectral->usesEquationSystem();
+        });
     for (auto* problem : problems) {
       auto* spectral = dynamic_cast<SpectralEvolutionProblem*>(problem);
-      if (spectral && spectral->usesEquationSystem()) {
-        equations_.push_back(spectral);
+      const bool homogenization_transaction =
+          dynamic_cast<HomogenizationProblem*>(problem) != nullptr &&
+          (!has_legacy_spectral || has_assembled_spectral);
+      if ((spectral && spectral->usesEquationSystem()) ||
+          homogenization_transaction) {
+        transactions_.push_back(problem);
       }
     }
   }
 
   void begin(FieldState& state, const std::vector<Problem*>& problems,
              double dt, void* comm) {
-    if (equations_.empty()) {
+    if (transactions_.empty()) {
       return;
     }
     validateEquationCommunicators(problems, comm);
@@ -130,21 +168,26 @@ class EquationTrials {
       names_.swap(names);
       values_.swap(values);
     });
-    for (auto* equation : equations_) {
-      equation->beginTrial(state, dt);
+    for (auto* problem : transactions_) {
+      if (auto* spectral = dynamic_cast<SpectralEvolutionProblem*>(problem)) {
+        spectral->beginTrial(state, dt);
+      } else if (auto* homogenization =
+                     dynamic_cast<HomogenizationProblem*>(problem)) {
+        homogenization->beginTrial(state, dt);
+      }
       ++begun_;
     }
     armed_ = true;
   }
 
   void rollback(FieldState& state, const std::vector<Problem*>& problems) const {
-    if (equations_.empty()) {
+    if (transactions_.empty()) {
       rollbackAll(state, problems);
       return;
     }
     if (!armed_) {
       for (std::size_t k = 0; k < begun_; ++k) {
-        equations_[k]->revert(state);
+        transactions_[k]->revert(state);
       }
       return;
     }
@@ -157,7 +200,7 @@ class EquationTrials {
   }
 
  private:
-  std::vector<SpectralEvolutionProblem*> equations_;
+  std::vector<Problem*> transactions_;
   std::vector<std::string> names_;
   std::vector<Field<double>> values_;
   std::size_t begun_{0};

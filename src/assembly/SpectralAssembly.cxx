@@ -14,14 +14,20 @@
 #include "../equations/KernelDescriptors.h"
 #include "SpectralDeviceHooks.h"
 #include "alouette/equations/Recipes.h"
+#include "alouette/core/Collective.h"
+#include "alouette/core/Runtime.h"
 #include "alouette/models/ThermalPhaseField.h"
 
 #include <Kokkos_Core.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -468,6 +474,125 @@ void deviceBulkCallback(const void* ptr, const ConstFields& u,
   evalAssembledBulkEnergy<detail::DeviceExec>(data, u, out);
 }
 #endif
+
+struct BindingAddressRange {
+  std::uintptr_t begin{0};
+  std::uintptr_t end{0};
+  const FieldBinding* binding{nullptr};
+};
+
+std::uintptr_t bindingAddress(const void* pointer) {
+  static_assert(sizeof(std::uintptr_t) == sizeof(pointer));
+  return std::bit_cast<std::uintptr_t>(pointer);
+}
+
+void validateLocalSpectralBindings(
+    const ResolvedSystem& resolved, const std::array<int, 3>& local_shape,
+    const std::array<int, 3>& global_offsets,
+    const std::vector<FieldBinding>& bindings) {
+  const std::size_t expected_count =
+      static_cast<std::size_t>(resolved.nFields());
+  if (bindings.size() != expected_count) {
+    throw std::invalid_argument(
+        "spectral bindings: missing or extra fields (expected " +
+        std::to_string(expected_count) + ", got " +
+        std::to_string(bindings.size()) + ")");
+  }
+
+  std::map<std::string, const FieldBinding*> by_name;
+  std::vector<BindingAddressRange> ranges;
+  ranges.reserve(bindings.size());
+  for (const auto& binding : bindings) {
+    if (binding.name.empty()) {
+      throw std::invalid_argument(
+          "spectral bindings: field name must not be empty");
+    }
+    if (!by_name.emplace(binding.name, &binding).second) {
+      throw std::invalid_argument("spectral bindings: duplicate field '" +
+                                  binding.name + "'");
+    }
+    const ResolvedField* field = nullptr;
+    try {
+      field = &resolved.field(binding.name);
+    } catch (const std::invalid_argument&) {
+      throw std::invalid_argument("spectral bindings: unknown field '" +
+                                  binding.name + "'");
+    }
+    if (binding.access != FieldAccessMode::ReadOnly &&
+        binding.access != FieldAccessMode::ReadWrite) {
+      throw std::invalid_argument(
+          "spectral bindings: invalid access enum for field '" + binding.name +
+          "'");
+    }
+    const FieldAccessMode expected_access =
+        field->isFrozen() ? FieldAccessMode::ReadOnly
+                          : FieldAccessMode::ReadWrite;
+    if (binding.access != expected_access) {
+      throw std::invalid_argument(
+          "spectral bindings: wrong-role access for field '" + binding.name +
+          "' (frozen inputs are ReadOnly; evolved fields are ReadWrite)");
+    }
+    if (binding.scalar_type != FieldScalarType::Float64) {
+      throw std::invalid_argument(
+          "spectral bindings: field '" + binding.name +
+          "' must have Float64 scalar type");
+    }
+    if (binding.residency != FieldResidency::Host) {
+      throw std::invalid_argument(
+          "spectral bindings: direct field '" + binding.name +
+          "' requires Host residency");
+    }
+    if (binding.synchronization != FieldSynchronization::None) {
+      throw std::invalid_argument(
+          "spectral bindings: explicit staging for field '" + binding.name +
+          "' has no attached staging path");
+    }
+    if (binding.extents != local_shape || binding.offsets != global_offsets) {
+      throw std::invalid_argument(
+          "spectral bindings: incompatible extents or offsets for field '" +
+          binding.name + "'");
+    }
+    if (!compatibleFieldStrides(local_shape, binding.strides)) {
+      throw std::invalid_argument(
+          "spectral bindings: incompatible strides for field '" +
+          binding.name + "' (contiguous x-fastest layout required)");
+    }
+
+    // Use the execution-path constructor as the final compatibility check.
+    Field<double> probe(binding);
+    const std::size_t count = fieldElementCount(binding.extents);
+    if (count == 0) continue;
+    if (count > std::numeric_limits<std::size_t>::max() / sizeof(double)) {
+      throw std::invalid_argument(
+          "spectral bindings: byte count overflows size_t");
+    }
+    const std::size_t bytes = count * sizeof(double);
+    const std::uintptr_t begin = bindingAddress(binding.data);
+    if (begin > std::numeric_limits<std::uintptr_t>::max() - bytes) {
+      throw std::invalid_argument(
+          "spectral bindings: address range overflows uintptr_t");
+    }
+    ranges.push_back({begin, begin + bytes, &binding});
+  }
+
+  for (const auto& field : resolved.fields()) {
+    if (by_name.find(field.name) == by_name.end()) {
+      throw std::invalid_argument("spectral bindings: missing field '" +
+                                  field.name + "'");
+    }
+  }
+  for (std::size_t i = 0; i < ranges.size(); ++i) {
+    for (std::size_t j = i + 1; j < ranges.size(); ++j) {
+      if (ranges[i].begin < ranges[j].end &&
+          ranges[j].begin < ranges[i].end) {
+        throw std::invalid_argument(
+            "spectral bindings: alias between fields '" +
+            ranges[i].binding->name + "' and '" +
+            ranges[j].binding->name + "'");
+      }
+    }
+  }
+}
 
 }  // namespace
 
@@ -1005,6 +1130,47 @@ std::string SpectralModel::name() const { return resolved_.name(); }
 
 std::string SpectralModel::physicsDefinition() const {
   return resolved_.physicsDefinition();
+}
+
+FieldBindingReport validateSpectralBindings(
+    const ResolvedSystem& resolved, const std::array<int, 3>& local_shape,
+    const std::array<int, 3>& global_offsets,
+    const std::vector<FieldBinding>& bindings, void* mpi_comm) {
+  void* comm = mpi_comm != nullptr ? mpi_comm : Runtime::mpiComm();
+  if (comm == nullptr) {
+    throw std::invalid_argument(
+        "validateSpectralBindings: mpi_comm must not be null");
+  }
+  FieldBindingReport report;
+  core::collectiveGuard(comm, "spectral field binding validation", [&] {
+    validateLocalSpectralBindings(resolved, local_shape, global_offsets, bindings);
+    report.direct_fields = bindings.size();
+  });
+  return report;
+}
+
+std::vector<Field<double>> borrowSpectralFields(
+    const ResolvedSystem& resolved, const std::array<int, 3>& local_shape,
+    const std::array<int, 3>& global_offsets,
+    const std::vector<FieldBinding>& bindings, void* mpi_comm) {
+  void* comm = mpi_comm != nullptr ? mpi_comm : Runtime::mpiComm();
+  if (comm == nullptr) {
+    throw std::invalid_argument(
+        "borrowSpectralFields: mpi_comm must not be null");
+  }
+  std::vector<Field<double>> result;
+  core::collectiveGuard(comm, "spectral field borrowing", [&] {
+    validateLocalSpectralBindings(resolved, local_shape, global_offsets, bindings);
+    result.reserve(static_cast<std::size_t>(resolved.nFields()));
+    for (const auto& field : resolved.fields()) {
+      const auto it = std::find_if(
+          bindings.begin(), bindings.end(), [&](const FieldBinding& binding) {
+            return binding.name == field.name;
+          });
+      result.emplace_back(*it);
+    }
+  });
+  return result;
 }
 
 std::unique_ptr<SpectralModel> assembleSpectral(

@@ -51,6 +51,10 @@ class FieldFft {
   FftKind kind() const noexcept { return kind_; }
   /// \return Half-spectrum axis (0 for R2C, -1 for C2C).
   int halfAxis() const noexcept { return kind_ == FftKind::R2C ? 0 : -1; }
+  /// \return Global real-space extents (x, y, z) used to construct the plan.
+  std::array<int, 3> globalShape() const noexcept { return global_shape_; }
+  /// \return Opaque communicator over which this plan is collective.
+  void* mpiComm() const noexcept { return mpi_comm_; }
   /// \return Local real-space extents (x, y, z).
   std::array<int, 3> realShape() const noexcept { return real_shape_; }
   /// \return Local spectral extents (x, y, z); x is shortened for r2c.
@@ -96,6 +100,8 @@ class FieldFft {
  private:
   FftKind kind_{FftKind::R2C};
   ExecutionKind execution_{ExecutionKind::Host};
+  std::array<int, 3> global_shape_{};
+  void* mpi_comm_{nullptr};
   std::array<int, 3> real_shape_{};
   std::array<int, 3> spectral_shape_{};
   std::array<int, 3> origin_{};

@@ -23,12 +23,13 @@
 namespace alouette {
 
 /**
- * \brief Owning manager of named `Field<double>` slabs with optional two-state
+ * \brief Manager of named `Field<double>` slabs with optional two-state
  *        history (`current` = s1, `previous` = s0), following MGIS's
  *        `MaterialStateManager` idiom.
  *
- * Insertion order is preserved by `fieldNames()`. Every field is allocated at
- * the configured execution residency (`Host` or device). Calling `update()`
+ * Insertion order is preserved by `fieldNames()`. Owning fields are allocated
+ * at the configured execution residency (`Host` or device); `bindField()` can
+ * instead install a compatible borrowed current buffer. Calling `update()`
  * copies `current -> previous` for all fields carrying history using
  * `Field::copyFrom` (zero-copy D2D on device); `revert()` copies
  * `previous -> current`.
@@ -97,6 +98,43 @@ class FieldState {
    * \throws std::invalid_argument If `name` is empty or already exists.
    */
   void addField(const std::string& name, bool with_history = true);
+
+  /**
+   * \brief Bind a named external buffer, adding or rebinding its current state.
+   *
+   * The binding must match the local shape, global offsets, scalar type, and
+   * residency of this state manager. Borrowed entries have no implicit history
+   * buffer; rebinding an entry that already has history is refused.
+   *
+   * \param binding External buffer description.
+   * \throws std::invalid_argument On an incompatible layout.
+   * \throws std::logic_error On rebinding an entry with history.
+   */
+  void bindField(const FieldBinding& binding);
+
+  /**
+   * \brief Rebind an already registered named external buffer.
+   * \param binding New external buffer description.
+   * \throws std::out_of_range If the name is not registered.
+   * \throws std::invalid_argument On an incompatible layout.
+   */
+  void rebindField(const FieldBinding& binding);
+
+  /**
+   * \brief Check whether a registered field aliases external storage.
+   * \param name Field name to query.
+   * \return True only for a registered borrowed field.
+   */
+  bool isBorrowed(const std::string& name) const noexcept;
+
+  /**
+   * \brief Return the external descriptor for a borrowed field.
+   * \param name Registered borrowed field name.
+   * \return The descriptor used for the current binding.
+   * \throws std::out_of_range If the name is not registered.
+   * \throws std::logic_error If the field is owning rather than borrowed.
+   */
+  const FieldBinding& binding(const std::string& name) const;
 
   /**
    * \brief Check whether a field name is registered.
@@ -218,6 +256,8 @@ class FieldState {
     std::string name;
     std::unique_ptr<Field<double>> current;
     std::unique_ptr<Field<double>> previous;
+    FieldBinding binding{};
+    bool borrowed{false};
   };
 
   const Entry& findEntry(const std::string& name) const;

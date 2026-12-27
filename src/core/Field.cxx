@@ -14,8 +14,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <complex>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -23,6 +26,109 @@
 #include <utility>
 
 namespace alouette {
+namespace {
+
+std::size_t checkedElementCount(const std::array<int, 3>& extents) {
+  for (const int extent : extents) {
+    if (extent < 0) {
+      throw std::invalid_argument("Field: extents must be non-negative");
+    }
+  }
+  const auto nx = static_cast<std::size_t>(extents[0]);
+  const auto ny = static_cast<std::size_t>(extents[1]);
+  const auto nz = static_cast<std::size_t>(extents[2]);
+  const auto max = std::numeric_limits<std::size_t>::max();
+  if (ny != 0 && nx > max / ny) {
+    throw std::invalid_argument("Field: element count overflows size_t");
+  }
+  const std::size_t plane = nx * ny;
+  if (nz != 0 && plane > max / nz) {
+    throw std::invalid_argument("Field: element count overflows size_t");
+  }
+  return plane * nz;
+}
+
+void validateBindingAccess(FieldAccessMode access) {
+  if (access != FieldAccessMode::ReadOnly &&
+      access != FieldAccessMode::ReadWrite) {
+    throw std::invalid_argument("Field: unknown binding access mode");
+  }
+}
+
+std::size_t fieldScalarAlignment(FieldScalarType scalar_type) {
+  switch (scalar_type) {
+    case FieldScalarType::Float64:
+      return alignof(double);
+    case FieldScalarType::ComplexFloat64:
+      return alignof(std::complex<double>);
+  }
+  throw std::invalid_argument("Field: unknown binding scalar type");
+}
+
+void validateBindingAlignment(const void* data, FieldScalarType scalar_type) {
+  const std::size_t alignment = fieldScalarAlignment(scalar_type);
+  if (data == nullptr) return;
+  const auto address = std::bit_cast<std::uintptr_t>(data);
+  if (address % alignment != 0) {
+    throw std::invalid_argument(
+        "Field: binding data pointer is misaligned for its scalar type");
+  }
+}
+
+}  // namespace
+
+std::array<std::ptrdiff_t, 3> contiguousFieldStrides(
+    const std::array<int, 3>& extents) {
+  const std::size_t count = checkedElementCount(extents);
+  (void)count;
+  const auto nx = static_cast<std::size_t>(extents[0]);
+  const auto ny = static_cast<std::size_t>(extents[1]);
+  const auto max = static_cast<std::size_t>(
+      std::numeric_limits<std::ptrdiff_t>::max());
+  if (nx > max || nx * ny > max) {
+    throw std::invalid_argument("Field: contiguous stride overflows ptrdiff_t");
+  }
+  return {1, static_cast<std::ptrdiff_t>(nx),
+          static_cast<std::ptrdiff_t>(nx * ny)};
+}
+
+bool compatibleFieldStrides(
+    const std::array<int, 3>& extents,
+    const std::array<std::ptrdiff_t, 3>& strides) {
+  const auto expected = contiguousFieldStrides(extents);
+  if (extents[0] == 0 || extents[1] == 0 || extents[2] == 0) {
+    return true;
+  }
+  for (std::size_t axis = 0; axis < extents.size(); ++axis) {
+    if (extents[axis] > 1 && strides[axis] != expected[axis]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::size_t fieldElementCount(const std::array<int, 3>& extents) {
+  return checkedElementCount(extents);
+}
+
+FieldBinding FieldBinding::contiguous(
+    std::string name, const void* data, std::array<int, 3> extents,
+    std::array<int, 3> offsets, FieldAccessMode access,
+    FieldScalarType scalar_type, std::shared_ptr<const void> lifetime) {
+  validateBindingAccess(access);
+  validateBindingAlignment(data, scalar_type);
+  FieldBinding binding;
+  binding.name = std::move(name);
+  binding.data = data;
+  binding.extents = extents;
+  binding.offsets = offsets;
+  binding.strides = contiguousFieldStrides(extents);
+  binding.scalar_type = scalar_type;
+  binding.access = access;
+  binding.lifetime = std::move(lifetime);
+  return binding;
+}
+
 namespace detail {
 
 namespace {
@@ -175,11 +281,14 @@ struct DeviceStorage {
  * \brief Opaque backing store; one logical allocation regardless of residency.
  */
 struct FieldImpl {
-  FieldImpl() noexcept { countFieldAllocation(); }
+  explicit FieldImpl(bool count_allocation = true) noexcept
+      : counted(count_allocation) {
+    if (counted) countFieldAllocation();
+  }
   ~FieldImpl() {
     resizeAccounting(residency == FieldResidency::Host ? g_host_bytes : g_device_bytes,
                       primary_bytes, 0);
-    countFieldRelease();
+    if (counted) countFieldRelease();
   }
   FieldImpl(const FieldImpl&) = delete;
   FieldImpl& operator=(const FieldImpl&) = delete;
@@ -187,7 +296,16 @@ struct FieldImpl {
   FieldResidency residency{FieldResidency::Host};  ///< Primary memory location.
   void* ptr{nullptr};            ///< Host pointer only, never a device pointer.
   std::shared_ptr<void> owner;   ///< Keeps the typed storage alive.
+  std::shared_ptr<const void> lifetime;  ///< Optional borrowed-allocation owner.
+  std::string name{};            ///< Semantic or diagnostic field name.
+  std::array<int, 3> offsets{0, 0, 0};
+  std::array<std::ptrdiff_t, 3> strides{1, 0, 0};
+  FieldAccessMode access{FieldAccessMode::ReadWrite};
+  FieldSynchronization synchronization{FieldSynchronization::None};
   bool leased{false};           ///< Exclusive staging lease in progress.
+  bool borrowed{false};         ///< True when ptr aliases caller storage.
+  bool writable{true};          ///< False for a read-only external binding.
+  bool counted{true};           ///< Whether this impl owns accounted storage.
   std::size_t primary_bytes{};  ///< Counted logical primary payload, not allocator capacity.
 
   /**
@@ -260,13 +378,31 @@ void detail::FieldAccess::check<detail::HostExec>(const Field<std::complex<doubl
 
 template <>
 detail::RealView<detail::HostExec> detail::FieldAccess::view<detail::HostExec>(
-    const Field<double>& field, bool /*preserve*/) {
+    Field<double>& field, bool /*preserve*/) {
   field.checkHostAccessible();
+  field.checkHostWritable();
   return RealView<HostExec>(static_cast<double*>(field.impl_->ptr), field.size());
 }
 
 template <>
+detail::ConstRealView<detail::HostExec> detail::FieldAccess::view<detail::HostExec>(
+    const Field<double>& field, bool /*preserve*/) {
+  field.checkHostAccessible();
+  return ConstRealView<HostExec>(static_cast<const double*>(field.impl_->ptr),
+                                 field.size());
+}
+
+template <>
 detail::ComplexView<detail::HostExec> detail::FieldAccess::view<detail::HostExec>(
+    Field<std::complex<double>>& field, bool /*preserve*/) {
+  field.checkHostAccessible();
+  field.checkHostWritable();
+  throw std::logic_error(
+      "FieldAccess::view<HostExec>(Field<std::complex<double>>): unsupported on Host; use hostData()");
+}
+
+template <>
+detail::ConstComplexView<detail::HostExec> detail::FieldAccess::view<detail::HostExec>(
     const Field<std::complex<double>>& field, bool /*preserve*/) {
   field.checkHostAccessible();
   throw std::logic_error(
@@ -277,6 +413,7 @@ template <>
 detail::ComplexSpan<detail::HostExec> detail::FieldAccess::complexSpan<detail::HostExec>(
     Field<std::complex<double>>& field, bool /*preserve*/) {
   field.checkHostAccessible();
+  field.checkHostWritable();
   static_assert(sizeof(std::complex<double>) == 2 * sizeof(double) &&
                     alignof(std::complex<double>) >= alignof(double),
                 "std::complex<double> must match double[2] layout per C++20 [complex.numbers.general]/4");
@@ -316,20 +453,40 @@ void detail::FieldAccess::check<detail::DeviceExec>(const Field<std::complex<dou
 
 template <>
 detail::RealView<detail::DeviceExec> detail::FieldAccess::view<detail::DeviceExec>(
-    const Field<double>& field, bool preserve) {
+    Field<double>& field, bool preserve) {
   field.requireCudaStaging();
+  field.checkHostWritable();
   auto& storage = field.impl_->deviceStorage<double>();
   if (preserve) storage.ensureDevice();
   return storage.device;
 }
 
 template <>
+detail::ConstRealView<detail::DeviceExec> detail::FieldAccess::view<detail::DeviceExec>(
+    const Field<double>& field, bool preserve) {
+  field.requireCudaStaging();
+  auto& storage = field.impl_->deviceStorage<double>();
+  if (preserve) storage.ensureDevice();
+  return ConstRealView<DeviceExec>(storage.device);
+}
+
+template <>
 detail::ComplexView<detail::DeviceExec> detail::FieldAccess::view<detail::DeviceExec>(
+    Field<std::complex<double>>& field, bool preserve) {
+  field.requireCudaStaging();
+  field.checkHostWritable();
+  auto& storage = field.impl_->deviceStorage<std::complex<double>>();
+  if (preserve) storage.ensureDevice();
+  return storage.device;
+}
+
+template <>
+detail::ConstComplexView<detail::DeviceExec> detail::FieldAccess::view<detail::DeviceExec>(
     const Field<std::complex<double>>& field, bool preserve) {
   field.requireCudaStaging();
   auto& storage = field.impl_->deviceStorage<std::complex<double>>();
   if (preserve) storage.ensureDevice();
-  return storage.device;
+  return ConstComplexView<DeviceExec>(storage.device);
 }
 
 template <>
@@ -387,6 +544,8 @@ Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency 
   detail::checkExtents(Nx, Ny, Nz);
   if (residency == FieldResidency::Host) {
     impl_ = std::make_shared<detail::FieldImpl>();
+    impl_->name = name;
+    impl_->strides = contiguousFieldStrides({Nx, Ny, Nz});
     impl_->ptr = detail::ViewFor<T>::make(impl_->owner, name, size());
     impl_->accountPrimary(size() * sizeof(T));
     return;
@@ -399,12 +558,74 @@ Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency 
     throw std::logic_error("Field: initialize Runtime before allocating device storage");
   }
   impl_ = std::make_shared<detail::FieldImpl>();
+  impl_->name = name;
+  impl_->strides = contiguousFieldStrides({Nx, Ny, Nz});
   impl_->owner = std::make_shared<detail::DeviceStorage<T>>(name, size());
   impl_->residency = residency;
   impl_->accountPrimary(size() * sizeof(typename detail::DeviceStorage<T>::Native));
 #else
   throw std::invalid_argument("Field: device residency requires ALOUETTE_WITH_GPU=ON");
 #endif
+}
+
+template <typename T>
+Field<T>::Field(const FieldBinding& binding)
+    : Nx_(binding.extents[0]), Ny_(binding.extents[1]), Nz_(binding.extents[2]) {
+  detail::checkExtents(Nx_, Ny_, Nz_);
+  constexpr FieldScalarType expected_type =
+      std::is_same_v<T, double> ? FieldScalarType::Float64
+                                : FieldScalarType::ComplexFloat64;
+  if (binding.scalar_type != expected_type) {
+    throw std::invalid_argument("Field: binding scalar type does not match Field<T>");
+  }
+  if (binding.name.empty()) {
+    throw std::invalid_argument("Field: borrowed field name must not be empty");
+  }
+  if (binding.residency != FieldResidency::Host) {
+    throw std::invalid_argument(
+        "Field: direct borrowed storage currently requires Host residency");
+  }
+  if (binding.synchronization != FieldSynchronization::None) {
+    throw std::invalid_argument(
+        "Field: explicit staging was requested but no staging path is attached");
+  }
+  validateBindingAccess(binding.access);
+  for (const int offset : binding.offsets) {
+    if (offset < 0) {
+      throw std::invalid_argument("Field: binding offsets must be non-negative");
+    }
+  }
+  if (!compatibleFieldStrides(binding.extents, binding.strides)) {
+    throw std::invalid_argument(
+        "Field: direct borrowed storage requires contiguous x-fastest strides");
+  }
+  const std::size_t count = fieldElementCount(binding.extents);
+  if (count != 0 && binding.data == nullptr) {
+    throw std::invalid_argument("Field: non-empty binding has a null data pointer");
+  }
+  validateBindingAlignment(binding.data, binding.scalar_type);
+  impl_ = std::make_shared<detail::FieldImpl>(false);
+  impl_->name = binding.name;
+  impl_->ptr = const_cast<void*>(binding.data);
+  impl_->lifetime = binding.lifetime;
+  impl_->offsets = binding.offsets;
+  impl_->strides = binding.strides;
+  impl_->access = binding.access;
+  impl_->synchronization = binding.synchronization;
+  impl_->borrowed = true;
+  impl_->writable = binding.access == FieldAccessMode::ReadWrite;
+}
+
+template <typename T>
+void Field<T>::rebind(const FieldBinding& binding) {
+  if (impl_ && shape3() != binding.extents) {
+    throw std::invalid_argument("Field::rebind: local shapes differ");
+  }
+  if (impl_ && impl_->leased) {
+    throw std::logic_error("Field::rebind: host staging lease is active");
+  }
+  Field replacement(binding);
+  *this = std::move(replacement);
 }
 
 template <typename T>
@@ -458,6 +679,65 @@ FieldResidency Field<T>::residency() const noexcept {
 }
 
 template <typename T>
+bool Field<T>::isBorrowed() const noexcept {
+  return impl_ && impl_->borrowed;
+}
+
+template <typename T>
+bool Field<T>::writable() const noexcept {
+  return impl_ && impl_->writable;
+}
+
+template <typename T>
+FieldAccessMode Field<T>::accessMode() const noexcept {
+  return impl_ ? impl_->access : FieldAccessMode::ReadWrite;
+}
+
+template <typename T>
+FieldSynchronization Field<T>::synchronization() const noexcept {
+  return impl_ ? impl_->synchronization : FieldSynchronization::None;
+}
+
+template <typename T>
+FieldScalarType Field<T>::scalarType() const noexcept {
+  return std::is_same_v<T, double> ? FieldScalarType::Float64
+                                   : FieldScalarType::ComplexFloat64;
+}
+
+template <typename T>
+std::array<int, 3> Field<T>::offsets() const {
+  if (!impl_) throw std::logic_error("Field::offsets: moved-from field");
+  return impl_->offsets;
+}
+
+template <typename T>
+std::array<std::ptrdiff_t, 3> Field<T>::strides() const {
+  if (!impl_) throw std::logic_error("Field::strides: moved-from field");
+  return impl_->strides;
+}
+
+template <typename T>
+FieldBinding Field<T>::binding() const {
+  if (!impl_) throw std::logic_error("Field::binding: moved-from field");
+  FieldBinding result;
+  result.name = impl_->name;
+  result.data = impl_->ptr;
+  result.extents = shape3();
+  result.offsets = impl_->offsets;
+  result.strides = impl_->strides;
+  result.scalar_type = scalarType();
+  result.residency = residency();
+  result.access = impl_->access;
+  result.synchronization = impl_->synchronization;
+  result.lifetime = impl_->lifetime;
+  if (!result.lifetime) {
+    // Keep an owning source allocation alive when its descriptor is reused.
+    result.lifetime = impl_->owner;
+  }
+  return result;
+}
+
+template <typename T>
 void Field<T>::copyFrom(const Field& other) {
   if (!impl_ || !other.impl_) {
     throw std::logic_error("Field::copyFrom: moved-from field");
@@ -469,6 +749,7 @@ void Field<T>::copyFrom(const Field& other) {
     throw std::invalid_argument("Field::copyFrom: local shapes differ");
   }
   if (this == &other || size() == 0) return;
+  checkHostWritable();
   const bool dst_host = residency() == FieldResidency::Host;
   const bool src_host = other.residency() == FieldResidency::Host;
   if (dst_host && src_host) {
@@ -564,6 +845,7 @@ typename Field<T>::HostRead Field<T>::readHost() const {
 template <typename T>
 typename Field<T>::HostEdit Field<T>::editHost() {
   requireCudaStaging();
+  checkHostWritable();
 #ifdef ALOUETTE_HAVE_GPU
   auto& storage = impl_->deviceStorage<T>();
   if (storage.current == detail::Current::Device) {
@@ -580,6 +862,7 @@ typename Field<T>::HostEdit Field<T>::editHost() {
 template <typename T>
 typename Field<T>::HostEdit Field<T>::overwriteHost() {
   requireCudaStaging();
+  checkHostWritable();
   return HostEdit(impl_, std::vector<T>(size()));
 }
 
@@ -616,6 +899,16 @@ void Field<T>::checkHostAccessible() const {
 }
 
 template <typename T>
+void Field<T>::checkHostWritable() const {
+  if (!impl_) {
+    throw std::logic_error("Field: moved-from field has no storage");
+  }
+  if (!impl_->writable) {
+    throw std::logic_error("Field: read-only binding does not permit mutation");
+  }
+}
+
+template <typename T>
 void Field<T>::require2d() const {
   if (Nz_ != 1) {
     throw std::logic_error(
@@ -628,6 +921,7 @@ void Field<T>::require2d() const {
 template <typename T>
 T& Field<T>::host(int i, int j) {
   checkHostAccessible();
+  checkHostWritable();
   require2d();
   return static_cast<T*>(impl_->ptr)[detail::linearIndex<T>(Nx_, Ny_, i, j, 0)];
 }
@@ -643,6 +937,7 @@ const T& Field<T>::host(int i, int j) const {
 template <typename T>
 T& Field<T>::host(int i, int j, int k) {
   checkHostAccessible();
+  checkHostWritable();
   return static_cast<T*>(impl_->ptr)[detail::linearIndex<T>(Nx_, Ny_, i, j, k)];
 }
 
@@ -676,6 +971,7 @@ int Field<T>::extent(int dim) const {
 template <typename T>
 T* Field<T>::data() {
   checkHostAccessible();
+  checkHostWritable();
   return static_cast<T*>(impl_->ptr);
 }
 

@@ -36,22 +36,45 @@ struct FieldAccess {
   /**
    * \brief Obtain a mutable flat real view in Exec's memory space.
    * \tparam Exec Execution space (HostExec or DeviceExec).
-   * \param field    Field to access (must match Exec residency).
+   * \param field    Writable field to access (must match Exec residency).
    * \param preserve When true on Device, upload pending host staging before returning.
-   * \return Flat Kokkos::View over the field's local elements.
+   * \return Flat mutable Kokkos::View over the field's local elements.
+   * \throws std::logic_error If the field is read-only or inaccessible.
    */
   template <class Exec>
-  static RealView<Exec> view(const Field<double>& field, bool preserve = true);
+  static RealView<Exec> view(Field<double>& field, bool preserve = true);
+
+  /**
+   * \brief Obtain a const flat real view in Exec's memory space.
+   * \tparam Exec Execution space (HostExec or DeviceExec).
+   * \param field    Field to read (must match Exec residency).
+   * \param preserve When true on Device, upload pending host staging before returning.
+   * \return Flat const Kokkos::View over the field's local elements.
+   */
+  template <class Exec>
+  static ConstRealView<Exec> view(const Field<double>& field, bool preserve = true);
 
   /**
    * \brief Obtain a mutable flat complex view in Exec's memory space.
    * \tparam Exec Execution space (DeviceExec; HostExec throws because Host stores std::complex<double>).
-   * \param field    Complex field to access (must match Exec residency).
+   * \param field    Writable complex field to access (must match Exec residency).
    * \param preserve When true on Device, upload pending host staging before returning.
-   * \return Flat Kokkos::View<Kokkos::complex<double>*> over the field's local elements.
+   * \return Flat mutable Kokkos::View<Kokkos::complex<double>*> over the field's local elements.
+   * \throws std::logic_error If the field is read-only or inaccessible.
    */
   template <class Exec>
-  static ComplexView<Exec> view(const Field<std::complex<double>>& field, bool preserve = true);
+  static ComplexView<Exec> view(Field<std::complex<double>>& field, bool preserve = true);
+
+  /**
+   * \brief Obtain a const flat complex view in Exec's memory space.
+   * \tparam Exec Execution space (DeviceExec; HostExec throws because Host stores std::complex<double>).
+   * \param field    Complex field to read (must match Exec residency).
+   * \param preserve When true on Device, upload pending host staging before returning.
+   * \return Flat const Kokkos::View over the field's local elements.
+   */
+  template <class Exec>
+  static ConstComplexView<Exec> view(const Field<std::complex<double>>& field,
+                                     bool preserve = true);
 
   /**
    * \brief Obtain a mutable portable complex span in Exec's memory space.
@@ -59,6 +82,7 @@ struct FieldAccess {
    * \param field    Complex field to access (must match Exec residency).
    * \param preserve When true on Device, upload pending host staging before returning.
    * \return Mutable ComplexSpan<Exec> over the field's local elements.
+   * \throws std::logic_error If the field is read-only or inaccessible.
    */
   template <class Exec>
   static ComplexSpan<Exec> complexSpan(Field<std::complex<double>>& field, bool preserve = true);

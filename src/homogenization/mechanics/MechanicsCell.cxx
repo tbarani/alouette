@@ -1651,6 +1651,8 @@ bool MechanicsCell::solveNewton(int max_iter, double eta_tol) {
 
 bool MechanicsCell::solveNewton(int max_iter, double eta_tol,
                                  const NewtonOptions& opts) {
+  iterations_ = 0;
+  residual_ = std::numeric_limits<double>::infinity();
   if (!has_load_) {
     throw std::runtime_error(
         "MechanicsCell::solveNewton: no applied load -- call "
@@ -1692,7 +1694,6 @@ bool MechanicsCell::solveNewton(int max_iter, double eta_tol,
     });
   });
 
-  iterations_ = 0;
   for (int a = 0; a < kSymComponents; ++a) {
     fft_->forward(eps_[a], eps_hat_[a]);
   }
@@ -1855,6 +1856,8 @@ bool MechanicsCell::solveNewton(int max_iter, double eta_tol,
  * \throws std::runtime_error If no applied load was set.
  */
 bool MechanicsCell::solve(int max_iter, double eta_tol) {
+  iterations_ = 0;
+  residual_ = std::numeric_limits<double>::infinity();
   if (!has_load_) {
     throw std::runtime_error(
         "MechanicsCell::solve: no applied load -- call "
@@ -1886,7 +1889,6 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
       }
     });
   });
-  iterations_ = 0;
   for (int a = 0; a < kSymComponents; ++a) {
     fft_->forward(eps_[a], eps_hat_[a]);
   }

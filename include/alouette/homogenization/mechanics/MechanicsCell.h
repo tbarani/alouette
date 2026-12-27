@@ -13,12 +13,16 @@
 #include "alouette/core/Execution.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
+#include "alouette/homogenization/TensorResult.h"
 #include "alouette/homogenization/mechanics/GreenOperator.h"
 #include "alouette/homogenization/mechanics/LocalLaw.h"
 
 #include <array>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace alouette {
@@ -98,6 +102,100 @@ struct NewtonOptions {
   bool use_line_search = true; ///< Apply Armijo backtracking on ||F||_2.
   double armijo_c1 = 1e-4;     ///< Armijo sufficient-decrease parameter.
   int max_backtracks = 8;      ///< Maximum Armijo step-halving trials.
+};
+
+/**
+ * \brief Typed result of a full unit-strain effective-stiffness sweep.
+ *
+ * Entry \verbatim (ij, kl) = <sigma_ij^(kl)> \endverbatim is row-major in a
+ * 6x6 array. Rows are mean stress and columns are unit macroscopic strain,
+ * both in TFEL order (xx, yy, zz, xy, xz, yz) with TRUE tensor shear components
+ * (never doubled). Thus an isotropic shear-shear diagonal is `2 mu`, and normal-
+ *shear rotation factors follow the same true-shear convention as
+ * `LocalLaw::stressAndTangent()`. Entries carry stress/strain units relative
+ * to the input moduli and unit strain.
+ *
+ * A 3D sweep has all six columns. A 2D generalized-plane-strain sweep has five
+ * columns {xx, yy, xy, xz, yz}; all six stress rows, including the `zz`
+ * reaction, are measured, but no `zz` column exists. `hasColumn()` and
+ * `operator()` make that reduction explicit; the unused raw `zz` column is zero.
+ *
+ * \c values is engaged only when every required column converged. A failed or
+ * partially attempted sweep returns \c converged == false and no tensor value,
+ * so no earlier or partial matrix can be mistaken for a converged result.
+ * \c iterations is the sum over attempted columns, \c residual is their
+ * maximum monitor value, and \c columns stores evidence indexed by TFEL load
+ * component. The stored tensor is an effective secant, not a consistent tangent.
+ */
+struct StiffnessResult {
+  /// Dimensionality of the cell (2 or 3).
+  int dimension{0};
+  /// True only when all required columns converged and \c values is engaged.
+  bool converged{false};
+  /// Sum of outer iterations over attempted columns.
+  int iterations{0};
+  /// Maximum final monitor over attempted columns; infinity if none ran.
+  double residual{std::numeric_limits<double>::infinity()};
+  /// The kind of the stored effective tensor.
+  TensorKind kind{TensorKind::Secant};
+  /// Row-major 6x6 secant tensor, engaged only for a fully converged sweep.
+  std::optional<std::array<double, 36>> values;
+  /// Evidence indexed by TFEL load component, including inactive columns.
+  std::array<SolveEvidence, kSymComponents> columns{};
+
+  /**
+   * \brief Whether a unit-load column exists in this dimensional reduction.
+   * \param component TFEL strain component (0 .. 5).
+   * \return True for all six columns in 3D and for all except `zz` in 2D.
+   */
+  bool hasColumn(int component) const noexcept {
+    return component >= 0 && component < kSymComponents &&
+           (dimension == 3 || component != 2);
+  }
+
+  /**
+   * \brief Read one effective-secant entry from a converged result.
+   * \param row Mean-stress component in TFEL order (0 .. 5).
+   * \param column Applied unit-strain component in TFEL order (0 .. 5).
+   * \return The entry \verbatim <sigma_row^(column)> \endverbatim.
+   * \throws std::logic_error If the sweep did not fully converge.
+   * \throws std::out_of_range If the row is invalid or the column is inactive.
+   */
+  double operator()(int row, int column) const {
+    if (!values.has_value()) {
+      throw std::logic_error(
+          "StiffnessResult: no converged stiffness tensor is available");
+    }
+    if (row < 0 || row >= kSymComponents || !hasColumn(column)) {
+      throw std::out_of_range(
+          "StiffnessResult: component outside the active dimensionality");
+    }
+    return (*values)[static_cast<std::size_t>(row * kSymComponents + column)];
+  }
+
+  /// \brief Whether an effective consistent tangent was computed.
+  /// \return Always false; unit-load secants are not consistent tangents.
+  bool hasConsistentTangent() const noexcept { return false; }
+
+  /**
+   * \brief Report that an effective consistent tangent is unsupported.
+   *
+   * `solveStiffnessTensor()` measures finite unit-load secants. It does not
+   * perturb one accepted state and therefore cannot label its result as a
+   * consistent tangent, even when the local law provides a tangent.
+   *
+   * \param row Unused stress component.
+   * \param column Unused strain component.
+   * \return Never returns; the effective consistent tangent is unsupported.
+   * \throws std::logic_error Always, to prevent secant/tangent confusion.
+   */
+  double consistentTangent(int row, int column) const {
+    (void)row;
+    (void)column;
+    throw std::logic_error(
+        "StiffnessResult: effective consistent tangent is not computed; "
+        "values are unit-load secants");
+  }
 };
 
 /**
@@ -328,6 +426,67 @@ class MechanicsCell {
   bool solve(int max_iter, double eta_tol);
 
   /**
+   * \brief Solve every supported unit-strain column and return a typed secant.
+   *
+   * The cell is reused, but every load resets the iterate and Anderson history
+   * through `setAppliedStrain()`. Each column is copied immediately from
+   * `meanStress()`; no legacy multi-column storage is read. The call retains no
+   * cached tensor. A new call starts with fresh evidence and publishes `values`
+   * only after all supported columns converge. On a budget-exhausted column it
+   * returns immediately with `converged == false`, disengaged `values`, and
+   * evidence for attempted columns only. Exceptions from load setup or solution
+   * propagate and no new result is returned.
+   *
+   * The 3D load order is xx, yy, zz, xy, xz, yz. The 2D generalized-plane-strain
+   * load order is xx, yy, xy, xz, yz; `zz` is a measured stress row but not a
+   * load column. This is an effective secant sweep, not a consistent-tangent
+   * perturbation from one accepted state.
+   *
+   * \param max_iter Maximum outer iterations for each column.
+   * \param eta_tol Convergence tolerance on each column's monitor eta.
+   * \return A value snapshot of the full secant and per-column solve evidence.
+   * \throws std::invalid_argument If load setup refuses a component.
+   * \throws std::runtime_error If a constitutive or cell solve fails.
+   */
+  StiffnessResult solveStiffnessTensor(int max_iter, double eta_tol) {
+    constexpr std::array<int, 5> loads_2d{0, 1, 3, 4, 5};
+    StiffnessResult out;
+    out.dimension = d_;
+    std::array<double, 36> assembled{};
+    const int load_count = (d_ == 2) ? 5 : kSymComponents;
+    for (int load_index = 0; load_index < load_count; ++load_index) {
+      const int component =
+          (d_ == 2)
+              ? loads_2d[static_cast<std::size_t>(load_index)]
+              : load_index;
+      std::array<double, kSymComponents> load{};
+      load[static_cast<std::size_t>(component)] = 1.0;
+      setAppliedStrain(load);
+
+      SolveEvidence evidence;
+      evidence.attempted = true;
+      evidence.converged = solve(max_iter, eta_tol);
+      evidence.iterations = iterations_;
+      evidence.residual = residual_;
+      out.columns[static_cast<std::size_t>(component)] = evidence;
+      out.iterations += evidence.iterations;
+      if (load_index == 0 || evidence.residual > out.residual) {
+        out.residual = evidence.residual;
+      }
+      for (int row = 0; row < kSymComponents; ++row) {
+        assembled[static_cast<std::size_t>(row * kSymComponents + component)] =
+            mean_stress_[static_cast<std::size_t>(row)];
+      }
+      if (!evidence.converged) {
+        return out;
+      }
+    }
+    out.converged = true;
+    out.values = assembled;
+    return out;
+  }
+
+  /**
    * \brief Run the NEWTON iteration on the fixed-point equation.
    *
    * When executing on Host under pure strain boundary conditions and a
@@ -365,7 +524,10 @@ class MechanicsCell {
   /**
    * \brief Number of outer iterations actually run (after the last
    *        solve()).
-   * \return The iteration count.
+   *
+   * Entering `solve()` or `solveNewton()` resets the count to zero before
+   * validation or iteration.
+   * \return The iteration count, or zero if the last solve ran no iteration.
    */
   int iterations() const { return iterations_; }
 
@@ -386,7 +548,10 @@ class MechanicsCell {
    * `solve()` returns; the means DO describe the returned state (A02 of the
    * 2026-11-09 audit).
    *
-   * \return The convergence monitor's final value.
+   * Entering `solve()` or `solveNewton()` resets the monitor to positive
+   * infinity so a failed or zero-iteration call cannot reuse an earlier residual.
+   *
+   * \return The convergence monitor's final value, or infinity if none was measured.
    */
   double residual() const { return residual_; }
 

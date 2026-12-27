@@ -27,6 +27,118 @@ enum class FieldResidency {
   Cuda = Device,  ///< Compatibility alias for FieldResidency::Device.
 };
 
+/// Scalar representation declared by an external field buffer.
+enum class FieldScalarType {
+  Float64,
+  ComplexFloat64,
+};
+
+/// Permissions declared by an external field buffer.
+enum class FieldAccessMode {
+  ReadOnly,
+  ReadWrite,
+};
+
+/// Synchronization requested for an external field buffer.
+///
+/// `None` means the caller synchronizes the buffer around execution. The other
+/// values are explicit staging requests; direct borrowed fields refuse them
+/// rather than hiding a full-field copy inside an execution call.
+enum class FieldSynchronization {
+  None,
+  HostToDevice,
+  DeviceToHost,
+  Bidirectional,
+};
+
+/**
+ * \brief Description of a caller-provided field buffer.
+ *
+ * `data` points to the first logical local element. `offsets` are global grid
+ * indices of that element, and `strides` are measured in elements along the
+ * fast, middle, and slow axes. An empty `lifetime` denotes a caller-owned
+ * buffer that must outlive every Field using the binding; a non-empty token is
+ * retained by the Field and keeps the referenced allocation alive.
+ *
+ * `ReadWrite` is an explicit caller assertion that `data` points to non-const,
+ * writable storage of the declared scalar type, with sufficient size and
+ * alignment. Passing a truly const object with `ReadWrite` is invalid even
+ * though the type-erased pointer is accepted as `const void*`.
+ */
+struct FieldBinding {
+  std::string name{};
+  const void* data{nullptr};
+  std::array<int, 3> extents{0, 0, 0};
+  std::array<int, 3> offsets{0, 0, 0};
+  std::array<std::ptrdiff_t, 3> strides{1, 0, 0};
+  FieldScalarType scalar_type{FieldScalarType::Float64};
+  FieldResidency residency{FieldResidency::Host};
+  FieldAccessMode access{FieldAccessMode::ReadOnly};
+  FieldSynchronization synchronization{FieldSynchronization::None};
+  std::shared_ptr<const void> lifetime{};
+
+  /**
+   * \brief Describe a contiguous Host buffer with x-fastest element order.
+   * \param name Semantic field name.
+   * \param data First logical element; may be null only for an empty slab.
+   * \param extents Local extents along the three axes.
+   * \param offsets Global indices of the first local element.
+   * \param access Declared permission; defaults to ReadOnly. ReadWrite requires
+   *        the caller to guarantee mutable, non-const storage.
+   * \param scalar_type Element representation.
+   * \param lifetime Optional shared ownership token retained by the Field.
+   * \return A binding with canonical contiguous strides and no implicit staging.
+   * \throws std::invalid_argument On invalid access, misaligned data, or invalid extents.
+   */
+  static FieldBinding contiguous(
+      std::string name, const void* data, std::array<int, 3> extents,
+      std::array<int, 3> offsets = {0, 0, 0},
+      FieldAccessMode access = FieldAccessMode::ReadOnly,
+      FieldScalarType scalar_type = FieldScalarType::Float64,
+      std::shared_ptr<const void> lifetime = {});
+};
+
+/// \brief Copies and bytes performed while satisfying external bindings.
+struct FieldBindingReport {
+  std::size_t direct_fields{0};   ///< Fields used without a full-field copy.
+  std::size_t staged_fields{0};   ///< Fields using an explicit staging path.
+  std::size_t copy_calls{0};      ///< Full-field copy operations performed.
+  std::size_t bytes_staged{0};    ///< Bytes copied into or out of staging.
+};
+
+/**
+ * \brief Return canonical x-fastest strides for local extents.
+ * \param extents Local extents along the three axes.
+ * \return Strides `{1, Nx, Nx*Ny}` in elements.
+ * \throws std::invalid_argument On negative extents or size overflow.
+ */
+std::array<std::ptrdiff_t, 3> contiguousFieldStrides(
+    const std::array<int, 3>& extents);
+
+/**
+ * \brief Check strides for a direct contiguous x-fastest field.
+ *
+ * Strides on axes with extent zero or one are ignored because those axes have
+ * no nonzero index; an empty slab ignores all strides. Every other axis must
+ * have its canonical contiguous stride.
+ *
+ * \param extents Local extents along the three axes.
+ * \param strides Candidate element strides along the three axes.
+ * \return True when the layout is directly addressable without staging.
+ * \throws std::invalid_argument On negative extents or size overflow.
+ */
+bool compatibleFieldStrides(
+    const std::array<int, 3>& extents,
+    const std::array<std::ptrdiff_t, 3>& strides);
+
+/**
+ * \brief Return the number of elements in a local slab.
+ * \param extents Local extents along the three axes.
+ * \return Product of the extents.
+ * \throws std::invalid_argument On negative extents or size overflow.
+ */
+std::size_t fieldElementCount(const std::array<int, 3>& extents);
+
 /// Process-wide counts of explicit Field transfers; zero-size copies are excluded.
 struct FieldTransfers {
   std::size_t host_to_device_calls{};  ///< Completed host-to-device copies.
@@ -56,9 +168,11 @@ struct FieldAccess;
 }  // namespace detail
 
 /**
- * \brief An owning, named, 3D array of T with a backend-agnostic interface.
+ * \brief A named, 3D array of T with a backend-agnostic interface.
  *
- * Movable and deep-copyable. The element type is restricted to the two types
+ * Fields own their payload by default and can alternatively borrow a validated
+ * external buffer. Movable and deep-copyable; copying a borrowed Field makes an
+ * owning deep copy. The element type is restricted to the two types
  * the FFT layer can carry, which is enforced by explicit instantiation in
  * Field.cxx rather than by a static assertion.
  * Legacy constructors remain host-resident, including CUDA-capable builds.
@@ -98,6 +212,26 @@ class Field {
    */
   Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency residency);
 
+  /**
+   * \brief Borrow a compatible external buffer without allocating a payload.
+   * \param binding Buffer description; direct borrowing currently supports
+   *        contiguous Host storage with `FieldSynchronization::None`.
+   * \throws std::invalid_argument On an unsupported or inconsistent description.
+   */
+  explicit Field(const FieldBinding& binding);
+
+  /// \brief Construct a borrowed Field from `binding`.
+  /// \param binding Buffer description to borrow.
+  /// \return A non-owning Field retaining any supplied lifetime token.
+  static Field borrow(const FieldBinding& binding) { return Field(binding); }
+
+  /**
+   * \brief Replace Field storage with a compatible borrowed buffer.
+   * \param binding New buffer description; its extents must match the current shape.
+   * \throws std::invalid_argument On an incompatible description or shape.
+   */
+  void rebind(const FieldBinding& binding);
+
   ~Field();
 
   /// \brief Move construction: the source is left empty.
@@ -124,6 +258,26 @@ class Field {
 
   /// \return The primary memory location (Host for a moved-from field).
   FieldResidency residency() const noexcept;
+
+  /// \return True when this Field aliases caller-provided storage.
+  bool isBorrowed() const noexcept;
+  /// \return True when mutable access is permitted by the binding.
+  bool writable() const noexcept;
+  /// \return Declared access mode (ReadWrite for owning and moved-from Fields).
+  FieldAccessMode accessMode() const noexcept;
+  /// \return Declared synchronization mode.
+  FieldSynchronization synchronization() const noexcept;
+  /// \return Scalar representation of this Field.
+  FieldScalarType scalarType() const noexcept;
+  /// \return Global offsets of the first local element.
+  /// \throws std::logic_error If the Field is moved from.
+  std::array<int, 3> offsets() const;
+  /// \return Element strides along the three axes.
+  /// \throws std::logic_error If the Field is moved from.
+  std::array<std::ptrdiff_t, 3> strides() const;
+  /// \return A descriptor that can rebind another Field to the same storage.
+  /// \throws std::logic_error If the Field is moved from.
+  FieldBinding binding() const;
 
   /**
    * \brief Synchronously copy into existing storage without reallocating either field.
@@ -234,7 +388,8 @@ class Field {
    * \warning Implementation detail: use only for FFT plumbing and I/O inside
    *          `alouette::*`. Use explicit copies for CUDA fields.
    * \return Pointer to the first element.
-   * \throws std::logic_error On CUDA residency or a moved-from field.
+   * \throws std::logic_error On CUDA residency, a moved-from field, or a
+   *         read-only binding. This mutable overload is intentionally not noexcept.
    */
   T* data();
   /// \copydoc data()
@@ -247,7 +402,8 @@ class Field {
    * out a device pointer. The M8 Python binding uses it for live zero-copy views.
    *
    * \return Pointer to the first element, valid on the host.
-   * \throws std::logic_error On CUDA residency or a moved-from field.
+   * \throws std::logic_error On CUDA residency, a moved-from field, or a
+   *         read-only binding. This mutable overload is intentionally not noexcept.
    * \see tests/test_field_contract.cxx (ctest `field.access_contract`)
    *      for the check on this contract.
    */
@@ -304,6 +460,8 @@ class Field {
 
    /// Refuses CUDA and moved-from storage.
   void checkHostAccessible() const;
+  /// Refuses mutation through a read-only binding.
+  void checkHostWritable() const;
   void requireCudaStaging() const;
 
   int Nx_{0};

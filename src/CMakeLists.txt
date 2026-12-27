@@ -12,6 +12,7 @@ add_library(alouette_core
   core/Coefficient.cxx
   core/FieldState.cxx
   fft/FieldFft.cxx
+  fft/SpectralOperators.cxx
   fft/FieldFftHostPlan.cxx
   fft/BatchedR2C.cxx
   fft/FieldRealTransform.cxx

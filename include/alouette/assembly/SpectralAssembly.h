@@ -10,8 +10,10 @@
 #include "alouette/equations/EquationSystem.h"
 #include "alouette/models/Model.h"
 
+#include <array>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace alouette {
 
@@ -163,6 +165,49 @@ class SpectralModel final : public Model {
  private:
   ResolvedSystem resolved_;
 };
+
+/**
+ * \brief Collectively validate external buffers against an assembled system.
+ *
+ * Bindings are matched by semantic name and role, never by declaration order.
+ * Every evolved field must be ReadWrite and every frozen input ReadOnly. The
+ * current direct path accepts contiguous Host buffers with matching local
+ * extents/offsets and `FieldSynchronization::None`; unsupported layouts and
+ * explicit staging requests are refused before execution. Overlapping local
+ * buffer ranges are rejected as aliases. All ranks must call this function.
+ *
+ * \param resolved Immutable assembled physics and canonical field roles.
+ * \param local_shape Expected local `(Nx, Ny, Nz)` slab extents.
+ * \param global_offsets Expected global `(ox0, oy0, oz0)` slab origin.
+ * \param bindings External buffers in any order.
+ * \param mpi_comm Opaque communicator; nullptr uses the Runtime communicator.
+ * \return Direct/staging copy accounting for the validated binding set.
+ * \throws std::runtime_error Uniformly when any rank has an invalid binding.
+ */
+FieldBindingReport validateSpectralBindings(
+    const ResolvedSystem& resolved, const std::array<int, 3>& local_shape,
+    const std::array<int, 3>& global_offsets,
+    const std::vector<FieldBinding>& bindings, void* mpi_comm = nullptr);
+
+/**
+ * \brief Validate and borrow external buffers in canonical spectral slot order.
+ *
+ * The returned Fields alias the supplied buffers and retain any lifetime
+ * tokens. No full-field import or export copy is made. The caller must keep
+ * caller-owned buffers alive and synchronize them around execution.
+ *
+ * \param resolved Immutable assembled physics and canonical field roles.
+ * \param local_shape Expected local `(Nx, Ny, Nz)` slab extents.
+ * \param global_offsets Expected global `(ox0, oy0, oz0)` slab origin.
+ * \param bindings External buffers in any order.
+ * \param mpi_comm Opaque communicator; nullptr uses the Runtime communicator.
+ * \return One borrowed Field per canonical slot.
+ * \throws std::runtime_error Uniformly when any rank has an invalid binding.
+ */
+std::vector<Field<double>> borrowSpectralFields(
+    const ResolvedSystem& resolved, const std::array<int, 3>& local_shape,
+    const std::array<int, 3>& global_offsets,
+    const std::vector<FieldBinding>& bindings, void* mpi_comm = nullptr);
 
 /**
  * \brief Assemble an owning `SpectralModel` from an immutable `ResolvedSystem`.

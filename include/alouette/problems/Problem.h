@@ -12,10 +12,48 @@
 #include "alouette/problems/PostProcessing.h"
 
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace alouette {
+
+/**
+ * \brief Explicit, caller-owned MPI execution context for embedded problems.
+ *
+ * The context is a borrowed opaque `MPI_Comm` handle. It never falls back to
+ * `MPI_COMM_WORLD`, duplicates the communicator, or finalizes MPI. The caller
+ * must keep the communicator alive until every problem, model, plan,
+ * diagnostic, and cell using it has been destroyed. All collectives made by
+ * an object constructed with this context are scoped to exactly this
+ * communicator.
+ */
+class ExecutionContext {
+ public:
+  /**
+   * \brief Borrow an explicit communicator.
+   * \param mpi_comm Non-null opaque `MPI_Comm` handle owned by the caller.
+   * \throws std::invalid_argument If `mpi_comm` is null.
+   */
+  explicit ExecutionContext(void* mpi_comm) : mpi_comm_(mpi_comm) {
+    if (mpi_comm_ == nullptr) {
+      throw std::invalid_argument(
+          "ExecutionContext: an explicit non-null communicator is required");
+    }
+  }
+
+  /// \return The borrowed opaque communicator handle.
+  void* mpiComm() const noexcept { return mpi_comm_; }
+
+  /// \return False; communicator ownership remains with the caller.
+  bool ownsMpiComm() const noexcept { return false; }
+
+  /// \return Number of ranks in the live borrowed communicator (noncollective).
+  int size() const;
+
+ private:
+  void* mpi_comm_;
+};
 
 /**
  * \brief Outcome of a single `Problem::solve()` or `Coupling::execute()` call.

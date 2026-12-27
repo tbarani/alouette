@@ -210,12 +210,14 @@ struct HostFieldFftImpl final : FieldFft::ImplBase {
   void forward(const Field<double>& in, Field<std::complex<double>>& out,
                const std::array<int, 3>& real_shape,
                const std::array<int, 3>& spectral_shape, bool guarded) override {
+    std::complex<double>* output = nullptr;
     auto prepare = [&] {
       if (in.shape3() != real_shape || out.shape3() != spectral_shape) {
         throw std::invalid_argument("FieldFft::forward: field shapes do not match plan");
       }
       detail::FieldAccess::check<Exec>(in);
       detail::FieldAccess::check<Exec>(out);
+      output = out.hostData();
       if (plan->isR2c()) {
         std::copy_n(in.hostData(), in.size(), real_scratch.data());
       } else {
@@ -233,9 +235,9 @@ struct HostFieldFftImpl final : FieldFft::ImplBase {
     }
     exec.fence();
     if (plan->isR2c()) {
-      plan->forwardR2c(real_scratch.data(), out.hostData(), host_workspace.data());
+      plan->forwardR2c(real_scratch.data(), output, host_workspace.data());
     } else {
-      plan->forwardC2c(host_spectral_scratch.data(), out.hostData(), host_workspace.data());
+      plan->forwardC2c(host_spectral_scratch.data(), output, host_workspace.data());
     }
     detail::FieldAccess::markWritten<Exec>(out);
   }
@@ -243,12 +245,14 @@ struct HostFieldFftImpl final : FieldFft::ImplBase {
   void inverse(const Field<std::complex<double>>& in, Field<double>& out,
                const std::array<int, 3>& real_shape,
                const std::array<int, 3>& spectral_shape, bool guarded) override {
+    double* output = nullptr;
     auto prepare = [&] {
       if (in.shape3() != spectral_shape || out.shape3() != real_shape) {
         throw std::invalid_argument("FieldFft::inverse: field shapes do not match plan");
       }
       detail::FieldAccess::check<Exec>(in);
       detail::FieldAccess::check<Exec>(out);
+      output = out.hostData();
       std::copy_n(in.hostData(), in.size(), host_spectral_scratch.data());
     };
     if (guarded) {
@@ -258,11 +262,11 @@ struct HostFieldFftImpl final : FieldFft::ImplBase {
     }
     exec.fence();
     if (plan->isR2c()) {
-      plan->backwardR2c(host_spectral_scratch.data(), out.hostData(), host_workspace.data());
+      plan->backwardR2c(host_spectral_scratch.data(), output, host_workspace.data());
     } else {
       plan->backwardC2c(host_spectral_scratch.data(), host_inverse_scratch.data(),
                         host_workspace.data());
-      double* dst = out.hostData();
+      double* dst = output;
       const std::size_t n = out.size();
       for (std::size_t i = 0; i < n; ++i) {
         dst[i] = host_inverse_scratch[i].real();
@@ -412,7 +416,7 @@ struct DeviceFieldFftImpl final : FieldFft::ImplBase {
 
 FieldFft::FieldFft(FftKind kind, std::array<int, 3> shape, void* mpi_comm,
                    ExecutionKind execution, DeviceTransport transport)
-    : kind_(kind), execution_(execution) {
+    : kind_(kind), execution_(execution), global_shape_(shape), mpi_comm_(mpi_comm) {
   if (!Runtime::usable() || mpi_comm == nullptr) {
     throw std::invalid_argument("FieldFft: initialize Runtime and provide a communicator");
   }

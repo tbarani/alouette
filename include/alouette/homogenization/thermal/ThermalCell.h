@@ -13,11 +13,15 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
+#include "alouette/homogenization/TensorResult.h"
 #include "alouette/homogenization/thermal/GreenOperator.h"
 
 #include <array>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace alouette {
@@ -34,6 +38,81 @@ namespace thermal {
  * rejects it.
  */
 enum class FaceRule { HarmonicMean, ArithmeticMean };
+
+/**
+ * \brief Typed result of a full unit-gradient conductivity sweep.
+ *
+ * Entry \verbatim (i, j) = <J_i^(j)> \endverbatim is row-major in a 3x3
+ * array: row \c i is the mean current component and column \c j is the unit
+ * macroscopic gradient \c E = e_j. The current is \verbatim J = K eps \endverbatim,
+ * not the physical heat flux \verbatim q = -J \endverbatim. Values therefore
+ * carry conductivity units relative to the input tensor and unit gradient.
+ * Component order is x, y, z. In 2D only the x/y rows and columns exist; the
+ * unused z entries are zero and \c operator() refuses them.
+ *
+ * \c values is engaged only when every required column converged. A failed or
+ * partially attempted sweep returns \c converged == false and no tensor value,
+ * so no earlier or partial matrix can be mistaken for a converged result.
+ * \c iterations is the sum over attempted columns, \c residual is their
+ * maximum monitor value, and \c columns stores each column's own evidence.
+ * The stored tensor is an effective secant (`TensorKind::Secant`).
+ */
+struct ConductivityResult {
+  /// Dimensionality of the cell (2 or 3).
+  int dimension{0};
+  /// True only when all required columns converged and \c values is engaged.
+  bool converged{false};
+  /// Sum of outer iterations over attempted columns.
+  int iterations{0};
+  /// Maximum final monitor over attempted columns; infinity if none ran.
+  double residual{std::numeric_limits<double>::infinity()};
+  /// The kind of the stored effective tensor.
+  TensorKind kind{TensorKind::Secant};
+  /// Row-major 3x3 tensor, engaged only for a fully converged sweep.
+  std::optional<std::array<double, 9>> values;
+  /// Evidence indexed by load axis; inactive or unattempted columns are marked.
+  std::array<SolveEvidence, 3> columns{};
+
+  /**
+   * \brief Read one conductivity entry from a converged result.
+   * \param row Mean-current component (0 .. dimension - 1).
+   * \param column Applied unit-gradient axis (0 .. dimension - 1).
+   * \return The entry \verbatim <J_row^(column)> \endverbatim.
+   * \throws std::logic_error If the sweep did not fully converge.
+   * \throws std::out_of_range If either component is inactive or invalid.
+   */
+  double operator()(int row, int column) const {
+    if (!values.has_value()) {
+      throw std::logic_error(
+          "ConductivityResult: no converged conductivity tensor is available");
+    }
+    if (row < 0 || row >= dimension || column < 0 || column >= dimension) {
+      throw std::out_of_range(
+          "ConductivityResult: component outside the active dimensionality");
+    }
+    return (*values)[static_cast<std::size_t>(row * 3 + column)];
+  }
+
+  /// \brief Whether a consistent tangent is available from this linear result.
+  /// \return True exactly when a fully converged tensor is available.
+  bool hasConsistentTangent() const noexcept { return values.has_value(); }
+
+  /**
+   * \brief Read the consistent tangent of the linear cell problem.
+   *
+   * Conductivity is frozen during a cell solve, so the effective secant and
+   * the tangent with respect to macroscopic gradient are identical.
+   *
+   * \param row Mean-current component.
+   * \param column Applied unit-gradient axis.
+   * \return The same entry as \c operator()(row, column).
+   * \throws std::logic_error If no fully converged tensor is available.
+   * \throws std::out_of_range If either component is inactive or invalid.
+   */
+  double consistentTangent(int row, int column) const {
+    return (*this)(row, column);
+  }
+};
 
 /**
  * \brief The M4 solver: the steady scalar cell problem
@@ -239,8 +318,61 @@ class ThermalCell {
   bool solve(int max_iter, double eta_tol);
 
   /**
+   * \brief Solve every independent unit-gradient column and return a typed tensor.
+   *
+   * The cell is reused, but every load resets the iterate and Anderson history
+   * through `setAppliedGradient()`. Each column is copied immediately from
+   * `meanCurrent()`; the legacy `effective()` storage is never read, so an
+   * earlier column cannot contaminate this result. The call retains no cached
+   * tensor. A new call starts with fresh evidence and publishes `values` only
+   * after all `d()` columns converge. On a budget-exhausted column it returns
+   * immediately with `converged == false`, disengaged `values`, and evidence
+   * for attempted columns only. Exceptions from load setup or solution propagate
+   * and no new result is returned.
+   *
+   * \param max_iter Maximum outer iterations for each column.
+   * \param eta_tol Convergence tolerance on each column's monitor eta.
+   * \return A value snapshot of the full tensor and per-column solve evidence.
+   * \throws std::invalid_argument If load setup refuses a component.
+   * \throws std::runtime_error If a cell solve fails collectively.
+   */
+  ConductivityResult solveConductivityTensor(int max_iter, double eta_tol) {
+    ConductivityResult out;
+    out.dimension = d_;
+    std::array<double, 9> assembled{};
+    for (int j = 0; j < d_; ++j) {
+      std::array<double, 3> load{0.0, 0.0, 0.0};
+      load[static_cast<std::size_t>(j)] = 1.0;
+      setAppliedGradient(load);
+
+      SolveEvidence evidence;
+      evidence.attempted = true;
+      evidence.converged = solve(max_iter, eta_tol);
+      evidence.iterations = iterations_;
+      evidence.residual = residual_;
+      out.columns[static_cast<std::size_t>(j)] = evidence;
+      out.iterations += evidence.iterations;
+      if (j == 0 || evidence.residual > out.residual) {
+        out.residual = evidence.residual;
+      }
+      for (int i = 0; i < d_; ++i) {
+        assembled[static_cast<std::size_t>(i * 3 + j)] =
+            mean_current_[static_cast<std::size_t>(i)];
+      }
+      if (!evidence.converged) {
+        return out;
+      }
+    }
+    out.converged = true;
+    out.values = assembled;
+    return out;
+  }
+
+  /**
    * \brief Number of outer iterations actually run (after the last solve()).
-   * \return The iteration count.
+   *
+   * Entering `solve()` resets the count to zero before validation or iteration.
+   * \return The iteration count, or zero if the last solve ran no iteration.
    */
   int iterations() const { return iterations_; }
 
@@ -253,7 +385,10 @@ class ThermalCell {
    * it measured. The reported lambda* and mean current DO describe the
    * returned field (the 2026-11-09 audit, A02).
    *
-   * \return The convergence monitor's final value.
+   * Entering `solve()` resets the monitor to positive infinity so a failed or
+   * zero-iteration call cannot reuse an earlier residual.
+   *
+   * \return The convergence monitor's final value, or infinity if none was measured.
    */
   double residual() const { return residual_; }
 

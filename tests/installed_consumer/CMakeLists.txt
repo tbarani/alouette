@@ -12,6 +12,29 @@ find_package(MPI REQUIRED)
 
 include(CTest)
 
+# Exercise embedding through the installed target, never the source tree.
+foreach(component IN ITEMS fft field tensor rve batch)
+  set(client sloth_${component})
+  add_executable(${client} ${client}.cxx)
+  target_link_libraries(${client} PRIVATE alouette::core MPI::MPI_CXX)
+  add_test(NAME embedding.${component} COMMAND ${client})
+  set_tests_properties(embedding.${component} PROPERTIES TIMEOUT 90
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(MPIEXEC_EXECUTABLE)
+    add_test(NAME embedding.${component}_mpi COMMAND ${MPIEXEC_EXECUTABLE}
+      ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:${client}> ${MPIEXEC_POSTFLAGS})
+    set_tests_properties(embedding.${component}_mpi PROPERTIES TIMEOUT 90 LABELS mpi
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
+endforeach()
+
+if(MPIEXEC_EXECUTABLE AND MPIEXEC_MAX_NUMPROCS GREATER_EQUAL 4)
+  add_test(NAME embedding.field_split_mpi COMMAND ${MPIEXEC_EXECUTABLE}
+    ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:sloth_field> ${MPIEXEC_POSTFLAGS})
+  set_tests_properties(embedding.field_split_mpi PROPERTIES TIMEOUT 90 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 add_executable(installed_legacy_test installed_legacy_test.cxx)
 target_link_libraries(installed_legacy_test PRIVATE alouette::core MPI::MPI_CXX)
 

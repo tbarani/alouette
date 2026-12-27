@@ -1136,6 +1136,26 @@ FftKind StabilizedSemiImplicit::fftKind() const noexcept {
   return step_ops_->hermitian ? FftKind::R2C : FftKind::C2C;
 }
 
+void StabilizedSemiImplicit::ensureSpectralOperators() const {
+  if (spectral_operators_) return;
+  if (execution() != ExecutionKind::Host) {
+    throw std::logic_error(
+        "StabilizedSemiImplicit::spectralOperators: Host execution is required");
+  }
+  spectral_operators_ = std::make_unique<SpectralOperators>(
+      step_ops_->fft, std::array<double, 3>{grid_.Lx, grid_.Ly, grid_.Lz});
+}
+
+SpectralOperators& StabilizedSemiImplicit::spectralOperators() {
+  ensureSpectralOperators();
+  return *spectral_operators_;
+}
+
+const SpectralOperators& StabilizedSemiImplicit::spectralOperators() const {
+  ensureSpectralOperators();
+  return *spectral_operators_;
+}
+
 std::vector<Field<double>> StabilizedSemiImplicit::stageHostState() const {
   std::vector<Field<double>> staging;
   core::collectiveGuard(mpi_comm_, "checkpoint write buffers", [&] {

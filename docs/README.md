@@ -33,6 +33,8 @@ cover extending and testing the code.
 | Fourier methods, r2c, and FFT backends | [FFT theory](THEORY_FFT.md), [heFFTe limits](HEFFTE_LIMITATION.md) |
 | Phase-field models and time integration | [Phase-field theory](THEORY_PHASE_FIELD.md) |
 | Homogenization, mapping pipeline, and voxel input | [Homogenization theory](THEORY_HOMOGENIZATION.md) |
+| SLOTH embedding priorities and acceptance tests | [Proposed development contract](SLOTH_INTEGRATION_CONTRACT.md) |
+| SLOTH Host examples and downstream checks | [Installed-package verification](SLOTH_HOST_VERIFICATION.md) |
 | Architecture, conventions, and verification | [Implementation guide](IMPLEMENTATION.md), [verification philosophy](PHILOSOPHY.md), [contributor notes](../AGENTS.md) |
 
 Generate the API reference with `doxygen Doxyfile` (output:

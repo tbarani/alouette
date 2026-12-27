@@ -1349,6 +1349,8 @@ Field<double> ThermalCell::flux(int axis) const {
  * \throws std::runtime_error If no applied gradient was set.
  */
 bool ThermalCell::solve(int max_iter, double eta_tol) {
+  iterations_ = 0;
+  residual_ = std::numeric_limits<double>::infinity();
   if (applied_j_ < 0) {
     throw std::runtime_error(
         "ThermalCell::solve: no applied gradient -- call "

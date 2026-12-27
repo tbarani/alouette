@@ -12,6 +12,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
+#include "alouette/fft/SpectralOperators.h"
 // Retained for callers relying on CheckpointInfo/CheckpointRestartOptions/writeCheckpoint transitively.
 #include "alouette/io/Checkpoint.h"
 #include "alouette/models/Model.h"
@@ -167,6 +168,27 @@ class StabilizedSemiImplicit {
 
   /// \return The FFT representation (R2C or C2C).
   FftKind fftKind() const noexcept;
+
+  /**
+   * \brief Access reusable operators bound to this solver's live FFT plan.
+   *
+   * The first call on every rank collectively allocates the Host scratch;
+   * subsequent calls reuse it. No additional FFT plan is created.
+   *
+   * \return Mutable operators whose lifetime is bounded by this solver.
+   * \throws std::logic_error If this solver uses Device execution.
+   */
+  SpectralOperators& spectralOperators();
+
+  /**
+   * \brief Read-only access to the live solver spectral operators.
+   *
+   * The first call has the same collective Host setup as the mutable overload.
+   *
+   * \return Const operators whose lifetime is bounded by this solver.
+   * \throws std::logic_error If this solver uses Device execution.
+   */
+  const SpectralOperators& spectralOperators() const;
 
   /// \return The CUDA MPI transport policy resolved at construction.
   CudaTransport cudaTransport() const noexcept { return cuda_transport_; }
@@ -851,6 +873,10 @@ class StabilizedSemiImplicit {
 
  private:
   mutable std::unique_ptr<detail::StepOpsBase> step_ops_;
+  /// Lazy Host-only facade bound to step_ops_->fft; destroyed before step_ops_.
+  mutable std::unique_ptr<SpectralOperators> spectral_operators_;
+  /// Collectively initialize the lazy facade on first public access.
+  void ensureSpectralOperators() const;
   CudaTransport cuda_transport_ = CudaTransport::Staged;
   bool distributed_cuda_ = false;
 

@@ -12,8 +12,12 @@
 #include "alouette/core/FieldState.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 #include "alouette/problems/Problem.h"
 
+#include <cstddef>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -55,6 +59,7 @@ class HomogenizationProblem final : public Problem {
                         HomogenizationKind kind,
                         ExecutionKind execution = ExecutionKind::Host,
                         void* mpi_comm = nullptr);
+  ~HomogenizationProblem() override;
 
   /**
    * \brief Select the phase field and coexistence composition pair `(phi0, phi1)`.
@@ -128,6 +133,79 @@ class HomogenizationProblem final : public Problem {
   void initialize(FieldState& state) override;
 
   /**
+   * \brief Prepare persistent thermal mapping and cell plans without solving.
+   *
+   * The accepted field is read-only. Repeated calls reuse the existing map and
+   * cell; conductivity refreshes use `ThermalCell::updateConductivity` and do
+   * not rebuild their FFT backends.
+   * \param state Accepted field state supplying the phase field.
+   */
+  void prepare(const FieldState& state);
+
+  /**
+   * \brief Capture accepted homogenization state before a trial.
+   * \param state Accepted field state.
+   * \param dt Proposed trial step; must be positive and finite.
+   */
+  void beginTrial(const FieldState& state, double dt);
+
+  /**
+   * \brief Override phase conductivities for the active trial.
+   *
+   * The values are used by the next homogenization call. They become accepted
+   * only on commit; reject restores the previous mapping.
+   * \param prop0 Phase-0 positive finite conductivity.
+   * \param prop1 Phase-1 positive finite conductivity.
+   */
+  void setTrialConductivity(double prop0, double prop1);
+
+  /**
+   * \brief Supply an already mapped Host conductivity field for the active trial.
+   *
+   * This bypasses phase-property interpolation for the next homogenization
+   * call and uses the existing cell update hook without rebuilding FFT plans.
+   * \param conductivity Caller-mapped local Host conductivity slab.
+   */
+  void setTrialConductivity(const Field<double>& conductivity);
+
+  /**
+   * \brief Invalidate pending homogenization after the working state advances.
+   *
+   * Collective over the problem communicator. The next commit requires a new
+   * homogenization call.
+   * \throws std::logic_error If no trial is active.
+   */
+  void invalidateTrialEvaluation();
+
+  /**
+   * \brief Collectively verify that pending state is ready to publish.
+   * \throws std::logic_error If a conductivity override has not been homogenized.
+   */
+  void validateTrialCommit() const;
+
+  /// \copydoc Problem::update
+  void update(FieldState& state) override;
+  /// \copydoc Problem::revert
+  void revert(FieldState& state) override;
+
+  /**
+   * \brief Check that this problem and a coupling driver use congruent communicators.
+   * \param coupling_comm Opaque communicator on which the coupling executes.
+   */
+  void validateCouplingCommunicator(void* coupling_comm) const;
+
+  /// \return The resolved opaque communicator used by maps and cells.
+  void* mpiComm() const noexcept;
+  /// \return The configured execution space.
+  ExecutionKind execution() const noexcept;
+  /// \return The configured homogenization kind.
+  HomogenizationKind kind() const noexcept;
+  /// \return Cumulative persistent phase-map constructions.
+  std::size_t phaseMapConstructionCount() const noexcept;
+  /// \return Cumulative persistent thermal-cell constructions.
+  std::size_t thermalCellConstructionCount() const noexcept;
+
+  /**
    * \brief Run homogenization on cadence steps and record effective tensor metrics.
    *
    * Optional `solver_params_` overrides: `"max_iter"` (default 500),
@@ -151,7 +229,62 @@ class HomogenizationProblem final : public Problem {
    */
   const std::vector<double>& lastEffectiveTensor() const noexcept;
 
+  /**
+   * \brief Effective tensor produced by the active trial, or the accepted tensor.
+   *
+   * Unlike `lastEffectiveTensor()`, this exposes the pending value for an
+   * accept/reject decision without publishing it as accepted state.
+   */
+  const std::vector<double>& trialEffectiveTensor() const noexcept;
+
+  /**
+   * \brief Accepted typed conductivity result, including failure evidence.
+   * \return The latest accepted result.
+   * \throws std::logic_error If no thermal sweep has completed or the kind is not thermal.
+   */
+  const homogenization::thermal::ConductivityResult&
+  acceptedConductivityResult() const;
+
+  /**
+   * \brief Pending typed conductivity result for the active trial.
+   * \return The pending result, or the accepted result between trials.
+   * \throws std::logic_error If no thermal sweep has completed or the kind is not thermal.
+   */
+  const homogenization::thermal::ConductivityResult&
+  trialConductivityResult() const;
+
  private:
+  void* problemCommunicator() const;
+  Field<double> mapConductivity(const FieldState& state, long* band_voxels,
+                                long* fallback_voxels);
+  void refreshThermalCell(const FieldState& state, long* band_voxels,
+                          long* fallback_voxels);
+
+  struct Trial {
+    int accepted_step_count{0};
+    int pending_step_count{0};
+    SolveReport accepted_report;
+    SolveReport pending_report;
+    /// True after a solve call in this trial, including an intentional cadence
+    /// skip.
+    bool pending_evaluated{false};
+    std::vector<double> accepted_tensor;
+    std::vector<double> pending_tensor;
+    std::optional<homogenization::thermal::ConductivityResult>
+        accepted_conductivity_result;
+    std::optional<homogenization::thermal::ConductivityResult>
+        pending_conductivity_result;
+    std::unique_ptr<Field<double>> accepted_conductivity;
+    double accepted_lambda_ref{0.0};
+    std::unique_ptr<Field<double>> conductivity_override;
+    bool has_property_override{false};
+    double prop0{0.0};
+    double prop1{0.0};
+    bool conductivity_dirty{false};
+    bool accepted_conductivity_from_caller{false};
+    bool pending_conductivity_from_caller{false};
+  };
+
   std::string name_;
   SpectralGrid grid_;
   HomogenizationKind kind_;
@@ -178,6 +311,18 @@ class HomogenizationProblem final : public Problem {
   int step_count_{0};
   bool mgis_host_only_guard_{false};
   std::vector<double> last_effective_tensor_;
+  std::optional<homogenization::thermal::ConductivityResult>
+      last_conductivity_result_;
+
+  std::unique_ptr<homogenization::composite::PhaseFieldMap> phase_map_;
+  std::unique_ptr<homogenization::thermal::ThermalCell> thermal_cell_;
+  std::unique_ptr<Field<double>> thermal_conductivity_;
+  bool conductivity_from_caller_{false};
+  FftKind thermal_fft_kind_{FftKind::R2C};
+  bool thermal_fft_initialized_{false};
+  std::size_t phase_map_construction_count_{0};
+  std::size_t thermal_cell_construction_count_{0};
+  std::unique_ptr<Trial> trial_;
 };
 
 }  // namespace alouette

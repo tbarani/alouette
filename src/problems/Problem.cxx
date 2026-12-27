@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/problems/Problem.h"
+#include "../core/MpiComm.h"
 
 #include <nlohmann/json.hpp>
 
@@ -13,6 +14,12 @@
 #include <utility>
 
 namespace alouette {
+
+int ExecutionContext::size() const {
+  int count = 0;
+  MPI_Comm_size(core::toMpiComm(mpi_comm_), &count);
+  return count;
+}
 
 void Problem::initialize(FieldState& /*state*/) {}
 

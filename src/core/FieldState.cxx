@@ -31,6 +31,27 @@ FieldResidency residencyFor(ExecutionKind execution) {
   throw std::invalid_argument("FieldState: unknown ExecutionKind");
 }
 
+void checkBindingGeometry(const FieldBinding& binding,
+                          const CoefficientGrid& geometry,
+                          FieldResidency residency) {
+  const std::array<int, 3> expected_shape{geometry.local_nx, geometry.local_ny,
+                                          geometry.local_nz};
+  const std::array<int, 3> expected_offsets{geometry.ox0, geometry.oy0,
+                                            geometry.oz0};
+  if (binding.extents != expected_shape || binding.offsets != expected_offsets) {
+    throw std::invalid_argument(
+        "FieldState::bindField: binding extents or offsets do not match geometry");
+  }
+  if (binding.scalar_type != FieldScalarType::Float64) {
+    throw std::invalid_argument(
+        "FieldState::bindField: FieldState bindings must contain double values");
+  }
+  if (binding.residency != residency) {
+    throw std::invalid_argument(
+        "FieldState::bindField: binding residency does not match state residency");
+  }
+}
+
 }  // namespace
 
 FieldState::FieldState(const SpectralGrid& grid, ExecutionKind execution,
@@ -71,6 +92,56 @@ void FieldState::addField(const std::string& name, bool with_history) {
   const std::size_t slot = entries_.size();
   entries_.push_back(std::move(entry));
   index_.emplace(name, slot);
+}
+
+void FieldState::bindField(const FieldBinding& binding) {
+  if (binding.name.empty()) {
+    throw std::invalid_argument(
+        "FieldState::bindField: field name must not be empty");
+  }
+  checkBindingGeometry(binding, geometry_, residency_);
+  const auto it = index_.find(binding.name);
+  if (it == index_.end()) {
+    Entry entry;
+    entry.name = binding.name;
+    entry.current = std::make_unique<Field<double>>(binding);
+    entry.binding = binding;
+    entry.borrowed = true;
+    const std::size_t slot = entries_.size();
+    entries_.push_back(std::move(entry));
+    index_.emplace(binding.name, slot);
+    return;
+  }
+  Entry& entry = entries_[it->second];
+  if (entry.previous) {
+    throw std::logic_error(
+        "FieldState::bindField: cannot rebind a field with history");
+  }
+  entry.current->rebind(binding);
+  entry.binding = binding;
+  entry.borrowed = true;
+}
+
+void FieldState::rebindField(const FieldBinding& binding) {
+  if (index_.find(binding.name) == index_.end()) {
+    throw std::out_of_range("FieldState::rebindField: unknown field '" +
+                            binding.name + "'");
+  }
+  bindField(binding);
+}
+
+bool FieldState::isBorrowed(const std::string& name) const noexcept {
+  const auto it = index_.find(name);
+  return it != index_.end() && entries_[it->second].borrowed;
+}
+
+const FieldBinding& FieldState::binding(const std::string& name) const {
+  const Entry& entry = findEntry(name);
+  if (!entry.borrowed) {
+    throw std::logic_error("FieldState::binding: field '" + name +
+                           "' is not borrowed");
+  }
+  return entry.binding;
 }
 
 bool FieldState::hasField(const std::string& name) const noexcept {

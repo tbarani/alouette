@@ -127,7 +127,7 @@ struct Context {
 template <class Exec>
 detail::CellPointers<kMaxFields> inputPointers(
     const ConstFields& state,
-    std::array<detail::RealView<Exec>, kMaxFields>& views) {
+    std::array<detail::ConstRealView<Exec>, kMaxFields>& views) {
   detail::CellPointers<kMaxFields> pointers{};
   for (std::size_t a = 0; a < state.size(); ++a) {
     views[a] = detail::FieldAccess::view<Exec>(state[a].get(), true);
@@ -167,7 +167,7 @@ detail::WritePointers<kMaxFields> outputPointers(
 template <class Exec>
 detail::FluxPointers<kMaxFields * kMaxComponents> fluxPointers(
     const ConstFields& grad, const Fields& flux,
-    std::array<detail::RealView<Exec>, kMaxFields * kMaxComponents>& gradient_views,
+    std::array<detail::ConstRealView<Exec>, kMaxFields * kMaxComponents>& gradient_views,
     std::array<detail::RealView<Exec>, kMaxFields * kMaxComponents>& flux_views) {
   detail::FluxPointers<kMaxFields * kMaxComponents> pointers{};
   // The flat index IS the `a * dim + c` index of the Field sets, so the kernel
@@ -275,7 +275,7 @@ void fissionGasBulk(const Parameters& physics, const double* gamma_ptr,
   const std::size_t count = out.size();
   int failure = 0;
   if (count > 0) {
-    std::array<detail::RealView<Exec>, kMaxFields> state_views;
+    std::array<detail::ConstRealView<Exec>, kMaxFields> state_views;
     const auto inputs = inputPointers<Exec>(state, state_views);
     detail::RealView<Exec> destination =
         detail::FieldAccess::view<Exec>(out, false);
@@ -354,7 +354,7 @@ bool fissionGasDerived(const Parameters& physics, const double* gamma_ptr,
   const std::size_t count = out.size();
   int failure = 0;
   if (count > 0) {
-    std::array<detail::RealView<Exec>, kMaxFields> state_views;
+    std::array<detail::ConstRealView<Exec>, kMaxFields> state_views;
     const auto inputs = inputPointers<Exec>(state, state_views);
     detail::RealView<Exec> destination =
         detail::FieldAccess::view<Exec>(out, false);
@@ -434,7 +434,7 @@ void fissionGasExplicitRhs(const Parameters& physics, const double* gamma_ptr,
   const std::size_t count = rates[0].get().size();
   int failure = 0;
   if (count > 0) {
-    std::array<detail::RealView<Exec>, kMaxFields> state_views;
+    std::array<detail::ConstRealView<Exec>, kMaxFields> state_views;
     std::array<detail::RealView<Exec>, kMaxFields> rate_views;
     const auto inputs = inputPointers<Exec>(state, state_views);
     const auto outputs = outputPointers<Exec>(rates, rate_views);
@@ -511,8 +511,8 @@ void fissionGasFlux(const Parameters& physics, const double* gamma_ptr,
   const std::size_t count = state[0].get().size();
   int failure = 0;
   if (count > 0) {
-    std::array<detail::RealView<Exec>, kMaxFields> state_views;
-    std::array<detail::RealView<Exec>, kMaxFields * kMaxComponents>
+    std::array<detail::ConstRealView<Exec>, kMaxFields> state_views;
+    std::array<detail::ConstRealView<Exec>, kMaxFields * kMaxComponents>
         gradient_views;
     std::array<detail::RealView<Exec>, kMaxFields * kMaxComponents> flux_views;
     const auto inputs = inputPointers<Exec>(state, state_views);

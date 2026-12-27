@@ -192,6 +192,10 @@ bool SpectralEvolutionProblem::usesEquationSystem() const noexcept {
   return dynamic_cast<const SpectralModel*>(model_.get()) != nullptr;
 }
 
+const SpectralModel* SpectralEvolutionProblem::spectralModel() const noexcept {
+  return dynamic_cast<const SpectralModel*>(model_.get());
+}
+
 void* SpectralEvolutionProblem::problemCommunicator() const {
   return mpi_comm_ ? mpi_comm_ : Runtime::mpiComm();
 }
@@ -283,6 +287,7 @@ void SpectralEvolutionProblem::ensureSolver(double initial_dt) {
     next->setDealiasing(params.get<bool>("dealiasing"));
   }
   solver_ = std::move(next);
+  ++solver_construction_count_;
 }
 
 void SpectralEvolutionProblem::validateStateFields(
@@ -333,6 +338,8 @@ void SpectralEvolutionProblem::beginTrial(const FieldState& state, double dt) {
       next = std::make_unique<Trial>();
       next->time = solver_->time();
       next->dt = solver_->dt();
+      next->substeps = solver_->substeps();
+      next->pending_substeps = next->substeps;
       const auto [nx, ny, nz] = solver_->localShape();
       for (int a = 0; a < model_->nFields(); ++a) {
         const auto& field = solver_->field(a);
@@ -360,9 +367,37 @@ void SpectralEvolutionProblem::beginTrial(const FieldState& state, double dt) {
 void SpectralEvolutionProblem::restoreSolverTrial() {
   solver_->setDt(trial_->dt);
   solver_->setTime(trial_->time);
+  solver_->setSubsteps(trial_->pending_substeps);
   if (auto* abm = dynamic_cast<AdamsBashforthMoulton*>(solver_.get())) {
     abm->restoreTrialHistory();
   }
+}
+
+void SpectralEvolutionProblem::setTrialSubsteps(int nsub) {
+  void* comm = problemCommunicator();
+  int root_nsub = nsub;
+  MPI_Bcast(&root_nsub, 1, MPI_INT, 0, core::toMpiComm(comm));
+  core::collectiveGuard(comm, "SpectralEvolutionProblem::setTrialSubsteps", [&] {
+    if (!usesEquationSystem()) {
+      throw std::logic_error(
+          "SpectralEvolutionProblem: substeps require an assembled trial");
+    }
+    if (!trial_) {
+      throw std::logic_error(
+          "SpectralEvolutionProblem: substeps require an active assembled trial");
+    }
+    if (nsub != root_nsub) {
+      throw std::invalid_argument(
+          "SpectralEvolutionProblem: ranks disagree on trial substeps");
+    }
+    if (nsub < 1) {
+      throw std::invalid_argument(
+          "SpectralEvolutionProblem: trial substeps must be >= 1");
+    }
+  });
+  // No rank mutates its solver or pending trial before uniform validation.
+  solver_->setSubsteps(root_nsub);
+  trial_->pending_substeps = root_nsub;
 }
 
 void SpectralEvolutionProblem::update(FieldState&) {
@@ -377,6 +412,7 @@ void SpectralEvolutionProblem::update(FieldState&) {
 
 void SpectralEvolutionProblem::revert(FieldState& state) {
   if (trial_) {
+    trial_->pending_substeps = trial_->substeps;
     restoreSolverTrial();
     std::size_t evolved = 0;
     for (int a = 0; a < model_->nFields(); ++a) {
@@ -671,6 +707,14 @@ ExecutionKind SpectralEvolutionProblem::execution() const noexcept {
   return execution_;
 }
 
+void* SpectralEvolutionProblem::mpiComm() const noexcept {
+  return solver_ ? solver_->mpiComm() : problemCommunicator();
+}
+
+std::size_t SpectralEvolutionProblem::solverConstructionCount() const noexcept {
+  return solver_construction_count_;
+}
+
 DeviceTransport SpectralEvolutionProblem::transport() const {
   return solver_ ? solver_->cudaTransport()
                  : parseTransport(effectiveIntegratorParams());
@@ -682,6 +726,18 @@ const StabilizedSemiImplicit& SpectralEvolutionProblem::solver() const {
         "SpectralEvolutionProblem::solver: solver has not been initialized");
   }
   return *solver_;
+}
+
+double SpectralEvolutionProblem::acceptedTime() const {
+  if (!solver_) {
+    throw std::logic_error(
+        "SpectralEvolutionProblem::acceptedTime: solver has not been initialized");
+  }
+  return trial_ ? trial_->time : solver_->time();
+}
+
+double SpectralEvolutionProblem::trialTime() const {
+  return solver().time();
 }
 
 }  // namespace alouette

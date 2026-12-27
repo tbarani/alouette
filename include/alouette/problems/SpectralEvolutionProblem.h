@@ -15,11 +15,14 @@
 #include "alouette/problems/Problem.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace alouette {
+
+class SpectralModel;
 
 /**
  * \brief Periodic Fourier-spectral evolution `Problem` wrapping
@@ -114,6 +117,9 @@ class SpectralEvolutionProblem final : public Problem {
   /// \return Whether the model uses the immutable assembled-equation path.
   bool usesEquationSystem() const noexcept;
 
+  /// \return The assembled model, or null for a legacy model.
+  const SpectralModel* spectralModel() const noexcept;
+
   /**
    * \brief Check that the solver and coupling use congruent communicators.
    * FieldState has no MPI provenance; its geometry and slab are checked separately.
@@ -127,6 +133,12 @@ class SpectralEvolutionProblem final : public Problem {
    * \param dt Proposed timestep.
    */
   void beginTrial(const FieldState& state, double dt);
+
+  /**
+   * \brief Set the substep count for the active trial without rebuilding plans.
+   * \param nsub Number of internal updates per outer step (`>= 1`).
+   */
+  void setTrialSubsteps(int nsub);
 
   /// \copydoc Problem::update
   void update(FieldState& state) override;
@@ -165,6 +177,18 @@ class SpectralEvolutionProblem final : public Problem {
   ExecutionKind execution() const noexcept;
 
   /**
+   * \brief Return the communicator resolved for this problem and its solver.
+   * \return Opaque `MPI_Comm`; never null after solver construction.
+   */
+  void* mpiComm() const noexcept;
+
+  /**
+   * \brief Count solver/plan-owning constructions, including replaced solvers.
+   * \return Cumulative count; retries of an existing solver do not increment it.
+   */
+  std::size_t solverConstructionCount() const noexcept;
+
+  /**
    * \brief Return the effective device MPI buffer transport policy.
    * \return Resolved `DeviceTransport` (`Staged` or `Aware`).
    */
@@ -176,6 +200,18 @@ class SpectralEvolutionProblem final : public Problem {
    * \throws std::logic_error If the solver has not been constructed yet.
    */
   const StabilizedSemiImplicit& solver() const;
+
+  /**
+   * \brief Return the accepted micro clock, excluding any active trial.
+   * \return Accepted solver time.
+   */
+  double acceptedTime() const;
+
+  /**
+   * \brief Return the live micro clock, including an active trial.
+   * \return Current solver time.
+   */
+  double trialTime() const;
 
  private:
   void ensureSolver(double initial_dt);
@@ -191,6 +227,8 @@ class SpectralEvolutionProblem final : public Problem {
     std::vector<Field<double>> accepted_fields;
     double time;
     double dt;
+    int substeps;
+    int pending_substeps;
     SolveReport pending_report;
   };
 
@@ -203,6 +241,7 @@ class SpectralEvolutionProblem final : public Problem {
   std::string scheme_{"StabilizedSemiImplicit"};
   Parameters integrator_params_;
   std::unique_ptr<StabilizedSemiImplicit> solver_;
+  std::size_t solver_construction_count_{0};
   std::unique_ptr<Trial> trial_;
 };
 
