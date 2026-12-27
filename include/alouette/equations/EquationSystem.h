@@ -20,6 +20,8 @@ namespace alouette {
 
 /// Maximum number of total fields (evolved + input) in a portable kernel pack.
 inline constexpr int kMaxEquationFields = 16;
+/// Maximum number of named pointwise derived values (not solver fields).
+inline constexpr int kMaxEquationDerived = 16;
 /// Maximum number of distinct variables referenced by one scalar reaction expression.
 inline constexpr int kMaxEquationExprVars = 16;
 /// Maximum number of local reaction terms attached to a single target equation.
@@ -116,6 +118,19 @@ class EquationSystem {
                            FieldLayout layout = FieldLayout::Nonconserved);
 
   /**
+   * \brief Declare a pointwise scalar; fields, parameters and other derived names may be read.
+   * \param name Unique derived identifier.
+   * \param expr Scalar expression without spatial operators.
+   * \return Reference to `*this` for fluent chaining.
+   */
+  EquationSystem& addDerived(std::string name, std::string expr);
+
+  /// \return Named pointwise scalar definitions, sorted by name.
+  const std::map<std::string, std::string>& derivedDefinitions() const noexcept {
+    return derived_;
+  }
+
+  /**
    * \brief Bind or overwrite a named finite constant parameter.
    * \param name  Unique parameter identifier (must not shadow any field/input).
    * \param value Finite numeric parameter value.
@@ -185,6 +200,7 @@ class EquationSystem {
   std::string name_{};
   std::vector<FieldDecl> fields_{};
   std::map<std::string, double> parameters_{};
+  std::map<std::string, std::string> derived_{};
   std::vector<Equation> equations_{};
   std::vector<BulkEnergyLaw> bulk_energies_{};
   std::vector<GradientEnergyDecl> gradient_energies_{};
@@ -222,8 +238,11 @@ struct ResolvedContribution {
   std::string bulk_law_id;  ///< Referenced bulk-energy law ID (empty if unused).
   std::string bulk_law_version;  ///< Referenced bulk-energy law version tag.
   std::string var_field;  ///< Differentiation field name for bulk-derivative terms.
+  std::string transport_input;  ///< Physical gradient operand for transport.
+  double normalized_reference{0.0};  ///< Transport reference divided by the time coefficient.
   std::vector<std::string> field_deps;  ///< Referenced semantic field names.
   std::vector<int> field_dep_slots;  ///< Canonical slots matching `field_deps`.
+  std::vector<std::string> derived_deps;  ///< Direct named pointwise dependencies.
   std::map<std::string, double> param_deps;  ///< Bound parameter values used.
   std::string origin;  ///< Optional diagnostic provenance (excluded from identity).
 };

@@ -70,6 +70,7 @@ enum class ContributionKind {
   ScaledLaplacian,                  ///< Scaled Laplacian \verbatim +a * lap(g(u, params)) \endverbatim.
   BulkDerivative,                   ///< Pointwise bulk derivative \verbatim +s * df/du \endverbatim.
   ScaledLaplacianBulkDerivative,    ///< Scaled Laplacian of bulk derivative \verbatim +a * lap(df/du) \endverbatim.
+  ConservativeTransport,           ///< Divergence of a scalar-weighted field gradient.
 };
 
 /**
@@ -219,6 +220,9 @@ class Contribution {
   const ScalarRef& diffusivity() const noexcept { return diffusivity_; }
   /// \return Scalar coefficient reference (`SelfDiffusion`, `DissipativeBiharmonic`, `ScaledLaplacian`, bulk derivative terms).
   const ScalarRef& coefficient() const noexcept { return diffusivity_; }
+
+  /// \return Physical gradient operand for `ConservativeTransport`.
+  const std::string& transportInput() const noexcept { return var_field_; }
   /// \return True when this contribution stores a second multiplicative factor (e.g. `mobility * kappa`).
   bool hasFactor() const noexcept { return has_factor_; }
   /// \return Second multiplicative factor when `hasFactor()` is true, else `1.0`.
@@ -238,6 +242,7 @@ class Contribution {
   friend Contribution selfDiffusion(ScalarRef diffusivity);
   friend Contribution selfDiffusion(ScalarRef mobility, ScalarRef kappa);
   friend Contribution reaction(std::string expr, std::vector<std::string> deps);
+  friend Contribution transport(std::string input, std::string coefficient_expr, double reference);
   friend Contribution biharmonic(ScalarRef coeff);
   friend Contribution biharmonic(ScalarRef mobility, ScalarRef kappa);
   friend Contribution scaledLaplacian(ScalarRef scale, std::string expr,
@@ -283,6 +288,17 @@ Contribution selfDiffusion(ScalarRef mobility, ScalarRef kappa);
  * \return Signed local reaction contribution.
  */
 Contribution reaction(std::string expr, std::vector<std::string> deps = {});
+
+/**
+ * \brief Create a conservative scalar transport term \verbatim +div(A grad input) \endverbatim.
+ * \param input Physical field or frozen input whose filtered spectral gradient is used.
+ * \param coefficient_expr Pointwise scalar expression on filtered state (may read derived values).
+ * \param reference Optional finite nonnegative numerical reference for positive self transport.
+ *        Its Laplacian goes into the implicit symbol and is subtracted once on the filtered
+ *        explicit spectrum. It does not change the sampled flux.
+ * \return Conservative transport contribution.
+ */
+Contribution transport(std::string input, std::string coefficient_expr, double reference = 0.0);
 
 /**
  * \brief Create a dissipative biharmonic contribution \verbatim -b * lap^2(u) \endverbatim.

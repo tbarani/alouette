@@ -34,6 +34,11 @@ class StepOpsBase {
   bool use_grouped_density{false};            ///< True for assembled grouped-density execution.
   std::vector<ReactionGroupPackPod> density_groups;  ///< Lowered density groups in canonical order.
   std::vector<BulkLawPod> bulk_laws;  ///< Lowered bulk free-energy laws declared once per system.
+  std::vector<BoundScalarExprPod> derived_exprs;  ///< Ordered stage derived definitions.
+  unsigned stage_derived_mask{0};  ///< Derived slots needed by density groups.
+  std::vector<Field<double>> derived_scratch;  ///< Reused pointwise stage slabs.
+  std::vector<TransportPod> transport_terms;  ///< Ordered flux addends (assembled path).
+  double transport_reference[kMaxEquationFields]{};  ///< Explicit compensation magnitude per target.
   int slot_group_offset[kMaxEquationFields]{};  ///< First group index per canonical slot.
   int slot_group_count[kMaxEquationFields]{};   ///< Number of groups per canonical slot.
   mutable std::size_t executed_forwards{0};   ///< Instrumented forward FFT calls.

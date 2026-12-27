@@ -143,6 +143,8 @@ const char* contributionKindName(ContributionKind kind) noexcept {
       return "bulk_derivative";
     case ContributionKind::ScaledLaplacianBulkDerivative:
       return "scaled_laplacian_bulk_derivative";
+    case ContributionKind::ConservativeTransport:
+      return "conservative_transport";
   }
   return "unknown";
 }
@@ -320,8 +322,16 @@ std::string buildPhysicsDefinition(const detail::ResolvedSystemData& data) {
         if (term.kind == ContributionKind::ScaledLaplacian) {
           t["coefficient"] = cleanZero(term.coefficient);
         }
+        if (term.kind == ContributionKind::ConservativeTransport) {
+          t["input"] = term.transport_input;
+          t["reference"] = term.coefficient;
+          t["normalizedReference"] = term.normalized_reference;
+        }
         t["expr"] = term.expr;
         t["fieldDeps"] = term.field_deps;
+        if (!term.derived_deps.empty()) {
+          t["derivedDeps"] = term.derived_deps;
+        }
         nlohmann::json pvals = nlohmann::json::object();
         for (const auto& [pname, pval] : term.param_deps) {
           pvals[pname] = cleanZero(pval);
@@ -361,6 +371,17 @@ std::string buildPhysicsDefinition(const detail::ResolvedSystemData& data) {
       });
     }
     doc["bulkEnergies"] = std::move(bulk_json);
+  }
+  if (!data.derived_identity.empty()) {
+    auto defs = nlohmann::json::object();
+    for (const auto& [name, definition] : data.derived_identity) {
+      defs[name] = {{"expr", definition.first}, {"paramValues", definition.second}};
+    }
+    doc["derived"] = std::move(defs);
+    doc["derivedEvaluation"] = "filtered_stage_inputs_full_state_output_v1";
+  }
+  if (!data.transport_terms.empty()) {
+    doc["transportEvaluation"] = "filtered_gradient_filtered_flux_filtered_reference_v1";
   }
   return canonicalPhysicsDefinition(doc.dump());
 }
@@ -463,6 +484,15 @@ Contribution reaction(std::string expr, std::vector<std::string> deps) {
   c.sign_ = kOne;
   c.expr_ = std::move(expr);
   c.deps_ = std::move(deps);
+  return c;
+}
+
+Contribution transport(std::string input, std::string coefficient_expr, double reference) {
+  Contribution c;
+  c.kind_ = ContributionKind::ConservativeTransport;
+  c.var_field_ = std::move(input);
+  c.expr_ = std::move(coefficient_expr);
+  c.diffusivity_ = ScalarRef(reference);
   return c;
 }
 
@@ -569,6 +599,13 @@ EquationSystem& EquationSystem::addInput(std::string name, FieldLayout layout) {
 
 EquationSystem& EquationSystem::setParameter(std::string name, double value) {
   parameters_[std::move(name)] = value;
+  return *this;
+}
+
+EquationSystem& EquationSystem::addDerived(std::string name, std::string expr) {
+  if (!derived_.emplace(name, std::move(expr)).second) {
+    throw std::invalid_argument("derived['" + name + "']: duplicate derived name");
+  }
   return *this;
 }
 
@@ -758,6 +795,14 @@ std::string ResolvedSystem::planSummary() const {
     }
     out << "\n";
   }
+  if (!data_->derived_names.empty()) {
+    out << "derived (topological order):\n";
+    for (std::size_t i = 0; i < data_->derived_names.size(); ++i) {
+      out << "  " << data_->derived_names[i]
+          << ((data_->stage_derived_mask & (1u << i)) != 0 ? " [stage + output]" : " [output]")
+          << "\n";
+    }
+  }
   out << "equations (" << data_->equations.size() << "):\n";
   for (const auto& eq : data_->equations) {
     out << "  " << eq.target << " (slot " << eq.target_slot
@@ -766,6 +811,12 @@ std::string ResolvedSystem::planSummary() const {
         << " L_k2=" << cleanZero(eq.linear_coeff_k2)
         << " L_k4=" << cleanZero(eq.linear_coeff_k4)
         << " groups=" << eq.density_groups.size() << "\n";
+    for (const auto& rhs : eq.rhs) {
+      if (rhs.kind == ContributionKind::ConservativeTransport) {
+        out << "    transport: grad(" << rhs.transport_input << ") coefficient=" << rhs.expr
+            << " reference/C=" << rhs.normalized_reference << "\n";
+      }
+    }
   }
   out << "readFields:";
   for (const auto& r : data_->read_fields) {
@@ -885,6 +936,83 @@ ResolvedSystem resolve(const EquationSystem& system) {
   }
   data->n_evolved = n_evolved;
   data->n_inputs = n_inputs;
+
+  const auto& definitions = system.derivedDefinitions();
+  if (definitions.size() > kMaxEquationDerived) {
+    throw std::invalid_argument("derived: exceeds maximum derived slot capacity");
+  }
+  for (const auto& [name, expr] : definitions) {
+    const auto path = "derived['" + name + "']";
+    requireValidIdentifier(name, path);
+    if (seen_fields.contains(name) || data->parameters.contains(name)) {
+      throw std::invalid_argument(path + ": name shadows a field/input or parameter");
+    }
+    if (expr.empty()) {
+      throw std::invalid_argument(path + ".expr: expression must not be empty");
+    }
+  }
+  std::map<std::string, int> derived_slots;
+  std::vector<std::set<std::string>> derived_fields;
+  std::vector<std::string> visiting;
+  auto visit = [&](auto&& self, const std::string& name) -> int {
+    if (const auto it = derived_slots.find(name); it != derived_slots.end()) {
+      return it->second;
+    }
+    const auto path = "derived['" + name + "']";
+    if (const auto it = std::find(visiting.begin(), visiting.end(), name); it != visiting.end()) {
+      std::string cycle;
+      for (auto node = it; node != visiting.end(); ++node) {
+        cycle += *node + " -> ";
+      }
+      throw std::invalid_argument(path + ": dependency cycle: " + cycle + name);
+    }
+    visiting.push_back(name);
+    const auto& expr = definitions.at(name);
+    const auto deps = extractIdentifiers(expr);
+    if (deps.size() > kMaxEquationExprVars) {
+      throw std::invalid_argument(path + ".deps: exceeds maximum expression variables");
+    }
+    detail::BoundScalarExprPod bound{};
+    bound.n_vars = static_cast<int>(deps.size());
+    unsigned mask = 0;
+    std::set<std::string> fields;
+    std::map<std::string, double> params;
+    for (std::size_t k = 0; k < deps.size(); ++k) {
+      const auto& dep = deps[k];
+      if (const auto it = data->name_to_slot.find(dep); it != data->name_to_slot.end()) {
+        bound.field_idx[k] = it->second;
+        fields.insert(dep);
+      } else if (const auto param = data->parameters.find(dep); param != data->parameters.end()) {
+        bound.field_idx[k] = -1;
+        bound.const_val[k] = param->second;
+        params[dep] = param->second;
+      } else if (definitions.contains(dep)) {
+        const int index = self(self, dep);
+        bound.field_idx[k] = kMaxEquationFields + index;
+        mask |= data->derived_masks[index];
+        fields.insert(derived_fields[index].begin(), derived_fields[index].end());
+      } else {
+        throw std::invalid_argument(path + ".deps: unknown dependency '" + dep + "'");
+      }
+    }
+    try {
+      bound.program = ScalarExpr::compile(expr, deps).program();
+    } catch (const std::invalid_argument& err) {
+      throw std::invalid_argument(path + ".expr: " + err.what());
+    }
+    const int index = static_cast<int>(data->derived_names.size());
+    derived_slots.emplace(name, index);
+    data->derived_names.push_back(name);
+    data->derived_exprs.push_back(bound);
+    data->derived_masks.push_back(mask | (1u << index));
+    derived_fields.push_back(std::move(fields));
+    data->derived_identity[name] = {expr, std::move(params)};
+    visiting.pop_back();
+    return index;
+  };
+  for (const auto& definition : definitions) {
+    visit(visit, definition.first);
+  }
 
   // Validate and apply explicit gradient-energy declarations without conflict.
   const auto& raw_grad = system.gradientEnergies();
@@ -1051,6 +1179,13 @@ ResolvedSystem resolve(const EquationSystem& system) {
   data->slot_to_eq_index.assign(data->fields.size(), -1);
   data->linear_pack.n_fields = static_cast<int>(data->fields.size());
   std::set<std::string> read_field_set;
+  const auto require_stage_derived = [&](const detail::BoundScalarExprPod& expr) {
+    for (int v = 0; v < expr.n_vars; ++v) {
+      if (expr.field_idx[v] >= kMaxEquationFields) {
+        data->stage_derived_mask |= data->derived_masks[expr.field_idx[v] - kMaxEquationFields];
+      }
+    }
+  };
 
   for (int slot = 0; slot < static_cast<int>(data->fields.size()); ++slot) {
     const auto& rf = data->fields[static_cast<std::size_t>(slot)];
@@ -1172,6 +1307,13 @@ ResolvedSystem resolve(const EquationSystem& system) {
           rc.param_deps[dep] = pit->second;
           continue;
         }
+        if (const auto dit = derived_slots.find(dep); dit != derived_slots.end()) {
+          bound.field_idx[k] = kMaxEquationFields + dit->second;
+          rc.derived_deps.push_back(dep);
+          const auto& fields = derived_fields[dit->second];
+          read_field_set.insert(fields.begin(), fields.end());
+          continue;
+        }
         throw std::invalid_argument(rhs_base + ".deps: unknown dependency '" +
                                     dep + "'");
       }
@@ -1226,7 +1368,47 @@ ResolvedSystem resolve(const EquationSystem& system) {
         return {law_idx, arg_idx};
       };
 
-      if (c.kind() == ContributionKind::SelfDiffusion) {
+      if (c.kind() == ContributionKind::ConservativeTransport) {
+        const auto& input = c.transportInput();
+        const auto it = data->name_to_slot.find(input);
+        if (it == data->name_to_slot.end()) {
+          throw std::invalid_argument(rhs_base + ".input: " +
+              (derived_slots.contains(input) ? "gradient of derived slot '" : "unknown field '") +
+              input + (derived_slots.contains(input) ? "' is unsupported" : "'"));
+        }
+        const double reference = c.coefficient().literalValue();
+        if (!std::isfinite(reference) || reference < kZero) {
+          throw std::invalid_argument(rhs_base + ".reference: must be finite and non-negative");
+        }
+        if (reference > kZero && (it->second != slot || c.sign() < kZero)) {
+          throw std::invalid_argument(rhs_base + ".reference: requires positive self transport");
+        }
+        const double scale = c.sign() / time_coeff;
+        const double normalized = cleanZero(reference / time_coeff);
+        const double reference_sum = data->transport_reference[slot] + normalized;
+        const double linear = req.linear_coeff_k2 - normalized;
+        if (!std::isfinite(scale) || !std::isfinite(reference_sum) || !std::isfinite(linear)) {
+          throw std::invalid_argument(rhs_base + ": normalized transport coefficients must be finite");
+        }
+        const auto expr = bind_scalar_expr(c, rhs_base, rc);
+        require_stage_derived(expr);
+        data->fields[it->second].needs_gradient = true;
+        data->transport_terms.push_back({slot, it->second, !rf.has_flux, scale, expr});
+        data->fields[slot].has_flux = true;
+        data->transport_reference[slot] = reference_sum;
+        req.linear_coeff_k2 = linear;
+        rc.transport_input = input;
+        rc.coefficient = cleanZero(reference);
+        rc.normalized_coefficient = scale;
+        rc.normalized_reference = normalized;
+        if (std::find(rc.field_dep_slots.begin(), rc.field_dep_slots.end(), it->second) ==
+            rc.field_dep_slots.end()) {
+          rc.field_deps.push_back(input);
+          rc.field_dep_slots.push_back(it->second);
+        }
+        read_field_set.insert(input);
+        req.rhs.push_back(std::move(rc));
+      } else if (c.kind() == ContributionKind::SelfDiffusion) {
         double raw_d = resolveScalarRef(c.diffusivity(), data->parameters,
                                         seen_fields, rhs_base + ".coefficient");
         if (!std::isfinite(raw_d) || raw_d < kZero) {
@@ -1473,6 +1655,12 @@ ResolvedSystem resolve(const EquationSystem& system) {
                    term.expr() == first.expr() && term.deps() == first.deps();
           });
       data->reaction_groups.push_back(gp);
+      for (int t = 0; t < gp.n_terms; ++t) {
+        if (gp.terms[t].eval_kind != detail::LocalTermEvalKind::ScalarExpr) {
+          continue;
+        }
+        require_stage_derived(gp.terms[t].expr);
+      }
     }
     req.density_groups = std::move(target_group_infos);
 

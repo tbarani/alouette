@@ -43,8 +43,9 @@ enum class LocalTermEvalKind : std::uint8_t {
  * \brief Read-only device-copyable array of field pointers in canonical slot order.
  */
 struct ConstFieldPack {
-  const double* ptrs[kMaxEquationFields]{};  ///< Slot pointers (null if unused).
-  int n_fields{0};  ///< Active field count in `[0, kMaxEquationFields]`.
+  const double* ptrs[kMaxEquationFields + kMaxEquationDerived]{};  ///< Field then derived slots.
+  int n_fields{0};  ///< Number of physical fields.
+  std::size_t n_cells{0};  ///< Local real slab size for checked assembly dispatch.
 };
 
 /**
@@ -172,6 +173,15 @@ struct FieldLinearSymbolPod {
   double stabilization{0.0};  ///< Stabilization constant \verbatim S_a \endverbatim.
 };
 
+/// One pointwise flux addend using an already sampled spectral gradient.
+struct TransportPod {
+  int target_slot{0};  ///< Evolved target receiving the divergence.
+  int input_slot{0};  ///< Physical gradient operand.
+  bool assign{false};  ///< First addend for this target overwrites its flux.
+  double scale{1.0};  ///< Signed inverse time coefficient.
+  BoundScalarExprPod coefficient{};  ///< Pointwise scalar flux coefficient.
+};
+
 /**
  * \brief Fixed-size table of diagonal linear symbols across all system slots.
  */
@@ -213,6 +223,7 @@ static_assert(std::is_trivially_copyable_v<MutFieldPack>);
 static_assert(std::is_trivially_copyable_v<BulkLawPod>);
 static_assert(std::is_trivially_copyable_v<BoundScalarExprPod>);
 static_assert(std::is_trivially_copyable_v<LocalReactionPod>);
+static_assert(std::is_trivially_copyable_v<TransportPod>);
 static_assert(std::is_trivially_copyable_v<FieldLinearSymbolPod>);
 static_assert(std::is_trivially_copyable_v<LinearSystemPackPod>);
 static_assert(std::is_trivially_copyable_v<ReactionGroupPackPod>);
@@ -245,6 +256,14 @@ struct ResolvedSystemData {
   std::vector<BulkLawPod> bulk_laws;  ///< Lowered bulk free-energy descriptors.
   LinearSystemPackPod linear_pack{};  ///< Lowered diagonal linear symbols.
   std::vector<ReactionGroupPackPod> reaction_groups;  ///< Lowered density groups.
+  std::vector<std::string> derived_names;  ///< Names in topological order.
+  std::map<std::string, std::pair<std::string, std::map<std::string, double>>>
+      derived_identity;  ///< Named source expressions and their constant bindings.
+  std::vector<BoundScalarExprPod> derived_exprs;  ///< Same order as `derived_names`.
+  std::vector<unsigned> derived_masks;  ///< Each slot and all its transitive prerequisites.
+  unsigned stage_derived_mask{0};  ///< Derived slots needed by active density groups.
+  std::vector<TransportPod> transport_terms;  ///< Flux addends in target/RHS order.
+  double transport_reference[kMaxEquationFields]{};  ///< Summed normalized reference per target.
   int slot_group_offset[kMaxEquationFields]{};  ///< First group index per slot.
   int slot_group_count[kMaxEquationFields]{};  ///< Number of groups per slot.
 };

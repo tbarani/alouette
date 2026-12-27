@@ -74,6 +74,19 @@ class SpectralModel final : public Model {
   FieldCapabilities fieldCapabilities(int field) const override;
   /// \return True if any field requires spectral gradients or Laplacians.
   bool needsGradients() const override;
+  /**
+   * \brief Query whether the field is the target of conservative transport.
+   * \param field Canonical slot index.
+   * \return Whether the target receives a flux.
+   */
+  bool hasFlux(int field) const override;
+  /**
+   * \brief Evaluate untransformed summed transport fluxes, without the numerical reference split.
+   * \param u Real input snapshot.
+   * \param d Derivatives of the same snapshot.
+   * \param J Writable flux components for active targets.
+   */
+  void fluxDensity(const ConstFields& u, const FieldDerivatives& d, Fields& J) const override;
 
   /**
    * \brief Diagonal linear spectral symbol \verbatim L_a(k) \endverbatim.
@@ -99,6 +112,15 @@ class SpectralModel final : public Model {
    * \throws std::logic_error If any slot needs multiple density multipliers.
    */
   void explicitRhs(const ConstFields& u, const Fields& N) const override;
+  /**
+   * \brief Evaluate a named pointwise derived output from the supplied full state.
+   * \param name Derived output identifier.
+   * \param u Unfiltered real state in canonical field order.
+   * \param out Destination slab, untouched for unknown names.
+   * \return Whether the named output exists.
+   */
+  bool derivedField(const std::string& name, const ConstFields& u,
+                    Field<double>& out) const override;
   /**
    * \brief Stabilization constant \verbatim S_a \endverbatim for canonical slot `field`.
    * \param field Canonical slot index.

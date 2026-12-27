@@ -17,6 +17,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <algorithm>
 #include <complex>
 #include <cstddef>
 #include <memory>
@@ -30,6 +31,46 @@ namespace {
 
 constexpr double kZero = 0.0;
 constexpr double kOne = 1.0;
+
+/**
+ * \brief Extend an input pack with each requested derived slab exactly once.
+ * \tparam Exec Selected execution space.
+ * \param exprs Topologically ordered descriptors.
+ * \param mask Dependency closure to evaluate.
+ * \param shape Real input slab defining shape and residency.
+ * \param pack Input pointers, extended in place.
+ * \param scratch Reusable slabs, including empty placeholders for unused slots.
+ */
+template <class Exec>
+void materializeDerived(const std::vector<detail::BoundScalarExprPod>& exprs,
+                        unsigned mask, const Field<double>& shape,
+                        detail::ConstFieldPack& pack, std::vector<Field<double>>& scratch) {
+  if (mask == 0) {
+    return;
+  }
+  if (scratch.empty()) {
+    scratch.reserve(exprs.size());
+    for (std::size_t i = 0; i < exprs.size(); ++i) {
+      const bool live = (mask & (1u << i)) != 0;
+      scratch.emplace_back("equation_derived_" + std::to_string(i),
+                           live ? shape.extent(0) : 0, live ? shape.extent(1) : 0,
+                           live ? shape.extent(2) : 0, shape.residency());
+    }
+  }
+  for (std::size_t i = 0; i < exprs.size(); ++i) {
+    if ((mask & (1u << i)) == 0) {
+      continue;
+    }
+    const auto expr = exprs[i];
+    auto view = detail::FieldAccess::view<Exec>(scratch[i], false);
+    Kokkos::parallel_for(
+        "alouette::assembly::evalDerived", detail::RangePolicy<Exec>(0, shape.size()),
+        KOKKOS_LAMBDA(const std::size_t cell) { view(cell) = expr.eval(pack, cell); });
+    Exec().fence();
+    detail::FieldAccess::markWritten<Exec>(scratch[i]);
+    pack.ptrs[kMaxEquationFields + i] = view.data();
+  }
+}
 
 /**
  * \brief Portable symbol filler writing `L` and `P` from resident `k^2`.
@@ -119,6 +160,10 @@ void evalAssembledDensities(const detail::ResolvedSystemData& data,
     const auto uv = detail::FieldAccess::view<Exec>(u[a].get(), true);
     u_pack.ptrs[a] = uv.data();
   }
+
+  std::vector<Field<double>> scratch;
+  materializeDerived<Exec>(data.derived_exprs, data.stage_derived_mask, u[0].get(),
+                           u_pack, scratch);
 
   for (std::size_t a = 0; a < nf; ++a) {
     if (data.fields[a].isFrozen()) {
@@ -434,6 +479,45 @@ void SpectralModel::explicitRhs(const ConstFields& u, const Fields& N) const {
   evalAssembledDensities<detail::HostExec>(data, u, N);
 }
 
+bool SpectralModel::derivedField(const std::string& name, const ConstFields& u,
+                                 Field<double>& out) const {
+  const auto& data = detail::resolvedData(resolved_);
+  const auto it = std::find(data.derived_names.begin(), data.derived_names.end(), name);
+  if (it == data.derived_names.end()) {
+    return false;
+  }
+  if (u.size() != data.fields.size()) {
+    throw std::invalid_argument("SpectralModel::derivedField: field count mismatch");
+  }
+  const auto index = static_cast<std::size_t>(it - data.derived_names.begin());
+  const auto exec = u.front().get().residency() == FieldResidency::Host
+                        ? ExecutionKind::Host : ExecutionKind::Device;
+  std::vector<Field<double>> scratch;
+  detail::prepareDerivedStage(data.derived_exprs, data.derived_masks[index], u, scratch, exec);
+  out.copyFrom(scratch[index]);
+  return true;
+}
+
+bool SpectralModel::hasFlux(int field) const {
+  return resolved_.field(field).has_flux;
+}
+
+void SpectralModel::fluxDensity(const ConstFields& u, const FieldDerivatives& d,
+                                Fields& J) const {
+  const auto& data = detail::resolvedData(resolved_);
+  if (data.transport_terms.empty()) {
+    Model::fluxDensity(u, d, J);
+    return;
+  }
+  if (u.size() != data.fields.size()) {
+    throw std::invalid_argument("SpectralModel::fluxDensity: field count mismatch");
+  }
+  std::vector<Field<double>> scratch;
+  const auto pack = detail::prepareDerivedStage(data.derived_exprs, data.stage_derived_mask,
+                                                 u, scratch, ExecutionKind::Host);
+  detail::evalAssembledFlux(data.transport_terms, pack, d, J, ExecutionKind::Host);
+}
+
 double SpectralModel::stabilization(int field) const {
   return resolved_.field(field).stabilization;
 }
@@ -524,6 +608,86 @@ std::optional<DeviceThermodynamics> deviceAssembledSpectral(
 #else
   return std::nullopt;
 #endif
+}
+
+ConstFieldPack prepareDerivedStage(const std::vector<BoundScalarExprPod>& exprs,
+                                   unsigned mask, const ConstFields& u,
+                                   std::vector<Field<double>>& scratch, ExecutionKind exec) {
+  ConstFieldPack pack{};
+  pack.n_fields = static_cast<int>(u.size());
+  const auto& shape = u.front().get();
+  pack.n_cells = shape.size();
+  dispatchExec(exec, [&](auto tag) {
+    using Exec = typename decltype(tag)::type;
+    for (std::size_t a = 0; a < u.size(); ++a) {
+      const auto& input = u[a].get();
+      if (input.extent(0) != shape.extent(0) || input.extent(1) != shape.extent(1) ||
+          input.extent(2) != shape.extent(2)) {
+        throw std::invalid_argument("prepareDerivedStage: input field extents must match");
+      }
+      pack.ptrs[a] = FieldAccess::view<Exec>(input, true).data();
+    }
+    materializeDerived<Exec>(exprs, mask, shape, pack, scratch);
+  });
+  return pack;
+}
+
+void evalAssembledFlux(const std::vector<TransportPod>& terms, const ConstFieldPack& u,
+                       const FieldDerivatives& d, const Fields& J, ExecutionKind exec) {
+  const int dim = d.dim;
+  if ((dim != 2 && dim != 3) || d.n_fields != u.n_fields ||
+      J.size() != static_cast<std::size_t>(d.n_fields) * dim) {
+    throw std::invalid_argument("evalAssembledFlux: invalid gradient or flux layout");
+  }
+  dispatchExec(exec, [&](auto tag) {
+    using Exec = typename decltype(tag)::type;
+    for (const auto& term : terms) {
+      struct ComponentPointers {
+        const double* grad[3]{};
+        double* flux[3]{};
+      } pointers;
+      const auto begin = static_cast<std::size_t>(term.target_slot) * dim;
+      for (int c = 0; c < dim; ++c) {
+        const auto& g = d.d(term.input_slot, c);
+        auto& j = J[begin + c].get();
+        if (g.size() != u.n_cells || j.size() != u.n_cells) {
+          throw std::invalid_argument("evalAssembledFlux: active gradient or flux slab size mismatch");
+        }
+        pointers.grad[c] = FieldAccess::view<Exec>(g, true).data();
+        pointers.flux[c] = FieldAccess::view<Exec>(j, !term.assign).data();
+      }
+      const auto descriptor = term;
+      Kokkos::parallel_for(
+          "alouette::assembly::transportFlux", RangePolicy<Exec>(0, u.n_cells),
+          KOKKOS_LAMBDA(const std::size_t cell) {
+            const double a = descriptor.scale * descriptor.coefficient.eval(u, cell);
+            for (int c = 0; c < dim; ++c) {
+              const double value = a * pointers.grad[c][cell];
+              if (descriptor.assign) {
+                pointers.flux[c][cell] = value;
+              } else {
+                pointers.flux[c][cell] += value;
+              }
+            }
+          });
+      Exec().fence();
+      for (int c = 0; c < dim; ++c) {
+        FieldAccess::markWritten<Exec>(J[begin + c].get());
+      }
+    }
+  });
+}
+
+void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
+                               const std::vector<BulkLawPod>& bulk_laws,
+                               const ConstFieldPack& u, Field<double>& out,
+                               ExecutionKind exec) {
+  dispatchExec(exec, [&](auto tag) {
+    using Exec = typename decltype(tag)::type;
+    auto out_v = FieldAccess::view<Exec>(out, false);
+    evalDensityGroupPack<Exec>(group, bulk_laws, u, out_v.data(), out.size(), true);
+    FieldAccess::markWritten<Exec>(out);
+  });
 }
 
 void evalAssembledDensityGroup(const ReactionGroupPackPod& group,

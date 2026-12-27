@@ -898,6 +898,29 @@ specialized thermal-law reuse plus tests. Land as three measurable increments.
    [latent-sign convention](DESIGN_THERMAL_LATENT_SIGN.md). No extra latent
    source in the enthalpy equation. Add optional signed volumetric `Q` to `H`.
 
+**Derived-slot convention (increment 1).** A slot denotes a pointwise value,
+not an evolved field. For example, if `a = u*u` and `b = a+u`, both `b` and
+any other consumer of `a` read the same evaluation of `a` within a stage.
+With filtered input `v = P(u)`, the stage reads `a = v*v`, not `P(u*u)`.
+Reporting `b` on the full state instead gives `u*u+u`. Never reuse a stage
+value for reporting or across a predictor, corrector, or retry. A scalar
+definition alone does not authorize either `grad(P(u*u))` or `2*u*grad(u)`;
+the transport formulation must explicitly choose and verify its gradient.
+
+**Conservative transport (increment 2).** In C++, add `transport("v", "A")`
+to the equation for `u`. The first argument names an evolved or frozen field;
+the second is a scalar expression and may use local derived slots. With `P`
+the stage filter, form `A(P state) grad(P v)`, sum the fluxes for `u`, then
+take their filtered spectral divergence. Multiple targets can read the same
+gradient. No derivative of the coefficient expression is required.
+
+For self transport, `transport("u", "A", r)` puts `r Δu` in the implicit
+operator and subtracts `r Δ(P u)` once from the explicit right-hand side.
+For a retained mode with no other terms and unit time coefficient, the SSI
+increment is `dt * div_hat / (1 + dt*r*|k|²)`, where `div_hat` is the
+physical flux divergence before compensation. The reference changes the
+finite-step update, not the physical diffusivity.
+
 **Exit:** match legacy thermal and composed reference fields and derived `T`,
 then independently check enthalpy balance with/without `Q`, latent sign, constant
 phase limit and a z-dependent case. Run `thermal.phase_field*`,

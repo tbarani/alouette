@@ -268,11 +268,14 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
       hooks = detail::deviceAssembledSpectral(model);
       if (!hooks) hooks = detail::deviceHandwritten(model);
       if (!hooks) hooks = detail::deviceThermodynamics(model);
-      if (need_derivs_ ? hooks->density3 == nullptr : hooks->density == nullptr)
-        throw std::invalid_argument("CUDA thermodynamics: missing required density hook");
-      for (int a = 0; a < model.nFields(); ++a)
-        if (caps_[static_cast<std::size_t>(a)].has_flux && hooks->flux == nullptr)
-          throw std::invalid_argument("CUDA thermodynamics: missing required flux hook");
+      // Assembled models evaluate their resident grouped plan, not legacy callbacks.
+      if (assembled == nullptr) {
+        if (need_derivs_ ? hooks->density3 == nullptr : hooks->density == nullptr)
+          throw std::invalid_argument("CUDA thermodynamics: missing required density hook");
+        for (int a = 0; a < model.nFields(); ++a)
+          if (caps_[static_cast<std::size_t>(a)].has_flux && hooks->flux == nullptr)
+            throw std::invalid_argument("CUDA thermodynamics: missing required flux hook");
+      }
       if (model.hasSource() && hooks->source == nullptr)
         throw std::invalid_argument("CUDA thermodynamics: missing required source hook");
       if (distributed_cuda_) physics = canonicalPhysicsDefinition(model.physicsDefinition());
@@ -320,9 +323,13 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     step_ops_->use_grouped_density = true;
     step_ops_->density_groups = rdata.reaction_groups;
     step_ops_->bulk_laws = rdata.bulk_laws;
+    step_ops_->derived_exprs = rdata.derived_exprs;
+    step_ops_->stage_derived_mask = rdata.stage_derived_mask;
+    step_ops_->transport_terms = rdata.transport_terms;
     for (int a = 0; a < nf; ++a) {
       step_ops_->slot_group_offset[a] = rdata.slot_group_offset[a];
       step_ops_->slot_group_count[a] = rdata.slot_group_count[a];
+      step_ops_->transport_reference[a] = rdata.transport_reference[a];
     }
   }
   const FieldResidency residency = step_ops_->residency();
@@ -702,29 +709,49 @@ void StabilizedSemiImplicit::computeNhat(double t) {
     }
   }
 
+  detail::ConstFieldPack stage{};
+  const bool prepared_stage = step_ops_->stage_derived_mask != 0 ||
+                              !step_ops_->transport_terms.empty();
   if (step_ops_->use_grouped_density) {
     // Grouped-density path: evaluate each exact-key multiplier group from the
     // shared band-limited snapshot ublView(), transform, and accumulate with
     // one fused filter + scale + assign/add kernel.
+    if (prepared_stage) {
+      cudaGuard("equation stage inputs", [&] {
+        stage = detail::prepareDerivedStage(step_ops_->derived_exprs, step_ops_->stage_derived_mask,
+                                            step_ops_->band, step_ops_->derived_scratch, execution());
+      });
+    }
     for (int a = 0; a < nf; ++a) {
       if (caps_[static_cast<std::size_t>(a)].frozen) {
         continue;
       }
       const int g_count = step_ops_->slot_group_count[a];
-      if (g_count == 0) {
+      const double reference = step_ops_->transport_reference[a];
+      if (g_count == 0 && reference == 0.0) {
         step_ops_->zeroSpectrum(nhat_[a]);
-        continue;
       }
       const int g_begin = step_ops_->slot_group_offset[a];
       for (int g = 0; g < g_count; ++g) {
         const auto& group =
             step_ops_->density_groups[static_cast<std::size_t>(g_begin + g)];
-        detail::evalAssembledDensityGroup(group, step_ops_->bulk_laws,
-                                          ublView(), nloc_[a], execution());
+        if (prepared_stage) {
+          detail::evalAssembledDensityGroup(group, step_ops_->bulk_laws, stage, nloc_[a],
+                                            execution());
+        } else {
+          detail::evalAssembledDensityGroup(group, step_ops_->bulk_laws,
+                                            ublView(), nloc_[a], execution());
+        }
         forward(nloc_[a], *work_hat_);
         step_ops_->accumulateFilteredScaled(*work_hat_, nhat_[a], dealias_,
                                             group.const_factor, group.k2_factor,
                                             g == 0);
+      }
+      // The implicit symbol contains -reference*k^2. Compensate once at the
+      // same explicit filter boundary as the nonlinear density, without an FFT.
+      if (reference != 0.0) {
+        step_ops_->accumulateFilteredScaled(uhat_[a], nhat_[a], dealias_, 0.0, reference,
+                                            g_count == 0);
       }
     }
   } else {
@@ -784,7 +811,9 @@ void StabilizedSemiImplicit::computeNhat(double t) {
   }
   if (any_active_flux) {
     Fields J = fluxView();
-    if (step_ops_->model.has_value()) {
+    if (step_ops_->use_grouped_density) {
+      detail::evalAssembledFlux(step_ops_->transport_terms, stage, derivs_, J, execution());
+    } else if (step_ops_->model.has_value()) {
       const auto& dev_model = *step_ops_->model;
       auto eval_flux = [&] {
         if (dev_model.flux == nullptr) {

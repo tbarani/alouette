@@ -48,4 +48,41 @@ void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
                                const ConstFields& u, Field<double>& out,
                                ExecutionKind exec);
 
+/**
+ * \brief Materialize the requested dependency closure in topological order.
+ * \param exprs Topologically ordered derived descriptors.
+ * \param mask Slots needed for this evaluation.
+ * \param u Real input snapshot.
+ * \param scratch Reusable slabs; indexed by derived slot.
+ * \param exec Execution space.
+ * \return Real field and derived pointers, valid while the slabs live.
+ */
+ConstFieldPack prepareDerivedStage(const std::vector<BoundScalarExprPod>& exprs,
+                                  unsigned mask, const ConstFields& u,
+                                  std::vector<Field<double>>& scratch, ExecutionKind exec);
+
+/**
+ * \brief Evaluate all transport addends from an already prepared stage snapshot.
+ * \param terms Ordered transport descriptors.
+ * \param u Stage pointer pack returned by `prepareDerivedStage`.
+ * \param d Derivatives of the same snapshot.
+ * \param J Writable flux components for active targets.
+ * \param exec Execution space.
+ */
+void evalAssembledFlux(const std::vector<TransportPod>& terms, const ConstFieldPack& u,
+                       const FieldDerivatives& d, const Fields& J, ExecutionKind exec);
+
+/**
+ * \brief Evaluate a group using an already prepared stage snapshot.
+ * \param group Lowered density multiplier group.
+ * \param bulk_laws Lowered bulk free-energy law table.
+ * \param u Stage pointer pack returned by `prepareDerivedStage`.
+ * \param out Writable density slab.
+ * \param exec Execution space.
+ */
+void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
+                               const std::vector<BulkLawPod>& bulk_laws,
+                               const ConstFieldPack& u, Field<double>& out,
+                               ExecutionKind exec);
+
 }  // namespace alouette::detail

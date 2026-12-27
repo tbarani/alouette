@@ -21,9 +21,12 @@
 
 #include <mpi.h>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -31,6 +34,21 @@
 namespace {
 
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
+
+int derived_launches = 0;
+
+/**
+ * \brief Count actual derived materialization kernels through Kokkos Tools.
+ * \param name Kernel label.
+ * \param device Device identifier (unused).
+ * \param id Kernel identifier (unused).
+ */
+void countDerivedLaunch(const char* name, [[maybe_unused]] std::uint32_t device,
+                        [[maybe_unused]] std::uint64_t* id) {
+  if (std::strcmp(name, "alouette::assembly::evalDerived") == 0) {
+    ++derived_launches;
+  }
+}
 
 /**
  * \brief Throw when an assertion fails.
@@ -93,6 +111,240 @@ double globalMean(const alouette::Field<double>& f, std::size_t cells,
   double global_sum = 0.0;
   MPI_Allreduce(&local_sum, &global_sum, 1, MPI_DOUBLE, MPI_SUM, comm);
   return global_sum / static_cast<double>(cells);
+}
+
+/// \brief Reject undefined gradients and invalid reference splits before stepping.
+void testTransportResolution() {
+  const auto resolve_term = [](const std::string& input, const std::string& coefficient,
+                               double ref) {
+    alouette::EquationSystem sys("transport_resolution");
+    sys.addField("u").addInput("v").addDerived("square", "v*v");
+    sys.addEquation(alouette::Equation("u").add(alouette::transport(input, coefficient, ref)));
+    return alouette::resolve(sys);
+  };
+  const auto reject = [&](const std::string& input, const std::string& coefficient, double ref) {
+    try {
+      (void)resolve_term(input, coefficient, ref);
+    } catch (const std::invalid_argument&) {
+      return;
+    }
+    require(false, "invalid transport accepted: " + input + ", " + coefficient);
+  };
+  reject("square", "1", 0.0);
+  reject("missing", "1", 0.0);
+  reject("u", "missing", 0.0);
+  reject("v", "1", 0.5);
+  reject("u", "1", -0.5);
+  const auto base = resolve_term("u", "square", 0.0);
+  require(!base.equivalentPhysics(resolve_term("v", "square", 0.0)),
+          "transport gradient operand affects identity");
+  require(!base.equivalentPhysics(resolve_term("u", "square + 1", 0.0)),
+          "transport coefficient affects identity");
+}
+
+/**
+ * \brief Check filtered conservative fluxes against independent Fourier amplitudes.
+ * \param comm MPI communicator.
+ */
+void testTransport(MPI_Comm comm) {
+  constexpr int kN = 24;
+  constexpr double kDt = 0.01;
+  for (const double ref : {0.0, 0.75}) {
+    alouette::EquationSystem sys("transport_modes");
+    sys.addField("u").addField("w").addInput("a").addDerived("diff", "2 + a");
+    sys.addEquation(alouette::Equation("u").add(alouette::transport("u", "diff", ref)))
+        .addEquation(alouette::Equation("w")
+                         .add(alouette::transport("u", "diff"))
+                         .add(alouette::transport("u", "0.5")));
+    auto model = alouette::assembleSpectral(sys);
+    const auto u = model->fieldCapabilities(0);
+    const auto w = model->fieldCapabilities(1);
+    const auto a = model->fieldCapabilities(2);
+    require(u.needs_gradient && u.has_flux && !w.needs_gradient && w.has_flux &&
+                !a.needs_gradient && !a.has_flux && a.frozen,
+            "two flux targets share only the gradient of u");
+    alouette::SpectralGrid grid(kN, kN, kTwoPi, kTwoPi);
+    alouette::StabilizedSemiImplicit solver(grid, *model, kDt,
+                                           reinterpret_cast<void*>(comm));  // MPI_Comm as void*
+    auto& field = solver.field(0);
+    for (int j = 0; j < field.extent(1); ++j) {
+      for (int i = 0; i < field.extent(0); ++i) {
+        const double x = (solver.localX0() + i) * solver.grid().dx;
+        field.host(i, j) = 1.0 + std::cos(3 * x);
+        solver.field(1).host(i, j) = -0.5;
+        solver.field(2).host(i, j) = 0.5 * (std::cos(x) + std::cos(6 * x) + std::cos(10 * x));
+      }
+    }
+    solver.step();
+    requireClose(globalMean(field, kN * kN, comm), 1.0, 2e-13, "transport mean");
+    requireClose(globalMean(solver.field(1), kN * kN, comm), -0.5, 2e-13, "summed flux mean");
+    double error = 0.0;
+    for (int j = 0; j < field.extent(1); ++j) {
+      for (int i = 0; i < field.extent(0); ++i) {
+        const double x = (solver.localX0() + i) * solver.grid().dx;
+        // cos(m x) sin(3x) gives signed frequencies 3 +/- m. Input mode 10
+        // must not feed mode 7; output mode 9 from m=6 must be filtered.
+        const auto increment = [x](double split, double extra) {
+          const auto mode = [x, split](int k) {
+            return std::cos(k * x) / (1.0 + kDt * split * k * k);
+          };
+          return kDt * (-1.5 * mode(2) + (-18.0 + 2.25 - 9 * extra) * mode(3) - 3 * mode(4));
+        };
+        const double expected = 1.0 + std::cos(3 * x) + increment(ref, 0.0);
+        error = std::max(error, std::abs(field.host(i, j) - expected));
+        error = std::max(error, std::abs(solver.field(1).host(i, j) + 0.5 - increment(0.0, 0.5)));
+      }
+    }
+    requireClose(globalMax(error, comm), 0.0, 2e-12, "filtered flux and single split compensation");
+  }
+}
+
+/**
+ * \brief Exercise a frozen gradient and simultaneous local source along z.
+ * \param comm MPI communicator.
+ */
+void testFrozenTransport3D(MPI_Comm comm) {
+  alouette::EquationSystem sys("frozen_transport");
+  sys.addField("u").addInput("v");
+  sys.addEquation(alouette::Equation("u")
+                      .add(alouette::transport("v", "2"))
+                      .add(alouette::reaction("0.5")));
+  auto model = alouette::assembleSpectral(sys);
+  const auto v = model->fieldCapabilities(1);
+  require(v.frozen && v.needs_gradient && !v.has_flux, "frozen transport operand");
+  alouette::SpectralGrid grid(16, 12, 8, kTwoPi, kTwoPi, kTwoPi);
+  alouette::StabilizedSemiImplicit solver(grid, *model, 0.01,
+                                         reinterpret_cast<void*>(comm));  // MPI_Comm as void*
+  auto& drive = solver.field(1);
+  double error = 0.0;
+  for (int step = 0; step <= 1; ++step) {
+    if (step == 1) {
+      solver.step();
+    }
+    for (int k = 0; k < drive.extent(2); ++k) {
+      const double sample = std::sin((solver.localZ0() + k) * solver.grid().dz);
+      for (int j = 0; j < drive.extent(1); ++j) {
+        for (int i = 0; i < drive.extent(0); ++i) {
+          if (step == 0) {
+            drive.host(i, j, k) = sample;
+            solver.field(0).host(i, j, k) = 0.0;
+          } else {
+            error = std::max(error, std::abs(drive.host(i, j, k) - sample));
+            const double expected = 0.01 * (0.5 - 2.0 * sample);
+            error = std::max(error, std::abs(solver.field(0).host(i, j, k) - expected));
+          }
+        }
+      }
+    }
+  }
+  requireClose(globalMax(error, comm), 0.0, 2e-13, "frozen z gradient plus local source");
+}
+
+/// \brief Check derived dependency diagnostics and the spatial-operator refusal.
+void testDerivedResolution() {
+  const auto reject = [](const alouette::EquationSystem& system, const std::string& diagnostic) {
+    try {
+      (void)alouette::resolve(system);
+    } catch (const std::invalid_argument& err) {
+      require(std::string(err.what()).find(diagnostic) != std::string::npos, err.what());
+      return;
+    }
+    require(false, "resolve should reject: " + diagnostic);
+  };
+  alouette::EquationSystem sys("derived_errors");
+  sys.addField("u").addEquation(alouette::Equation("u").add(alouette::reaction("u")));
+  auto bad = sys;
+  bad.addDerived("a", "missing + u");
+  reject(bad, "derived['a'].deps: unknown dependency 'missing'");
+  bad = sys;
+  bad.addDerived("a", "b").addDerived("b", "a");
+  reject(bad, "a -> b -> a");
+  bad = sys;
+  bad.addDerived("a", "a");
+  reject(bad, "a -> a");
+  bad = sys;
+  bad.addDerived("u", "1");
+  reject(bad, "shadows a field/input or parameter");
+  bad = sys;
+  bad.addDerived("a", "u*u").addDerived("b", "grad(a)");
+  reject(bad, "derived['b']");
+  bad = sys;
+  bad.addDerived("a", "u*u").setGradientEnergy("a", 1.0);
+  reject(bad, "unknown field 'a'");
+}
+
+/**
+ * \brief Compare full-state reporting with the filtered sampling used by two targets.
+ * \param comm MPI communicator.
+ */
+void testDerivedStages(MPI_Comm comm) {
+  constexpr int kN = 16;
+  constexpr double kDt = 0.125;
+  alouette::EquationSystem sys("derived_stage");
+  sys.addField("u").addField("v").addInput("drive").setParameter("gain", 2.0);
+  sys.addDerived("source", "gain * squared")
+      .addDerived("squared", "drive * drive")
+      .addDerived("output_only", "drive + 1");
+  sys.addEquation(alouette::Equation("u").add(alouette::reaction("source")))
+      .addEquation(alouette::Equation("v").add(alouette::reaction("source + squared")));
+  auto model = alouette::assembleSpectral(sys);
+  const auto& resolved = model->resolvedSystem();
+  require(resolved.nFields() == 3 && resolved.readFields() == std::vector<std::string>{"drive"},
+          "derived slots do not alter layout and propagate physical reads");
+  require(!model->needsGradients(), "local derived slots require no spatial derivatives");
+  auto changed = sys;
+  changed.setParameter("gain", 3.0);
+  require(!resolved.equivalentPhysics(alouette::resolve(changed)), "derived binding affects identity");
+
+  alouette::SpectralGrid grid(kN, kN, kTwoPi, kTwoPi);
+  alouette::StabilizedSemiImplicit solver(grid, *model, kDt,
+                                         reinterpret_cast<void*>(comm));  // MPI_Comm as void*
+  auto& drive = solver.field(2);
+  alouette::Field<double> report("report", drive.extent(0), drive.extent(1), drive.extent(2));
+  double expected_u = 0.0;
+  double expected_v = 0.0;
+  for (const double base : {1.0, 2.0}) {
+    for (int j = 0; j < drive.extent(1); ++j) {
+      for (int i = 0; i < drive.extent(0); ++i) {
+        const double x = (solver.localX0() + i) * solver.grid().dx;
+        drive.host(i, j) = base + std::cos(7.0 * x);
+      }
+    }
+    const alouette::ConstFields state{std::cref(solver.field(0)), std::cref(solver.field(1)),
+                                     std::cref(drive)};
+    require(!model->derivedField("absent", state, report), "unknown output is not provided");
+    require(model->derivedField("source", state, report), "named output is provided");
+    double local_error = 0.0;
+    for (int j = 0; j < drive.extent(1); ++j) {
+      for (int i = 0; i < drive.extent(0); ++i) {
+        const double sample = drive.host(i, j);
+        local_error = std::max(local_error, std::abs(report.host(i, j) - 2.0 * sample * sample));
+      }
+    }
+    requireClose(globalMax(local_error, comm), 0.0, 2e-14, "output uses full-state samples");
+
+    derived_launches = 0;
+    Kokkos::Tools::Experimental::set_begin_parallel_for_callback(countDerivedLaunch);
+    try {
+      solver.step();
+    } catch (...) {
+      Kokkos::Tools::Experimental::set_begin_parallel_for_callback(nullptr);
+      throw;
+    }
+    Kokkos::Tools::Experimental::set_begin_parallel_for_callback(nullptr);
+    requireClose(globalMax(std::abs(derived_launches - 2), comm), 0.0, 0.0,
+                 "stage samples each shared slot once and skips output-only slots");
+    expected_u += kDt * 2.0 * base * base;
+    expected_v += kDt * 3.0 * base * base;
+    local_error = 0.0;
+    for (int j = 0; j < drive.extent(1); ++j) {
+      for (int i = 0; i < drive.extent(0); ++i) {
+        local_error = std::max(local_error, std::abs(solver.field(0).host(i, j) - expected_u));
+        local_error = std::max(local_error, std::abs(solver.field(1).host(i, j) - expected_v));
+      }
+    }
+    requireClose(globalMax(local_error, comm), 0.0, 2e-13, "both targets consume fresh filtered chain");
+  }
 }
 
 /**
@@ -572,6 +824,8 @@ int main(int argc, char** argv) {
     if (rank == 0) {
       testPlanGroupingAndGuards();
       testDensityGroupInputBounds();
+      testDerivedResolution();
+      testTransportResolution();
       {
         alouette::EquationSystem sys("repeated");
         sys.addField("u", alouette::FieldLayout::Nonconserved)
@@ -585,6 +839,9 @@ int main(int argc, char** argv) {
       }
     }
     testGroupModesOracle(world);
+    testDerivedStages(world);
+    testTransport(world);
+    testFrozenTransport3D(world);
     testCoexistenceCountsAnd3D(world);
     if (rank == 0) {
       std::printf("PASS: test_equation_groups (np=%d)\n", np);
