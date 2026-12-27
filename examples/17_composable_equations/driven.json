@@ -1,0 +1,25 @@
+{
+  "name": "driven",
+  "domain": {"kind": "periodic", "nx": 16, "ny": 16, "nz": 1, "lx": 16, "ly": 16},
+  "fields": {
+    "c": {"history": true, "initialCondition": {"kind": "expr", "formula": "0.2+0.1*cos(0.39269908169872414*x)"}},
+    "T": {"initialCondition": {"kind": "uniform", "value": 0.8}}
+  },
+  "problems": [{
+    "kind": "spectral_evolution", "name": "evolution",
+    "model": {"equationSystem": {
+      "version": 1, "name": "driven", "parameters": {"rate": 0.02},
+      "fields": [
+        {"name": "c", "role": "evolved", "layout": "conserved"},
+        {"name": "T", "role": "input", "layout": "nonconserved"}
+      ],
+      "equations": [{"target": "c", "timeCoefficient": 1.0, "rhs": [
+        {"kind": "cahn_hilliard", "mobility": 0.6, "kappa": 0.15,
+         "bulkLaw": {"kind": "symmetric_double_well", "scale": 1.0}},
+        {"kind": "reaction", "expr": "rate*(T-c)"}
+      ]}]
+    }}
+  }],
+  "coupling": {"scheme": "staggered", "dt": 0.01, "steps": 4},
+  "outputs": {"dir": "out_driven", "vti": {"every": 1, "initial": true}}
+}

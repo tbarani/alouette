@@ -1,0 +1,17 @@
+{
+  "name": "heat",
+  "domain": {"kind": "periodic", "nx": 16, "ny": 16, "nz": 1, "lx": 16, "ly": 16},
+  "fields": {
+    "u": {"history": true, "initialCondition": {"kind": "expr", "formula": "0.2+0.1*cos(0.39269908169872414*x)"}}
+  },
+  "problems": [{
+    "kind": "spectral_evolution", "name": "evolution",
+    "model": {"equationSystem": {
+      "version": 1, "name": "heat",
+      "fields": [{"name": "u", "role": "evolved", "layout": "conserved"}],
+      "equations": [{"target": "u", "rhs": [{"kind": "self_diffusion", "coefficient": 0.4}]}]
+    }}
+  }],
+  "coupling": {"scheme": "staggered", "dt": 0.01, "steps": 4},
+  "outputs": {"dir": "out_heat", "vti": {"every": 1, "initial": true}}
+}

@@ -360,6 +360,62 @@ OMP_NUM_THREADS=1 ./build/src/alouette run \
 `boundary_evolution`, `steady_conduction`, or `homogenization`), `coupling`
 (`staggered` or `picard`), and `outputs` (`vti`, `checkpoint`, `csv`).
 
+#### Runtime equations for periodic evolution
+
+[Example 17](../examples/17_composable_equations/README.md) pairs direct C++
+builders with two executable JSON files and a Python driver. Start with
+`alouette run examples/17_composable_equations/driven.json --dry-run`.
+Dry-run may construct grids and plans; it does not advance time or write output.
+
+Use `problems[i].model.equationSystem` **instead of** a named model, plugin
+or `jit_spec`. This is a versioned runtime description, not a Schema v2
+code generator input. The system's `fields` declare layouts and roles; the
+outer `fields` object owns initial conditions and history. Bind by name, not
+by array position. Input fields are read but not advanced by the equation.
+Define expression constants locally in `equationSystem.parameters`. For
+example, `--set problems.0.model.equationSystem.parameters.rate=0.04`
+overrides the existing scalar used by the driven reaction.
+
+To rename a state field, give the problem a complete map, for example
+`"fields": {"T": "temperature", "c": "composition"}`. Both values must
+name distinct entries in the outer `fields` object. Positional lists are
+not accepted for runtime equations. `outputs.vti.initial: true` adds a
+snapshot at the starting time without consuming a periodic output slot.
+
+Equation checkpoints require one spectral problem using
+`StabilizedSemiImplicit` and no other field writer. They store the evolved
+fields, history and problem identity. On restart, **input fields come from
+the new configuration**, not the checkpoint. A changed equation or mapping
+is rejected before replacing the evolved state. Dry-run validates the
+checkpoint configuration but does not open a restart file.
+
+`cahn_hilliard` expands into RHS contributions, **not** an additional time
+derivative. The symmetric double well is `scale × (c²−1)²/4`. A separate
+`reaction` contributes directly, outside the Laplacian. Compare the resolved
+physics definition in `runManifest.json` rather than the spelling or order
+of the input JSON.
+
+See [Runtime.h](../include/alouette/equations/Runtime.h) for version 1
+term names, coefficients, derived expressions and bulk laws. The thermal
+and grand-potential system factories are available in C++ and Python;
+they are not RHS shorthands in JSON v1.
+
+In Python, inside an active `alouette.session()`, pass the inner object to
+the same converter:
+
+```python
+system = alouette.equationSystemFromJson(json.dumps(problem["model"]["equationSystem"]))
+model = alouette.assembleSpectral(system)
+solver = alouette.Solver(grid, model, 0.01)
+solver.setField(model.fieldSlot("c"), initial_c)
+solver.setField(model.fieldSlot("T"), temperature)
+solver.step()
+result = solver.gather(model.fieldSlot("c"))
+```
+
+Run this in a function so the solver is released before session teardown.
+Every rank calls `gather`; only rank zero receives the `(Nz, Ny, Nx)` array.
+
 ### 9.2 Composable C++ API
 
 - **Foundation (`include/alouette/core/`):** `Parameters` (typed hierarchical
