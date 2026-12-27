@@ -14,10 +14,12 @@
 #include "../equations/KernelDescriptors.h"
 #include "SpectralDeviceHooks.h"
 #include "alouette/equations/Recipes.h"
+#include "alouette/models/ThermalPhaseField.h"
 
 #include <Kokkos_Core.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <memory>
@@ -340,6 +342,60 @@ Equation cahnHilliard(std::string target, ScalarRef mobility, ScalarRef kappa,
                       std::move(kappa), std::move(bulk_law_id));
 }
 
+EquationSystem thermalPhaseField(const ThermalPhaseFieldParams& params, double Q) {
+  // Apply legacy validation before the equation resolver's own checks.
+  const ThermalPhaseField law{params};
+  if (!std::isfinite(Q)) {
+    throw std::invalid_argument("thermalPhaseField: Q must be finite");
+  }
+  // A = (alpha_alpha + alpha_beta)/(2*cp): the implicit split acts on H, so
+  // the 1/cp scaling of T = H/cp is folded into the reference diffusivity.
+  const double reference = law.referenceDiffusivity();
+
+  EquationSystem sys("thermal_phase_field_recipe");
+  sys.addField("phi", FieldLayout::Nonconserved, params.stabilization,
+               params.kappa);
+  sys.addField("H", FieldLayout::Conserved);
+  sys.setParameter("alpha_alpha", params.alpha_alpha);
+  sys.setParameter("alpha_beta", params.alpha_beta);
+  sys.setParameter("latent", params.latent);
+  sys.setParameter("melting", params.melting);
+  sys.setParameter("cp", params.cp);
+  sys.setParameter("L_phi", params.L_phi);
+  // Slots are evaluated on the filtered stage for the kernels and
+  // on the full state for derivedField reporting.
+  sys.addDerived("h_phi", "h3(phi)");
+  sys.addDerived("hp_phi", "6*phi*(1-phi)");
+  sys.addDerived("alpha", "mix(h_phi, alpha_beta, alpha_alpha)");
+  sys.addDerived("T", "(H + latent*h_phi)/cp");
+  // Diagnostic barrier energy W*g(phi), matching ThermalPhaseField::bulkDensity.
+  sys.addBulkEnergy(doubleWellZeroOne("barrier", "phi", ScalarRef(params.W)));
+
+  // Order parameter: dphi/dt = L_phi*kappa*lap(phi) - L_phi*df/dphi at FIXED T
+  // (the verified fixed-T derivative, not the fixed-enthalpy one).
+  sys.addEquation(Equation("phi")
+                      .add(selfDiffusion(params.L_phi, params.kappa)
+                               .withOrigin("recipe:thermal_phase_field"))
+                      .add((-bulkDerivative(params.L_phi, "barrier", "phi"))
+                               .withOrigin("recipe:thermal_phase_field"))
+                      .add((-reaction("L_phi*latent*(T - melting)/melting*hp_phi"))
+                               .withOrigin("recipe:thermal_phase_field")));
+
+  // Enthalpy: dH/dt = div(alpha(phi)*grad T) + Q. The chain-rule flux
+  // grad T = (grad H + S_L*h'(phi)*grad phi)/cp is carried as two conservative
+  // transports over the H and phi gradients (never as a sampled-T gradient),
+  // and the implicit A*lap(H) reference is compensated once explicitly.
+  Equation enthalpy("H");
+  enthalpy.add(transport("H", "alpha/cp", reference).withOrigin("recipe:thermal_phase_field"))
+      .add(transport("phi", "alpha*latent*hp_phi/cp").withOrigin("recipe:thermal_phase_field"));
+  if (Q != 0.0) {
+    sys.setParameter("Q", Q);
+    enthalpy.add(reaction("Q").withOrigin("recipe:thermal_phase_field"));
+  }
+  sys.addEquation(std::move(enthalpy));
+  return sys;
+}
+
 // ---- SpectralModel ---------------------------------------------------------
 
 SpectralModel::SpectralModel(ResolvedSystem resolved)
@@ -632,6 +688,27 @@ ConstFieldPack prepareDerivedStage(const std::vector<BoundScalarExprPod>& exprs,
   return pack;
 }
 
+// NVCC cannot nest an extended device lambda inside the generic execution dispatcher.
+struct TransportFluxKernel {
+  TransportPod descriptor;
+  ConstFieldPack u;
+  int dim;
+  const double* grad[3]{};
+  double* flux[3]{};
+
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t cell) const {
+    const double a = descriptor.scale * descriptor.coefficient.eval(u, cell);
+    for (int c = 0; c < dim; ++c) {
+      const double value = a * grad[c][cell];
+      if (descriptor.assign) {
+        flux[c][cell] = value;
+      } else {
+        flux[c][cell] += value;
+      }
+    }
+  }
+};
+
 void evalAssembledFlux(const std::vector<TransportPod>& terms, const ConstFieldPack& u,
                        const FieldDerivatives& d, const Fields& J, ExecutionKind exec) {
   const int dim = d.dim;
@@ -642,10 +719,7 @@ void evalAssembledFlux(const std::vector<TransportPod>& terms, const ConstFieldP
   dispatchExec(exec, [&](auto tag) {
     using Exec = typename decltype(tag)::type;
     for (const auto& term : terms) {
-      struct ComponentPointers {
-        const double* grad[3]{};
-        double* flux[3]{};
-      } pointers;
+      TransportFluxKernel kernel{term, u, dim};
       const auto begin = static_cast<std::size_t>(term.target_slot) * dim;
       for (int c = 0; c < dim; ++c) {
         const auto& g = d.d(term.input_slot, c);
@@ -653,23 +727,11 @@ void evalAssembledFlux(const std::vector<TransportPod>& terms, const ConstFieldP
         if (g.size() != u.n_cells || j.size() != u.n_cells) {
           throw std::invalid_argument("evalAssembledFlux: active gradient or flux slab size mismatch");
         }
-        pointers.grad[c] = FieldAccess::view<Exec>(g, true).data();
-        pointers.flux[c] = FieldAccess::view<Exec>(j, !term.assign).data();
+        kernel.grad[c] = FieldAccess::view<Exec>(g, true).data();
+        kernel.flux[c] = FieldAccess::view<Exec>(j, !term.assign).data();
       }
-      const auto descriptor = term;
-      Kokkos::parallel_for(
-          "alouette::assembly::transportFlux", RangePolicy<Exec>(0, u.n_cells),
-          KOKKOS_LAMBDA(const std::size_t cell) {
-            const double a = descriptor.scale * descriptor.coefficient.eval(u, cell);
-            for (int c = 0; c < dim; ++c) {
-              const double value = a * pointers.grad[c][cell];
-              if (descriptor.assign) {
-                pointers.flux[c][cell] = value;
-              } else {
-                pointers.flux[c][cell] += value;
-              }
-            }
-          });
+      Kokkos::parallel_for("alouette::assembly::transportFlux", RangePolicy<Exec>(0, u.n_cells),
+                           kernel);
       Exec().fence();
       for (int c = 0; c < dim; ++c) {
         FieldAccess::markWritten<Exec>(J[begin + c].get());

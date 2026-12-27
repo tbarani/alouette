@@ -921,6 +921,15 @@ increment is `dt * div_hat / (1 + dt*r*|k|²)`, where `div_hat` is the
 physical flux divergence before compensation. The reference changes the
 finite-step update, not the physical diffusivity.
 
+**Thermal recipe (increment 3).** `thermalPhaseField(params, Q)` uses a
+spatially uniform signed heat source (default zero). In a periodic domain,
+one SSI step changes mean `H` by `dt * Q`, even as `phi` evolves. Temperature
+is reconstructed for output, not evolved. For the flux, evaluate
+`grad T = (grad H + S_L h'(phi) grad phi) / cp` on the filtered stage.
+Differentiating a sampled temperature instead would change the discrete
+operator. The implicit split acts on `H` with
+`A = (alpha_alpha + alpha_beta) / (2 cp)`.
+
 **Exit:** match legacy thermal and composed reference fields and derived `T`,
 then independently check enthalpy balance with/without `Q`, latent sign, constant
 phase limit and a z-dependent case. Run `thermal.phase_field*`,

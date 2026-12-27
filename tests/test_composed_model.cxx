@@ -10,6 +10,8 @@
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/models/PhysicsIdentity.h"
+#include "alouette/assembly/SpectralAssembly.h"
+#include "alouette/equations/Recipes.h"
 #include "alouette/models/ThermalPhaseField.h"
 #include "alouette/physics/ComposedModel.h"
 #include "alouette/physics/MaterialLaw.h"
@@ -106,6 +108,9 @@ void testThermalPhaseFieldParity(bool three_d) {
   const double dt = 1e-3;
   alouette::StabilizedSemiImplicit s_ref(grid, ref, dt);
   alouette::StabilizedSemiImplicit s_cmp(grid, comp, dt);
+  auto recipe = alouette::assembleSpectral(alouette::thermalPhaseField(tp));
+  require(recipe->conservesMass(1), "source-free enthalpy is conserved");
+  alouette::StabilizedSemiImplicit assembled(grid, *recipe, dt);
 
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
@@ -120,16 +125,31 @@ void testThermalPhaseFieldParity(bool three_d) {
         s_ref.field(1).host(i, j, k) = h0;
         s_cmp.field(0).host(i, j, k) = p0;
         s_cmp.field(1).host(i, j, k) = h0;
+        assembled.field(0).host(i, j, k) = p0;
+        assembled.field(1).host(i, j, k) = h0;
       }
     }
   }
   for (int n = 0; n < 5; ++n) {
     s_ref.step();
     s_cmp.step();
+    assembled.step();
   }
+  alouette::Field<double> temperature("temperature", nx, ny, nz);
+  const alouette::ConstFields state{std::cref(assembled.field(0)), std::cref(assembled.field(1))};
+  require(recipe->derivedField("T", state, temperature), "thermal recipe reports T");
+  double sum = 0.0;
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
+        const double phi = s_ref.field(0).host(i, j, k);
+        const double enthalpy = s_ref.field(1).host(i, j, k);
+        requireClose(assembled.field(0).host(i, j, k), phi, 1e-12, "recipe phi");
+        requireClose(assembled.field(1).host(i, j, k), enthalpy, 1e-12, "recipe H");
+        sum += assembled.field(1).host(i, j, k);
+        const double h = phi * phi * (3.0 - 2.0 * phi);
+        requireClose(temperature.host(i, j, k), (enthalpy + tp.latent * h) / tp.cp,
+                     1e-12, "full-state temperature and latent sign");
         requireClose(s_cmp.field(0).host(i, j, k),
                       s_ref.field(0).host(i, j, k), 1e-12,
                       three_d ? "3D phi parity" : "2D phi parity");
@@ -138,6 +158,42 @@ void testThermalPhaseFieldParity(bool three_d) {
                       three_d ? "3D H parity" : "2D H parity");
       }
     }
+  }
+  requireClose(sum / (nx * ny * nz), 1.3, 1e-13, "source-free enthalpy balance");
+}
+
+/// \brief Check both pure phases against the SSI Fourier amplification and signed heating.
+void testThermalRecipeSource() {
+  const alouette::ThermalPhaseFieldParams tp{2.0, 0.5, 0.4, 1.2, 1.5,
+                                             1.8, 0.03, 1.3, 0.2};
+  constexpr double dt = 0.01;
+  constexpr int n = 16;
+  alouette::SpectralGrid grid(n, n, 2.0 * M_PI, 2.0 * M_PI);
+  for (const double phase : {0.0, 1.0}) {
+    const double source = phase == 0.0 ? -0.3 : 0.3;
+    auto model = alouette::assembleSpectral(alouette::thermalPhaseField(tp, source));
+    require(!model->conservesMass(1), "signed source drives enthalpy");
+    alouette::StabilizedSemiImplicit solver(grid, *model, dt);
+    for (int j = 0; j < n; ++j) {
+      for (int i = 0; i < n; ++i) {
+        solver.field(0).host(i, j) = phase;
+        solver.field(1).host(i, j) = 1.0 + 0.2 * std::cos(2 * i * grid.dx);
+      }
+    }
+    solver.step();
+    const double alpha = phase == 0.0 ? tp.alpha_beta : tp.alpha_alpha;
+    const double split = 0.5 * (tp.alpha_alpha + tp.alpha_beta) / tp.cp;
+    const double gain = 1.0 - 4.0 * dt * alpha / tp.cp / (1.0 + 4.0 * dt * split);
+    double sum = 0.0;
+    for (int j = 0; j < n; ++j) {
+      for (int i = 0; i < n; ++i) {
+        requireClose(solver.field(0).host(i, j), phase, 1e-13, "pure phase invariant");
+        const double expected = 1.0 + dt * source + 0.2 * gain * std::cos(2 * i * grid.dx);
+        requireClose(solver.field(1).host(i, j), expected, 1e-12, "pure phase diffusion");
+        sum += solver.field(1).host(i, j);
+      }
+    }
+    requireClose(sum / (n * n), 1.0 + dt * source, 1e-13, "signed enthalpy balance");
   }
 }
 
@@ -227,6 +283,7 @@ int main(int argc, char** argv) {
   try {
     testMaterialLaw();
     testThermalPhaseFieldParity(false);
+    testThermalRecipeSource();
     testThermalPhaseFieldParity(true);
     testGrandPotentialUnequalChi441();
     testSelectiveAllocationAndFrozenField();

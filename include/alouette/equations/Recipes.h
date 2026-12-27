@@ -8,6 +8,7 @@
 #pragma once
 
 #include "alouette/equations/Equation.h"
+#include "alouette/equations/EquationSystem.h"
 
 #include <string>
 #include <vector>
@@ -145,5 +146,33 @@ Equation cahnHilliard(std::string target, ScalarRef time_coefficient,
  */
 Equation cahnHilliard(std::string target, ScalarRef mobility, ScalarRef kappa,
                       std::string bulk_law_id);
+
+// Parameter type defined in alouette/models/ThermalPhaseField.h; callers of
+// thermalPhaseField include that header for the complete type.
+struct ThermalPhaseFieldParams;
+
+/**
+ * \brief Build the coupled thermal / phase-field recipe of ThermalPhaseField.
+ *
+ * Assembles the two-field system (phi, H) with
+ * \verbatim H = cp*T - S_L*h(phi) \endverbatim, the phase driving derivative
+ * at FIXED T, the chain-rule flux
+ * \verbatim J_H = alpha(phi)*(grad H + S_L*h'(phi)*grad phi)/cp \endverbatim
+ * carried as conservative transport, the implicit reference split A*lap(H)
+ * with \verbatim A = (alpha_alpha + alpha_beta)/(2*cp) \endverbatim, and an
+ * optional spatially uniform signed volumetric source Q on H. The temperature
+ * is reported through the derived output T (and the conductivity through
+ * alpha); neither is evolved. The barrier energy W*g(phi) is attached as a
+ * diagnostic bulk law.
+ *
+ * \param params Thermal parameters, identical to ThermalPhaseFieldParams and
+ *        validated exactly like the ThermalPhaseField constructor.
+ * \param Q      Signed uniform volumetric heat source on H (default zero).
+ * \return Editable EquationSystem builder; pass it to assembleSpectral.
+ * \throws std::invalid_argument On the same invalid parameters as
+ *         ThermalPhaseField, or on a non-finite Q.
+ */
+EquationSystem thermalPhaseField(const ThermalPhaseFieldParams& params,
+                                 double Q = 0.0);
 
 }  // namespace alouette

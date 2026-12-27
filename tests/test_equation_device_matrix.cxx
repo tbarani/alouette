@@ -9,6 +9,7 @@
 #include "alouette/assembly/SpectralAssembly.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/equations/Recipes.h"
+#include "alouette/models/ThermalPhaseField.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
 
 #include <mpi.h>
@@ -361,6 +362,66 @@ void runCase(const Reference& ref, const alouette::SpectralGrid& grid, EquationK
                 residency ? ", warmed explicit Field copies H2D/D2H=0" : "");
   }
 }
+/**
+ * \brief Compare assembled thermal transport with the legacy host chain-rule kernel.
+ * \param grid Periodic mesh.
+ * \param fft Transform convention.
+ * \param comm Participating ranks.
+ * \param residency Check warmed Field transfers on a single device.
+ */
+void checkThermalDevice(const alouette::SpectralGrid& grid, FftKind fft, MPI_Comm comm,
+                        bool residency) {
+  using namespace alouette;
+  const ThermalPhaseFieldParams params{2.0, 0.5, 0.4, 1.2, 1.5, 1.8, 0.03, 1.3, 0.2};
+  ThermalPhaseField legacy(params);
+  auto recipe = assembleSpectral(thermalPhaseField(params));
+  void* opaque = reinterpret_cast<void*>(comm);  // MPI_Comm handle as void*.
+  StabilizedSemiImplicit host(grid, legacy, dt, opaque, fft, ExecutionKind::Host);
+  StabilizedSemiImplicit device(grid, *recipe, dt, opaque, fft, ExecutionKind::Device,
+                               DeviceTransport::Staged);
+  auto state = host.stageHostState();
+  for (int k = 0; k < state[0].extent(2); ++k) {
+    for (int j = 0; j < state[0].extent(1); ++j) {
+      for (int i = 0; i < state[0].extent(0); ++i) {
+        const double x = (host.localX0() + i) * grid.dx;
+        const double y = (host.localY0() + j) * grid.dy;
+        const double z = (host.localZ0() + k) * grid.dz;
+        state[0].host(i, j, k) = 0.5 + 0.2 * std::sin(x + y) + 0.1 * std::cos(z);
+        state[1].host(i, j, k) = 1.3 + 0.2 * std::cos(x - y + z);
+      }
+    }
+  }
+  host.restoreHostState(state, 0.0, "", {}, {});
+  device.restoreHostState(state, 0.0, "", {}, {});
+  for (int step = 0; step < 5; ++step) {
+    host.step();
+    const auto before = fieldTransfers();
+    device.step();
+    const auto after = fieldTransfers();
+    if (residency && step > 0) {
+      requireAll(before.host_to_device_calls == after.host_to_device_calls &&
+                     before.device_to_host_calls == after.device_to_host_calls,
+                 "thermal warmed step transferred a Field");
+    }
+  }
+  const auto expected = host.stageHostState();
+  const auto actual = device.stageHostState();
+  double worst = 0.0;
+  for (int a : {0, 1}) {
+    for (int k = 0; k < expected[a].extent(2); ++k) {
+      for (int j = 0; j < expected[a].extent(1); ++j) {
+        for (int i = 0; i < expected[a].extent(0); ++i) {
+          const double error = std::abs(expected[a].host(i, j, k) - actual[a].host(i, j, k));
+          worst = std::isfinite(error) ? std::max(worst, error) : HUGE_VAL;
+        }
+      }
+    }
+  }
+  MPI_Allreduce(MPI_IN_PLACE, &worst, 1, MPI_DOUBLE, MPI_MAX, comm);
+  requireAll(worst < tolerance, "thermal device vs legacy host mismatch");
+  std::printf("PASS thermal/%s/ssi/device max_error=%.3e\n", fft == FftKind::R2C ? "r2c" : "c2c",
+              worst);
+}
 }  // namespace
 
 /// \brief Run the registered matrix family.
@@ -400,6 +461,11 @@ int main(int argc, char** argv) {
     const Reference reference(nz);
     const alouette::SpectralGrid grid(Reference::nx, Reference::ny, nz, period, period,
                                      nz == 1 ? 1.0 : period);
+    if (!native) {
+      for (auto fft : {FftKind::R2C, FftKind::C2C}) {
+        checkThermalDevice(grid, fft, comm, residency);
+      }
+    }
     for (auto equation : {EquationKind::Heat, EquationKind::AllenCahn, EquationKind::ClosedCH,
                           EquationKind::DrivenCH}) {
       for (auto fft : {FftKind::R2C, FftKind::C2C}) {
