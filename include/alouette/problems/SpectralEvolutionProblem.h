@@ -159,6 +159,18 @@ class SpectralEvolutionProblem final : public Problem {
   double lyapunov() const;
 
   /**
+   * \brief Return the execution space configured for this problem.
+   * \return `ExecutionKind::Host` or `ExecutionKind::Device`.
+   */
+  ExecutionKind execution() const noexcept;
+
+  /**
+   * \brief Return the effective device MPI buffer transport policy.
+   * \return Resolved `DeviceTransport` (`Staged` or `Aware`).
+   */
+  DeviceTransport transport() const;
+
+  /**
    * \brief Access the underlying spectral time integrator.
    * \return Const reference to the constructed `StabilizedSemiImplicit` instance.
    * \throws std::logic_error If the solver has not been constructed yet.

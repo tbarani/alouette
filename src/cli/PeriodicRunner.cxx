@@ -7,6 +7,7 @@
  */
 #include "PeriodicRunner.h"
 #include "../core/MpiComm.h"
+#include "../core/StrictJson.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 
@@ -54,7 +55,7 @@ nlohmann::json collectiveReadJson(const std::string& path, void* comm) {
   nlohmann::json spec;
   try {
     alouette::core::collectiveGuard(active_comm, "read JSON", [&] {
-      in >> spec;
+      spec = alouette::detail::parseStrictJson(in);
     });
   } catch (const std::runtime_error& e) {
     throw std::invalid_argument(e.what());

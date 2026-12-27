@@ -767,7 +767,14 @@ void VtiPostProcessing::execute(const FieldState& state, double t,
   if (step % every_ != 0) {
     return;
   }
+  writeFrame(state, t);
+}
 
+void VtiPostProcessing::writeInitialFrame(const FieldState& state, double t) {
+  writeFrame(state, t);
+}
+
+void VtiPostProcessing::writeFrame(const FieldState& state, double t) {
   if (!series_) {
     const OutputGrid og = outputGridFromCoeff(state.geometry());
     series_ = std::make_unique<OutputSeries>(out_dir_, label_, og, mpi_comm_);

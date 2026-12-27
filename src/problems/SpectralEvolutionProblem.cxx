@@ -667,6 +667,15 @@ double SpectralEvolutionProblem::lyapunov() const {
   return solver_->lyapunov();
 }
 
+ExecutionKind SpectralEvolutionProblem::execution() const noexcept {
+  return execution_;
+}
+
+DeviceTransport SpectralEvolutionProblem::transport() const {
+  return solver_ ? solver_->cudaTransport()
+                 : parseTransport(effectiveIntegratorParams());
+}
+
 const StabilizedSemiImplicit& SpectralEvolutionProblem::solver() const {
   if (!solver_) {
     throw std::logic_error(

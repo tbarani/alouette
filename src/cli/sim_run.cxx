@@ -13,6 +13,7 @@
 #include "PeriodicRunner.h"
 #include "../core/MpiComm.h"
 #include "../fft/PencilBoxes.h"
+#include "alouette/assembly/SpectralAssembly.h"
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/BuildInfo.h"
 #include "alouette/core/Coefficient.h"
@@ -23,6 +24,8 @@
 #include "alouette/core/Runtime.h"
 #include "alouette/core/ScalarExpr.h"
 #include "alouette/core/SpectralGrid.h"
+#include "alouette/equations/EquationSystem.h"
+#include "alouette/equations/Runtime.h"
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
 #include "alouette/models/FissionGas.h"
 #include "alouette/models/Model.h"
@@ -46,6 +49,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -88,9 +92,11 @@ void printSimRunUsage(FILE* stream) {
       "  --steps <N>                    override coupling.steps\n"
       "  --dt <val>                     override coupling.dt\n"
       "  --out <dir>                    override outputs.dir\n"
-      "  --restart <file.h5>            restart FieldState from HDF5 checkpoint\n"
+      "  --restart <file.h5>            restart from HDF5 checkpoint (P5 identity-checked\n"
+      "                                 path for model.equationSystem runs)\n"
       "  --jit                          opt in to inline jit_spec compilation\n"
-      "  --dry-run                      validate config and exit without stepping\n"
+      "  --dry-run                      validate config, print the resolved\n"
+      "                                 discovery manifest, exit without stepping or output\n"
       "  --execution host|device|cuda   execution backend (default host; GPU %s)\n"
       "  --device-transport staged|aware (alias --cuda-transport)\n"
       "  --device-share-device          (alias --cuda-share-device)\n"
@@ -858,6 +864,67 @@ struct ParsedModelResult {
   std::shared_ptr<alouette::Model> model;
   std::string summary;
   bool deferred_jit = false;
+  bool assembled_equation_system = false;  // built from model.equationSystem
+  std::string normalized_equation_json{};
+  std::string equation_plan_json{};
+};
+
+// Print a JSON value on rank 0 with every line indented by indent spaces.
+void printIndentedJson(const nlohmann::json& value, int indent) {
+  const std::string text = value.dump(kJsonIndent);
+  std::size_t line_start = 0;
+  while (line_start < text.size()) {
+    const std::size_t line_end = text.find('\n', line_start);
+    const std::string line =
+        text.substr(line_start, line_end == std::string::npos
+                                    ? std::string::npos
+                                    : line_end - line_start);
+    std::printf("%*s%s\n", indent, "", line.c_str());
+    if (line_end == std::string::npos) {
+      break;
+    }
+    line_start = line_end + 1;
+  }
+}
+
+// P5 state checkpoint writer for one assembled SpectralEvolutionProblem:
+// delegates to SpectralEvolutionProblem::saveStateCheckpoint so the file
+// carries the equationProblemIdentity metadata and only the problem's own
+// evolved fields (external inputs stay caller-owned).
+class EquationStateCheckpointPostProcessing final
+    : public alouette::PostProcessing {
+ public:
+  EquationStateCheckpointPostProcessing(
+      alouette::SpectralEvolutionProblem& problem, std::string path, int every)
+      : problem_(problem), path_(std::move(path)), every_(every) {
+    if (path_.empty()) {
+      throw std::invalid_argument(
+          "EquationStateCheckpointPostProcessing: path must not be empty");
+    }
+    if (every_ < 1) {
+      throw std::invalid_argument(
+          "EquationStateCheckpointPostProcessing: every must be >= 1");
+    }
+  }
+
+  std::string name() const override {
+    return "EquationStateCheckpointPostProcessing:" + path_;
+  }
+
+  void execute(const alouette::FieldState& state, double /*t*/, double /*dt*/,
+               const alouette::Parameters& /*metrics*/) override {
+    const int step = step_count_++;
+    if (step % every_ != 0) {
+      return;
+    }
+    problem_.saveStateCheckpoint(path_, state);
+  }
+
+ private:
+  alouette::SpectralEvolutionProblem& problem_;
+  std::string path_;
+  int every_;
+  int step_count_{0};
 };
 
 ParsedModelResult buildSpectralModel(const nlohmann::json& problem_json,
@@ -894,7 +961,40 @@ ParsedModelResult buildSpectralModel(const nlohmann::json& problem_json,
       jit_spec_ptr = &problem_json.at("jit_spec");
     }
   } else if (model_spec.is_object()) {
-    if (model_spec.contains("jit_spec")) {
+    if (model_spec.contains("equationSystem")) {
+      // P8a runtime equation description: exclusive with every other model
+      // form; parameters live inside the document (single source of truth).
+      requireKnownKeys(model_spec, {"equationSystem"}, where + ".model");
+      if (problem_json.contains("model_params")) {
+        throw std::invalid_argument(
+            where + ": model_params is not allowed with model.equationSystem; "
+                    "declare parameters inside the equationSystem document and "
+                    "override them with --set");
+      }
+      if (problem_json.contains("path") || problem_json.contains("jit_spec")) {
+        throw std::invalid_argument(
+            where + ": problem-level path/jit_spec are not allowed with "
+                    "model.equationSystem (exclusive model forms)");
+      }
+      const nlohmann::json& equation_json = model_spec.at("equationSystem");
+      requireObject(equation_json, where + ".model.equationSystem");
+      const std::string document = equation_json.dump();
+      // Strict unknown-key/version errors propagate from the runtime converter.
+      alouette::EquationSystem system =
+          alouette::equationSystemFromJson(document);
+      // Rank agreement is verified by the caller after the coordinating
+      // guard, never nested inside it (see simRunMain).
+      alouette::ResolvedSystem resolved = alouette::resolve(system);
+      ParsedModelResult result;
+      result.assembled_equation_system = true;
+      result.normalized_equation_json =
+          alouette::normalizeEquationJson(document);
+      result.equation_plan_json = alouette::equationPlanJson(resolved);
+      result.model =
+          std::make_shared<alouette::SpectralModel>(std::move(resolved));
+      result.summary = "equationSystem:" + result.model->name();
+      return result;
+    } else if (model_spec.contains("jit_spec")) {
       requireKnownKeys(model_spec, {"jit_spec", "parameters"},
                          where + ".model");
       jit_spec_ptr = &model_spec.at("jit_spec");
@@ -926,8 +1026,8 @@ ParsedModelResult buildSpectralModel(const nlohmann::json& problem_json,
       }
     } else {
       throw std::invalid_argument(
-          where + ".model object must specify 'name', 'plugin'/'path', or "
-                  "'jit_spec'");
+          where + ".model object must specify 'equationSystem', 'name', "
+                  "'plugin'/'path', or 'jit_spec'");
     }
   } else {
     throw std::invalid_argument(where + ".model must be a string or object");
@@ -1092,14 +1192,54 @@ int describePhysicsMain(int argc, char** argv) {
               {"diffusivity_gas", defaults.diffusivity_gas},
               {"diffusivity_vacancy", defaults.diffusivity_vacancy}};
         } else if (target == "composed") {
-          desc = {{"name", "composed"},
-                  {"kind", "composable"},
-                  {"description",
-                   "Explicit MFEM-style multiphysics assembly over Model"},
-                  {"supported_terms",
-                   {"allen_cahn", "cahn_hilliard", "grandPotential",
-                    "flux_transport", "latent_heat_source",
-                    "reaction_source"}}};
+          desc = {
+              {"name", "composed"},
+              {"kind", "composable"},
+              {"description",
+               "Runtime equation description (model.equationSystem) resolved "
+               "into an assembled SpectralModel"},
+              {"construction",
+               "problems[i].model.equationSystem: versioned runtime equation "
+               "document, exclusive with the string, name, plugin/path and "
+               "jit_spec model forms"},
+              {"syntax",
+               nlohmann::json::parse(R"json({
+  "version": 1,
+  "name": "heat",
+  "fields": [{"name": "u", "role": "evolved", "layout": "conserved"}],
+  "equations": [{"target": "u", "rhs": [{"kind": "self_diffusion", "coefficient": 0.4}]}]
+})json")},
+              {"fieldBinding",
+               "model field names bind by name to config.fields; renames "
+               "require an explicit problems[i].fields object mapping model "
+               "names to config field names (positional arrays are refused "
+               "for this model form)"},
+              {"supportedRhsKinds",
+               {"self_diffusion", "biharmonic", "reaction", "transport",
+                "scaled_laplacian", "bulk_derivative",
+                "scaled_laplacian_bulk_derivative", "cahn_hilliard",
+                "allen_cahn"}},
+              {"supportedBulkLawKinds",
+               {"double_well_zero_one", "symmetric_double_well",
+                "multi_phase_barrier"}},
+              {"unsupportedCombinations",
+               {"model.equationSystem combined with problem-level "
+                "model_params (parameters live inside the document; override "
+                "with --set)",
+                "gated v1 kinds 'heat', 'reaction_diffusion', "
+                "'thermal_phase_field', 'grand_potential*', and bulk law "
+                "'grand_potential_parabolic' (assemble via C++/Python recipes)",
+                "positional problems[i].fields arrays for model.equationSystem "
+                "(use an explicit model-name -> config-field-name object)",
+                "model.equationSystem outside spectral_evolution problems or "
+                "on non-periodic domains (no boundary conditions)",
+                "outputs.checkpoint or --restart with more than one "
+                "spectral_evolution problem, with any additional field "
+                "writer, or with scheme AdamsBashforthMoulton (P5 state "
+                "checkpoints cover exactly one assembled "
+                "StabilizedSemiImplicit problem)",
+                "device execution when the resolved system's execution "
+                "capabilities refuse it"}}};
         } else {
           auto model = alouette::makePhysics(target);
           desc = describeModelObject(*model, "registry");
@@ -1204,6 +1344,7 @@ int simRunMain(int argc, char** argv) {
         struct OutputPlan {
           bool has_vti = false;
           int vti_every = 1;
+          bool vti_initial = false;
           std::vector<std::string> vti_fields;
           bool has_checkpoint = false;
           std::string ckpt_path;
@@ -1365,7 +1506,7 @@ int simRunMain(int argc, char** argv) {
               }
               if (out_json.contains("vti")) {
                 const auto& vti_json = out_json.at("vti");
-                requireKnownKeys(vti_json, {"every", "fields"},
+                requireKnownKeys(vti_json, {"every", "fields", "initial"},
                                    "outputs.vti");
                 output_plan.has_vti = true;
                 output_plan.vti_every =
@@ -1373,6 +1514,14 @@ int simRunMain(int argc, char** argv) {
                         ? requirePositiveJsonInt(vti_json.at("every"),
                                                     "outputs.vti.every")
                         : 1;
+                if (vti_json.contains("initial")) {
+                  if (!vti_json.at("initial").is_boolean()) {
+                    throw std::invalid_argument(
+                        "outputs.vti.initial must be a boolean");
+                  }
+                  output_plan.vti_initial =
+                      vti_json.at("initial").get<bool>();
+                }
                 if (vti_json.contains("fields")) {
                   output_plan.vti_fields = requireStringArray(
                       vti_json.at("fields"), "outputs.vti.fields", false);
@@ -1501,6 +1650,13 @@ int simRunMain(int argc, char** argv) {
         std::vector<std::string> problem_summaries;
         nlohmann::json problem_manifest = nlohmann::json::array();
         bool has_deferred_jit = false;
+        // Spectral problems with their configured scheme, used by the P5
+        // checkpoint compatibility validation below.
+        std::vector<std::pair<alouette::SpectralEvolutionProblem*, std::string>>
+            spectral_problems;
+        // Resolved systems of assembled models, verified for rank agreement
+        // after the parsing guard has coordinated local failures.
+        std::vector<alouette::ResolvedSystem> assembled_resolved;
 
         try {
           alouette::core::collectiveGuard(comm, "run problems", [&] {
@@ -1550,18 +1706,168 @@ int simRunMain(int argc, char** argv) {
                   int_params = jsonToParameters(pj.at("integratorParams"),
                                                   pwhere + ".integratorParams");
                 }
+                const char* execution_name =
+                    exec_opts.execution == alouette::ExecutionKind::Device
+                        ? "device"
+                        : "host";
+                // Both parameter scopes must agree with the pencil decomposition
+                // and with any explicitly selected CLI transport.
+                std::optional<std::string> transport;
+                if (exec_opts.cuda_transport_set) {
+                  transport = exec_opts.cuda_transport == alouette::DeviceTransport::Aware
+                                  ? "aware" : "staged";
+                }
+                for (const char* key : {"integratorParams", "solver_params"}) {
+                  if (!pj.contains(key)) {
+                    continue;
+                  }
+                  const auto& options = pj.at(key);
+                  if (parsed_model.assembled_equation_system) {
+                    requireKnownKeys(options, {"fft", "transport", "substeps", "dealiasing",
+                                               "order", "predictorOrder", "correctorOrder",
+                                               "correctors", "correctorSteps"}, pwhere + "." + key);
+                  }
+                  if (options.contains("fft") &&
+                      parseFftKind(requireNonemptyString(options.at("fft"), pwhere + ".fft")) !=
+                          periodic_fft) {
+                    throw std::invalid_argument(pwhere + ": conflicting FFT settings");
+                  }
+                  if (options.contains("transport")) {
+                    std::string value =
+                        requireNonemptyString(options.at("transport"), pwhere + ".transport");
+                    if (value == "Staged" || value == "Aware") {
+                      value[0] = static_cast<char>(std::tolower(value[0]));
+                    }
+                    if ((value != "staged" && value != "aware") ||
+                        (transport && *transport != value)) {
+                      throw std::invalid_argument(pwhere + ": invalid or conflicting transport");
+                    }
+                    transport = value;
+                  }
+                }
+                const auto transport_name = transport.value_or("staged");
+                if (transport_name == "aware" &&
+                    exec_opts.execution != alouette::ExecutionKind::Device) {
+                  throw std::invalid_argument(
+                      pwhere +
+                      ": transport 'aware' requires device execution (host "
+                      "requested)");
+                }
+                if (exec_opts.cuda_transport_set && !int_params.contains("transport") &&
+                    !(pj.contains("solver_params") && pj.at("solver_params").contains("transport"))) {
+                  int_params.set("transport", transport_name);
+                }
                 prob->setTimeIntegrator(scheme, int_params);
                 if (pj.contains("solver_params")) {
                   prob->setSolverParameters(jsonToParameters(
                       pj.at("solver_params"), pwhere + ".solver_params"));
                 }
 
-                std::vector<std::string> pfields;
-                if (pj.contains("fields")) {
-                  pfields = requireStringArray(pj.at("fields"),
-                                                 pwhere + ".fields", false);
+                const alouette::SpectralModel* assembled_model = nullptr;
+                if (parsed_model.assembled_equation_system) {
+                  assembled_model =
+                      dynamic_cast<const alouette::SpectralModel*>(
+                          parsed_model.model.get());
+                  if (assembled_model == nullptr) {
+                    throw std::invalid_argument(
+                        pwhere +
+                        ": internal error: equationSystem model is not a "
+                        "SpectralModel");
+                  }
+                  const auto& capabilities =
+                      assembled_model->resolvedSystem().executionCapabilities();
+                  if (!capabilities.canRunOn(exec_opts.execution)) {
+                    throw std::invalid_argument(
+                        pwhere + ": requested execution '" + execution_name +
+                        "' is refused for model.equationSystem: " +
+                        capabilities.refusalReason(exec_opts.execution));
+                  }
+                  // Duplicate sources of truth: equation parameters must not
+                  // collide with top-level config parameters.
+                  for (const auto& name : run_params.keys()) {
+                    if (assembled_model->resolvedSystem().parameters().count(
+                            name) != 0) {
+                      throw std::invalid_argument(
+                          pwhere + ": equationSystem parameter '" + name +
+                          "' collides with a top-level config parameter "
+                          "(duplicate source of truth)");
+                    }
+                  }
+                  // Scheme settings must match the chosen integrator.
+                  if (scheme == "StabilizedSemiImplicit") {
+                    for (const char* key : {"integratorParams", "solver_params"}) {
+                      if (!pj.contains(key) || !pj.at(key).is_object()) {
+                        continue;
+                      }
+                      for (const char* abm_key :
+                           {"order", "predictorOrder", "correctorOrder",
+                            "correctors", "correctorSteps"}) {
+                        if (pj.at(key).contains(abm_key)) {
+                          throw std::invalid_argument(
+                              pwhere + ": scheme StabilizedSemiImplicit does "
+                              "not support '" +
+                              std::string(abm_key) + "' in " +
+                              std::string(key) +
+                              " (AdamsBashforthMoulton setting)");
+                        }
+                      }
+                    }
+                  }
+                  assembled_resolved.push_back(
+                      assembled_model->resolvedSystem());
                 }
 
+                std::vector<std::string> pfields;
+                if (pj.contains("fields")) {
+                  if (assembled_model != nullptr) {
+                    // Explicit rename map: model field name -> config field
+                    // name. Positional arrays would silently bind canonical
+                    // slot order and are refused for this model form.
+                    const nlohmann::json& map_json = pj.at("fields");
+                    if (!map_json.is_object()) {
+                      throw std::invalid_argument(
+                          pwhere +
+                          ".fields must be an object mapping model field names "
+                          "to config field names when model.equationSystem is "
+                          "used (positional arrays are refused for this form)");
+                    }
+                    std::unordered_set<std::string> model_names;
+                    for (int a = 0; a < assembled_model->nFields(); ++a) {
+                      model_names.insert(assembled_model->fieldName(a));
+                    }
+                    for (auto it = map_json.begin(); it != map_json.end(); ++it) {
+                      if (model_names.count(it.key()) == 0) {
+                        throw std::invalid_argument(
+                            pwhere + ".fields: unknown model field '" +
+                            it.key() + "'");
+                      }
+                    }
+                    std::unordered_set<std::string> bound_names;
+                    for (int a = 0; a < assembled_model->nFields(); ++a) {
+                      const std::string model_name =
+                          assembled_model->fieldName(a);
+                      if (!map_json.contains(model_name)) {
+                        throw std::invalid_argument(
+                            pwhere + ".fields: missing mapping for model field '" +
+                            model_name + "'");
+                      }
+                      const std::string bound = requireNonemptyString(
+                          map_json.at(model_name),
+                          pwhere + ".fields." + model_name);
+                      if (!bound_names.insert(bound).second) {
+                        throw std::invalid_argument(
+                            pwhere + ".fields: duplicate config field '" + bound +
+                            "'");
+                      }
+                      pfields.push_back(bound);
+                    }
+                  } else {
+                    pfields = requireStringArray(pj.at("fields"),
+                                                   pwhere + ".fields", false);
+                  }
+                }
+
+                nlohmann::json field_mapping = nlohmann::json::array();
                 if (parsed_model.deferred_jit) {
                   has_deferred_jit = true;
                   for (const auto& fn : pfields) {
@@ -1579,15 +1885,55 @@ int simRunMain(int argc, char** argv) {
                           "' is not declared in config.fields");
                     }
                   }
+                  if (assembled_model != nullptr) {
+                    const std::vector<std::string> bound = prob->reads();
+                    for (int a = 0; a < assembled_model->nFields(); ++a) {
+                      const auto caps = assembled_model->fieldCapabilities(a);
+                      field_mapping.push_back(
+                          {{"slot", a},
+                           {"model", assembled_model->fieldName(a)},
+                           {"field", bound[static_cast<std::size_t>(a)]},
+                           {"role", caps.frozen ? "input" : "evolved"},
+                           {"layout",
+                            a < assembled_model->nNonconserved()
+                                ? "nonconserved"
+                                : "conserved"},
+                           {"needsGradient", caps.needs_gradient},
+                           {"needsLaplacian", caps.needs_laplacian},
+                           {"hasFlux", caps.has_flux}});
+                    }
+                  }
                 }
 
                 problem_summaries.push_back(
                     pname + " (spectral_evolution, model=" +
                     parsed_model.summary + ", scheme=" + scheme + ")");
-                problem_manifest.push_back({{"name", pname},
-                                            {"kind", pkind},
-                                            {"model", parsed_model.summary},
-                                            {"scheme", scheme}});
+                const char* fft_name =
+                    periodic_fft == alouette::FftKind::R2C ? "r2c" : "c2c";
+                nlohmann::json problem_entry = {{"name", pname},
+                                                {"kind", pkind},
+                                                {"model", parsed_model.summary},
+                                                {"scheme", scheme},
+                                                {"fft", fft_name},
+                                                {"execution", execution_name},
+                                                {"transport", transport_name}};
+                if (assembled_model != nullptr) {
+                  const auto& resolved = assembled_model->resolvedSystem();
+                  problem_entry["physicsDefinition"] =
+                      nlohmann::json::parse(resolved.physicsDefinition());
+                  problem_entry["fingerprint"] = resolved.fingerprint();
+                  problem_entry["equationSystem"] = {
+                      {"normalized",
+                       nlohmann::json::parse(
+                           parsed_model.normalized_equation_json)},
+                      {"plan",
+                       nlohmann::json::parse(parsed_model.equation_plan_json)},
+                      {"parameters", resolved.parameters()},
+                      {"densityGroups", assembled_model->densityGroupCount()},
+                      {"mapping", field_mapping}};
+                }
+                problem_manifest.push_back(std::move(problem_entry));
+                spectral_problems.emplace_back(prob.get(), scheme);
                 owned_problems.push_back(std::move(prob));
               } else if (pkind == "boundary_evolution") {
                 requireKnownKeys(
@@ -1858,6 +2204,63 @@ int simRunMain(int argc, char** argv) {
           throw std::invalid_argument(e.what());
         }
 
+        // Rank agreement on assembled physics is verified here, after the
+        // guard above coordinated any local parsing failure uniformly on all
+        // ranks; verifyCollectiveAgreement is itself collective and must not
+        // run nested inside the parsing guard.
+        for (const auto& resolved : assembled_resolved) {
+          alouette::verifyCollectiveAgreement(resolved, comm);
+        }
+
+        // P8b/P5: a run containing an assembled equation-system model may use
+        // outputs.checkpoint or --restart only through the identity-stamped
+        // per-problem P5 state checkpoint path, and only for shared FieldState
+        // configurations that path can represent. Unsupported sharing is
+        // refused here, before any state mutation or output construction.
+        alouette::SpectralEvolutionProblem* assembled_state_problem = nullptr;
+        try {
+          alouette::core::collectiveGuard(
+              comm, "run checkpoint compatibility", [&] {
+                std::vector<alouette::SpectralEvolutionProblem*> assembled;
+                for (const auto& entry : spectral_problems) {
+                  if (entry.first->usesEquationSystem()) {
+                    assembled.push_back(entry.first);
+                  }
+                }
+                if (assembled.empty() ||
+                    (!cli_restart.has_value() && !output_plan.has_checkpoint)) {
+                  return;
+                }
+                if (spectral_problems.size() != 1) {
+                  throw std::invalid_argument(
+                      "checkpoint/--restart with an assembled equation-system "
+                      "model requires exactly one spectral_evolution problem; " +
+                      std::to_string(spectral_problems.size()) +
+                      " spectral problems share this FieldState");
+                }
+                const auto& spectral = spectral_problems.front();
+                if (spectral.second != "StabilizedSemiImplicit") {
+                  throw std::invalid_argument(
+                      "checkpoint/--restart with an assembled equation-system "
+                      "model requires scheme StabilizedSemiImplicit; scheme '" +
+                      spectral.second +
+                      "' has no supported state continuation (P5 refuses ABM "
+                      "state restart)");
+                }
+                for (const auto& prob : owned_problems) {
+                  if (prob.get() != spectral.first && !prob->writes().empty()) {
+                    throw std::invalid_argument(
+                        "checkpoint/--restart with an assembled equation-system "
+                        "model refuses additional field writers: problem '" +
+                        prob->name() + "' writes to the shared FieldState");
+                  }
+                }
+                assembled_state_problem = spectral.first;
+              });
+        } catch (const std::runtime_error& e) {
+          throw std::invalid_argument(e.what());
+        }
+
         // Validate output paths before dry-run or execution.
         const std::string resolved_ckpt_path =
             output_plan.ckpt_path.empty() ? (out_dir + "/checkpoint.h5")
@@ -1867,7 +2270,7 @@ int simRunMain(int argc, char** argv) {
                                          : output_plan.csv_path;
 
         std::unique_ptr<alouette::VtiPostProcessing> vti_pp;
-        std::unique_ptr<alouette::CheckpointPostProcessing> ckpt_pp;
+        std::unique_ptr<alouette::PostProcessing> ckpt_pp;
         std::unique_ptr<alouette::CsvDiagnosticsPostProcessing> csv_pp;
         if (output_plan.has_vti) {
           vti_pp = std::make_unique<alouette::VtiPostProcessing>(
@@ -1875,13 +2278,38 @@ int simRunMain(int argc, char** argv) {
               output_plan.vti_every, comm);
         }
         if (output_plan.has_checkpoint) {
-          ckpt_pp = std::make_unique<alouette::CheckpointPostProcessing>(
-              resolved_ckpt_path, output_plan.ckpt_every, comm);
+          if (assembled_state_problem != nullptr) {
+            // P5 path: identity-stamped per-problem state checkpoint.
+            ckpt_pp = std::make_unique<EquationStateCheckpointPostProcessing>(
+                *assembled_state_problem, resolved_ckpt_path,
+                output_plan.ckpt_every);
+          } else {
+            ckpt_pp = std::make_unique<alouette::CheckpointPostProcessing>(
+                resolved_ckpt_path, output_plan.ckpt_every, comm);
+          }
         }
         if (output_plan.has_csv) {
           csv_pp = std::make_unique<alouette::CsvDiagnosticsPostProcessing>(
               resolved_csv_path, output_plan.csv_fields, comm,
               output_plan.csv_every);
+        }
+
+        // Under --dry-run, assembled equation-system problems are initialized
+        // once so their solver options (substeps, value types, scheme
+        // settings, fft, transport) are validated exactly as in a real run.
+        // This builds solver/FFT plans; the report below states that honestly.
+        bool dry_run_built_plans = false;
+        if (dry_run) {
+          try {
+            for (const auto& entry : spectral_problems) {
+              if (entry.first->usesEquationSystem()) {
+                entry.first->initialize(*state);
+                dry_run_built_plans = true;
+              }
+            }
+          } catch (const std::runtime_error& e) {
+            throw std::invalid_argument(e.what());
+          }
         }
 
         if (dry_run) {
@@ -1914,12 +2342,53 @@ int simRunMain(int argc, char** argv) {
                         out_dir.c_str(), output_plan.has_vti ? "yes" : "no",
                         output_plan.has_checkpoint ? "yes" : "no",
                         output_plan.has_csv ? "yes" : "no");
+            if (output_plan.has_vti) {
+              std::printf("  vti       = every=%d, initial=%s\n",
+                          output_plan.vti_every,
+                          output_plan.vti_initial ? "true" : "false");
+            }
             if (cli_restart.has_value()) {
-              std::printf("  restart   = %s (not loaded under --dry-run)\n",
-                          cli_restart->c_str());
+              std::printf("  restart   = %s (not loaded under --dry-run%s)\n",
+                          cli_restart->c_str(),
+                          assembled_state_problem != nullptr
+                              ? "; P5 equationProblemIdentity path validated"
+                              : "");
             }
             if (has_deferred_jit) {
               std::printf("  jit       = enabled (deferred under --dry-run)\n");
+            }
+            if (output_plan.has_checkpoint) {
+              std::printf("  checkpoint mode = %s\n",
+                          assembled_state_problem != nullptr
+                              ? "equationProblemIdentity (P5 per-problem state checkpoint)"
+                              : "fieldState (whole-state HDF5)");
+            }
+            std::printf("  discovery manifest (problems):\n");
+            // Compact discovery view: the full normalized document, plan
+            // report and canonical physics definition stay in the run
+            // manifest; dry-run prints the resolved facts only.
+            nlohmann::json discovery = problem_manifest;
+            for (auto& entry : discovery) {
+              entry.erase("physicsDefinition");
+              if (entry.contains("equationSystem")) {
+                entry["capabilities"] = entry.at("equationSystem").at("plan").at("execution");
+                entry["equationSystem"].erase("normalized");
+                entry["equationSystem"].erase("plan");
+              }
+            }
+            printIndentedJson(discovery, 4);
+            if (dry_run_built_plans) {
+              std::printf(
+                  "  note: --dry-run built domain grids, FieldState storage "
+                  "and solver/FFT plans for assembled equation-system "
+                  "problems (to validate solver options); no steps were "
+                  "executed and no output files were created\n");
+            } else {
+              std::printf(
+                  "  note: --dry-run built the domain grids and FieldState "
+                  "storage listed above; no solver or FFT plans were "
+                  "constructed, no steps were executed and no output files "
+                  "were created\n");
             }
           }
           return 0;
@@ -1945,15 +2414,40 @@ int simRunMain(int argc, char** argv) {
         double t = 0.0;
         nlohmann::json restart_manifest = nullptr;
         if (cli_restart.has_value()) {
-          const auto info =
-              alouette::loadFieldStateH5(*cli_restart, *state, comm);
-          t = info.time;
-          restart_manifest = {{"path", *cli_restart},
-                              {"time", info.time},
-                              {"dt", info.dt}};
+          if (assembled_state_problem != nullptr) {
+            // P5 path: identity-validated, transactional per-problem restore.
+            // External input fields are NOT read from the file; they keep the
+            // config.fields initial conditions supplied above.
+            assembled_state_problem->loadStateCheckpoint(*cli_restart, *state);
+            const alouette::Parameters& restored =
+                assembled_state_problem->lastReport().metrics;
+            t = restored.getDoubleOr("time", 0.0);
+            restart_manifest = {{"path", *cli_restart},
+                                {"time", t},
+                                {"dt", restored.getDoubleOr("dt", dt)},
+                                {"mode", "equationProblemIdentity"},
+                                {"inputs",
+                                 "config.fields (P5: external inputs are "
+                                 "restored by the caller)"}};
+          } else {
+            const auto info =
+                alouette::loadFieldStateH5(*cli_restart, *state, comm);
+            t = info.time;
+            restart_manifest = {{"path", *cli_restart},
+                                {"time", info.time},
+                                {"dt", info.dt}};
+          }
         }
 
         coupling->initialize(*state);
+
+        // Optional initial-state frame: after initialization, before the first
+        // step. writeInitialFrame does not consume a cadence tick, so the
+        // every-N schedule of the loop below is unchanged. With --restart, t
+        // is the restored checkpoint time.
+        if (output_plan.vti_initial && vti_pp) {
+          vti_pp->writeInitialFrame(*state, t);
+        }
 
         // Execute time loop.
         long completed_steps = 0;
@@ -2010,8 +2504,14 @@ int simRunMain(int argc, char** argv) {
              {{"dir", out_dir},
               {"label", out_label},
               {"vti", output_plan.has_vti},
+              {"vtiInitial", output_plan.vti_initial},
               {"checkpoint", output_plan.has_checkpoint ? resolved_ckpt_path
                                                         : ""},
+              {"checkpointMode",
+               (output_plan.has_checkpoint || cli_restart.has_value())
+                   ? (assembled_state_problem != nullptr ? "equationProblemIdentity"
+                                                         : "fieldState")
+                   : "none"},
               {"csv", output_plan.has_csv ? resolved_csv_path : ""}}},
             {"restart", restart_manifest},
             {"buildInfo", nlohmann::json::parse(alouette::buildInfoJson())}};

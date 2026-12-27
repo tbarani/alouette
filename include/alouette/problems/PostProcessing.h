@@ -138,7 +138,22 @@ class VtiPostProcessing final : public PostProcessing {
   void execute(const FieldState& state, double t, double dt,
                const Parameters& metrics) override;
 
+  /**
+   * \brief Write one frame immediately, outside the periodic cadence.
+   *
+   * Does not advance the internal step counter, so the every-cadence of
+   * subsequent execute() calls is unchanged. Intended for drivers that emit
+   * an initial-state frame after initialization and before the first step.
+   * COLLECTIVE: every rank of the construction communicator must call it.
+   * \param state Field state to snapshot.
+   * \param t     Time recorded with the frame.
+   */
+  void writeInitialFrame(const FieldState& state, double t);
+
  private:
+  // Shared write path for execute() and writeInitialFrame().
+  void writeFrame(const FieldState& state, double t);
+
   std::string out_dir_;
   std::string label_;
   std::vector<std::string> fields_;
