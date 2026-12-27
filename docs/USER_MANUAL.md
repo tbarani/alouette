@@ -92,8 +92,20 @@ segment its own output directory:
 `--report` displays solver buffer and transform counts. Even `--report-only`
 constructs the solver, so it is not an allocation-free memory check.
 `--snapshot-bulk-energy` adds the local bulk density to frames, not the
-gradient contribution to the total energy. The
-[workload report contract](DESIGN_WORKLOAD_REPORT.md) lists exclusions.
+gradient contribution to the total energy. `workloadReport()` / `--report` /
+`--report-only` counts solver-owned host buffers and per-step FFT transform
+counts as a lower bound (excluding heFFTe workspace, MPI buffers, allocator
+overhead, I/O staging, and model-owned storage; host-only, not an
+allocation-free dry run).
+
+Integer and floating CLI flags (`--steps`, `--snapshot-every`,
+`--checkpoint-every`, `--seed`, `--dt`, `--format`) use strict whole-token
+locale-independent parsing and exit `2` before creating output directories or
+manifests; `--help` and `--version` exit `0` before MPI/Kokkos initialization.
+`runManifest.json` (schema `alouette-run-manifest` v1) is written collectively
+with `driver.status="configured"` and updated atomically to `"completed"` on
+finish; it records resolved configuration and build provenance, not a
+checkpoint or reproducible-build certificate.
 
 Both periodic CLI drivers also accept `--format ascii|binary|hdf5` (default
 `ascii`). `ascii` and `binary` write `.vti` frames (`.pvti` pieces under MPI)
@@ -221,7 +233,8 @@ permitted change. `allow_timestep_change`, `allow_history_reset`, and
 `allow_unverified_integration` are separate permissions; none bypasses
 physics, scheme, or filter verification. ABM restart resets omitted history,
 so identical primary fields at the restart boundary do not establish an
-identical ABM continuation. See [checkpoint identity](DESIGN_PHYSICS_IDENTITY.md).
+identical ABM continuation. Checkpoints verify compiled physics, scheme,
+filter, and grid before mutating state.
 
 The output-resume arguments and ABM controls above are the Track C C1 slice.
 C1 changes neither the GIL policy (the GIL remains held through `step()`,
@@ -253,9 +266,11 @@ C1 changes neither the GIL policy (the GIL remains held through `step()`,
    map the actual coexistence values of your model. A phase field ranging
    between `−1` and `+1` is not a `[0,1]` fraction.
 
-See [voxel input](DESIGN_VOXEL_INPUT.md) and
-[homogenization theory](THEORY_HOMOGENIZATION.md) for formats, load conventions,
-and limitations of the cell solvers.
+Mérope VTK legacy files use node-count `DIMENSIONS = voxels + 1`, `CELL_DATA`
+counts, big-endian binary or ASCII payloads, and x-fastest order; 8/16-bit
+grayscale PNG files use `gray = phase id`, and unmapped IDs throw. See
+[homogenization theory](THEORY_HOMOGENIZATION.md) for formats, load
+conventions, and limitations of the cell solvers.
 
 For a short CUDA property-tracking run, activate `build-gpu` and use:
 
@@ -277,7 +292,8 @@ Host pointers. In Python, `ThermalCell(..., device="cuda")` uploads the
 replicated global lambda once per rank; use `gradientSnapshot(axis)` and
 `setGradient(axis, values)` instead of a live view on CUDA. MGIS laws and
 `solveNewton()` remain Host-only. The thermal face precompute still
-requires one split axis at most; the G11 test scope is summarized in [the GPU design](DESIGN_M7_GPU.md).
+requires one split axis at most; the current test scope is summarized in
+[the documentation index](README.md#current-scope-and-evidence).
 
 ## 7. MPI, CUDA and output conventions
 
@@ -315,7 +331,7 @@ requires one split axis at most; the G11 test scope is summarized in [the GPU de
 | Symptom | First check |
 |---|---|
 | `import alouette` fails or loads an old build | Source `envAlouette.sh` with the intended tree; check `python -c 'import alouette; print(alouette.__file__)'`. |
-| CUDA refused | Check the build and device visibility, then the model and frontend support in the [GPU design](DESIGN_M7_GPU.md). |
+| CUDA refused | Check the build and device visibility, then the model and frontend support in [the documentation index](README.md#current-scope-and-evidence). |
 | MPI hangs or every process reports rank zero | Check launcher/library consistency and whether all ranks enter the same collective calls. |
 | VTK loads pieces but the image has seams | Open the `.pvti` or `.pvd` collector and use `scripts/verify_vti.sh`; confirm coverage and shared layers. |
 | Restart refused | Compare resolved physics, grid, scheme/filter, and timestep; do not edit the fingerprint to force acceptance. |

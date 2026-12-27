@@ -1,88 +1,99 @@
 # AGENTS.md
 
-`alouette` is a Fourier-spectral solver for phase-field microstructure evolution and FFT-based homogenization, with MFront/MGIS constitutive behaviours, a Host-only 2D Cartesian mixed-boundary heat conduction path (`BoundaryGrid`, `BoundaryConduction`), and an MFEM/MGIS-style composable multiphysics layer (`Parameters`, `FieldState`, `Problem`, `Coupling`, `PostProcessing`, `alouette run`).
+`alouette` is a C++20/Python MPI+Kokkos+heFFTe solver for periodic phase-field
+evolution, FFT-based homogenization (optional Host-only MFront/MGIS), 2D
+mixed-boundary FV heat conduction, and composable multiphysics (`alouette run`).
 
-**Stack:** C++20, MPI (pencil decomposition, target: thousands of cores), Kokkos, heFFTe (periodic spectral path; its CPU backend keeps the resolved heFFTe's FFTW) + direct host transforms on vendored PocketFFT by default (`ALOUETTE_HOST_FFT_BACKEND=FFTW` opt-in restores FFTW3; plus cuFFT in opt-in CUDA builds), `sympy` JSON free-energy and Schema v2 physics codegen, dynamic plugins/opt-in JIT cache, MFront/MGIS (`ALOUETTE_WITH_MGIS=ON`).
-**Scope:** Cahn–Hilliard, multi-OP Allen–Cahn, grand-potential (KKS/Plapp), `ThermalPhaseField`, `FissionGas`, steady thermal/elastic homogenization, composite property maps, generic 2D mixed-boundary FV evolution/conduction (`BoundaryEvolutionProblem`, `SteadyConductionProblem`), and composable `ComposedModel`/`MaterialLaw` assembly. No fracture/damage and no pore-migration physics in this repository. Check 2D (`Nz = 1`) before 3D at every milestone.
+**Scope:** No fracture/damage and no pore-migration physics. Check 2D (`Nz = 1`)
+before 3D at every milestone.
 
-## Authoritative Documentation
+## Commands
 
-- [`docs/README.md`](docs/README.md) — map of authoritative docs vs historical records, current scope, and evidence.
-- [`docs/HEFFTE_LIMITATION.md`](docs/HEFFTE_LIMITATION.md) — `np` ceiling and empty-pencil hazards.
-- [`docs/DESIGN_R2C.md`](docs/DESIGN_R2C.md), [`docs/DESIGN_M7_GPU.md`](docs/DESIGN_M7_GPU.md), [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md), [`docs/THEORY_ALOUETTE.md`](docs/THEORY_ALOUETTE.md).
-
-## Current Status & Qualification Boundaries
-
-- **Baseline & implemented milestones:** Built on `origin/main` (`28f7558`): M0–M2 (2D/3D MPI PF), M3 (grand potential + variable mobility; a few remaining verification items are tracked in the private pre-split archive), M4 (thermal homogenization), Mérope VTK/PNG voxel input, M5 (elastic homogenization + optional MGIS), M6 (microstructure → effective-properties pipeline; BM4 deferred), M8 (Python interface), `FissionGas` (stages 1–5), and Track C (`--format ascii|binary|hdf5`, Python `OutputSeries` resume/append, ABM controls).
-- **Composable multiphysics (Waves 0–5):**
-  - *Wave 0 (`core/`):* `Parameters`, `ScalarExpr` (portable expression compiler), `Coefficient` (analytic, expr, hash-noise, combinators, voxel), `FieldState` (two-state `current`/`previous` storage with `update()`/`revert()` and collective `checkFinite()`), and `Field::releaseHostStaging`.
-  - *Wave 1 (`physics/`, `tools/`):* Unified Schema v2 `tools/codegen_physics.py` (`physics/*.json`, runtime `Params`, plugin ABI v1), `PhysicsPlugin` registry/loader (`loadPhysics`, `makePhysics`), opt-in rank-0-compiled cached JIT (`compilePhysics`), and installed `AlouetteConfig.cmake` + `alouetteCodegenPhysics()` for out-of-tree `find_package(Alouette)` consumers.
-  - *Wave 2 (`physics/`, `models/`, `time/`):* `MaterialLaw`, `ComposedModel` (explicit multiphysics term assembly over `Model`), and `FieldCapabilities` for selective per-field spectral gradient/Laplacian/flux allocation and frozen fields.
-  - *Wave 3 (`problems/`):* `Problem` interface, `SpectralEvolutionProblem`, `BoundaryEvolutionProblem`, `SteadyConductionProblem`, `HomogenizationProblem`, transactional MPI-coordinated `StaggeredCoupling`/`PicardCoupling`, `PostProcessing` (`VtiPostProcessing`, `CheckpointPostProcessing`, `CsvDiagnosticsPostProcessing`, `FunctionPostProcessing`), and HDF5 `FieldState` persistence (`saveFieldStateH5`/`loadFieldStateH5`).
-  - *Wave 4 (`cli/`):* Unified `alouette run <config.json>` driver (`--set`, `--steps`, `--dt`, `--out`, `--restart`, `--jit`, `--dry-run`, `--execution`), plus `--list-physics` and `--describe <name>`. Legacy `phase_field_run` and `fission_gas_run` remain supported.
-  - *Wave 5 (bindings & examples):* Example 16 (`examples/16_composable_multiphysics/` including standalone `external_consumer/` `find_package(Alouette)` plugin consumer), updated `docs/USER_MANUAL.md`, and Python `alouette.session()` + `problems`/`mechanics` bindings.
-- **M7 GPU port (`G0`–`G11` single-GPU qualified on pre-split CUDA GV100, Phase 4 + Track A/B/D closed):** Opt-in GPU (`ALOUETTE_WITH_GPU=ON`, `build-gpu/`) executes over portable `Kokkos::DefaultExecutionSpace` (`src/core/ExecSpace.h`, `FieldAccess.h`, `FieldFft`, `FieldRealTransform`, `DeviceThermodynamics`, `DeviceStep`) coexisting with legacy `Device*` compatibility headers/aliases (`include/alouette/fft/CudaFft.h`, `Cuda` CLI/Python aliases). Vendor APIs stay `PRIVATE` inside `src/core/DeviceRuntime.cxx` (CUDA/HIP/SYCL), `src/fft/BatchedR2C.cxx` (cuFFT/rocFFT/oneMKL), and `src/fft/FieldFft.cxx`. Remaining remediation: HIP/SYCL hardware qualification and separate-device/multi-GPU scaling.
-- **r2c FFT default (since 2026-11-09):** `FftKind::R2C` (`Nx/2+1` along x) is default; `c2c` via `--fft c2c`, `fft="c2c"`, or `FftKind::C2C`. Byte-stable contracts (`t.monotone_schedule` MONO-1 archive under `ALOUETTE_MONOTONE_STRICT=1`) pin `c2c`.
-- **FFT backends & the FFTW switch (2026-12-24):** `ALOUETTE_HOST_FFT_BACKEND` defaults to `POCKETFFT` (vendored header `src/fft/third_party/pocketfft/`, BSD-3-Clause); `=FFTW` restores the FFTW direct path — INDEPENDENT of heFFTe's own CPU backend (`ALOUETTE_HEFFTE_HAS_FFTW`: fftw vs stock follows the resolved heFFTe build). `ALOUETTE_ALLOW_FFTW` (default OFF, licensing-clean) is the user-facing "build with FFTW or not" switch: OFF enforces a fully FFTW-free configure (direct POCKETFFT + heFFTe `~fftw`, else FATAL_ERROR with opt-in instructions); ON opts in; `ALOUETTE_REQUIRE_NO_FFTW=ON` is its deprecated alias. Measured: direct line transforms 2–6× faster and plan construction ~2000× cheaper than FFTW; periodic stock+AVX-512 is 1.06–1.22× vs heFFTe+FFTW (worst phasefield_512 serial; the earlier 3.1–3.5× stock slowdown was measured with AVX OFF — upstream default). Decision 2026-12-24: ≤1.25× threshold adopted, early-exit gate triggered (ducc skipped); PR 4 will make heFFTe `~fftw +avx +avx512` the default env with FFTW opt-in. Run manifests record the FFT stack (BuildInfo "fft" object). Details: `docs/THEORY_FFT.md` §6.
-- **Direct SLOTH coupling (replaced `guepier` / C ABI v2):** SLOTH links `alouette::core` directly in-process over `MPI_COMM_WORLD` when configured with `-DSLOTH_USE_ALOUETTE=ON -DAlouette_DIR=<install>/lib/cmake/Alouette` (GNU 11.4.0 + OpenMPI 5.0.10 in Spack env `alouette-sloth`). Consumers include `MechanicsCell`, `ThermalCell`, `StabilizedSemiImplicit`, and installed `free_energy_registry.h`. The former `alouette_micro` C ABI v2 and `alouette_offline_batch` binary have been retired.
-- **Never claim:** GPU runtime tests executed on a CPU-only/`NO_GPU` build or host, `>=1024`-rank weak scaling, separate-device/multi-GPU scaling, HIP/SYCL hardware-tested qualification, MGIS on GPU (Host-only), or any test/count not run after your final edit.
-
-## Environment Facts & Spack Gotchas (Measured)
-
-- `libfftw3-dev` absent, `sudo` needs a password: **Spack is the dependency manager**. Ignore `/opt/moose`.
-- **Development host (updated 2026-12-14):** spack 1.2.2 **on `PATH`**; 24 physical cores (48 logical), 62 GB RAM; one **NVIDIA Quadro GV100** (`sm_70`, 32 GB, driver 580.178.04).
-- **Spack manifests (2026-12-26 restructure):** `spack.yaml` = **default CPU env, FFTW-free** — `cmake@3.28`, `openmpi@4.1`, `kokkos@4 +openmp ~cuda ~rocm ~sycl`, `local.heffte@2.4.1 ~fftw ~cuda ~mkl +avx +avx512` (stock backend; `+avx/+avx512` are NOT upstream variants — machine-local overlay recipe at `$HOME/projects/spack/var/spack/repos/spack_repo/local`, referenced via the manifest's `repos:` with `$HOME` expansion), `hdf5@1.14 +mpi ~cxx ~fortran`, `nlohmann-json`, `py-sympy`, `py-pybind11@3`, `py-numpy`, `py-mpi4py`; **no fftw root, no tfel/mgis roots** (their store prefixes were GC'd and the view never linked them; MGIS builds use the explicit store-prefix recipe below). `spack-fftw.yaml` = opt-in FFTW3 for the same CPU stack (restores `fftw@3.3.10 +mpi +openmp` + `heffte@2.4.1 +fftw ~cuda ~mkl`; binaries link GPL-2.0-or-later FFTW3 — see NOTICE). `spack-gpu.yaml` = preserved GPU stack (`cuda@12.9.1`, `openmpi@4.1 +cuda ^cuda@12.9.1`, `kokkos@4 +openmp +cuda +wrapper cuda_arch=70 ~rocm ~sycl`, `local.heffte ~fftw +cuda +avx +avx512`, libpng, tfel/mgis roots; never installed as of 2026-12-26; device transforms stay on cuFFT).
-- **Spack YAML & install gotchas:**
-  - Never put trailing colons on specs (`- cmake@3.28`, NOT `- cmake@3.28:`); use hyphens (`nlohmann-json`, `py-sympy`).
-  - Kokkos has **no `hip` variant** (`~rocm`), and `+cuda` with `%gcc` **requires `+wrapper`** (`kokkos-nvcc-wrapper`). **`kokkos-fft` and `kokkos-kernels` are NOT in Spack.**
-  - Run `spack install` under a pseudo-tty on GPU hosts (CUDA runfile opens `/dev/tty`):
-    `nohup script -qec "spack -e <repo> install -j16 >> spack-install.log 2>&1" /dev/null &`
-- **`tfel@master` / `mgis@master` (5.2.0-dev lockstep):** MGIS remains Host-only (`ALOUETTE_WITH_MGIS=OFF` by default); use separate `build-mgis/` for `ALOUETTE_WITH_MGIS=ON`. **Measured 2026-12-24 (this worktree):** the view's tfel/mgis symlinks are DANGLING (they point at garbage-collected store prefixes); the live installs are the store prefixes `~/projects/spack/opt/spack/linux-cascadelake/mgis-master-m6opmjlh*` + `tfel-master-ekg3qm77*` (GCC 11.4.0, matched pair — the mgis config hardcodes the tfel path). Working recipe: `./configureAlouette.sh build-mgis --mgis -- -DMFrontGenericInterface_DIR=<mgis-store>/share/mgis/cmake -DMFRONT_EXECUTABLE=<tfel-store>/bin/mfront`, then build with `PATH=<tfel-store>/bin:$PATH` (the generated `Makefile.mfront` shells out to `tfel-config` for include/lib paths). MGIS CMake config: `share/mgis/cmake/` (`MFrontGenericInterface_DIR`, target `mgis::MFrontGenericInterface`). Compile `.mfront` with `mfront --obuild --interface=generic <file>.mfront`. Note: Spack's `libMFrontGenericInterface.so` links system `libhdf5_serial.so.103` alongside Spack `libhdf5.so.310`, and Spack `libcurl.so.4` pulls OpenSSL 3.6.5 (`view/lib64/libssl.so.3`) while CMake CXX HDF5 pulls system `libcrypto.so.3` (harmless stderr noise in the 2026-12-24 run; tests passed without the old `LD_PRELOAD` recipe, the build rpath covers the store libs).
-- **Libraries & toolchain:** MKL FFTW3 exports **zero `fftw_mpi_*` symbols** (not needed). View `libz` is `zlib-ng` compat (unmangled symbols, safe; keep `CMAKE_PREFIX_PATH` view-first so view `zlib.h` beats `/usr/include/zlib.h`). Measured active view (2026-12-14): g++ 11.4.0, cmake 3.28.6, CUDA 12.9.1 (`nvcc` 12.9.86), Kokkos 4.7.04, heFFTe 2.4.1, OpenMPI 4.1.8, Python 3.15.2 (system Python lacks Spack numpy/mpi4py), sympy 1.14.0, HDF5 1.14.6.
-- **Active env flipped to FFTW-free (2026-12-26):** the main directory env was re-concretized against the new `spack.yaml`; the view now links heffte `~fftw +avx +avx512` (`qbm24zm…`, `Heffte_ENABLE_FFTW` undef) and contains **no libfftw3**. Default no-flags configure/build is FFTW-free (verified: fresh configure + full build + `fft.*` ctest subset green, `readelf -d` on the CLI shows 0 libfftw3 entries). Opt-in FFTW3 still works via `./configureAlouette.sh <dir> --fftw=on` (store-discovers the `+fftw` heffte `qfest77…`) or `spack-fftw.yaml`. Pre-flip backups: `.spack-env/view.pre-fftw-flip`, `.spack-env/spack.lock.pre-fftw-flip`. Existing view-based build trees pick up the new heffte on rebuild — reconfigure FFTW opt-in trees with `--fftw=on`.
-
-## Build, Configure & Test
-
-Use `envAlouette.sh` and `configureAlouette.sh` from repo root:
+Spack is the dependency manager (ignore `/opt/moose`). Prepend the active Spack
+view `bin/` to `PATH` (or `source ./envAlouette.sh`) so LTO uses view `gmake`.
 
 ```bash
-./configureAlouette.sh                       # build/      host-only (ALOUETTE_WITH_GPU=OFF)
-./configureAlouette.sh build-gpu --gpu       # build-gpu/  CUDA build (nvcc_wrapper; fresh dir)
-./configureAlouette.sh build-mgis --mgis     # build-mgis/ MGIS tree (ALOUETTE_WITH_MGIS=ON)
-source ./envAlouette.sh [build-dir]          # spack activate + view-first CMAKE_PREFIX_PATH + PYTHONPATH + OMP_NUM_THREADS=1
-cmake --build build -j32                     # up to -j32 on this host (24 cores / 48 threads)
-cmake --build build --target run-ctest       # 2-phase: serial on physical cores, LABELS mpi sequentially
-ctest --test-dir build -R <name> -V          # single test
-./scripts/check_docs.sh                      # Doxygen warning-clean check (must PASS)
+./configureAlouette.sh                       # build/      Host-only, FFTW-free default
+./configureAlouette.sh build-gpu --gpu       # build-gpu/  CUDA (fresh dir; nvcc_wrapper)
+./configureAlouette.sh build-mgis --mgis     # build-mgis/ Host-only MGIS
+source ./envAlouette.sh [build-dir]          # Spack view + PYTHONPATH + OMP_NUM_THREADS=1
+cmake --build build -j24                     # parallel build
+cmake --build build --target run-ctest       # serial parallel + LABELS mpi sequential
+OMP_NUM_THREADS=1 ctest --test-dir build -R '<regex>' -V
+./scripts/check_docs.sh                      # Doxygen warning-clean gate (must PASS)
 ```
 
-- **GPU build notes:** `ALOUETTE_WITH_GPU` defaults `OFF`; `ON` defines `ALOUETTE_HAVE_GPU=1` and requires `CUDAToolkit` + `+cuda` Kokkos. Do not pass extra `-gencode` flags (`Kokkos::kokkos` exports `-arch=sm_<N>`). In this `+cuda` Kokkos env, hiding CUDA devices aborts `Kokkos::initialize()` even when `ALOUETTE_WITH_GPU=OFF` — use a CPU-only Spack env for GPU-independent binaries. Always use a **fresh build dir** when switching compilers (`g++` vs `nvcc_wrapper`). When heFFTe is built `~fftw +cuda +avx +avx512`, keep host stock-plan TUs (`HeffteBackend.cxx`, `FieldFftHostPlan.cxx`) free of `<Kokkos_Core.hpp>` and compiled with `--host-only` under `nvcc_wrapper`, and guard `<heffte.h>` under `__NVCC__` with `#if defined(__NVCC__) && !defined(HEFFTE_BACKEND_STOCK_FFT_H)`. Inside `KOKKOS_LAMBDA`, pass literals (`0.0`/`1.0`) rather than namespace-scope `constexpr` variables to `Kokkos::complex<double>(...)` to avoid NVCC device ODR-use errors. Override/forward all sibling virtual overloads in Model subclasses (e.g., `explicitRhs`) to avoid `nvcc #611-D` warnings.
-- **CMake / LTO gotchas:** Re-configure after editing `CMakeLists.txt` before building a new target. `envAlouette.sh` puts view `bin/` first on `PATH` so `lto-wrapper` uses view `gmake` 4.4.1 (system `make` 4.3 fails `--jobserver-auth=fifo:...`). Never mix two Spack/MPI envs in one shell (PMIx singleton-worlds bug).
-- **Codegen:** `free_energies/*.json` is globbed (`CONFIGURE_DEPENDS`) using `ALOUETTE_CODEGEN_PYTHON` (`gp_fixture_dref.json`, `gp_fixture_m0.json`, `mms_ch.json` remain in `free_energies/` because CLI/Python gates resolve them by model name). Validate with `python3 tools/codegen_free_energy.py <json> --check`. Outputs are SHA-256 pinned in `tests/reference/codegen_baseline.txt` (`scripts/check_codegen_baseline.sh`, expects SymPy `1.14.0` and exits `77` on mismatch) and `scripts/check_fission_gas_baseline.sh` (`--update` only for intentional changes, documented in commit). `tests/reference/codegen_reference.h` (`tools/gen_derivative_reference.py`) covers the 9 Helmholtz/bulk models (GP models are checked by `m3.coupling`/`m3.thermodynamics`).
-- **MPI tests & examples:** Tag every MPI test `LABELS mpi` in `tests/CMakeLists.txt`; keep `OMP_NUM_THREADS=1`. Examples in `examples/` have `.py` mirrors checked by `examples.python_smoke`.
+- Use a **fresh build directory** when switching compilers (`g++` vs
+  `nvcc_wrapper`), and reconfigure after editing `CMakeLists.txt`.
+- Never mix two Spack/MPI environments in one shell (PMIx singleton bug).
+- Tag every MPI test `LABELS mpi` in `tests/CMakeLists.txt`; keep
+  `OMP_NUM_THREADS=1`.
 
-## Architecture & Physics Invariants
+## Architecture & Boundaries
 
-- **Layering:** `core → fft → models | homogenization/{thermal,mechanics,composite} | materials (MGIS ON only) → time → io → cli → python`. No `pybind11.h` outside `src/python/`; `python` never includes `HeffteBackend.h`. 3D is general; 2D is `Nz = 1`.
-- **Models & Free Energies:** New free energy = JSON in `free_energies/`; new PDE kind = `Model` subclass. Never hand-code free-energy derivatives.
-- **Grand potential (M3 / M3b / Variable Mobility):** Constant per-phase `chi` (matched or unmatched) uses one diagonal path `L_c = -D_ref k^2`, `n_c = M mu - D_ref c`, `P_c = -k^2` (`D_ref` is numerical). Variable mobility `M(phi)` uses flux-divergence (`Model::hasFlux()` / `fluxDensity()`, `J_c = M(phi) grad mu`); keep constant-M separate to preserve pinned numbers. **Kernel vs callable rule:** `m3.coupling` (`m3.constitutive`) compares the generated kernel's recovered `mu` across 441 non-uniform `(phi, c)` states with unequal `chi` — never test only a mirror callable on uniform states.
-- **`ThermalPhaseField`:** Enthalpy `H = c_p T - S_L h(phi)` (minus sign + `h(phi)` + `-(c_p/2T_m)(T-T_m)^2`); `div(alpha grad T)` via flux-divergence; implicit `A lap H`; `df/dphi|_T` (not `|_H`). `lyapunov()` is NOT monotone for thermal diffusion.
-- **`FissionGas`:** Single `kimParameters()` factory; `B = m [sum(eta^4/4 - eta^2/2) + sum gamma eta^2 eta^2 + 1/4]`; `derivedField` is **collective** (`guarded_cells` + `core::collectiveFailure`).
-- **Integrators (`time/`):** `StabilizedSemiImplicit` is default (`S` damps the nonlinear term; NOT unconditionally stable; CH `S = 0`, grain-growth AC `S >= 0.10`). `AdamsBashforthMoulton` overrides `applyUpdate`, is **1st order overall** (BE linear term caps order), and discards history on `dt`/substep change. **2/3 dealiasing** mandatory on nonlinear terms. `lyapunov()` is spectral (Parseval); check GP on Helmholtz/Lyapunov, never Ω.
-- **Homogenization & Voxel Input:** M4/M5 use WillotFD / HEX1 Green operators (`Classical`/`Continuum` are negative controls); M4 uses harmonic face rule and `core::Anderson` with global `MPI_Allreduce` (single-axis split only). MGIS (`MgisLaw`): zero-copy voxel views, `Temperature` required, true tensor shear (`sigma_xy = 2 mu eps_xy`), 6x6 `sigma = K eps`, 2D via `Nz = 1`, `update()` promotes `s0 <- s1`. M6 (`PhaseFieldMap`, `LaminateLaw`): rank-one laminate with lever fraction over `(c1, c2)` and spectral normals. Voxel input (`io/voxel.h`, `io/png.h`): Mérope VTK (`DIMENSIONS = voxels + 1`, big-endian binary) and 8/16-bit grayscale PNG (`gray = phase id`, explicit `fillLocal`).
+One-way layering (do not introduce upward includes):
 
-## FFT, MPI, I/O & Python Gotchas
+```text
+core
+ ├── fft ── homogenization ── materials (MGIS ON only)
+ │    └── thermal (2D mixed-boundary FV)
+ ├── models ── physics ── equations ── assembly
+ └── (above) ── time <-> io ── problems ── cli ── python
+```
 
-- **r2c & heFFTe input clobber:** X-axis is **never split** in r2c. In r2c L2 sums (`halfAxis()==0`), weight `kx=0` and `kx=Nx/2` (even `Nx`) by 1 and others by 2 (**never double Nyquist**). **heFFTe 2.4.1 r2c forward clobbers real input on 1D line grids (`Ny==Nz==1`, np=1)** — stage input, never pass a live field to raw heFFTe r2c `forward`. Forward is unnormalised; inverse scales by `1/(Nx*Ny*Nz)`.
-- **MPI pencils:** Use `heffte::split_world` directly (never `make_pencils`). Ceilings: 3D c2c `np <= min(Ny*Nz, Nx*Nz, Nx*Ny)`, 3D r2c `min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)`, 2D `min(Nx, Ny)` / `min(Ny, Nx/2+1)`; heFFTe segfaults on 0-cell pencils. Thread global offsets (`ox0, oy0, oz0`) everywhere; solver copies the grid so query `solver.grid()` / `local_{x,y,z}0()`. Set `OMP_NUM_THREADS=1` for multi-rank runs.
-- **`Field` & collectives:** `Field` defaults to explicit `HostSpace`. `host(i,j)` **throws** when `Nz > 1` (use `host(i,j,k)`). Never expose `data()` to Python; use guarded `hostData()`. `lyapunov()`, checkpoints, and `FissionGas::derivedField()` are **collective**; coordinate rank-local errors via `core::collectiveFailure` (`Collective.h`). Do not wrap already-collective MPI calls (e.g., `Problem::initialize`) in an outer `core::collectiveGuard`.
-- **I/O & Python:** Use `OutputSeries`. `.vti` defaults to `format="ascii"` (12/line, `setprecision(17)`, diff-able and byte-stable); `OutputFormat::VtiBinary` (inline base64) and `OutputFormat::Hdf5Xdmf` (parallel HDF5 + XDMF 3.0) are opt-in through the C++ API, both CLI drivers (`--format ascii|binary|hdf5`), and Python (`OutputSeries(..., format="ascii")`, with `"binary"` and `"hdf5"` as the other exact tokens). `ascii` remains the default; `binary` keeps the `.pvd` collector, while `hdf5` writes collective `.h5` frames with an `.xmf` collector and records the token in `driver.output_format`. `.pvti` pieces share 1 point layer; verify with `scripts/verify_vti.sh`. Parallel HDF5 checkpoints use `(nz, ny, nx)` C-order and validate before mutating state (`h5dump -H`). Python (`alouette_py` → `alouette`): SPMD, C-order `(Nz, Ny, Nx)`, `gather` returns array on rank 0 / `None` elsewhere, strict `finalize()` while bindings live, `init -> finalize -> init` refuses after owned teardown. Track C C1 (2026-12-21) added Python `OutputSeries(..., format="ascii", append=False, restart_time=NaN)` — collective construction; `append=False` truncates/resets and ignores the cutoff; with `append=True` missing and valid-empty collectors resume at frame zero, finite `restart_time` drops entries with `time >= restart_time`, non-finite values impose no cutoff, the resumed frame index is broadcast, and arbitrary/truncated collectors are refused before truncation (bytes unchanged, coordinated MPI failure) — and the six `Solver` ABM controls `setPredictorOrder`/`predictor_order`, `setCorrectorOrder`/`corrector_order`, `setCorrectorSteps`/`corrector_steps` (defaults `2/2/0`, orders `1..5`, steps `>= 0`; invalid values raise `ValueError` without state change; non-ABM schemes raise `RuntimeError` containing `scheme="abm"`). C1 changes neither the GIL policy nor other Track C slices; raw `.h5` container bytes are timing-dependent (HDF5 object track times), so raw `.h5` byte stability is not claimed. Execution reporting uses `"host"`/`"device"` across C++, Python `.execution()`, and `runManifest.json` (`"cuda"` is input-alias only). In pybind11 numeric wrappers accepting Python `int`/`float` (e.g., `ScalarRef`), bind a `py::int_` overload before `double` that rejects `py::bool_` with `py::type_error`.
+- **Layout:** Public headers in `include/alouette/...` (`.h`, `.tpp`), sources
+  in `src/...` (`.cxx`). Zero `.cpp`/`.hpp` files (`git ls-files '*.cpp' '*.hpp'`
+  must stay empty).
+- **Leaves & vendor isolation:** No `pybind11.h` outside `src/python/`;
+  `python/` never includes `HeffteBackend.h`. Vendor GPU APIs (CUDA/HIP/SYCL,
+  cuFFT/rocFFT/oneMKL) stay `PRIVATE` inside `src/core/DeviceRuntime.cxx`,
+  `src/fft/BatchedR2C.cxx`, and `src/fft/FieldFft.cxx`.
+- **Free energies & physics:** Never hand-code free-energy derivatives. Add a
+  JSON in `free_energies/` or `physics/` and use codegen (`tools/codegen_*.py`).
+- **Execution reporting:** Use `"host"` / `"device"` across C++, Python
+  `.execution()`, and `runManifest.json` (`"cuda"` is input-alias only).
+- **FFTW policy:** `ALOUETTE_ALLOW_FFTW=OFF` by default (vendored PocketFFT
+  direct + heFFTe `~fftw`); do not silently reintroduce FFTW dependencies.
+- **SLOTH coupling:** Direct in-process link to `alouette::core` over
+  `MPI_COMM_WORLD` (`-DSLOTH_USE_ALOUETTE=ON -DAlouette_DIR=<install>/lib/cmake/Alouette`).
+  The former C ABI v2 and `alouette_offline_batch` are retired.
 
-## Code Quality, Docs & Git Rules
+## Universal Invariants
 
-- **Layout:** Public headers in `include/alouette/...` (`.h`, `.tpp`), sources in `src/...` (`.cxx`). **No `.cpp`/`.hpp`** (`git ls-files '*.cpp' '*.hpp'` empty).
-- **Doxygen:** Every `.h`/`.cxx`/`.py`/`.sh` starts with `SPDX-License-Identifier: BSD-3-Clause`, `Copyright 2026 Tommaso Barani`, and minimal `\file` / one-line `\brief` / `\author Tommaso Barani`. Document all parameters (`WARN_NO_PARAMDOC=YES`); wrap formulas in `\verbatim`.
-- **Naming:** Functions and methods are **lowerCamelCase** (`evalPoint`, `hasFlux`); variables, members, parameters, file names, class/namespace names, CLI flags (kebab-case), and entity-name string values (model/physics names) stay **snake_case**. Function/variable name collisions are handled surgically: the function use is camelCase, the variable stays snake_case. Persisted data keys (JSON/HDF5/output field names) follow the camelCase function names they configure. Never revert a function/method call back to `snake_case` to work around a stale generator or definition — fix the generator/definition to `lowerCamelCase` instead (and re-record codegen baselines with `--update` when generated C++ changes).
-- **C++ rules:** RAII; `const` correctness; **no `using namespace` in headers**; `virtual ~Foo() = default;`; no C-style casts (`reinterpret_cast` only at `MPI_Comm` ↔ `void*` with comment); `constexpr` over magic numbers; `throw` (not `assert`) for release contracts; global `MPI_Allreduce`. Follow `.clang-format` (Google style, 100-col limit, `AllowShortIfStatementsOnASingleLine: Never`, `AllowShortFunctionsOnASingleLine: Empty`, braced multi-line `if`/`else`).
-- **Verification discipline:** `tests/reference/gold.h` values need defensible analytic/independent anchors and supplement assertions. Always check comparison bookkeeping (same variables, units, functional, normalisation).
-- **Git & License:** Plain `git commit` uses the repo-local identity `Tommaso Barani <tbarani@users.noreply.github.com>` (no `-c user.*`). License: **BSD-3-Clause** (permissive; compatible with Kokkos Apache-2.0, heFFTe/PocketFFT BSD-3-Clause, and SLOTH LGPL-3.0 integration; builds that still link FFTW carry FFTW's GPL-2.0-or-later obligations in the combined binary — see NOTICE). Never push from SLOTH repos; ask before pushing `alouette`.
+- **Naming:** Functions/methods are `lowerCamelCase` (`evalPoint`, `hasFlux`);
+  variables, members, parameters, files, classes/namespaces, and entity-name
+  strings stay `snake_case`; CLI flags are `kebab-case`. Persisted keys
+  (JSON/HDF5/output names) follow the camelCase functions they configure. Never
+  revert a function call to `snake_case` to work around a stale generator—fix
+  the generator and update codegen baselines.
+- **C++ hygiene:** Follow `.clang-format` and `.clang-tidy`. RAII, `const`
+  correctness, `virtual ~T() = default;`, no `using namespace` in headers, no
+  C-style casts (`reinterpret_cast` only at `MPI_Comm <-> void*` with comment),
+  `constexpr` over magic numbers, `throw` (not `assert`) for release contracts.
+- **MPI collectives:** Coordinate rank-local errors via `core::collectiveFailure`
+  (`Collective.h`) before collective calls; never wrap already-collective calls
+  (e.g. `Problem::initialize`) in an outer `core::collectiveGuard`. Thread global
+  offsets (`ox0, oy0, oz0`) everywhere; `Field::host(i,j)` throws when `Nz > 1`.
+- **Headers & Doxygen:** Every `.h`/`.cxx`/`.py`/`.sh` starts with
+  `SPDX-License-Identifier: BSD-3-Clause`, `Copyright 2026 Tommaso Barani`, and
+  minimal `\file` / one-line `\brief` / `\author Tommaso Barani`. Document all
+  parameters (`WARN_NO_PARAMDOC=YES`); wrap formulas in `\verbatim`.
+- **Verification honesty:** `tests/reference/gold.h` values require analytic or
+  independent anchors and same-bookkeeping checks. Never claim GPU runtime tests
+  on a CPU-only build, `>=1024`-rank weak scaling, multi-GPU scaling, HIP/SYCL
+  hardware qualification, MGIS on GPU, or any test not run after your final edit.
+- **Git & license:** Plain `git commit` uses repo-local identity (no `-c user.*`).
+  BSD-3-Clause (FFTW opt-in carries GPL-2.0-or-later — see `NOTICE`). Ask before
+  pushing `alouette`; never push from SLOTH repos.
+
+## Where to Look Next
+
+| Working on… | Read |
+|---|---|
+| Spack envs, FFTW/MGIS/CUDA builds, `cuda_arch`, NVCC/CTest debugging | [alouette-build-and-test](.agents/skills/alouette-build-and-test/SKILL.md) |
+| Free-energy / Schema v2 physics codegen, baselines, plugins/JIT | [alouette-codegen](.agents/skills/alouette-codegen/SKILL.md) |
+| FFT backends, r2c Nyquist weights, heFFTe rank ceilings & 1D clobber | [src/fft/AGENTS.md](src/fft/AGENTS.md), [HEFFTE_LIMITATION.md](docs/HEFFTE_LIMITATION.md), [THEORY_FFT.md](docs/THEORY_FFT.md) |
+| Phase-field models (M3 GP, Thermal, FissionGas) & time integrators | [src/models/AGENTS.md](src/models/AGENTS.md), [THEORY_ALOUETTE.md](docs/THEORY_ALOUETTE.md) |
+| Homogenization (M4/M5/M6), MGIS, VTK/PNG voxel input | [src/homogenization/AGENTS.md](src/homogenization/AGENTS.md), [THEORY_HOMOGENIZATION.md](docs/THEORY_HOMOGENIZATION.md) |
+| Python bindings, `OutputSeries` VTI/HDF5 formats, resume contracts | [src/python/AGENTS.md](src/python/AGENTS.md), [USER_MANUAL.md](docs/USER_MANUAL.md) |
+| Scope, qualification limits, architecture, full doc map | [docs/README.md](docs/README.md), [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md), [docs/PHILOSOPHY.md](docs/PHILOSOPHY.md) |

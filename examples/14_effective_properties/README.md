@@ -26,7 +26,7 @@ Host stays the default. CUDA covers CH evolution, geometry, mapping and
 both thermal loads. The example uploads its deterministic initial
 conditions and stages VTK/HDF5 data as needed, but does not stage between
 mapping and the cell. `--cuda-allow-shared` is for MPI correctness checks
-with ranks sharing one GPU; it is not a scaling recommendation. See the G11 section of [the GPU design](../../docs/DESIGN_M7_GPU.md).
+with ranks sharing one GPU; it is not a scaling recommendation. See [the documentation index](../../docs/README.md#current-scope-and-evidence).
 
 ## The physics
 
@@ -456,13 +456,9 @@ carries.
 
 ## Go deeper
 
-* `docs/DESIGN_M6_PIPELINE.md`, the authority: D2 (the coexistence-pair
-  precompute and the band/lever/normal conventions), D3 (the four scalar rules
-  as a named enum), D6 (the driver and the slab-alignment check), R13 (why no
-  monotonicity is asserted), R14b (the probe follow-up) and R14c (the
-  per-snapshot cell rebuild); §6 is the check table (`m6.scalar_maps`,
-  `m6.pipeline_endtoend`, `m6.composite_vs_threshold`, `m6.normal_spectral`,
-  ...), §9 what M6 does not do.
+* `docs/THEORY_HOMOGENIZATION.md`: the one-directional mapping pipeline,
+  rank-one laminate rule, lever fraction over coexistence values, spectral
+  normals, and scalar mixture rules (see also `src/homogenization/AGENTS.md`).
 * `include/alouette/homogenization/composite/PhaseFieldMap.h`, the precompute
   API and the band/fallback/refusal contract;
   `include/alouette/homogenization/thermal/ThermalCell.h`, the unchanged cell.

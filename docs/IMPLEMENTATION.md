@@ -10,7 +10,11 @@ this note is the orientation layer above them. **Status:** live.
 ## 1. Module map
 
 ```
-core → fft → models | homogenization{thermal, mechanics, composite} | materials → time → io → cli
+core
+ ├── fft ── homogenization{thermal, mechanics, composite} ── materials (MGIS ON)
+ │    └── thermal (2D mixed-boundary FV)
+ ├── models ── physics ── equations ── assembly
+ └── (above) ── time <-> io ── problems ── cli ── python
 ```
 
 - `core/`: `Runtime` (MPI+Kokkos lifecycle, the guarded `usable()` surface),
@@ -29,6 +33,14 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
   for new kinds of PDE (`ThermalPhaseField`, `FissionGas`). Adding a free energy
   is adding a JSON; adding a kind of PDE is a new class behind the interface.
   Never touch the integrator or the FFT layer to add a model.
+- `physics/`: Schema v2 physics codegen runtime (`Params`, `PhysicsPlugin`,
+  `loadPhysics`, `makePhysics`, opt-in cached `compilePhysics` JIT),
+  `MaterialLaw`, and `ComposedModel`.
+- `equations/` and `assembly/`: declarative runtime `EquationSystem`,
+  multi-group lowering, and backend assembly over spectral evolution.
+- `thermal/`: separate 2D Cartesian mixed-boundary finite-volume conduction
+  (`BoundaryGrid`, `BoundaryConduction`); does not use periodic Fourier
+  differentiation.
 - `homogenization/`: `thermal/` (M4), `mechanics/` (M5), `composite/` (M6,
   depends on core+fft only). `materials/` (MGIS adapter) compiles only under
   `ALOUETTE_WITH_MGIS=ON` (OFF means nothing; recorded so nobody flips it).
@@ -36,19 +48,21 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
   dealiasing, source, exact spectral Lyapunov; step driver
   `forwardState → computeNhat → applyUpdate → inverseState` with
   `applyUpdate` a protected virtual hook) and `AdamsBashforthMoulton` (Marlin's
-  scheme). The separate mixed-boundary conduction path uses physical
-  finite-volume faces and a heat solver in `src/thermal/`, not periodic Fourier
-  differentiation.
+  scheme).
+- `problems/`: composable `Problem` interface (`SpectralEvolutionProblem`,
+  `BoundaryEvolutionProblem`, `SteadyConductionProblem`,
+  `HomogenizationProblem`), transactional `StaggeredCoupling`/`PicardCoupling`,
+  and `PostProcessing` adapters.
 - CUDA paths are opt-in and use typed device storage, device kernels and FFT
   plans. Periodic and mixed-boundary paths have separate operator assembly
   and qualification records. See [GPU support and evidence](README.md#current-scope-and-evidence).
-- `io/`: hand-written ParaView `.vti`/`.pvti`/`.pvd` (ASCII only, measured
-  against the real VTK reader; supported one- and two-axis `.pvti` pieces
-  share a point layer along split axes), HDF5 checkpoint/restart (one parallel
-  HDF5 file, global `(nz,ny,nx)` datasets, transactional validation on read),
-  voxel/PNG input. The user-facing post-processing API is `OutputSeries`
-  (`add`/`addDerived`: the series owns the buffer and refills it in `write()`,
-  so no stale arrays).
+- `io/`: hand-written ParaView `.vti`/`.pvti`/`.pvd` (ASCII default and inline
+  base64 binary; supported one- and two-axis `.pvti` pieces share a point layer
+  along split axes), collective parallel HDF5 + XDMF 3.0 snapshot series
+  (`.h5`/`.xmf`), HDF5 checkpoint/restart (one parallel HDF5 file, global
+  `(nz,ny,nx)` datasets, transactional validation on read), and voxel/PNG input.
+  The user-facing post-processing API is `OutputSeries` (`add`/`addDerived`:
+  the series owns the buffer and refills it in `write()`, so no stale arrays).
 - `cli/`, `python/` (M8: a leaf that links the whole core, never the reverse;
   pybind11, no `pybind11.h` outside `src/python/`, no Heffte in the module).
   SLOTH couples directly in-process (it links `alouette::core`); the former

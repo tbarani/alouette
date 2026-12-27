@@ -261,7 +261,7 @@ numpy, whose vectorized arithmetic can differ in the last bit; the
 byte-exact binding check is `fission_gas.python`, not this example).
 
 There is deliberately NO `--checkpoint` option. The five-field
-checkpoint/restart is not checked yet (`docs/DESIGN_STAGE5_MULTID.md`), and an
+checkpoint/restart is not checked yet, and an
 example is user-facing documentation; `06_checkpoint_restart` teaches the
 pattern on a checked model.
 

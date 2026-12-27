@@ -53,7 +53,7 @@ the historical single-axis z-split whenever `np <= Nz`, so every M2 measurement
 keeps its exact layout, and falls back to splitting y *and* z via heFFTe's own
 `make_procgrid2d()` otherwise.
 
-**r2c variant (2026-11-09, `docs/DESIGN_R2C.md`).** With `FftKind::R2C` the x pass
+**r2c variant (2026-11-09).** With `FftKind::R2C` the x pass
 runs on the real box but the y and z passes reshape the HALVED spectral box
 `(Nx/2+1, Ny, Nz)`, so the ceiling becomes
 

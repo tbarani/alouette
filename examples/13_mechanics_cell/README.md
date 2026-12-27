@@ -438,15 +438,9 @@ optional on a small box (see `examples/README.md`).
   (`mgis.adapter_contract`, `m5.mgis_elastic`, `m5.mgis_conductivity`,
   `m5.nonlinear_laminate`, `m5.newton_quadratic`, `m5.j2_uniaxial`). This
   example prints, the tests assert.
-* `docs/DESIGN_M5_ELASTICITY.md`: §2 the problem and the fixed point; §3(a)
-  the symbol tables (and the paper's eq. (24) transposition catch); §3(b) why
-  voxel-centred, and the teeth's measured blindness condition; §3(c) the
-  Nyquist convention and the kind-independent monitor; §3(d) the C0 midpoint
-  and what does not transfer from the scalar stability proof; §3(e)–(f) the
-  Eshelby and Hashin–Shtrikman references and the dimension trap; §3(g) the
-  MGIS conventions (true tensor shear, the 6×6 tangent, `update`'s verified
-  direction); §5 decisions D1–D14; §6 the full check table; §9 what M5
-  explicitly does not do.
+* `docs/THEORY_HOMOGENIZATION.md`: tensor elasticity fixed point, WillotFD
+  HEX1, MGIS adapter seam, and conventions (see also
+  `src/homogenization/AGENTS.md`).
 * `include/alouette/homogenization/mechanics/MechanicsCell.h`,
   `GreenOperator.h`, `LocalLaw.h`, the API and the seam; the MGIS side is
   `include/alouette/materials/MgisLaw.h` (and `MgisProperty.h` for the M4

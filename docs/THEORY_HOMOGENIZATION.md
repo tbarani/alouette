@@ -1,10 +1,9 @@
 # Homogenization: theory and implementation
 
 **Audience:** someone who wants the *why* behind the cell solvers and the
-microstructure → effective-properties pipeline. Design records:
-`DESIGN_M4_HOMOGENIZATION.md`, `DESIGN_M5_ELASTICITY.md`, `DESIGN_M6_PIPELINE.md`,
-`DESIGN_VOXEL_INPUT.md`. **Status:** live. Code: `include/alouette/homogenization/`,
-`src/homogenization/`, shared Anderson in `core/`.
+microstructure → effective-properties pipeline. **Status:** live. Code:
+`include/alouette/homogenization/`, `src/homogenization/`, shared Anderson in
+`core/`.
 
 ---
 
@@ -72,7 +71,7 @@ A phase-field microstructure evolves; at each snapshot its effective properties
 are measured (λ*(t) via M4, C* via M5). The coupling is **post-hoc, one-directional**:
 the phase field drives the property fields, never the reverse; the solvers are
 unchanged as solvers; the composite voxel is, in the literature's own words,
-only a material property modification (`DESIGN_M6_PIPELINE.md`).
+only a material property modification.
 
 Interface-crossing voxels carry the rank-one **laminate rule** (Lendvai–Kabel–
 Schneider 2026), not a mixture average, with the fraction by the **lever rule**
@@ -93,13 +92,11 @@ file's DIMENSIONS are NODE counts, CELL_DATA is the voxel count, payload
 x-fastest) and grayscale PNG (hand-written decoder; the gray value IS the phase
 id). `PhaseMap` (`fromCoeffs` = Mérope's Coeffs.txt, or `fromJson`) →
 `fillLocal` with an explicit box origin → the cell solver. An unmapped id
-throws; nothing defaults silently. Formats and fixtures are specified
-byte-by-byte in `DESIGN_VOXEL_INPUT.md`, cross-validated against the real VTK
-reader and PIL.
+throws; nothing defaults silently. Readers are cross-validated against the
+real VTK reader and PIL.
 
 ## 6. Where to read more
 
-The four design notes above (each has a §10 with the measured outcome and the
-review catches), `DESIGN_M5_ELASTICITY.md` §3g for the MGIS integration
-conventions (component order, true shear components, 6x6 tangent, Temperature
-required, s0/s1 discipline), `IMPLEMENTATION.md` §5 for the module layout.
+`USER_MANUAL.md` (running the cell solvers and voxel workflows),
+`IMPLEMENTATION.md` §5 (module layout), and `../src/homogenization/AGENTS.md`
+(homogenization, MGIS, laminate, and voxel invariants).

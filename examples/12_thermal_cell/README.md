@@ -445,7 +445,8 @@ the file the REAL Mérope wrote** (the checked-in `Zone.vtk` above, the
 hand-authored fixture proves the reader against the spec, the real file proves
 it against the writer; see its provenance README). The format facts (cell-data
 DIMENSIONS are node counts, big-endian payload, x-fastest order) and every
-refusal are specified in `docs/DESIGN_VOXEL_INPUT.md` §2; the frozen API is
+refusal are documented in `docs/USER_MANUAL.md` and
+`docs/THEORY_HOMOGENIZATION.md`; the frozen API is
 `include/alouette/io/voxel.h`.
 
 **A caveat that WAS a bug, now fixed and checked.** On a file with anisotropic
@@ -592,9 +593,8 @@ pins the two anchors above.
   $\langle\varepsilon\rangle = E$ bookkeeping. The design note's §6 table is
   the full check set; its `m4.hs_bounds_2d` and `m4.symmetry` rows cover the
   two diagnostics this example prints beside the solves.
-* `docs/DESIGN_M4_HOMOGENIZATION.md`: §2 the problem and the fixed point,
-  §3(b) why harmonic, §3(d) self-adjointness, §3(e) the bounds and the
-  dimension trap, §5 the decisions D1–D10, §6 the full check list.
+* `docs/THEORY_HOMOGENIZATION.md`: the cell problem, Lippmann–Schwinger fixed
+  point, harmonic face rule, WillotFD operator, and bounds.
 * `include/alouette/thermal/ThermalCell.h` and `GreenOperator.h`, the API and
   the wave-number bookkeepings (physical symbols for the operator AND for the
   monitor: pixel-unit at the isotropic h = 1 of the analytic fixtures, a true

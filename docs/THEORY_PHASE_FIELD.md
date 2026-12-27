@@ -1,8 +1,7 @@
 # Phase-field models: theory and numerics
 
 **Audience:** someone who knows what a phase field is and wants how alouette
-formulates and integrates it. Design records per model live in the
-`DESIGN_*.md` notes (linked per section); this note is the unified theory.
+formulates and integrates it.
 **Status:** live. Code: `include/alouette/models/`, `src/models/`,
 `src/time/`, codegen in `tools/codegen_free_energy.py` + `free_energies/*.json`.
 
@@ -28,15 +27,13 @@ Models in the tree:
 - **Multi-order-parameter Allen–Cahn** (`L_i(k) = -M_i κ_i k²`): grain growth,
   multi-OP; teeth for the energy checks come from AC (S=0 increases F; S ≥ 0.10
   is monotone).
-- **Grand-potential (KKS/Plapp)** (`free_energies/gp_*.json`,
-  `DESIGN_M3_GRAND_POTENTIAL.md`, `DESIGN_M3_VARIABLE_MOBILITY.md`): evolves the
+- **Grand-potential (KKS/Plapp)** (`free_energies/gp_*.json`): evolves the
   composition `c` and recovers `μ` from local equilibrium; the reference split
   `L_c = -D_ref k²`, `n_c = M·μ - D_ref·c` makes `∇·(M∇μ)` exact for any
   constant per-phase χ (matched and unmatched χ are one code path,
   `m3.reference_split`). Variable mobility `M(φ)` uses the flux-divergence
   hook (`m3.varmob`); conservation is structural (|Δ mean(c)| ≤ 1e-14).
-- **Coupled thermal/phase-field** (`ThermalPhaseField`,
-  `DESIGN_THERMAL_LATENT_SIGN.md`, `DESIGN_THERMAL_FLUX_TRANSPORT.md`): evolves
+- **Coupled thermal/phase-field** (`ThermalPhaseField`): evolves
   the enthalpy `H = c_p T - S_L h(φ)` (note the MINUS: the solid has the lower
   energy, freezing releases heat; the wrong sign was a documented "mobility
   ceiling" that was really a sign error), `h(φ) = φ²(3-2φ)` (Moelans'
@@ -44,8 +41,7 @@ Models in the tree:
   of the phase conductivities, transport in flux-divergence form
   `div(α(φ)∇T)` (discretely conservative). The order parameter relaxes at fixed
   **temperature** (`df/dφ|_T`), not fixed enthalpy.
-- **Fission gas** (Aagesen et al. 2019 / Kim et al. 2022, stages 1-5,
-  `DESIGN_AAGESEN_UO2.md` + stage notes): five fields (bubble + two grain order
+- **Fission gas** (Aagesen et al. 2019 / Kim et al. 2022, stages 1-5): five fields (bubble + two grain order
   parameters, gas and vacancy inventories), a hand-written model (a new KIND of
   PDE is a class behind `Model`, not a JSON), its own codegen path for the
   thermodynamics, barrier with ONE scalar `m` multiplying the whole bracket,
@@ -83,6 +79,6 @@ cross-validation, not checks.
 
 ## 4. Where to read more
 
-`DESIGN_M3_*.md`, `DESIGN_THERMAL_*.md`, `DESIGN_AAGESEN_UO2.md` + stage notes
-(the schemes and their measurements), `IMPLEMENTATION.md` for how models plug
-into the integrator (codegen contract).
+`THEORY_ALOUETTE.md` (solver overview), `THEORY_FFT.md` (spectral operators and
+dealiasing), `IMPLEMENTATION.md` (how models plug into the integrator and
+codegen contract), and `../src/models/AGENTS.md` (subsystem invariants).

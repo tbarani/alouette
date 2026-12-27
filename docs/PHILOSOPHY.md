@@ -46,9 +46,7 @@ functionals; check the leading sign of every derivative you write down.
 
 ## 5. The contract binds; deviations are recorded, not silent
 
-The milestone contract (archived in the private pre-split tree) is the implementation contract of record. Design notes
-(`docs/DESIGN_*.md`) are approved before code and carry the executed outcome in
-their §10, including the refuted predictions and the review catches. Never
+The milestone contract (archived in the private pre-split tree) is the implementation contract of record. Deviations and refuted predictions are recorded explicitly. Never
 claim an unrun check (such as ≥1024 ranks or multi-GPU scaling) or mark untested surface as passed; record
 it as `untested` with its reason.
 
@@ -66,7 +64,7 @@ claim rebuilt from a text extraction was wrong against the typeset equations.
 
 Every "gotcha" in `AGENTS.md` is measured on this machine and says so (spack
 gotchas, heFFTe reshape ceiling and empty-pencil segfault, the view's zlib-ng
-libz, the MKL zero-`fftw_mpi_*` fact, the 4-physical-core box). If the
+libz, the MKL zero-`fftw_mpi_*` fact). If the
 environment changes, re-measure before planning on the old fact.
 
 ## 8. Licensing is a consequence, not a label
@@ -88,5 +86,5 @@ copyleft dependency.
   only, ever.
 - One spack env per shell: the native env and the coupling env must never be
   sourced into the same shell that runs a suite.
-- 2D is checked before 3D at every milestone; periodic BCs only; microstructure
-  only (no fracture/damage).
+- Check 2D (`Nz = 1`) before 3D at every milestone; microstructure only (no
+  fracture/damage or pore migration).

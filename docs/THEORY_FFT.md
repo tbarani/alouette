@@ -5,7 +5,7 @@ conventions, not just the gotcha list. The authoritative gotcha list is
 `AGENTS.md` ("FFT gotchas", "M2 MPI / pencil gotchas") and `HEFFTE_LIMITATION.md`;
 this note explains the mathematics those rules encode.
 **Status:** live. Code reference: `include/alouette/fft/`, `src/fft/`,
-`include/alouette/core/SpectralGrid.h`. Design record: `DESIGN_R2C.md`.
+`include/alouette/core/SpectralGrid.h`.
 
 ---
 
@@ -47,8 +47,7 @@ diagonal symbol can express it. The framework therefore computes `∇u_a` and
 the model, whose operator becomes pointwise (`P_a = 1`); the implicit part comes
 from the constant **reference split** (Zhu/Chen/Shen/Tikare, PRE 60, 3564):
 `A = (max a + min a)/2`, `L_a = -A k^2`, correction explicit. The same split is
-derived independently for the grand-potential mobility (see `DESIGN_R2C.md` /
-`m3.reference_split`).
+derived independently for the grand-potential mobility (see `m3.reference_split`).
 
 ## 3. The r2c half spectrum (default since 2026-11-09)
 
@@ -57,7 +56,7 @@ means only `Nx/2+1` columns along the fast x axis need to be stored. The default
 backend (`FftKind::R2C`, `HeffteBackendR2C`) is a heFFTe `fft3d_r2c` with
 `r2c_direction = 0`; the c2c backend (`FftKind::C2C`) remains one flag away.
 
-Rules that come with it (all pinned by checks, see `DESIGN_R2C.md` §6):
+Rules that come with it (all pinned by `tests/r2c_gates/`):
 
 - **Never double the Nyquist column.** The stored half is `k = 0 .. N/2`; the
   self-conjugate modes (`k_x = 0`, and `k_x = Nx/2` for even `Nx`) are stored
@@ -77,7 +76,7 @@ Rules that come with it (all pinned by checks, see `DESIGN_R2C.md` §6):
   elements clobbered). The backends stage the input internally; never hand a live
   field to a raw heFFTe r2c `forward`. Pinned by `fft.r2c_input_preserved`.
 
-The measured payoff (`DESIGN_R2C.md` §10): ~half the spectral memory and FFT work
+The measured payoff: ~half the spectral memory and FFT work
 on the x pass, 1.4-1.8x faster wall on FFT-dominated runs at OMP=4, 2.2-2.4x at
 OMP=1 np=1/4, results identical at printed precision.
 
@@ -252,9 +251,8 @@ dependency layouts.
 
 ## 7. Where to read more
 
-- Gotchas with measurements: `AGENTS.md` (FFT gotchas, M2 MPI gotchas),
-  `HEFFTE_LIMITATION.md`.
-- r2c design, checks, benchmark: `DESIGN_R2C.md`.
+- Gotchas and rank ceilings: `src/fft/AGENTS.md`, `HEFFTE_LIMITATION.md`.
+- r2c checks: `tests/r2c_gates/`.
 - Host backend selector, decision record, benchmarks: §6 above,
   `scripts/bench_host_fft_backend.sh`, `scripts/bench_examples_ab.sh`.
 - Install-tree lane verification (FFTW opt-in): `scripts/check_fft_lanes.sh`,

@@ -48,8 +48,8 @@ A nonperiodic initial profile can have a jump across the periodic seam.
 On MPI ranks, the storage box is local but every wavenumber and coordinate is
 computed from its **global** index. The transform reshapes pencils to complete
 whole lines along each axis; the phase-field stencil does not exchange
-finite-volume halos. See [Fourier theory](THEORY_FFT.md),
-[r2c design](DESIGN_R2C.md), and [rank limits](HEFFTE_LIMITATION.md).
+finite-volume halos. See [Fourier theory](THEORY_FFT.md) and
+[rank limits](HEFFTE_LIMITATION.md).
 
 ### Nonlinear products and fluxes
 
@@ -136,8 +136,7 @@ For constant `M`, `L_c=−D_ref |k|²` and `N_c=−|k|² FT(Mμ−D_ref c)`
 sum to the desired diffusion independently of `D_ref`. Changing `D_ref`
 can change time-discretization error even though the unsplit spatial
 equation is unchanged. Variable `M` instead requires the flux hook described
-above. See [grand-potential design](DESIGN_M3_GRAND_POTENTIAL.md) and
-[variable mobility](DESIGN_M3_VARIABLE_MOBILITY.md).
+above. See [phase-field theory](THEORY_PHASE_FIELD.md).
 
 ### Coupled models
 
@@ -148,9 +147,7 @@ above. See [grand-potential design](DESIGN_M3_GRAND_POTENTIAL.md) and
   increasing solid fraction at fixed enthalpy raises temperature. This sign
   matters dynamically. Neither the thermal evolution nor fixed-temperature
   relaxation implies that the reported phase-field energy is a Lyapunov
-  functional for the combined system. See the
-  [latent sign](DESIGN_THERMAL_LATENT_SIGN.md) and
-  [flux discretization](DESIGN_THERMAL_FLUX_TRANSPORT.md).
+  functional for the combined system. See [phase-field theory](THEORY_PHASE_FIELD.md).
 - **`FissionGas`:** let `h=η_b²/Σ_i η_i²` be the bubble weight (`Σ_i η_i²`
   must be positive), `B` the multi-order-parameter barrier, and `ω_b,ω_m`
   the species-summed bubble and matrix grand potentials. The phase force
@@ -161,8 +158,7 @@ above. See [grand-potential design](DESIGN_M3_GRAND_POTENTIAL.md) and
   `V_a` is the atomic volume and `s_s0` the production coefficient.
   Compare the inventory change to the integrated source, not to zero.
   A separate generator supplies the parabolas and interpolation derivatives;
-  see the [constitutive laws](DESIGN_AAGESEN_UO2.md) and
-  [transport equations](DESIGN_FISSION_GAS_PDE.md).
+  see the [fission-gas example](../examples/15_fission_gas/README.md).
 
 ## 4. Time integration and error control
 

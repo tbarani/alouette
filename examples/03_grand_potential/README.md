@@ -124,9 +124,8 @@ paraview out_grand_potential/grandPotential.pvd
 
 ## Go deeper
 
-* `docs/DESIGN_M3_GRAND_POTENTIAL.md`; why the evolved variable is $c$ and not
-  $\mu$ (the $\partial_t\phi$ mismatch, measured).
-* `docs/DESIGN_M3_VARIABLE_MOBILITY.md`, the two mobility paths and why they
-  are not unified.
+* `docs/THEORY_PHASE_FIELD.md` and `docs/THEORY_ALOUETTE.md`: grand-potential
+  formulation, why the evolved variable is $c$ rather than $\mu$, and the
+  constant- vs variable-mobility paths.
 * `tests/test_m3_coupling.cxx`, `tests/test_m3_grand_potential.cxx`,
   `tests/test_m3_transport.cxx`, the checked conformance tests.

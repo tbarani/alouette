@@ -136,5 +136,5 @@ OMP_NUM_THREADS=1 python examples/04_coupled_thermal/coupled_thermal.py 4000 0.1
 ## Go deeper
 
 * `include/alouette/models/ThermalPhaseField.h`, the enthalpy-form derivation.
-* `docs/DESIGN_THERMAL_LATENT_SIGN.md`, the latent-sign defect and fix.
+* `docs/THEORY_PHASE_FIELD.md`, the enthalpy sign and flux-divergence transport.
 * `tests/testThermalPhaseField.cxx`, the checked identities.
