@@ -12,6 +12,7 @@
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/equations/Equation.h"
 #include "alouette/equations/EquationSystem.h"
+#include "alouette/equations/Recipes.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
@@ -108,8 +109,7 @@ void seedFields(alouette::StabilizedSemiImplicit& s,
 void requireRefusedRestore(alouette::StabilizedSemiImplicit& solver,
                            const std::string& path, MPI_Comm comm,
                            const std::string& label) {
-  const alouette::Field<double> f0_before(solver.field(0));
-  const alouette::Field<double> f1_before(solver.field(1));
+  const auto before = solver.stageHostState();
   const double t_before = solver.time();
   bool threw = false;
   try {
@@ -119,8 +119,9 @@ void requireRefusedRestore(alouette::StabilizedSemiImplicit& solver,
   }
   require(threw, label + ": expected incompatible restart refusal");
   require(solver.time() == t_before, label + ": clock unchanged on refusal");
-  require(globalMaxDiff(solver.field(0), f0_before, comm) == 0.0 &&
-              globalMaxDiff(solver.field(1), f1_before, comm) == 0.0,
+  const auto after = solver.stageHostState();
+  require(globalMaxDiff(after[0], before[0], comm) == 0.0 &&
+              globalMaxDiff(after[1], before[1], comm) == 0.0,
           label + ": fields unchanged on refusal");
 }
 
@@ -176,6 +177,32 @@ int main(int argc, char** argv) {
   try {
     alouette::SpectralGrid grid(16, 16, kTwoPi, kTwoPi);
     auto ref_model = makeRefModel();
+    {
+      alouette::GrandPotentialParams gp{};
+      gp.alpha = {0.8, 0.7, 0.0};
+      gp.beta = {1.2, 0.2, 0.0};
+      gp.mobility = 0.05;
+      gp.reference_diffusivity = 0.125;
+      auto original = alouette::assembleSpectral(alouette::grandPotential(gp));
+      alouette::StabilizedSemiImplicit source(grid, *original, 0.01, opaque);
+      for (int j = 0; j < source.field(0).extent(1); ++j) {
+        for (int i = 0; i < source.field(0).extent(0); ++i) {
+          source.field(0).host(i, j) = 0.4;
+          source.field(1).host(i, j) = 0.5 + 0.1 * std::cos((source.localX0() + i) * grid.dx);
+        }
+      }
+      source.step();
+      source.saveCheckpoint(ckpt_ssi);
+      alouette::StabilizedSemiImplicit same(grid, *original, 0.01, opaque,
+                                           alouette::FftKind::R2C, exec);
+      same.loadCheckpoint(ckpt_ssi);
+      require(same.time() == source.time(), "GP identical split restores");
+      gp.reference_diffusivity = 0.25;
+      auto changed = alouette::assembleSpectral(alouette::grandPotential(gp));
+      alouette::StabilizedSemiImplicit other(grid, *changed, 0.01, opaque,
+                                            alouette::FftKind::R2C, exec);
+      requireRefusedRestore(other, ckpt_ssi, world, "changed GP reference diffusivity");
+    }
 
     // ---- Same-definition SSI save/restore ----
     alouette::StabilizedSemiImplicit s_ref(grid, *ref_model, 0.01, opaque);

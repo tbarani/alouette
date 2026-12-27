@@ -35,8 +35,11 @@ static_assert(kMaxBulkLawFields == MultiPhaseBarrier::kMaxPhases,
  * \brief Discriminator for the pointwise evaluator backing a `LocalReactionPod`.
  */
 enum class LocalTermEvalKind : std::uint8_t {
-  ScalarExpr,      ///< Compiled `ScalarExpr` bytecode (`BoundScalarExprPod`).
-  BulkDerivative,  ///< Verified `BulkLawPod` partial derivative.
+  ScalarExpr,                    ///< Compiled `ScalarExpr` bytecode.
+  BulkDerivative,                ///< Verified `BulkLawPod` partial derivative.
+  GrandPotentialPhase,           ///< GP order-parameter driving density.
+  GrandPotentialComposition,     ///< Compensated GP composition density.
+  GrandPotentialChemicalPotential  ///< Law-backed chemical-potential output.
 };
 
 /**
@@ -69,6 +72,111 @@ struct BulkLawPod {
   int field_slots[kMaxBulkLawFields]{};  ///< Canonical slot indices for arguments.
   DoubleWell double_well{};  ///< Verified `W * phi^2 * (1 - phi)^2` potential.
   MultiPhaseBarrier barrier{};  ///< Verified Moelans barrier (also handles symmetric double well for `n_fields == 1`).
+  GrandPotentialInterpolation gp_interpolation{GrandPotentialInterpolation::Cubic};
+  ParabolicPhase gp_phases[2]{};  ///< Legendre-shifted shared parabolic laws.
+  MoelansCubic gp_cubic{};
+  MoelansQuintic gp_quintic{};
+
+  /**
+   * \brief Evaluate the GP interpolation h(phi).
+   * \param phi Order-parameter value.
+   * \return Interpolation value.
+   */
+  KOKKOS_INLINE_FUNCTION double evalGpInterpolation(double phi) const noexcept {
+    if (gp_interpolation == GrandPotentialInterpolation::Quintic) {
+      return gp_quintic.eval(phi);
+    }
+    return gp_cubic.eval(phi);
+  }
+
+  /**
+   * \brief Evaluate the GP interpolation derivative h'(phi).
+   * \param phi Order-parameter value.
+   * \return Interpolation derivative.
+   */
+  KOKKOS_INLINE_FUNCTION double evalGpInterpolationDeriv(double phi) const noexcept {
+    if (gp_interpolation == GrandPotentialInterpolation::Quintic) {
+      return gp_quintic.deriv(phi);
+    }
+    return gp_cubic.deriv(phi);
+  }
+
+  /**
+   * \brief Recover chemical potential from stored composition.
+   * \param u    Read-only field pointer pack.
+   * \param cell Flattened local cell index.
+   * \return Constitutive chemical potential at `cell`.
+   */
+  KOKKOS_INLINE_FUNCTION double evalGpMu(const ConstFieldPack& u,
+                                         std::size_t cell) const noexcept {
+    if (n_fields != 2) {
+      return 0.0;
+    }
+    const double phi = u.ptrs[field_slots[0]][cell];
+    const double c = u.ptrs[field_slots[1]][cell];
+    const double h = evalGpInterpolation(phi);
+    const double c_eq = h * gp_phases[0].c_eq + (1.0 - h) * gp_phases[1].c_eq;
+    const double chi = h * gp_phases[0].chi + (1.0 - h) * gp_phases[1].chi;
+    // Reuse the shared parabolic derivative for the interpolated law rather
+    // than duplicating its constitutive inversion in the assembly layer.
+    auto mixture = gp_phases[0];
+    mixture.c_eq = c_eq;
+    mixture.chi = chi;
+    return mixture.deriv(c);
+  }
+
+  /**
+   * \brief Evaluate the GP order-parameter driving density.
+   * \param u    Read-only field pointer pack.
+   * \param cell Flattened local cell index.
+   * \param mu   Chemical potential from the shared derived slot.
+   * \return Barrier plus interpolation-weighted grand-potential driving force.
+   */
+  KOKKOS_INLINE_FUNCTION double evalGpPhaseDensity(const ConstFieldPack& u,
+                                                   std::size_t cell,
+                                                   double mu) const noexcept {
+    const double phi = u.ptrs[field_slots[0]][cell];
+    const double dh = evalGpInterpolationDeriv(phi);
+    const double omega_alpha = gp_phases[0].omegaOfMu(mu);
+    const double omega_beta = gp_phases[1].omegaOfMu(mu);
+    return double_well.deriv(phi) + dh * (omega_alpha - omega_beta);
+  }
+
+  /**
+   * \brief Evaluate the compensated constant-mobility composition density.
+   * \param u         Read-only field pointer pack.
+   * \param cell      Flattened local cell index.
+   * \param mu        Chemical potential from the shared derived slot.
+   * \param mobility  Constant chemical mobility M.
+   * \param reference Numerical reference diffusivity D_ref.
+   * \return `M * mu - D_ref * c` at `cell`.
+   */
+  KOKKOS_INLINE_FUNCTION double evalGpCompositionDensity(const ConstFieldPack& u,
+                                                         std::size_t cell,
+                                                         double mu,
+                                                         double mobility,
+                                                         double reference) const noexcept {
+    const double c = u.ptrs[field_slots[1]][cell];
+    return mobility * mu - reference * c;
+  }
+
+  /**
+   * \brief Evaluate the diagnostic GP bulk energy through shared phase laws.
+   * \param u    Read-only field pointer pack.
+   * \param cell Flattened local cell index.
+   * \return Barrier plus interpolation-weighted phase free energy.
+   */
+  KOKKOS_INLINE_FUNCTION double evalGpEnergy(const ConstFieldPack& u,
+                                             std::size_t cell) const noexcept {
+    const double phi = u.ptrs[field_slots[0]][cell];
+    const double h = evalGpInterpolation(phi);
+    const double mu = evalGpMu(u, cell);
+    const double c_alpha = gp_phases[0].cOfMu(mu);
+    const double c_beta = gp_phases[1].cOfMu(mu);
+    return double_well.eval(phi) +
+           h * gp_phases[0].eval(c_alpha) +
+           (1.0 - h) * gp_phases[1].eval(c_beta);
+  }
 
   /**
    * \brief Evaluate bulk energy density \verbatim f(u[cell]) \endverbatim.
@@ -78,6 +186,9 @@ struct BulkLawPod {
    */
   KOKKOS_INLINE_FUNCTION double evalEnergy(const ConstFieldPack& u,
                                            std::size_t cell) const noexcept {
+    if (kind == BulkEnergyKind::GrandPotentialParabolic) {
+      return evalGpEnergy(u, cell);
+    }
     if (kind == BulkEnergyKind::DoubleWellZeroOne) {
       return (n_fields >= 1) ? double_well.eval(u.ptrs[field_slots[0]][cell])
                              : 0.0;
@@ -99,7 +210,8 @@ struct BulkLawPod {
   KOKKOS_INLINE_FUNCTION double evalDeriv(const ConstFieldPack& u,
                                           std::size_t cell,
                                           int arg_index) const noexcept {
-    if (arg_index < 0 || arg_index >= n_fields) {
+    if (arg_index < 0 || arg_index >= n_fields ||
+        kind == BulkEnergyKind::GrandPotentialParabolic) {
       return 0.0;
     }
     if (kind == BulkEnergyKind::DoubleWellZeroOne) {
@@ -121,6 +233,8 @@ struct BoundScalarExprPod {
   int field_idx[kMaxEquationExprVars]{};  ///< Canonical slot, or `-1` for constant.
   double const_val[kMaxEquationExprVars]{};  ///< Constant value when `field_idx[v] < 0`.
   int n_vars{0};  ///< Number of bound variables in `[0, kMaxEquationExprVars]`.
+  LocalTermEvalKind eval_kind{LocalTermEvalKind::ScalarExpr};  ///< Derived evaluator family.
+  int bulk_law_idx{-1};  ///< Law index for a law-backed derived value.
 
   /**
    * \brief Evaluate the bound expression at one flattened cell index.
@@ -147,8 +261,11 @@ struct LocalReactionPod {
   LocalTermEvalKind eval_kind{LocalTermEvalKind::ScalarExpr};  ///< Evaluator family.
   int bulk_law_idx{-1};  ///< Index into `ResolvedSystemData::bulk_laws` when `BulkDerivative`.
   int bulk_arg_idx{-1};  ///< Field argument index within the bulk law when `BulkDerivative`.
+  int mu_slot{-1};  ///< Absolute pack slot for the shared GP chemical potential.
+  double mobility{0.0};  ///< Constant GP chemical mobility M.
+  double reference{0.0};  ///< Numerical GP reference diffusivity D_ref.
   double scale{1.0};  ///< Normalized multiplier \verbatim sign * coeff / C \endverbatim.
-  BoundScalarExprPod expr{};  ///< Bound scalar expression descriptor (`ScalarExpr`).
+  BoundScalarExprPod expr{};  ///< Bound expression or derived-slot dependency.
 
   /**
    * \brief Evaluate \verbatim scale * expr(u[cell]) \endverbatim.
@@ -229,6 +346,15 @@ static_assert(std::is_trivially_copyable_v<LinearSystemPackPod>);
 static_assert(std::is_trivially_copyable_v<ReactionGroupPackPod>);
 
 /**
+ * \brief Identity metadata for one law-backed derived value.
+ */
+struct DerivedLawIdentity {
+  std::string kind;
+  std::string bulk_law_id;
+  std::string bulk_law_version;
+};
+
+/**
  * \brief Private immutable storage backing `ResolvedSystem`.
  */
 struct ResolvedSystemData {
@@ -259,6 +385,7 @@ struct ResolvedSystemData {
   std::vector<std::string> derived_names;  ///< Names in topological order.
   std::map<std::string, std::pair<std::string, std::map<std::string, double>>>
       derived_identity;  ///< Named source expressions and their constant bindings.
+  std::map<std::string, DerivedLawIdentity> derived_law_identity;
   std::vector<BoundScalarExprPod> derived_exprs;  ///< Same order as `derived_names`.
   std::vector<unsigned> derived_masks;  ///< Each slot and all its transitive prerequisites.
   unsigned stage_derived_mask{0};  ///< Derived slots needed by active density groups.
@@ -343,6 +470,29 @@ void evalDensityGroupPack(const ReactionGroupPackPod& group,
               out[idx] += scale * law.evalDeriv(u, idx, arg_idx);
             });
       }
+    } else if (term.eval_kind == LocalTermEvalKind::GrandPotentialPhase ||
+               term.eval_kind == LocalTermEvalKind::GrandPotentialComposition) {
+      const BulkLawPod law =
+          bulk_laws[static_cast<std::size_t>(term.bulk_law_idx)];
+      const bool phase = term.eval_kind == LocalTermEvalKind::GrandPotentialPhase;
+      const int mu_slot = term.mu_slot;
+      const double mobility = term.mobility;
+      const double reference = term.reference;
+      const double scale = term.scale;
+      Kokkos::parallel_for(
+          "alouette::equations::evalGrandPotential",
+          RangePolicy<Exec>(0, n_cells),
+          KOKKOS_LAMBDA(const std::size_t idx) {
+            const double mu = u.ptrs[mu_slot][idx];
+            const double value = phase
+                ? law.evalGpPhaseDensity(u, idx, mu)
+                : law.evalGpCompositionDensity(u, idx, mu, mobility, reference);
+            if (overwrite) {
+              out[idx] = scale * value;
+            } else {
+              out[idx] += scale * value;
+            }
+          });
     } else {
       if (overwrite) {
         Kokkos::parallel_for(

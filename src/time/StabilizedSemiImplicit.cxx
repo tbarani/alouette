@@ -719,7 +719,8 @@ void StabilizedSemiImplicit::computeNhat(double t) {
     if (prepared_stage) {
       cudaGuard("equation stage inputs", [&] {
         stage = detail::prepareDerivedStage(step_ops_->derived_exprs, step_ops_->stage_derived_mask,
-                                            step_ops_->band, step_ops_->derived_scratch, execution());
+                                            step_ops_->band, step_ops_->derived_scratch, execution(),
+                                            step_ops_->bulk_laws);
       });
     }
     for (int a = 0; a < nf; ++a) {

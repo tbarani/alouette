@@ -55,11 +55,13 @@ void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
  * \param u Real input snapshot.
  * \param scratch Reusable slabs; indexed by derived slot.
  * \param exec Execution space.
+ * \param bulk_laws Lowered laws for law-backed derived values.
  * \return Real field and derived pointers, valid while the slabs live.
  */
 ConstFieldPack prepareDerivedStage(const std::vector<BoundScalarExprPod>& exprs,
                                   unsigned mask, const ConstFields& u,
-                                  std::vector<Field<double>>& scratch, ExecutionKind exec);
+                                  std::vector<Field<double>>& scratch, ExecutionKind exec,
+                                  const std::vector<BulkLawPod>& bulk_laws = {});
 
 /**
  * \brief Evaluate all transport addends from an already prepared stage snapshot.

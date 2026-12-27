@@ -58,6 +58,30 @@ enum class BulkEnergyKind {
   DoubleWellZeroOne,    ///< \verbatim W * phi^2 * (1 - phi)^2 \endverbatim (`MaterialLaw::DoubleWell`).
   DoubleWellSymmetric,  ///< \verbatim scale * (u^2 - 1)^2 / 4 \endverbatim (`spinodal_ch` convention).
   MultiPhaseBarrier,    ///< \verbatim m * [sum (eta_i^4/4 - eta_i^2/2) + sum gamma eta_i^2 eta_j^2 + 1/4] \endverbatim.
+  GrandPotentialParabolic,  ///< Two parabolic phases with one order parameter.
+};
+
+/**
+ * \brief Interpolation choices for the two-phase grand-potential recipe.
+ */
+enum class GrandPotentialInterpolation {
+  Cubic,   ///< \verbatim h(phi) = phi^2 * (3 - 2 * phi) \endverbatim.
+  Quintic  ///< \verbatim h(phi) = phi^3 * (10 - 15 * phi + 6 * phi^2) \endverbatim.
+};
+
+/**
+ * \brief One parabolic phase in the generated grand-potential convention.
+ *
+ * The high-level recipe defines
+ * \verbatim
+ *   f_a(c) = (c - c_eq_a)^2 / (2 * chi_a) + mu_eq * c + offset_a
+ * \endverbatim
+ * so the phase composition is \verbatim c_eq_a + chi_a * (mu - mu_eq) \endverbatim.
+ */
+struct GrandPotentialPhase {
+  double chi{1.0};     ///< Strictly positive susceptibility (inverse curvature).
+  double c_eq{0.0};    ///< Composition at \verbatim mu = mu_eq \endverbatim.
+  double offset{0.0};  ///< Grand-potential offset at \verbatim mu = mu_eq \endverbatim.
 };
 
 /**
@@ -71,6 +95,8 @@ enum class ContributionKind {
   BulkDerivative,                   ///< Pointwise bulk derivative \verbatim +s * df/du \endverbatim.
   ScaledLaplacianBulkDerivative,    ///< Scaled Laplacian of bulk derivative \verbatim +a * lap(df/du) \endverbatim.
   ConservativeTransport,           ///< Divergence of a scalar-weighted field gradient.
+  GrandPotentialPhase,             ///< Two-phase grand-potential order-parameter driving density.
+  GrandPotentialComposition,       ///< Compensated constant-mobility grand-potential composition density.
 };
 
 /**
@@ -131,6 +157,16 @@ class BulkEnergyLaw {
   const ScalarRef& scale() const noexcept { return scale_; }
   /// \return Off-diagonal interaction parameter (used for `MultiPhaseBarrier`).
   const ScalarRef& interaction() const noexcept { return interaction_; }
+  /// \return Ordered parabolic phase specifications for `GrandPotentialParabolic`.
+  const std::vector<GrandPotentialPhase>& grandPotentialPhases() const noexcept {
+    return gp_phases_;
+  }
+  /// \return Interpolation used by `GrandPotentialParabolic`.
+  GrandPotentialInterpolation grandPotentialInterpolation() const noexcept {
+    return gp_interpolation_;
+  }
+  /// \return Common chemical-potential shift in the generated convention.
+  double grandPotentialMuEq() const noexcept { return gp_mu_eq_; }
 
  private:
   friend BulkEnergyLaw doubleWellZeroOne(std::string id, std::string field,
@@ -140,12 +176,20 @@ class BulkEnergyLaw {
   friend BulkEnergyLaw multiPhaseBarrier(std::string id,
                                          std::vector<std::string> fields,
                                          ScalarRef scale, ScalarRef gamma);
+  friend BulkEnergyLaw grandPotentialParabolic(
+      std::string id, std::string phi_field, std::string comp_field,
+      std::vector<GrandPotentialPhase> phases,
+      GrandPotentialInterpolation interpolation, double mu_eq,
+      ScalarRef barrier_height);
 
   std::string id_{};
   BulkEnergyKind kind_{BulkEnergyKind::DoubleWellZeroOne};
   std::vector<std::string> fields_{};
   ScalarRef scale_{1.0};
   ScalarRef interaction_{0.0};
+  std::vector<GrandPotentialPhase> gp_phases_{};
+  GrandPotentialInterpolation gp_interpolation_{GrandPotentialInterpolation::Cubic};
+  double gp_mu_eq_{0.0};
 };
 
 /**
@@ -194,6 +238,32 @@ BulkEnergyLaw multiPhaseBarrier(std::string id, std::vector<std::string> fields,
                                 ScalarRef gamma = ScalarRef(1.5));
 
 /**
+ * \brief Declare a two-phase, one-order-parameter parabolic grand-potential law.
+ *
+ * The phase convention is
+ * \verbatim
+ *   f_a(c) = (c - c_eq_a)^2 / (2 * chi_a) + mu_eq * c + offset_a
+ * \endverbatim
+ * with exactly two ordered fields `(phi, c)` and two ordered phases
+ * `(alpha, beta)`. The interpolation h(phi) weights alpha and 1-h(phi)
+ * weights beta. The barrier scale multiplies the zero-one double well on phi.
+ *
+ * \param id             Unique law identifier within `EquationSystem`.
+ * \param phi_field      Non-conserved order-parameter field name.
+ * \param comp_field     Conserved composition field name.
+ * \param phases         Exactly two parabolic phase specifications.
+ * \param interpolation  Cubic or quintic interpolation.
+ * \param mu_eq          Finite common chemical-potential shift.
+ * \param barrier_height Non-negative finite double-well barrier height.
+ * \return Configured `BulkEnergyLaw` descriptor.
+ */
+BulkEnergyLaw grandPotentialParabolic(
+    std::string id, std::string phi_field, std::string comp_field,
+    std::vector<GrandPotentialPhase> phases,
+    GrandPotentialInterpolation interpolation, double mu_eq = 0.0,
+    ScalarRef barrier_height = ScalarRef(1.0));
+
+/**
  * \brief One signed mathematical contribution to an equation's RHS.
  *
  * `Contribution` is an immutable-style value type carrying no memory ownership,
@@ -231,6 +301,8 @@ class Contribution {
   const std::string& bulkLawId() const noexcept { return bulk_law_id_; }
   /// \return Differentiation field name for bulk-derivative contributions.
   const std::string& varField() const noexcept { return var_field_; }
+  /// \return Law-backed derived slot read by a grand-potential contribution.
+  const std::string& derivedName() const noexcept { return derived_name_; }
   /// \return Scalar expression formula (used for `LocalReaction` and `ScaledLaplacian`).
   const std::string& expr() const noexcept { return expr_; }
   /// \return Optional explicit variable dependency list.
@@ -252,6 +324,13 @@ class Contribution {
   friend Contribution scaledLaplacianBulkDerivative(ScalarRef scale,
                                                     std::string bulk_law_id,
                                                     std::string var_field);
+  friend Contribution grandPotentialPhase(ScalarRef scale,
+                                          std::string bulk_law_id,
+                                          std::string mu_derived);
+  friend Contribution grandPotentialComposition(ScalarRef mobility,
+                                                ScalarRef reference,
+                                                std::string bulk_law_id,
+                                                std::string mu_derived);
   friend Contribution operator-(Contribution c);
 
   ContributionKind kind_{ContributionKind::SelfDiffusion};
@@ -261,6 +340,7 @@ class Contribution {
   bool has_factor_{false};
   std::string bulk_law_id_{};
   std::string var_field_{};
+  std::string derived_name_{};
   std::string expr_{};
   std::vector<std::string> deps_{};
   std::string origin_{};
@@ -345,6 +425,41 @@ Contribution bulkDerivative(ScalarRef scale, std::string bulk_law_id,
 Contribution scaledLaplacianBulkDerivative(ScalarRef scale,
                                            std::string bulk_law_id,
                                            std::string var_field);
+
+/**
+ * \brief Create the order-parameter driving density of a two-phase GP law.
+ *
+ * The positive density is
+ * \verbatim
+ *   W * g'(phi) + h'(phi) * (omega_alpha(mu) - omega_beta(mu))
+ * \endverbatim
+ * and uses the law-backed `mu_derived` slot. Negate the contribution for the
+ * usual Allen-Cahn mobility factor.
+ *
+ * \param scale       Finite mobility scale.
+ * \param bulk_law_id Identifier of a `GrandPotentialParabolic` law.
+ * \param mu_derived  Name of the law-backed chemical-potential derived slot.
+ * \return Signed identity-multiplier contribution.
+ */
+Contribution grandPotentialPhase(ScalarRef scale, std::string bulk_law_id,
+                                 std::string mu_derived);
+
+/**
+ * \brief Create the compensated constant-mobility GP composition density.
+ *
+ * The local density is \verbatim M * mu - D_ref * c \endverbatim and its
+ * spectral multiplier is \verbatim -q / C \endverbatim. The matching
+ * `selfDiffusion(D_ref)` contribution supplies \verbatim L_c = -D_ref*q/C \endverbatim.
+ *
+ * \param mobility    Non-negative finite constant chemical mobility M.
+ * \param reference   Non-negative finite numerical reference diffusivity D_ref.
+ * \param bulk_law_id Identifier of a `GrandPotentialParabolic` law.
+ * \param mu_derived  Name of the law-backed chemical-potential derived slot.
+ * \return Signed scaled-Laplacian-multiplier contribution.
+ */
+Contribution grandPotentialComposition(ScalarRef mobility, ScalarRef reference,
+                                       std::string bulk_law_id,
+                                       std::string mu_derived);
 
 /**
  * \brief Negate the sign of a contribution.

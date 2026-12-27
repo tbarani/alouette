@@ -147,6 +147,50 @@ Equation cahnHilliard(std::string target, ScalarRef time_coefficient,
 Equation cahnHilliard(std::string target, ScalarRef mobility, ScalarRef kappa,
                       std::string bulk_law_id);
 
+/**
+ * \brief Parameters for the two-phase, one-OP, constant-mobility GP recipe.
+ *
+ * The stored fields are named `phi` and `c`. Each phase uses the generated
+ * convention
+ * \verbatim
+ *   f_a(c) = (c - c_eq_a)^2 / (2 * chi_a) + mu_eq * c + offset_a
+ * \endverbatim
+ * and the order parameter uses h(phi) for alpha and 1-h(phi) for beta.
+ */
+struct GrandPotentialParams {
+  GrandPotentialPhase alpha{};  ///< Phase weighted by h(phi).
+  GrandPotentialPhase beta{};   ///< Phase weighted by 1-h(phi).
+  double mu_eq{0.0};            ///< Common finite chemical-potential shift.
+  double mobility{0.0};         ///< Constant chemical mobility M >= 0.
+  double phi_mobility{1.0};     ///< Allen-Cahn mobility L_phi >= 0.
+  double barrier_W{0.0};        ///< Zero-one double-well barrier W >= 0.
+  double kappa{0.0};            ///< Order-parameter gradient coefficient >= 0.
+  double stabilization{0.0};    ///< Order-parameter SSI stabilization S >= 0.
+  double reference_diffusivity{-1.0};  ///< D_ref >= 0, or -1 for M/min(chi).
+  GrandPotentialInterpolation interpolation{GrandPotentialInterpolation::Cubic};
+};
+
+/**
+ * \brief Build the two-phase, one-order-parameter constant-mobility GP system.
+ *
+ * The composition split is exactly
+ * \verbatim
+ *   L_c = -D_ref * q,  P_c = -q,  n_c = M * mu - D_ref * c
+ * \endverbatim
+ * with D_ref numerical and automatic D_ref = M/min(chi_alpha, chi_beta) when
+ * `reference_diffusivity == -1`. The order parameter uses the matching
+ * Allen-Cahn gradient term and the GP driving density. The law-backed derived
+ * output `mu` is available through `SpectralModel::derivedField`.
+ *
+ * This first increment supports exactly two phases, one order parameter and
+ * constant M. It does not implement variable mobility or multi-OP switching.
+ *
+ * \param params GP thermodynamic, mobility, interpolation and split parameters.
+ * \return Editable EquationSystem builder; pass it to assembleSpectral.
+ * \throws std::invalid_argument On invalid susceptibility or other invalid parameters.
+ */
+EquationSystem grandPotential(const GrandPotentialParams& params);
+
 // Parameter type defined in alouette/models/ThermalPhaseField.h; callers of
 // thermalPhaseField include that header for the complete type.
 struct ThermalPhaseFieldParams;

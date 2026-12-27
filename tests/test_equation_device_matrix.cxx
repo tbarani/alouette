@@ -11,6 +11,7 @@
 #include "alouette/equations/Recipes.h"
 #include "alouette/models/ThermalPhaseField.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
+#include "free_energy_gp_fixture.h"
 
 #include <mpi.h>
 
@@ -363,21 +364,23 @@ void runCase(const Reference& ref, const alouette::SpectralGrid& grid, EquationK
   }
 }
 /**
- * \brief Compare assembled thermal transport with the legacy host chain-rule kernel.
+ * \brief Compare two-field device recipes with independent host kernels.
+ * \param name Recipe label.
+ * \param legacy Reference host model.
+ * \param recipe Assembled device model.
+ * \param base Mean of the second field.
  * \param grid Periodic mesh.
  * \param fft Transform convention.
  * \param comm Participating ranks.
  * \param residency Check warmed Field transfers on a single device.
  */
-void checkThermalDevice(const alouette::SpectralGrid& grid, FftKind fft, MPI_Comm comm,
-                        bool residency) {
+void checkRecipeDevice(const std::string& name, alouette::Model& legacy, alouette::Model& recipe,
+                       double base, const alouette::SpectralGrid& grid, FftKind fft, MPI_Comm comm,
+                       bool residency) {
   using namespace alouette;
-  const ThermalPhaseFieldParams params{2.0, 0.5, 0.4, 1.2, 1.5, 1.8, 0.03, 1.3, 0.2};
-  ThermalPhaseField legacy(params);
-  auto recipe = assembleSpectral(thermalPhaseField(params));
   void* opaque = reinterpret_cast<void*>(comm);  // MPI_Comm handle as void*.
   StabilizedSemiImplicit host(grid, legacy, dt, opaque, fft, ExecutionKind::Host);
-  StabilizedSemiImplicit device(grid, *recipe, dt, opaque, fft, ExecutionKind::Device,
+  StabilizedSemiImplicit device(grid, recipe, dt, opaque, fft, ExecutionKind::Device,
                                DeviceTransport::Staged);
   auto state = host.stageHostState();
   for (int k = 0; k < state[0].extent(2); ++k) {
@@ -387,7 +390,7 @@ void checkThermalDevice(const alouette::SpectralGrid& grid, FftKind fft, MPI_Com
         const double y = (host.localY0() + j) * grid.dy;
         const double z = (host.localZ0() + k) * grid.dz;
         state[0].host(i, j, k) = 0.5 + 0.2 * std::sin(x + y) + 0.1 * std::cos(z);
-        state[1].host(i, j, k) = 1.3 + 0.2 * std::cos(x - y + z);
+        state[1].host(i, j, k) = base + 0.2 * std::cos(x - y + z);
       }
     }
   }
@@ -401,7 +404,7 @@ void checkThermalDevice(const alouette::SpectralGrid& grid, FftKind fft, MPI_Com
     if (residency && step > 0) {
       requireAll(before.host_to_device_calls == after.host_to_device_calls &&
                      before.device_to_host_calls == after.device_to_host_calls,
-                 "thermal warmed step transferred a Field");
+                 name + " warmed step transferred a Field");
     }
   }
   const auto expected = host.stageHostState();
@@ -418,9 +421,9 @@ void checkThermalDevice(const alouette::SpectralGrid& grid, FftKind fft, MPI_Com
     }
   }
   MPI_Allreduce(MPI_IN_PLACE, &worst, 1, MPI_DOUBLE, MPI_MAX, comm);
-  requireAll(worst < tolerance, "thermal device vs legacy host mismatch");
-  std::printf("PASS thermal/%s/ssi/device max_error=%.3e\n", fft == FftKind::R2C ? "r2c" : "c2c",
-              worst);
+  requireAll(worst < tolerance, name + " device vs legacy host mismatch");
+  std::printf("PASS %s/%s/ssi/device max_error=%.3e\n", name.c_str(),
+              fft == FftKind::R2C ? "r2c" : "c2c", worst);
 }
 }  // namespace
 
@@ -462,8 +465,21 @@ int main(int argc, char** argv) {
     const alouette::SpectralGrid grid(Reference::nx, Reference::ny, nz, period, period,
                                      nz == 1 ? 1.0 : period);
     if (!native) {
+      const alouette::ThermalPhaseFieldParams tp{2.0, 0.5, 0.4, 1.2, 1.5, 1.8, 0.03, 1.3, 0.2};
+      alouette::ThermalPhaseField thermal(tp);
+      auto heat_model = alouette::assembleSpectral(alouette::thermalPhaseField(tp));
+      alouette::GrandPotentialParams gp{};
+      gp.alpha = {0.8, 0.7, 0.0};
+      gp.beta = {1.2, 0.2, 0.0};
+      gp.mu_eq = 0.1;
+      gp.mobility = 0.05;
+      gp.barrier_W = 1.0;
+      gp.kappa = 0.02;
+      alouette::generated::FreeEnergy_gp_fixture generated;
+      auto gp_model = alouette::assembleSpectral(alouette::grandPotential(gp));
       for (auto fft : {FftKind::R2C, FftKind::C2C}) {
-        checkThermalDevice(grid, fft, comm, residency);
+        checkRecipeDevice("thermal", thermal, *heat_model, 1.3, grid, fft, comm, residency);
+        checkRecipeDevice("gp", generated, *gp_model, 0.45, grid, fft, comm, residency);
       }
     }
     for (auto equation : {EquationKind::Heat, EquationKind::AllenCahn, EquationKind::ClosedCH,

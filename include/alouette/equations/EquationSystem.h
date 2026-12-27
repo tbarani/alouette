@@ -52,6 +52,9 @@ struct ResolvedBulkEnergy {
   std::vector<int> field_slots;  ///< Canonical slot indices matching `fields`.
   double scale{0.0};  ///< Resolved non-negative scale / barrier height.
   double interaction{0.0};  ///< Resolved off-diagonal interaction parameter.
+  std::vector<GrandPotentialPhase> gp_phases{};  ///< Ordered GP phase specifications.
+  GrandPotentialInterpolation gp_interpolation{GrandPotentialInterpolation::Cubic};
+  double gp_mu_eq{0.0};  ///< Common GP chemical-potential shift.
 };
 
 /**
@@ -82,6 +85,22 @@ struct FieldDecl {
   FieldRole role{FieldRole::Evolved};  ///< Evolved target or frozen input.
   double stabilization{0.0};  ///< Stabilization constant \verbatim S_a \endverbatim.
   double gradient_coeff{0.0};  ///< Gradient coefficient \verbatim kappa_a \endverbatim.
+};
+
+/**
+ * \brief Supported law-backed pointwise derived values.
+ */
+enum class DerivedLawKind {
+  GrandPotentialChemicalPotential  ///< Recover mu from a two-phase GP law.
+};
+
+/**
+ * \brief Declaration of a pointwise value evaluated by a registered law.
+ */
+struct DerivedLawDecl {
+  std::string name;  ///< Unique derived identifier.
+  std::string bulk_law_id;  ///< Registered law supplying the evaluator.
+  DerivedLawKind kind{DerivedLawKind::GrandPotentialChemicalPotential};
 };
 
 /**
@@ -125,9 +144,26 @@ class EquationSystem {
    */
   EquationSystem& addDerived(std::string name, std::string expr);
 
+  /**
+   * \brief Declare a pointwise value evaluated by a registered constitutive law.
+   *
+   * Law-backed slots read physical fields and are available to contributions.
+   * Expression derived slots may not depend on them in this increment.
+   * \param name        Unique derived identifier.
+   * \param bulk_law_id Registered law supplying the evaluator.
+   * \param kind        Law-backed output kind.
+   * \return Reference to `*this` for fluent chaining.
+   */
+  EquationSystem& addDerivedLaw(std::string name, std::string bulk_law_id,
+                                DerivedLawKind kind);
+
   /// \return Named pointwise scalar definitions, sorted by name.
   const std::map<std::string, std::string>& derivedDefinitions() const noexcept {
     return derived_;
+  }
+  /// \return Law-backed pointwise declarations in insertion order.
+  const std::vector<DerivedLawDecl>& derivedLaws() const noexcept {
+    return derived_laws_;
   }
 
   /**
@@ -201,6 +237,7 @@ class EquationSystem {
   std::vector<FieldDecl> fields_{};
   std::map<std::string, double> parameters_{};
   std::map<std::string, std::string> derived_{};
+  std::vector<DerivedLawDecl> derived_laws_{};
   std::vector<Equation> equations_{};
   std::vector<BulkEnergyLaw> bulk_energies_{};
   std::vector<GradientEnergyDecl> gradient_energies_{};
@@ -239,7 +276,8 @@ struct ResolvedContribution {
   std::string bulk_law_version;  ///< Referenced bulk-energy law version tag.
   std::string var_field;  ///< Differentiation field name for bulk-derivative terms.
   std::string transport_input;  ///< Physical gradient operand for transport.
-  double normalized_reference{0.0};  ///< Transport reference divided by the time coefficient.
+  double normalized_reference{0.0};  ///< Reference divided by the time coefficient.
+  double reference{0.0};  ///< Unnormalized numerical reference (GP composition).
   std::vector<std::string> field_deps;  ///< Referenced semantic field names.
   std::vector<int> field_dep_slots;  ///< Canonical slots matching `field_deps`.
   std::vector<std::string> derived_deps;  ///< Direct named pointwise dependencies.

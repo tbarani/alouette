@@ -37,8 +37,9 @@ qualifies the other.
    [handoff template](#9-agent-handoff-and-review-rules). Start with **P0**, not a
    directory reorganization.
 3. **Current handoff: P4R qualification passed; both review items closed.**
-   The §10 results for candidate `952366a` stand. **P5 focused exit tests passed;
-   P6 is next.** See §10 for qualification limits.
+   The §10 results for candidate `952366a` stand. **P5 and P6 focused exit tests
+   passed. P7 starts with two phases, one order parameter and constant mobility.**
+   See §10 for qualification limits.
    **P5–P8** add coupled problems and frontends with the same requirements.
    **P9** (FV) and **P12** (SLOTH adoption) are independent extensions. §10 is
    for executed evidence only.
@@ -935,10 +936,31 @@ then independently check enthalpy balance with/without `Q`, latent sign, constan
 phase limit and a z-dependent case. Run `thermal.phase_field*`,
 `thermal.flux_conservation`, `wave2.composed_model`. Energy here is diagnostic.
 
+**P6 verification (`773048a`, `3ed6357`).** The focused host selection
+(`eq.*`, `thermal.phase_field*`, `thermal.flux_conservation`,
+`wave2.composed_model`) passed 26/26. The CUDA `eq.device*` selection passed
+8/8 on one NVIDIA T400. After five SSI steps, the largest absolute difference
+in `phi` or `H` against legacy host thermal evolution was `1.11e-15` across
+2D/3D and R2C/C2C. The warmed single-rank residency check recorded no explicit
+Field transfers. Two MPI ranks shared that GPU; this does not test multi-GPU
+scaling. Signed heating and cooling were checked on the host.
+
 ### P7 — Grand potential; decide separately about FissionGas
 
 **Needs:** P6. **Owner:** thermodynamics agent. **Writes:** GP recipe, local
 constitutive bindings and tests; specialized production models remain independent.
+
+**First increment — `grandPotential(params)`.** The recipe stores `phi` and
+`c` and reports `mu`. For phase `a`, `c_a = c_eq_a + chi_a (mu - mu_eq)`.
+The mixture constraint `c = h c_alpha + (1-h) c_beta` determines a single
+chemical potential shared by the two equations. The bulk diagnostic is the
+interpolated **Helmholtz** energy evaluated at those phase compositions plus
+the barrier. The phase force instead uses the difference of grand potentials.
+
+`reference_diffusivity = -1` selects `M/min(chi_alpha, chi_beta)`; zero selects
+fully explicit composition transport. A nonnegative override changes the SSI
+split, not the physical mobility. Restart requires the same resolved split.
+This increment covers one order parameter and constant mobility only.
 
 1. Start with two phases and one order parameter. Solve for `μ` from stored
    composition using the existing parabolic-law convention. Compare the **executed

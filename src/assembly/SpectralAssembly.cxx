@@ -46,7 +46,8 @@ constexpr double kOne = 1.0;
 template <class Exec>
 void materializeDerived(const std::vector<detail::BoundScalarExprPod>& exprs,
                         unsigned mask, const Field<double>& shape,
-                        detail::ConstFieldPack& pack, std::vector<Field<double>>& scratch) {
+                        detail::ConstFieldPack& pack, std::vector<Field<double>>& scratch,
+                        const std::vector<detail::BulkLawPod>& bulk_laws) {
   if (mask == 0) {
     return;
   }
@@ -65,9 +66,17 @@ void materializeDerived(const std::vector<detail::BoundScalarExprPod>& exprs,
     }
     const auto expr = exprs[i];
     auto view = detail::FieldAccess::view<Exec>(scratch[i], false);
-    Kokkos::parallel_for(
-        "alouette::assembly::evalDerived", detail::RangePolicy<Exec>(0, shape.size()),
-        KOKKOS_LAMBDA(const std::size_t cell) { view(cell) = expr.eval(pack, cell); });
+    if (expr.eval_kind == detail::LocalTermEvalKind::GrandPotentialChemicalPotential) {
+      const auto law = bulk_laws.at(static_cast<std::size_t>(expr.bulk_law_idx));
+      Kokkos::parallel_for(
+          "alouette::assembly::evalGpDerived",
+          detail::RangePolicy<Exec>(0, shape.size()),
+          KOKKOS_LAMBDA(const std::size_t cell) { view(cell) = law.evalGpMu(pack, cell); });
+    } else {
+      Kokkos::parallel_for(
+          "alouette::assembly::evalDerived", detail::RangePolicy<Exec>(0, shape.size()),
+          KOKKOS_LAMBDA(const std::size_t cell) { view(cell) = expr.eval(pack, cell); });
+    }
     Exec().fence();
     detail::FieldAccess::markWritten<Exec>(scratch[i]);
     pack.ptrs[kMaxEquationFields + i] = view.data();
@@ -165,7 +174,7 @@ void evalAssembledDensities(const detail::ResolvedSystemData& data,
 
   std::vector<Field<double>> scratch;
   materializeDerived<Exec>(data.derived_exprs, data.stage_derived_mask, u[0].get(),
-                           u_pack, scratch);
+                           u_pack, scratch, data.bulk_laws);
 
   for (std::size_t a = 0; a < nf; ++a) {
     if (data.fields[a].isFrozen()) {
@@ -340,6 +349,71 @@ Equation cahnHilliard(std::string target, ScalarRef mobility, ScalarRef kappa,
                       std::string bulk_law_id) {
   return cahnHilliard(std::move(target), ScalarRef(kOne), std::move(mobility),
                       std::move(kappa), std::move(bulk_law_id));
+}
+
+EquationSystem grandPotential(const GrandPotentialParams& params) {
+  const auto validate_phase = [](const GrandPotentialPhase& phase,
+                                 const std::string& name) {
+    if (!std::isfinite(phase.chi) || phase.chi <= kZero) {
+      throw std::invalid_argument("grandPotential: " + name +
+                                  " chi must be finite and strictly positive");
+    }
+    if (!std::isfinite(phase.c_eq) || !std::isfinite(phase.offset)) {
+      throw std::invalid_argument("grandPotential: " + name +
+                                  " c_eq and offset must be finite");
+    }
+  };
+  const auto validate_nonnegative = [](double value, const std::string& name) {
+    if (!std::isfinite(value) || value < kZero) {
+      throw std::invalid_argument("grandPotential: " + name +
+                                  " must be finite and non-negative");
+    }
+  };
+  validate_phase(params.alpha, "alpha");
+  validate_phase(params.beta, "beta");
+  if (!std::isfinite(params.mu_eq)) {
+    throw std::invalid_argument("grandPotential: mu_eq must be finite");
+  }
+  validate_nonnegative(params.mobility, "mobility");
+  validate_nonnegative(params.phi_mobility, "phi_mobility");
+  validate_nonnegative(params.barrier_W, "barrier_W");
+  validate_nonnegative(params.kappa, "kappa");
+  validate_nonnegative(params.stabilization, "stabilization");
+  if (params.interpolation != GrandPotentialInterpolation::Cubic &&
+      params.interpolation != GrandPotentialInterpolation::Quintic) {
+    throw std::invalid_argument("grandPotential: unsupported interpolation");
+  }
+  double reference = params.reference_diffusivity;
+  if (!std::isfinite(reference) ||
+      (reference < kZero && reference != -1.0)) {
+    throw std::invalid_argument(
+        "grandPotential: reference_diffusivity must be -1 or finite and non-negative");
+  }
+  if (reference == -1.0) {
+    reference = params.mobility / std::min(params.alpha.chi, params.beta.chi);
+  }
+
+  EquationSystem sys("grand_potential_recipe");
+  sys.addField("phi", FieldLayout::Nonconserved, params.stabilization,
+               params.kappa);
+  sys.addField("c", FieldLayout::Conserved);
+  sys.addBulkEnergy(grandPotentialParabolic(
+      "gp", "phi", "c", {params.alpha, params.beta}, params.interpolation,
+      params.mu_eq, ScalarRef(params.barrier_W)));
+  sys.addDerivedLaw("mu", "gp", DerivedLawKind::GrandPotentialChemicalPotential);
+
+  sys.addEquation(Equation("phi")
+                      .add(selfDiffusion(params.phi_mobility, params.kappa)
+                               .withOrigin("recipe:grand_potential"))
+                      .add((-grandPotentialPhase(params.phi_mobility, "gp", "mu"))
+                               .withOrigin("recipe:grand_potential")));
+  sys.addEquation(Equation("c")
+                      .add(selfDiffusion(reference)
+                               .withOrigin("recipe:grand_potential"))
+                      .add(grandPotentialComposition(params.mobility, reference,
+                                                     "gp", "mu")
+                               .withOrigin("recipe:grand_potential")));
+  return sys;
 }
 
 EquationSystem thermalPhaseField(const ThermalPhaseFieldParams& params, double Q) {
@@ -549,7 +623,8 @@ bool SpectralModel::derivedField(const std::string& name, const ConstFields& u,
   const auto exec = u.front().get().residency() == FieldResidency::Host
                         ? ExecutionKind::Host : ExecutionKind::Device;
   std::vector<Field<double>> scratch;
-  detail::prepareDerivedStage(data.derived_exprs, data.derived_masks[index], u, scratch, exec);
+  detail::prepareDerivedStage(data.derived_exprs, data.derived_masks[index], u, scratch, exec,
+                              data.bulk_laws);
   out.copyFrom(scratch[index]);
   return true;
 }
@@ -570,7 +645,8 @@ void SpectralModel::fluxDensity(const ConstFields& u, const FieldDerivatives& d,
   }
   std::vector<Field<double>> scratch;
   const auto pack = detail::prepareDerivedStage(data.derived_exprs, data.stage_derived_mask,
-                                                 u, scratch, ExecutionKind::Host);
+                                                 u, scratch, ExecutionKind::Host,
+                                                 data.bulk_laws);
   detail::evalAssembledFlux(data.transport_terms, pack, d, J, ExecutionKind::Host);
 }
 
@@ -668,7 +744,8 @@ std::optional<DeviceThermodynamics> deviceAssembledSpectral(
 
 ConstFieldPack prepareDerivedStage(const std::vector<BoundScalarExprPod>& exprs,
                                    unsigned mask, const ConstFields& u,
-                                   std::vector<Field<double>>& scratch, ExecutionKind exec) {
+                                   std::vector<Field<double>>& scratch, ExecutionKind exec,
+                                   const std::vector<BulkLawPod>& bulk_laws) {
   ConstFieldPack pack{};
   pack.n_fields = static_cast<int>(u.size());
   const auto& shape = u.front().get();
@@ -683,7 +760,7 @@ ConstFieldPack prepareDerivedStage(const std::vector<BoundScalarExprPod>& exprs,
       }
       pack.ptrs[a] = FieldAccess::view<Exec>(input, true).data();
     }
-    materializeDerived<Exec>(exprs, mask, shape, pack, scratch);
+    materializeDerived<Exec>(exprs, mask, shape, pack, scratch, bulk_laws);
   });
   return pack;
 }
@@ -771,6 +848,11 @@ void evalAssembledDensityGroup(const ReactionGroupPackPod& group,
   // Check all terms before any of the per-term kernels can write to out.
   for (int t = 0; t < group.n_terms; ++t) {
     const auto& term = group.terms[t];
+    if (term.eval_kind == LocalTermEvalKind::GrandPotentialPhase ||
+        term.eval_kind == LocalTermEvalKind::GrandPotentialComposition) {
+      throw std::invalid_argument(
+          "evalAssembledDensityGroup: GP terms require a prepared derived stage");
+    }
     if (term.eval_kind == LocalTermEvalKind::BulkDerivative) {
       if (term.bulk_law_idx < 0 ||
           static_cast<std::size_t>(term.bulk_law_idx) >= bulk_laws.size()) {
