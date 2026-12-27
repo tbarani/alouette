@@ -37,8 +37,8 @@ qualifies the other.
    [handoff template](#9-agent-handoff-and-review-rules). Start with **P0**, not a
    directory reorganization.
 3. **Current handoff: P4R qualification passed; both review items closed.**
-   The §10 results for candidate `952366a` stand. **P5–P7 focused exit tests
-   passed. P8 is next.**
+   The §10 results for candidate `952366a` stand. **P5–P8 passed (including full
+   CPU-only and CUDA T400 suites for P8).**
    See §10 for qualification limits.
    **P5–P8** add coupled problems and frontends with the same requirements.
    **P9** (FV) and **P12** (SLOTH adoption) are independent extensions. §10 is
@@ -1114,6 +1114,35 @@ fields and balances across all three frontends. Add `eq.cli`, `eq.python`,
 override, mixed plugin modes and restart mismatch. Run `wave4.run_cli`,
 `wave5.problems_api`, `examples.python_smoke`, `wave1.*`. Preserve the legacy
 `phase_field_run`, `fission_gas_run` and existing example inputs.
+
+**P8 verification (`bd43172`..`7859e8c`).** Delivered P8a strict runtime
+equation JSON conversion, normalization and plan reporting (`Runtime.h`/`.cxx`,
+`StrictJson.h`), P8b `alouette run` `model.equationSystem` support (truthful
+`--describe composed`, `--dry-run` discovery, manifest provenance, P5
+identity-checked `--restart`, `outputs.vti.initial`), P8c Python builders,
+converter, ownership and P5 checkpoints with unified `"device"` / `.transport()`
+reporting across `Solver`, `FieldState`, `SpectralEvolutionProblem`,
+`ThermalCell` and `MechanicsCell` (preserving `device="cuda"` as an input
+alias), paired `examples/17_composable_equations` (C++, `.py`, `heat.json`,
+`driven.json`, `README.md`), `docs/USER_MANUAL.md`, and the 3-arg forwarding
+`SpectralModel::explicitRhs` override (eliminating `nvcc #611-D` warnings on
+`SpectralAssembly.h`). Full suites on `7859e8c` (`OMP_NUM_THREADS=1`, 0 skips):
+- `./scripts/check_docs.sh`: warning-clean (`doxygen 1.9.1`).
+- `build-p4r-host` (CPU-only, `alouette` env, 300 tests): serial `186/186`
+  passed (`103.98 s`); MPI `113/114` passed (`217.99 s`), with the lone failure
+  `fft.r2c_ceiling_2d_np40` (40 OpenMPI slots requested on 24-core host) passing
+  on rerun with `OMPI_MCA_rmaps_base_oversubscribe=1` (`0.73 s`).
+- `build-gpu` (CUDA T400 `sm_75`, `alouette-gpu` env plus `kokkos@4.7.04`
+  `cuda_arch=75` linked via `DT_RPATH`, 390 tests, 0 `Kokkos::Cuda::initialize`
+  arch warnings): serial `234/235` passed (`341.32 s`), with the lone failure
+  `eq.cli` (`120 s` timeout under 24-way parallel `ctest` contention) passing
+  standalone (`18.23 s`); MPI (`ctest -j1 -L mpi`) `154/155` passed
+  (`481.08 s`), with `fft.r2c_ceiling_2d_np40` passing on rerun with
+  `OMPI_MCA_rmaps_base_oversubscribe=1` (`15.95 s`).
+
+Limits: single NVIDIA T400 (shared GPU for multi-rank CUDA MPI); no
+separate-GPU/multi-GPU scaling, no HIP/SYCL hardware qualification, and no
+SLOTH rebuild or P11 performance qualification in this pass.
 
 ### P9 — Optional second lowering: 2D mixed-boundary FV
 
