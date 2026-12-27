@@ -7,10 +7,20 @@
  */
 #include "alouette/problems/SpectralEvolutionProblem.h"
 
+#include "../core/FieldOps.h"
+#include "../core/MpiComm.h"
+#include "StateFieldPreflight.h"
+#include "alouette/assembly/SpectralAssembly.h"
+#include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
+#include "alouette/problems/PostProcessing.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
 
+#include <nlohmann/json.hpp>
+
+#include <array>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -77,6 +87,20 @@ void validateUniqueFieldNames(const std::vector<std::string>& names,
   }
 }
 
+void verifyOptions(std::string local, void* opaque_comm) {
+  const MPI_Comm comm = core::toMpiComm(opaque_comm);
+  int size = static_cast<int>(local.size());
+  MPI_Bcast(&size, 1, MPI_INT, 0, comm);
+  std::string root = local;
+  root.resize(size);
+  MPI_Bcast(root.data(), size, MPI_CHAR, 0, comm);
+  core::collectiveGuard(opaque_comm, "SpectralEvolutionProblem", [&] {
+    if (local != root) {
+      throw std::invalid_argument("ranks disagree on problem mapping or solver options");
+    }
+  });
+}
+
 }  // namespace
 
 SpectralEvolutionProblem::SpectralEvolutionProblem(std::string name,
@@ -96,6 +120,9 @@ SpectralEvolutionProblem::SpectralEvolutionProblem(std::string name,
 void SpectralEvolutionProblem::setModel(
     std::shared_ptr<Model> model,
     const std::vector<std::string>& field_names) {
+  if (trial_) {
+    throw std::logic_error("SpectralEvolutionProblem: cannot replace a model during a trial");
+  }
   if (!model) {
     throw std::invalid_argument(
         "SpectralEvolutionProblem::setModel: model must not be null");
@@ -124,12 +151,22 @@ void SpectralEvolutionProblem::setModel(
 
 void SpectralEvolutionProblem::setTimeIntegrator(const std::string& scheme,
                                                    const Parameters& params) {
+  if (trial_) {
+    throw std::logic_error("SpectralEvolutionProblem: cannot replace a scheme during a trial");
+  }
   validateSchemeName(scheme);
   (void)parseFftKind(params);
   (void)parseTransport(params);
   scheme_ = scheme;
   integrator_params_ = params;
   solver_.reset();
+}
+
+void SpectralEvolutionProblem::setSolverParameters(const Parameters& params) {
+  if (usesEquationSystem() && solver_) {
+    throw std::logic_error("SpectralEvolutionProblem: configure solver options before initialization");
+  }
+  Problem::setSolverParameters(params);
 }
 
 std::string SpectralEvolutionProblem::name() const { return name_; }
@@ -139,7 +176,33 @@ std::vector<std::string> SpectralEvolutionProblem::reads() const {
 }
 
 std::vector<std::string> SpectralEvolutionProblem::writes() const {
-  return field_names_;
+  if (!usesEquationSystem()) {
+    return field_names_;
+  }
+  std::vector<std::string> written;
+  for (int a = 0; a < model_->nFields(); ++a) {
+    if (!model_->fieldCapabilities(a).frozen) {
+      written.push_back(field_names_[a]);
+    }
+  }
+  return written;
+}
+
+bool SpectralEvolutionProblem::usesEquationSystem() const noexcept {
+  return dynamic_cast<const SpectralModel*>(model_.get()) != nullptr;
+}
+
+void* SpectralEvolutionProblem::problemCommunicator() const {
+  return mpi_comm_ ? mpi_comm_ : Runtime::mpiComm();
+}
+
+void SpectralEvolutionProblem::validateCouplingCommunicator(void* coupling_comm) const {
+  int relation = MPI_UNEQUAL;
+  MPI_Comm_compare(core::toMpiComm(solver_ ? solver_->mpiComm() : problemCommunicator()),
+                   core::toMpiComm(coupling_comm), &relation);
+  if (relation != MPI_IDENT && relation != MPI_CONGRUENT) {
+    throw std::invalid_argument("SpectralEvolutionProblem: coupling communicator mismatch");
+  }
 }
 
 Parameters SpectralEvolutionProblem::effectiveIntegratorParams() const {
@@ -156,19 +219,40 @@ void SpectralEvolutionProblem::ensureSolver(double initial_dt) {
   if (solver_) {
     return;
   }
-  if (!(initial_dt > 0.0) || !std::isfinite(initial_dt)) {
-    throw std::invalid_argument(
-        "SpectralEvolutionProblem: dt must be positive and finite");
+  void* comm = problemCommunicator();
+  Parameters params;
+  FftKind fft_kind = FftKind::R2C;
+  DeviceTransport transport = DeviceTransport::Staged;
+  auto configure = [&] {
+    if (!(initial_dt > 0.0) || !std::isfinite(initial_dt)) {
+      throw std::invalid_argument("SpectralEvolutionProblem: dt must be positive and finite");
+    }
+    params = effectiveIntegratorParams();
+    fft_kind = parseFftKind(params);
+    transport = parseTransport(params);
+  };
+  if (usesEquationSystem()) {
+    std::string options;
+    core::collectiveGuard(comm, name_.c_str(), [&] {
+      configure();
+      auto document = nlohmann::json::parse(Problem::identity());
+      document["integrator"] = nlohmann::json::parse(params.toJsonString());
+      document["scheme"] = scheme_;
+      document["execution"] = static_cast<int>(execution_);
+      options = document.dump();
+      if (options.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::invalid_argument("SpectralEvolutionProblem: oversized options");
+      }
+    });
+    verifyOptions(std::move(options), comm);
+  } else {
+    configure();
   }
-
-  const Parameters params = effectiveIntegratorParams();
-  const FftKind fft_kind = parseFftKind(params);
-  const DeviceTransport transport = parseTransport(params);
-  void* comm = (mpi_comm_ != nullptr) ? mpi_comm_ : Runtime::mpiComm();
   model_->setMpiComm(comm);
 
+  std::unique_ptr<StabilizedSemiImplicit> next;
   if (scheme_ == "StabilizedSemiImplicit") {
-    solver_ = std::make_unique<StabilizedSemiImplicit>(
+    next = std::make_unique<StabilizedSemiImplicit>(
         grid_, *model_, initial_dt, comm, fft_kind, execution_, transport);
   } else {
     auto abm = std::make_unique<AdamsBashforthMoulton>(
@@ -189,31 +273,143 @@ void SpectralEvolutionProblem::ensureSolver(double initial_dt) {
     } else if (params.contains("correctorSteps")) {
       abm->setCorrectorSteps(params.get<int>("correctorSteps"));
     }
-    solver_ = std::move(abm);
+    next = std::move(abm);
   }
 
   if (params.contains("substeps")) {
-    solver_->setSubsteps(params.get<int>("substeps"));
+    next->setSubsteps(params.get<int>("substeps"));
   }
   if (params.contains("dealiasing")) {
-    solver_->setDealiasing(params.get<bool>("dealiasing"));
+    next->setDealiasing(params.get<bool>("dealiasing"));
   }
+  solver_ = std::move(next);
 }
 
 void SpectralEvolutionProblem::validateStateFields(
     const FieldState& state) const {
   const auto solver_shape = solver_->localShape();
-  for (const auto& field_name : field_names_) {
+  if (usesEquationSystem()) {
+    const auto& g = state.geometry();
+    const auto& s = solver_->grid();
+    if (g.cell_centered || g.x_origin != 0.0 || g.y_origin != 0.0 || g.z_origin != 0.0 ||
+        g.nx != s.Nx || g.ny != s.Ny || g.nz != s.Nz ||
+        g.lx != s.Lx || g.ly != s.Ly || g.lz != s.Lz ||
+        g.ox0 != s.ox0 || g.oy0 != s.oy0 || g.oz0 != s.oz0 ||
+        state.localShape() != solver_shape || state.execution() != execution_) {
+      throw std::invalid_argument("SpectralEvolutionProblem: FieldState geometry/layout mismatch");
+    }
+  }
+  for (std::size_t a = 0; a < field_names_.size(); ++a) {
+    const auto& field_name = field_names_[a];
     const Field<double>& field = state.current(field_name);
     if (field.shape3() != solver_shape) {
       throw std::invalid_argument(
           "SpectralEvolutionProblem: field '" + field_name +
           "' local shape disagrees with solver slab shape");
     }
+    if (usesEquationSystem()) {
+      detail::preflightStateField(field, state.residency());
+      detail::preflightStateField(solver_->field(static_cast<int>(a)), state.residency());
+    }
+  }
+}
+
+void SpectralEvolutionProblem::beginTrial(const FieldState& state, double dt) {
+  if (!usesEquationSystem()) {
+    return;
+  }
+  auto* comm = problemCommunicator();
+  core::collectiveGuard(comm, name_.c_str(), [&] {
+    if (trial_ || !(dt > 0.0) || !std::isfinite(dt)) {
+      throw std::invalid_argument("SpectralEvolutionProblem: active trial or invalid trial dt");
+    }
+  });
+  core::collectiveGuard(comm, name_.c_str(), [&] { ensureSolver(dt); });
+  std::unique_ptr<Trial> next;
+  auto* abm = dynamic_cast<AdamsBashforthMoulton*>(solver_.get());
+  try {
+    core::collectiveGuard(comm, name_.c_str(), [&] {
+      validateStateFields(state);
+      next = std::make_unique<Trial>();
+      next->time = solver_->time();
+      next->dt = solver_->dt();
+      const auto [nx, ny, nz] = solver_->localShape();
+      for (int a = 0; a < model_->nFields(); ++a) {
+        const auto& field = solver_->field(a);
+        next->solver_fields.emplace_back("accepted_solver", nx, ny, nz, field.residency());
+        next->solver_fields.back().copyFrom(field);
+        if (!model_->fieldCapabilities(a).frozen) {
+          const auto& accepted = state.current(field_names_[a]);
+          next->accepted_fields.emplace_back("accepted_state", nx, ny, nz, accepted.residency());
+          next->accepted_fields.back().copyFrom(accepted);
+        }
+      }
+      if (abm) {
+        abm->captureTrialHistory();
+      }
+    });
+  } catch (...) {
+    if (abm) {
+      abm->discardTrialHistory();
+    }
+    throw;
+  }
+  trial_ = std::move(next);
+}
+
+void SpectralEvolutionProblem::restoreSolverTrial() {
+  solver_->setDt(trial_->dt);
+  solver_->setTime(trial_->time);
+  if (auto* abm = dynamic_cast<AdamsBashforthMoulton*>(solver_.get())) {
+    abm->restoreTrialHistory();
+  }
+}
+
+void SpectralEvolutionProblem::update(FieldState&) {
+  if (trial_) {
+    last_report_ = std::move(trial_->pending_report);
+    if (auto* abm = dynamic_cast<AdamsBashforthMoulton*>(solver_.get())) {
+      abm->discardTrialHistory();
+    }
+    trial_.reset();
+  }
+}
+
+void SpectralEvolutionProblem::revert(FieldState& state) {
+  if (trial_) {
+    restoreSolverTrial();
+    std::size_t evolved = 0;
+    for (int a = 0; a < model_->nFields(); ++a) {
+      solver_->field(a).copyFrom(trial_->solver_fields[a]);
+      if (!model_->fieldCapabilities(a).frozen) {
+        state.current(field_names_[a]).copyFrom(trial_->accepted_fields[evolved++]);
+      }
+    }
+    if (auto* abm = dynamic_cast<AdamsBashforthMoulton*>(solver_.get())) {
+      abm->discardTrialHistory();
+    }
+    trial_.reset();
   }
 }
 
 void SpectralEvolutionProblem::initialize(FieldState& state) {
+  if (usesEquationSystem()) {
+    double dt = 1.0;
+    core::collectiveGuard(problemCommunicator(), name_.c_str(), [&] {
+      if (trial_) {
+        throw std::logic_error("SpectralEvolutionProblem: cannot initialize during a trial");
+      }
+      dt = effectiveIntegratorParams().getDoubleOr("dt", 1.0);
+    });
+    core::collectiveGuard(problemCommunicator(), name_.c_str(), [&] { ensureSolver(dt); });
+    core::collectiveGuard(problemCommunicator(), name_.c_str(), [&] {
+      validateStateFields(state);
+      for (int a = 0; a < model_->nFields(); ++a) {
+        solver_->field(a).copyFrom(state.current(field_names_[a]));
+      }
+    });
+    return;
+  }
   if (!model_) {
     throw std::logic_error(
         "SpectralEvolutionProblem::initialize: model has not been set");
@@ -237,6 +433,69 @@ void SpectralEvolutionProblem::initialize(FieldState& state) {
 
 SolveReport SpectralEvolutionProblem::solve(FieldState& state, double t,
                                             double dt) {
+  if (usesEquationSystem()) {
+    auto* comm = problemCommunicator();
+    core::collectiveGuard(comm, name_.c_str(), [&] {
+      if (!std::isfinite(t) || !(dt > 0.0) || !std::isfinite(t + dt)) {
+        throw std::invalid_argument("SpectralEvolutionProblem: invalid trial interval");
+      }
+    });
+    const std::array<double, 2> interval{t, dt};
+    auto root_interval = interval;
+    MPI_Bcast(root_interval.data(), static_cast<int>(root_interval.size()), MPI_DOUBLE, 0,
+              core::toMpiComm(comm));
+    core::collectiveGuard(comm, name_.c_str(), [&] {
+      if (interval != root_interval) {
+        throw std::invalid_argument("SpectralEvolutionProblem: ranks disagree on trial interval");
+      }
+    });
+    const bool standalone = !trial_;
+    try {
+      if (standalone) {
+        beginTrial(state, dt);
+      }
+      core::collectiveGuard(comm, name_.c_str(), [&] {
+        validateStateFields(state);
+        restoreSolverTrial();
+        std::size_t evolved = 0;
+        for (int a = 0; a < model_->nFields(); ++a) {
+          const auto& source = model_->fieldCapabilities(a).frozen
+                                   ? state.current(field_names_[a])
+                                   : trial_->accepted_fields[evolved++];
+          solver_->field(a).copyFrom(source);
+        }
+        solver_->setTime(t);
+        solver_->setDt(dt);
+      });
+      solver_->step();
+      SolveReport report;
+      report.converged = true;
+      report.iterations = 1;
+      report.residual = 0.0;
+      if (static_cast<const SpectralModel&>(*model_).hasEnergy()) {
+        report.metrics.set("lyapunov", solver_->lyapunov());
+      }
+      core::collectiveGuard(comm, name_.c_str(), [&] {
+        report.metrics.set("time", solver_->time());
+        report.metrics.set("dt", dt);
+        for (int a = 0; a < model_->nFields(); ++a) {
+          if (!model_->fieldCapabilities(a).frozen) {
+            state.current(field_names_[a]).copyFrom(solver_->field(a));
+          }
+        }
+        trial_->pending_report = report;
+      });
+      if (standalone) {
+        update(state);
+      }
+      return report;
+    } catch (...) {
+      if (standalone) {
+        revert(state);
+      }
+      throw;
+    }
+  }
   if (!std::isfinite(t)) {
     throw std::invalid_argument(
         "SpectralEvolutionProblem::solve: time t must be finite");
@@ -275,6 +534,129 @@ SolveReport SpectralEvolutionProblem::solve(FieldState& state, double t,
   report.metrics.set("dt", dt);
   last_report_ = report;
   return report;
+}
+
+std::string SpectralEvolutionProblem::identity() const {
+  if (!usesEquationSystem()) {
+    return Problem::identity();
+  }
+  auto result = nlohmann::json::parse(Problem::identity());
+  result.erase("solver_parameters");
+  result["equationProblemVersion"] = 1;
+  result["slots"] = field_names_;
+  result["physics"] = nlohmann::json::parse(model_->physicsDefinition());
+  result["scheme"] = scheme_;
+  auto params = nlohmann::json::parse(effectiveIntegratorParams().toJsonString());
+  // The actual accepted dt is clock data, not a restart permission.
+  params.erase("dt");
+  result["integrator"] = std::move(params);
+  return result.dump();
+}
+
+void SpectralEvolutionProblem::validateStateCheckpoint() const {
+  if (!usesEquationSystem() || scheme_ != "StabilizedSemiImplicit" || trial_) {
+    throw std::logic_error(
+        "SpectralEvolutionProblem: state restart requires an accepted assembled SSI problem; "
+        "exact ABM continuation is not supported");
+  }
+}
+
+std::string SpectralEvolutionProblem::checkpointIdentity() const {
+  auto result = nlohmann::json::parse(identity());
+  result["fft"] = solver_->fftKind() == FftKind::R2C ? "r2c" : "c2c";
+  result["substeps"] = solver_->substeps();
+  result["dealiasing"] = solver_->dealiasing();
+  return result.dump();
+}
+
+void SpectralEvolutionProblem::saveStateCheckpoint(const std::string& path,
+                                                   const FieldState& state) const {
+  auto* comm = problemCommunicator();
+  std::unique_ptr<FieldState> staged;
+  Parameters metadata;
+  core::collectiveGuard(comm, name_.c_str(), [&] {
+    validateStateCheckpoint();
+    if (!solver_) {
+      throw std::logic_error("SpectralEvolutionProblem: initialize before saving state");
+    }
+    validateStateFields(state);
+    const auto& g = state.geometry();
+    staged = std::make_unique<FieldState>(grid_, execution_, g.local_nx, g.local_ny,
+                                          g.local_nz, g.ox0, g.oy0, g.oz0);
+    for (const auto& field : writes()) {
+      staged->addField(field, state.hasHistory(field));
+      staged->current(field).copyFrom(state.current(field));
+      if (state.hasHistory(field)) {
+        staged->previous(field).copyFrom(state.previous(field));
+      }
+    }
+    metadata.set("equationProblemIdentity", checkpointIdentity());
+  });
+  saveFieldStateH5(path, *staged, solver_->time(), solver_->dt(), metadata, comm);
+}
+
+void SpectralEvolutionProblem::loadStateCheckpoint(const std::string& path, FieldState& state) {
+  auto* comm = problemCommunicator();
+  core::collectiveGuard(comm, name_.c_str(), [&] { validateStateCheckpoint(); });
+  const bool had_solver = static_cast<bool>(solver_);
+  try {
+    core::collectiveGuard(comm, name_.c_str(), [&] { ensureSolver(1.0); });
+    std::unique_ptr<FieldState> staged;
+    const auto fields = writes();
+    core::collectiveGuard(comm, name_.c_str(), [&] {
+      validateStateFields(state);
+      const auto& g = state.geometry();
+      staged = std::make_unique<FieldState>(grid_, execution_, g.local_nx, g.local_ny,
+                                            g.local_nz, g.ox0, g.oy0, g.oz0);
+      for (const auto& field : fields) {
+        if (state.hasHistory(field)) {
+          const auto& previous = state.previous(field);
+          if (previous.shape3() != state.localShape()) {
+            throw std::invalid_argument("SpectralEvolutionProblem: invalid previous field shape");
+          }
+          detail::preflightStateField(previous, state.residency());
+        }
+        staged->addField(field, state.hasHistory(field));
+      }
+    });
+    const auto info = loadFieldStateH5(path, *staged, comm);
+    SolveReport restored;
+    core::collectiveGuard(comm, name_.c_str(), [&] {
+      if (info.metrics.getOr<std::string>("equationProblemIdentity", "") != checkpointIdentity()) {
+        throw std::invalid_argument("SpectralEvolutionProblem: checkpoint identity mismatch");
+      }
+      if (!std::isfinite(info.time) || !(info.dt > 0.0) || !std::isfinite(info.dt)) {
+        throw std::invalid_argument("SpectralEvolutionProblem: invalid checkpoint clock");
+      }
+      restored.converged = true;
+      restored.metrics.set("time", info.time);
+      restored.metrics.set("dt", info.dt);
+      for (const auto& field : fields) {
+        if (!detail::FieldOps::finite(staged->current(field)) ||
+            (staged->hasHistory(field) && !detail::FieldOps::finite(staged->previous(field)))) {
+          throw std::invalid_argument("SpectralEvolutionProblem: non-finite checkpoint field " +
+                                      field);
+        }
+      }
+    });
+    for (const auto& field : fields) {
+      state.current(field).copyFrom(staged->current(field));
+      if (state.hasHistory(field)) {
+        state.previous(field).copyFrom(staged->previous(field));
+      }
+    }
+    for (int a = 0; a < model_->nFields(); ++a) {
+      solver_->field(a).copyFrom(state.current(field_names_[a]));
+    }
+    solver_->setDt(info.dt);
+    solver_->setTime(info.time);
+    last_report_ = std::move(restored);
+  } catch (...) {
+    if (!had_solver) {
+      solver_.reset();
+    }
+    throw;
+  }
 }
 
 double SpectralEvolutionProblem::lyapunov() const {

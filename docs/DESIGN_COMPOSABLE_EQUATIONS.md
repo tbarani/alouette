@@ -36,9 +36,9 @@ qualifies the other.
    [commands](#8-reproducible-gates-and-build-separation) and the
    [handoff template](#9-agent-handoff-and-review-rules). Start with **P0**, not a
    directory reorganization.
-3. **Current handoff: P4R qualification passed; two review items remain open.**
-   The §10 results for candidate `952366a` stand. **P5 is unblocked** (not
-   started). See the P4R static review below for the remaining compliance checks.
+3. **Current handoff: P4R qualification passed; both review items closed.**
+   The §10 results for candidate `952366a` stand. **P5 focused exit tests passed;
+   P6 is next.** See §10 for qualification limits.
    **P5–P8** add coupled problems and frontends with the same requirements.
    **P9** (FV) and **P12** (SLOTH adoption) are independent extensions. §10 is
    for executed evidence only.
@@ -724,7 +724,7 @@ for both targets. Do not claim SLOTH itself now accepts driven CH.
 ### P4R — Remediation and qualification before P5
 
 **Needs:** P4 implementation. **Status:** Qualification passed (2026-12-27,
-candidate `952366a`; see §10). Two static review items remain open.
+candidate `952366a`; see §10). Both static review items are closed.
 Start with P4R.1. P4R.2 may proceed
 independently. Coordinate test registration through one `tests/CMakeLists.txt`
 owner. Complete P4R.3–4 before tuning; run P4R.6 on the settled implementation.
@@ -821,22 +821,13 @@ Each owner supplies focused tests and §9 evidence. No SLOTH source changes.
 #### P4R static review — 2026-12-27
 
 The review of `952366a` did not rerun qualification or identify a solver
-failure. P5 may proceed. Before declaring full compliance, close both items
-below and record focused verification in §10:
+failure. The focused verification for both items is recorded in §10.
 
-* **P4R.3 — Populated ABM history (open).** `tests/test_equation_restart.cxx`
-  injects invalid restores immediately after `loadCheckpoint`, which resets
-  history (`AdamsBashforthMoulton::resetCheckpointHistory`). A second reset
-  on rejection would go undetected. Advance the test solver and an identical
-  clean control until multistep history is in use **before** injecting failures.
-  Verify unchanged fields, clock and restart metadata after each refusal, and
-  compare the next valid step against the control on Host and Device, including
-  the one-rank fault cases in MPI. The test must detect a reset on refusal.
-* **P4R.4 — Missing memory metrics (open).** In `tests/bench_p4_phase_field.cxx`,
-  `procStatusKb` and `printMemSnapshot` currently report missing metrics as
-  `0KiB`. Distinguish unreadable, absent or malformed `VmRSS` and `VmHWM`
-  values from a measured zero. Verify that each unavailable value prints
-  `unavailable` independently and a valid zero still prints `0KiB`.
+* **P4R.3 — Populated ABM history (closed).** `tests/test_equation_restart.cxx`
+  now advances three steps before injecting invalid restores. Each refusal must
+  preserve fields, clock and restart metadata, then match the clean continuation.
+* **P4R.4 — Missing memory metrics (closed).** The benchmark now distinguishes
+  unavailable `VmRSS` and `VmHWM` values from measured zero. See §10.
 
 **Recommended, not a gate:** Extend the Host-only bounds cases in
 `tests/test_equation_groups.cxx` to explicit Device execution. Check the
@@ -2160,3 +2151,63 @@ warmed single-rank H2D/D2H transfers; `128³` fit on 4 GB T400 without OOM).
 * **Release Decision:** **P4R PASSED** as an additive C++ spectral release
   candidate (`952366a`, legacy path unchanged as default, SLOTH unmodified).
   **P5 is unblocked** (not started here). Nothing pushed.
+
+### P4R static review follow-up (working tree based on `8643e83`)
+
+* **P4R.3:** A deliberately reset control diverged by more than `1e-12` in
+  `c`; every post-refusal continuation matched the clean control within `1e-12`.
+  `cmake --build build-p4r-host --target test_equation_restart -j8` and
+  `ctest --test-dir build-p4r-host -R '^eq\.restart_identity(_mpi)?$' -V`
+  exited 0 (2/2; `/tmp/opencode/p4r3-host.dZi2Bg/ctest.log`). With the
+  `alouette-gpu` view and `OMP_NUM_THREADS=1`, `cmake --build build-gpu -j6
+  --target test_equation_restart` and `ctest --test-dir build-gpu -R
+  '^eq\.(device_restart|restart_identity)' -V --no-tests=error` exited 0
+  (4/4 Host and T400 Device, serial and two ranks; `build-gpu/p4r-restart.log`).
+* **P4R.4:** With the `alouette-gpu` view first on `PATH` and `CMAKE_PREFIX_PATH`,
+  `cmake --build build-gpu -j6 --target bench_p4_phase_field` and
+  `build-gpu/tests/bench_p4_phase_field --self-check-memory` both exited 0
+  (`build-gpu/p4r-review.log`). Six exact-string fixtures covered unreadable
+  input, either metric absent or malformed, and valid zero/nonzero values.
+  This tests formatting before MPI or accelerator initialization, not GPU memory use.
+
+### P5 — Assembled problem transactions and SSI state restart
+
+Working tree based on `8643e83`. `SpectralEvolutionProblem` binds canonical
+slots through `setModel`. The coupling validates its communicator against the
+solver and checks the local `FieldState` layout separately (`FieldState` has no
+communicator). Each Picard sweep uses the accepted evolved fields and native
+ABM history with the latest external inputs. Call `executePostProcessings` once
+after a successful `execute`, not inside a trial.
+
+`saveStateCheckpoint` and `loadStateCheckpoint` use `equationProblemIdentity`
+metadata (version 1) for accepted assembled SSI states. Callers restore external
+inputs separately. State-only ABM continuation is refused; the existing solver
+checkpoint format is unchanged. Trial history is not a new disk format.
+
+The CPU installed consumer used `p=build-p4r-host/p5-prefix` and
+`c=build-p4r-host/p5-client`: `cmake --install build-p4r-host --prefix "$PWD/$p"`,
+`cmake -S tests/installed_consumer -B "$c" -DAlouette_DIR="$PWD/$p/lib/cmake/Alouette"`,
+`cmake --build "$c" -j4 --target installed_legacy_test`, and
+`ctest --test-dir "$c" -R '^eq.installed_legacy' --no-tests=error -V` exited 0
+(2/2 including multistep history replay; `build-p4r-host/p5-client.log`).
+
+Focused matrix: `b=build-p4r-host` and `b=build-gpu`, respectively `alouette`
+and `alouette-gpu` Spack views first on `PATH` and `CMAKE_PREFIX_PATH`,
+`OMP_NUM_THREADS=1`. Final commands (all exit 0; `$b/p5-check.log`):
+
+```bash
+cmake -S . -B "$b"
+cmake --build "$b" -j6 --target test_equation_problem bench_p4_phase_field \
+  test_equation_restart test_problems_coupling test_checkpoint_integration test_phase3_abm_checkpoint
+ctest --test-dir "$b" -V --no-tests=error \
+  -R '^(eq\.(input_layout|trial_retry|problem_restart|memory_metrics|device_restart|restart_identity)|wave3\.problems_coupling|checkpoint\.integration|phase3\.abm_checkpoint)'
+```
+
+CPU 15/15; CUDA build 23/23 including Host and T400 Device, serial and two
+ranks. On 13×11 R2C, the three-step warmup, one-rank failure, nonconvergence
+and two accepted ABM retries produced five outputs and zero measured maximum
+field error against the clean trajectory. SSI replay after three steps also
+matched for two steps (maximum error 0; tolerance `2e-12`). Field transfer
+counters showed no added bulk Host/Device calls in the checked Picard steps
+or injected failure. This is not a timing or allocation profile. No full §8
+release matrix, SLOTH rebuild or performance qualification was run for P5.

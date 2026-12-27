@@ -23,6 +23,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 
 namespace {
 
@@ -121,6 +122,25 @@ void requireRefusedRestore(alouette::StabilizedSemiImplicit& solver,
   require(globalMaxDiff(solver.field(0), f0_before, comm) == 0.0 &&
               globalMaxDiff(solver.field(1), f1_before, comm) == 0.0,
           label + ": fields unchanged on refusal");
+}
+
+/**
+ * \brief Compare all persisted restart information.
+ * \param a First checkpoint record.
+ * \param b Second checkpoint record.
+ * \return Whether the records match.
+ */
+bool sameRestartInfo(const alouette::CheckpointInfo& a, const alouette::CheckpointInfo& b) {
+  const auto checkpoint = [](const alouette::CheckpointInfo& i) {
+    return std::tie(i.nx, i.ny, i.nz, i.lx, i.ly, i.lz, i.n_fields, i.time, i.model, i.field_names,
+                    i.physics_definition, i.timestep_changed, i.history_reset,
+                    i.integration_unverified, i.abm_hist_len, i.abm_last_h);
+  };
+  const auto integration = [](const alouette::CheckpointIntegration& i) {
+    return std::tie(i.version, i.scheme, i.filter, i.dt, i.substeps, i.predictor_order,
+                    i.corrector_order, i.corrector_steps, i.history);
+  };
+  return checkpoint(a) == checkpoint(b) && integration(a.integration) == integration(b.integration);
 }
 
 }  // namespace
@@ -290,37 +310,6 @@ int main(int argc, char** argv) {
       a_rst.setCorrectorOrder(2);
       a_rst.setCorrectorSteps(1);
       a_rst.loadCheckpoint(ckpt_abm);
-      const auto before = a_rst.stageHostState();
-      const double clock = a_rst.time();
-      for (int failure = 0; failure < 3; ++failure) {
-        auto staged = a_rst.stageHostState();
-        staged.front().host(0, 0, 0) = -42.0;
-        double time = clock + 1.0;
-        if (rank == np - 1) {
-          if (failure == 2) {
-            time = std::numeric_limits<double>::infinity();
-          } else {
-            staged.back().host(0, 0, 0) = failure == 0 ? std::numeric_limits<double>::quiet_NaN()
-                                                        : std::numeric_limits<double>::infinity();
-          }
-        }
-        int refused = 0;
-        try {
-          a_rst.restoreHostState(staged, time, "invalid", {}, {});
-        } catch (const std::exception& e) {
-          refused = std::string(e.what()).find("nonfinite") != std::string::npos;
-        }
-        int count = 0;
-        MPI_Allreduce(&refused, &count, 1, MPI_INT, MPI_SUM, world);
-        require(count == np, "all ranks must reject nonfinite restart data");
-        const auto after = a_rst.stageHostState();
-        for (std::size_t a = 0; a < before.size(); ++a) {
-          require(globalMaxDiff(before[a], after[a], world) == 0.0, "restart changed field");
-        }
-        require(a_rst.time() == clock && a_rst.restartPath() == ckpt_abm &&
-                    a_rst.restartInfo().time == clock,
-                "rejected restart changed clock or provenance");
-      }
       a_ref.step();
       a_rst.step();
       const auto a_after = a_rst.stageHostState();
@@ -342,6 +331,89 @@ int main(int argc, char** argv) {
             require(globalMaxDiff(a_ref.field(a), back.field(a), world) <= 1e-12,
                     "Device to Host ABM history mismatch");
           }
+        }
+      }
+
+      alouette::AdamsBashforthMoulton clean(grid, *ref_model, 0.01, opaque,
+                                            alouette::FftKind::R2C, exec);
+      alouette::AdamsBashforthMoulton reset(grid, *ref_model, 0.01, opaque,
+                                            alouette::FftKind::R2C, exec);
+      for (auto* solver : {&a_rst, &clean, &reset}) {
+        solver->setCorrectorSteps(1);
+        solver->loadCheckpoint(ckpt_abm);
+        // Fill both order-2 slots and take a step using the populated history.
+        for (int step = 0; step < 3; ++step) {
+          solver->step();
+        }
+      }
+      constexpr double continuation_tol = 1e-12;
+      const auto restart_info = a_rst.restartInfo();
+      const auto restart_path = a_rst.restartPath();
+      const auto restart_options = a_rst.restartOptions();
+      // Successful staged restore resets ABM history without changing fields or clock.
+      const auto reset_fields = reset.stageHostState();
+      const auto clean_fields = clean.stageHostState();
+      for (std::size_t a = 0; a < reset_fields.size(); ++a) {
+        require(globalMaxDiff(reset_fields[a], clean_fields[a], world) <= continuation_tol,
+                "reset control must start from the clean fields");
+      }
+      require(reset.time() == clean.time(), "reset control must start from the clean clock");
+      reset.restoreHostState(reset_fields, clean.time(), restart_path, restart_info,
+                             restart_options);
+      reset.step();
+      const auto reset_after = reset.stageHostState();
+
+      for (int failure = 0; failure < 3; ++failure) {
+        const auto before = a_rst.stageHostState();
+        const double clock = a_rst.time();
+        auto staged = a_rst.stageHostState();
+        staged.front().host(0, 0, 0) = -42.0;
+        double time = clock + 1.0;
+        if (rank == np - 1) {
+          if (failure == 2) {
+            time = std::numeric_limits<double>::infinity();
+          } else {
+            staged.back().host(0, 0, 0) = failure == 0 ? std::numeric_limits<double>::quiet_NaN()
+                                                        : std::numeric_limits<double>::infinity();
+          }
+        }
+        int refused = 0;
+        try {
+          a_rst.restoreHostState(staged, time, "invalid", {}, {true, true, true});
+        } catch (const std::exception& e) {
+          refused = std::string(e.what()).find("nonfinite") != std::string::npos;
+        }
+        int count = 0;
+        MPI_Allreduce(&refused, &count, 1, MPI_INT, MPI_SUM, world);
+        require(count == np, "all ranks must reject nonfinite restart data");
+        const auto after = a_rst.stageHostState();
+        for (std::size_t a = 0; a < before.size(); ++a) {
+          require(globalMaxDiff(before[a], after[a], world) == 0.0, "restart changed field");
+        }
+        const auto& options = a_rst.restartOptions();
+        const int unchanged =
+            a_rst.time() == clock && a_rst.restartPath() == restart_path &&
+            sameRestartInfo(a_rst.restartInfo(), restart_info) &&
+            options.allow_timestep_change == restart_options.allow_timestep_change &&
+            options.allow_history_reset == restart_options.allow_history_reset &&
+            options.allow_unverified_integration == restart_options.allow_unverified_integration;
+        MPI_Allreduce(&unchanged, &count, 1, MPI_INT, MPI_SUM, world);
+        require(count == np, "rejected restart changed clock or provenance");
+
+        clean.step();
+        a_rst.step();
+        const auto clean_after = clean.stageHostState();
+        const auto continued = a_rst.stageHostState();
+        if (failure == 0) {
+          const int c = ref_model->fieldSlot("c");
+          const double reset_diff = globalMaxDiff(reset_after[c], clean_after[c], world);
+          require(std::isfinite(reset_diff) && reset_diff > continuation_tol,
+                  "ABM continuation comparison must detect discarded history");
+        }
+        require(a_rst.time() == clean.time(), "ABM clock diverged after refusal");
+        for (std::size_t a = 0; a < continued.size(); ++a) {
+          require(globalMaxDiff(continued[a], clean_after[a], world) <= continuation_tol,
+                  "ABM continuation diverged after refusal " + std::to_string(failure));
         }
       }
 

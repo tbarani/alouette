@@ -153,6 +153,41 @@ CheckpointIntegration AdamsBashforthMoulton::integrationMetadata() const {
   return data;
 }
 
+void AdamsBashforthMoulton::captureTrialHistory() {
+  has_trial_hist_ = false;
+  trial_hist_.resize(hist_.size());
+  for (std::size_t a = 0; a < hist_.size(); ++a) {
+    trial_hist_[a].reserve(kMaxOrder - 1);
+    for (int s = 0; s < hist_len_; ++s) {
+      const auto& slot = hist_[a][s];
+      if (static_cast<std::size_t>(s) == trial_hist_[a].size()) {
+        trial_hist_[a].emplace_back("abm_trial", snx(), sny(), snz(), slot.residency());
+      }
+      trial_hist_[a][s].copyFrom(slot);
+    }
+  }
+  trial_hist_len_ = hist_len_;
+  trial_last_h_ = last_h_;
+  has_trial_hist_ = true;
+}
+
+void AdamsBashforthMoulton::restoreTrialHistory() {
+  if (!has_trial_hist_) {
+    return;
+  }
+  for (std::size_t a = 0; a < trial_hist_.size(); ++a) {
+    for (int s = 0; s < trial_hist_len_; ++s) {
+      hist_[a][s].copyFrom(trial_hist_[a][s]);
+    }
+  }
+  hist_len_ = trial_hist_len_;
+  last_h_ = trial_last_h_;
+}
+
+void AdamsBashforthMoulton::discardTrialHistory() noexcept {
+  has_trial_hist_ = false;
+}
+
 CheckpointHistoryPayload AdamsBashforthMoulton::stageCheckpointHistory() const {
   CheckpointHistoryPayload payload;
   if (hist_len_ <= 0 || last_h_ <= 0.0 || !std::isfinite(last_h_)) {
@@ -376,9 +411,11 @@ void AdamsBashforthMoulton::resetCheckpointHistory() noexcept {
 
 std::size_t AdamsBashforthMoulton::schemeHistoryBytes() const {
   std::size_t bytes = 0;
-  for (const auto& per_field : hist_) {
-    for (const auto& entry : per_field) {
-      bytes += entry.size() * sizeof(std::complex<double>);
+  for (const auto* history : {&hist_, &trial_hist_}) {
+    for (const auto& per_field : *history) {
+      for (const auto& entry : per_field) {
+        bytes += entry.size() * sizeof(std::complex<double>);
+      }
     }
   }
   for (const auto& entry : un_) {

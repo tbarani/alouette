@@ -78,6 +78,9 @@ class SpectralEvolutionProblem final : public Problem {
   void setTimeIntegrator(const std::string& scheme,
                            const Parameters& params = {});
 
+  /// \copydoc Problem::setSolverParameters
+  void setSolverParameters(const Parameters& params) override;
+
   /// \copydoc Problem::name
   std::string name() const override;
 
@@ -101,12 +104,52 @@ class SpectralEvolutionProblem final : public Problem {
    * \param state Shared field state updated in place.
    * \param t     Start time of the step (must be finite).
    * \param dt    Time-step size (must be positive and finite).
-   * \return Solve report carrying `"lyapunov"`, `"time"`, and `"dt"` metrics.
+   * \return Solve report with `"time"`, `"dt"` and `"lyapunov"` when defined.
    * \throws std::logic_error If no model has been set.
    * \throws std::invalid_argument If `t` or `dt` is invalid or field shapes mismatch.
    * \throws std::out_of_range If any declared field is absent from `state`.
    */
   SolveReport solve(FieldState& state, double t, double dt) override;
+
+  /// \return Whether the model uses the immutable assembled-equation path.
+  bool usesEquationSystem() const noexcept;
+
+  /**
+   * \brief Check that the solver and coupling use congruent communicators.
+   * FieldState has no MPI provenance; its geometry and slab are checked separately.
+   * \param coupling_comm Opaque communicator on which the coupling executes.
+   */
+  void validateCouplingCommunicator(void* coupling_comm) const;
+
+  /**
+   * \brief Capture the accepted state before any coupled solve in the interval.
+   * \param state Shared state before the first sweep.
+   * \param dt Proposed timestep.
+   */
+  void beginTrial(const FieldState& state, double dt);
+
+  /// \copydoc Problem::update
+  void update(FieldState& state) override;
+  /// \copydoc Problem::revert
+  void revert(FieldState& state) override;
+  /// \copydoc Problem::identity
+  std::string identity() const override;
+
+  /**
+   * \brief Collectively save an accepted assembled SSI problem and evolved fields.
+   * Read-only inputs are externally owned and must be supplied by the caller
+   * when resuming. This does not read or write solver checkpoint files.
+   * \param path Destination HDF5 file.
+   * \param state Accepted shared field state.
+   */
+  void saveStateCheckpoint(const std::string& path, const FieldState& state) const;
+
+  /**
+   * \brief Collectively restore an assembled SSI problem after validating identity.
+   * \param path Source HDF5 file.
+   * \param state Shared state to restore.
+   */
+  void loadStateCheckpoint(const std::string& path, FieldState& state);
 
   /**
    * \brief Evaluate the collective Lyapunov functional on the solver state.
@@ -126,6 +169,18 @@ class SpectralEvolutionProblem final : public Problem {
   void ensureSolver(double initial_dt);
   void validateStateFields(const FieldState& state) const;
   Parameters effectiveIntegratorParams() const;
+  void* problemCommunicator() const;
+  void restoreSolverTrial();
+  void validateStateCheckpoint() const;
+  std::string checkpointIdentity() const;
+
+  struct Trial {
+    std::vector<Field<double>> solver_fields;
+    std::vector<Field<double>> accepted_fields;
+    double time;
+    double dt;
+    SolveReport pending_report;
+  };
 
   std::string name_;
   SpectralGrid grid_;
@@ -136,6 +191,7 @@ class SpectralEvolutionProblem final : public Problem {
   std::string scheme_{"StabilizedSemiImplicit"};
   Parameters integrator_params_;
   std::unique_ptr<StabilizedSemiImplicit> solver_;
+  std::unique_ptr<Trial> trial_;
 };
 
 }  // namespace alouette

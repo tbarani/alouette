@@ -208,6 +208,13 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    */
   void discardStagedCheckpointHistory() noexcept override;
 
+  /// Capture predictor history in native spectral layout and residency.
+  void captureTrialHistory();
+  /// Restore captured history without a transform or Host staging.
+  void restoreTrialHistory();
+  /// Invalidate the accepted snapshot, retaining its buffers for reuse.
+  void discardTrialHistory() noexcept;
+
  protected:
   /** \brief Drop history only after a successful explicitly permitted restart. */
   void resetCheckpointHistory() noexcept override;
@@ -215,9 +222,8 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    * \brief Bytes in the pre-allocated Nhat history and the u^n copy.
    *
    * Both are spectral and per field, so the base solver's four-buffers-per-
-   * field accounting does not see them. The slots are allocated at
-   * construction and never resized, which is why this is a constant for a
-   * given solver.
+   * field accounting does not see them. Resident trial slots are included
+   * once allocated; they are reused across intervals.
    *
    * \return The scheme-owned bytes.
    */
@@ -271,6 +277,11 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
   double staged_last_h_{-1.0};
   /// True when a checkpoint history payload has been staged for commit.
   bool has_staged_hist_{false};
+
+  std::vector<std::vector<Field<std::complex<double>>>> trial_hist_;
+  int trial_hist_len_{0};
+  double trial_last_h_{-1.0};
+  bool has_trial_hist_{false};
 };
 
 }  // namespace alouette

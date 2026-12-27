@@ -2728,9 +2728,40 @@ if(ALOUETTE_MPIRUN)
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
-# P4: Paired Host-only P11 benchmark (not in ctest).
+# P4: Paired Host-only P11 benchmark (only the accounting self-check is in CTest).
 add_executable(bench_p4_phase_field bench_p4_phase_field.cxx)
 target_link_libraries(bench_p4_phase_field PRIVATE alouette_test_free_energies alouette_core)
+add_test(NAME eq.memory_metrics COMMAND bench_p4_phase_field --self-check-memory)
+set_tests_properties(eq.memory_metrics PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+# P5: Explicit field binding, transactional coupling, and problem restart.
+add_executable(test_equation_problem test_equation_problem.cxx)
+target_link_libraries(test_equation_problem PRIVATE alouette_core MPI::MPI_CXX)
+foreach(pair IN ITEMS "input_layout;layout" "trial_retry;retry" "problem_restart;restart")
+  list(GET pair 0 name)
+  list(GET pair 1 mode)
+  add_test(NAME eq.${name} COMMAND test_equation_problem ${mode})
+  set_tests_properties(eq.${name} PROPERTIES
+    TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME eq.${name}_mpi
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_problem> ${mode})
+    set_tests_properties(eq.${name}_mpi PROPERTIES
+      TIMEOUT 120 LABELS mpi ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
+  if(ALOUETTE_WITH_GPU)
+    add_test(NAME eq.${name}_device COMMAND test_equation_problem ${mode} --device)
+    set_tests_properties(eq.${name}_device PROPERTIES
+      TIMEOUT 120 LABELS gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    if(ALOUETTE_MPIRUN)
+      add_test(NAME eq.${name}_device_mpi
+        COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_problem> ${mode} --device)
+      set_tests_properties(eq.${name}_device_mpi PROPERTIES
+        TIMEOUT 120 LABELS "gpu;mpi" ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    endif()
+  endif()
+endforeach()
 
 # Wave 3: MFEM/MGIS-style Problem, PostProcessing, and Coupling hierarchy.
 add_executable(test_problems_coupling test_problems_coupling.cxx)

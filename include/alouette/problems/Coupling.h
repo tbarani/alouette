@@ -47,6 +47,7 @@ class CouplingBase {
 
   /**
    * \brief Invoke `executePostProcessings(state, t, dt)` on every problem.
+   * Call exactly once after a successful `execute`, and never after refusal.
    * \param state Shared field state.
    * \param t     Current simulation time.
    * \param dt    Current time-step size.
@@ -55,6 +56,7 @@ class CouplingBase {
 
  protected:
   std::vector<Problem*> problems_;  ///< Borrowed problems in execution order.
+  void* mpi_comm_{nullptr};  ///< Opaque MPI communicator used by the driver.
 };
 
 /**
@@ -63,8 +65,8 @@ class CouplingBase {
  * Executes each registered problem once inside `core::collectiveGuard`. Only
  * when every problem succeeds and converges on every rank does it commit via
  * `state.update()` followed by `problem.update(state)`. Any exception on any
- * rank rolls back `state.revert()` and `problem.revert(state)` on every rank
- * before rethrowing `std::runtime_error` uniformly.
+ * rank rolls back the declared writes (or uses legacy `state.revert()` in
+ * runs without assembled equations) and calls `problem.revert(state)`.
  */
 class StaggeredCoupling final : public CouplingBase {
  public:
@@ -87,8 +89,6 @@ class StaggeredCoupling final : public CouplingBase {
    */
   SolveReport execute(FieldState& state, double t, double dt);
 
- private:
-  void* mpi_comm_{nullptr};
 };
 
 /**
@@ -101,8 +101,8 @@ class StaggeredCoupling final : public CouplingBase {
  * \endverbatim
  * (falling back to the absolute norm when `||u_f^{m+1}||_2 == 0`). Commits
  * `state.update()` and `problem.update(state)` only on collective convergence;
- * otherwise rolls back `state.revert()` and `problem.revert(state)` on every
- * rank and throws `std::runtime_error` uniformly.
+ * otherwise rolls back the declared writes (or uses legacy `state.revert()`
+ * in runs without assembled equations) and calls `problem.revert(state)`.
  */
 class PicardCoupling final : public CouplingBase {
  public:
@@ -143,7 +143,6 @@ class PicardCoupling final : public CouplingBase {
   SolveReport execute(FieldState& state, double t, double dt);
 
  private:
-  void* mpi_comm_{nullptr};
   int max_iters_{10};
   double rtol_{1e-6};
 };

@@ -25,15 +25,16 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -214,23 +215,68 @@ struct Case {
 };
 
 /**
- * \brief Read a KiB memory metric from `/proc/self/status`.
+ * \brief Read a KiB memory metric from a proc status stream.
+ * \param in Status stream.
  * \param key Field prefix including colon (e.g. `"VmHWM:"`).
- * \return Value in KiB, or 0 if unavailable.
+ * \return Value in KiB, or no value if unavailable.
  */
-unsigned long long procStatusKb(const char* key) {
-  std::ifstream in("/proc/self/status");
+std::optional<unsigned long long> procStatusKb(std::istream& in, std::string_view key) {
   std::string line;
-  const std::size_t key_len = std::strlen(key);
   while (std::getline(in, line)) {
-    if (line.rfind(key, 0) == 0) {
-      std::istringstream values(line.substr(key_len));
+    if (line.starts_with(key)) {
+      std::istringstream values(line.substr(key.size()));
+      std::string number, unit, extra;
+      if (!(values >> number >> unit) || unit != "kB" || values >> extra) {
+        return std::nullopt;
+      }
       unsigned long long value = 0;
-      values >> value;
-      return value;
+      const auto end = number.data() + number.size();
+      const auto [ptr, ec] = std::from_chars(number.data(), end, value);
+      if (ec == std::errc{} && ptr == end) {
+        return value;
+      }
+      return std::nullopt;
     }
   }
-  return 0;
+  return std::nullopt;
+}
+
+/**
+ * \brief Format independent proc status metrics for the snapshot.
+ * \param rss_in Stream positioned at the start of proc status for RSS.
+ * \param hwm_in Stream positioned at the start of proc status for HWM.
+ * \return Formatted metrics, including unavailable markers.
+ */
+std::string formatMemMetrics(std::istream& rss_in, std::istream& hwm_in) {
+  const auto format = [](std::optional<unsigned long long> value) -> std::string {
+    return value ? std::to_string(*value) + "KiB" : "unavailable";
+  };
+  return "VmRSS=" + format(procStatusKb(rss_in, "VmRSS:")) +
+         " VmHWM=" + format(procStatusKb(hwm_in, "VmHWM:"));
+}
+
+/// Check the exact snapshot text without depending on live proc status or device state.
+void checkMemSnapshot() {
+  const auto check = [](const char* status, bool unreadable, std::string_view expected) {
+    std::istringstream rss(status), hwm(status);
+    if (unreadable) {
+      rss.setstate(std::ios::badbit);
+      hwm.setstate(std::ios::badbit);
+    }
+    const auto actual = formatMemMetrics(rss, hwm);
+    if (actual != expected) {
+      throw std::runtime_error("memory snapshot self-check: expected " + std::string(expected) +
+                               ", got " + actual);
+    }
+    std::puts(actual.c_str());
+  };
+  check("VmRSS:\t0 kB\nVmHWM:\t42 kB\n", false, "VmRSS=0KiB VmHWM=42KiB");
+  check("VmHWM:\t0 kB\n", false, "VmRSS=unavailable VmHWM=0KiB");
+  check("VmRSS:\t0 kB\n", false, "VmRSS=0KiB VmHWM=unavailable");
+  check("VmRSS:\t0x kB\nVmHWM:\t42 kB\n", false, "VmRSS=unavailable VmHWM=42KiB");
+  check("VmRSS:\t42 kB\nVmHWM:\t-1 kB\n", false, "VmRSS=42KiB VmHWM=unavailable");
+  check("VmRSS:\t0 kB\nVmHWM:\t42 kB\n", true, "VmRSS=unavailable VmHWM=unavailable");
+  std::puts("memory snapshot self-check passed");
 }
 
 /**
@@ -243,11 +289,10 @@ void printMemSnapshot(const char* tag, int rank) {
     return;
   }
   const auto st = fieldStorageBytes();
-  const auto hwm = procStatusKb("VmHWM:");
-  const auto rss = procStatusKb("VmRSS:");
-  std::printf("  [mem %-14s] field_host=%zuB field_dev=%zuB field_stage=%zuB "
-              "VmRSS=%lluKiB VmHWM=%lluKiB\n",
-              tag, st.host, st.device, st.staging, rss, hwm);
+  std::ifstream rss("/proc/self/status"), hwm("/proc/self/status");
+  const auto metrics = formatMemMetrics(rss, hwm);
+  std::printf("  [mem %-14s] field_host=%zuB field_dev=%zuB field_stage=%zuB %s\n",
+              tag, st.host, st.device, st.staging, metrics.c_str());
 }
 
 /// Per-instance timing and memory observations.
@@ -919,6 +964,10 @@ int main(int argc, char** argv) {
   int status = 0;
   bool owns_mpi = false;
   try {
+    if (argc == 2 && std::string_view(argv[1]) == "--self-check-memory") {
+      checkMemSnapshot();
+      return 0;
+    }
     const std::string mode = argc > 1 ? argv[1] : "--host";
     const std::string scope = argc > 2 ? argv[2] : "";
     if (argc > 3 || (mode != "--host" && mode != "--device" && mode != "--both") ||
@@ -926,7 +975,7 @@ int main(int argc, char** argv) {
          scope != "--all")) {
       throw std::invalid_argument(
           "usage: bench_p4_phase_field [--host|--device|--both] "
-          "[--sweep|--restart-audit|--all]");
+          "[--sweep|--restart-audit|--all] or bench_p4_phase_field --self-check-memory");
     }
     const bool do_sweep = scope == "--sweep" || scope == "--all";
     const bool do_audit = scope == "--restart-audit" || scope == "--all";
