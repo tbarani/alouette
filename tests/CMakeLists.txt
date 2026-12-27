@@ -1384,6 +1384,17 @@ if(ALOUETTE_HAS_PYTHON)
     set_tests_properties(eq.python_mpi PROPERTIES TIMEOUT 60 LABELS mpi
       ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   endif()
+  add_test(NAME eq.boundary_frontends COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_equation_boundary_frontends.py all
+    $<TARGET_FILE:alouette>)
+  set_tests_properties(eq.boundary_frontends PROPERTIES TIMEOUT 120
+    ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME eq.boundary_python_mpi COMMAND ${ALOUETTE_MPIRUN} -np 2
+      ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_equation_boundary_frontends.py python_mpi)
+    set_tests_properties(eq.boundary_python_mpi PROPERTIES TIMEOUT 90 LABELS mpi
+      ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
   if(ALOUETTE_WITH_GPU)
     add_test(NAME eq.device_frontends COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/test_equation_frontends.py device
@@ -2829,6 +2840,27 @@ if(ALOUETTE_MPIRUN)
   set_tests_properties(wave3.generic_boundary_fv_mpi PROPERTIES
     TIMEOUT 120 LABELS mpi
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+# P9: Lowering EquationSystem/ResolvedSystem onto 2D mixed-boundary FV.
+add_executable(test_equation_boundary_fv test_equation_boundary_fv.cxx)
+target_link_libraries(test_equation_boundary_fv PRIVATE alouette_core MPI::MPI_CXX)
+add_test(NAME eq.boundary_subset COMMAND test_equation_boundary_fv)
+set_tests_properties(eq.boundary_subset PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME eq.boundary_subset_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_equation_boundary_fv>)
+  set_tests_properties(eq.boundary_subset_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+if(NOT ALOUETTE_BUILD_PYTHON)
+  add_test(NAME eq.boundary_frontends COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_equation_boundary_frontends.py cli
+    $<TARGET_FILE:alouette>)
+  set_tests_properties(eq.boundary_frontends PROPERTIES
+    TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
 # Wave 4: Unified `alouette run` CLI and physics discovery.

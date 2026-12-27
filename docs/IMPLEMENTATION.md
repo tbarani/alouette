@@ -37,7 +37,8 @@ core
   `loadPhysics`, `makePhysics`, opt-in cached `compilePhysics` JIT),
   `MaterialLaw`, and `ComposedModel`.
 - `equations/` and `assembly/`: declarative runtime `EquationSystem`,
-  multi-group lowering, and backend assembly over spectral evolution.
+  multi-group lowering, backend assembly over spectral evolution, and
+  `BoundaryFvLowering` for the Host-only 2D mixed-boundary FV scalar subset.
 - `thermal/`: separate 2D Cartesian mixed-boundary finite-volume conduction
   (`BoundaryGrid`, `BoundaryConduction`); does not use periodic Fourier
   differentiation.
@@ -51,8 +52,9 @@ core
   scheme).
 - `problems/`: composable `Problem` interface (`SpectralEvolutionProblem`,
   `BoundaryEvolutionProblem`, `SteadyConductionProblem`,
-  `HomogenizationProblem`), transactional `StaggeredCoupling`/`PicardCoupling`,
-  and `PostProcessing` adapters.
+  `HomogenizationProblem`), `BoundaryAssembly` (`assembleBoundaryFv`),
+  transactional `StaggeredCoupling`/`PicardCoupling`, and `PostProcessing`
+  adapters.
 - CUDA paths are opt-in and use typed device storage, device kernels and FFT
   plans. Periodic and mixed-boundary paths have separate operator assembly
   and qualification records. See [GPU support and evidence](README.md#current-scope-and-evidence).

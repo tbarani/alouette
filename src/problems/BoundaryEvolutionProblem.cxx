@@ -182,6 +182,14 @@ void BoundaryEvolutionProblem::addBoundaryCondition(
   bcs_.push_back(bc);
 }
 
+void BoundaryEvolutionProblem::setRequireHostResidency(bool require) noexcept {
+  require_host_residency_ = require;
+}
+
+bool BoundaryEvolutionProblem::requiresHostResidency() const noexcept {
+  return require_host_residency_;
+}
+
 std::string BoundaryEvolutionProblem::name() const { return name_; }
 
 std::vector<std::string> BoundaryEvolutionProblem::reads() const {
@@ -204,6 +212,11 @@ std::vector<std::string> BoundaryEvolutionProblem::writes() const {
 
 void BoundaryEvolutionProblem::validateSlab(const Field<double>& field,
                                              const std::string& label) const {
+  if (require_host_residency_ && field.residency() != FieldResidency::Host) {
+    throw std::invalid_argument(
+        "BoundaryEvolutionProblem (boundary_fv): field '" + label +
+        "' is not Host-resident; silent Device-to-Host staging is refused");
+  }
   const std::array<int, 3> want{grid_.nx(), grid_.localNy(), 1};
   if (field.shape3() != want) {
     throw std::invalid_argument(

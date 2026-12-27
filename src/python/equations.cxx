@@ -7,6 +7,7 @@
  *        spectral assembly (docs/DESIGN_COMPOSABLE_EQUATIONS.md, section P8c).
  * \author Tommaso Barani
  */
+#include "alouette/assembly/BoundaryFvLowering.h"
 #include "alouette/assembly/SpectralAssembly.h"
 #include "alouette/equations/Equation.h"
 #include "alouette/equations/EquationSystem.h"
@@ -717,6 +718,91 @@ void bindEquations(py::module_& m) {
         py::arg("Q") = 0.0,
         "Build the coupled thermal / phase-field EquationSystem (phi, H) with "
         "an optional uniform volumetric source Q on H.");
+
+  // ---- P9 2D mixed-boundary FV lowering (BoundaryFvLowering.h) ------------
+  py::enum_<BoundaryFvDiffusivityKind>(
+      m, "BoundaryFvDiffusivityKind",
+      "Diffusivity evaluation mode lowered for the 2D mixed-boundary FV path.")
+      .value("Constant", BoundaryFvDiffusivityKind::Constant)
+      .value("LaggedTargetState", BoundaryFvDiffusivityKind::LaggedTargetState);
+
+  py::class_<BoundaryFvExecutionCapabilities>(
+      m, "BoundaryFvExecutionCapabilities",
+      "Execution-backend capabilities and transfer-boundary report for 2D FV.")
+      .def_readonly("host_supported",
+                    &BoundaryFvExecutionCapabilities::host_supported)
+      .def_readonly("device_supported",
+                    &BoundaryFvExecutionCapabilities::device_supported)
+      .def_readonly("transfer_boundary",
+                    &BoundaryFvExecutionCapabilities::transfer_boundary)
+      .def_readonly("device_refusal_reason",
+                    &BoundaryFvExecutionCapabilities::device_refusal_reason)
+      .def("canRunOn",
+           [](const BoundaryFvExecutionCapabilities& self,
+              const std::string& exec) {
+             return self.canRunOn(parseExecution(
+                 exec, "BoundaryFvExecutionCapabilities.canRunOn"));
+           },
+           py::arg("exec"),
+           "True when the 2D FV plan can execute on 'host' or 'device'.")
+      .def("refusalReason",
+           [](const BoundaryFvExecutionCapabilities& self,
+              const std::string& exec) {
+             return self.refusalReason(parseExecution(
+                 exec, "BoundaryFvExecutionCapabilities.refusalReason"));
+           },
+           py::arg("exec"),
+           "Refusal reason for 'host'/'device'; empty when supported.");
+
+  py::class_<BoundaryFvPlan>(
+      m, "BoundaryFvPlan",
+      "Self-contained un-normalized plan metadata for the 2D mixed-boundary "
+      "FV subset (P9).")
+      .def_readonly("system_name", &BoundaryFvPlan::system_name)
+      .def_readonly("target_field", &BoundaryFvPlan::target_field)
+      .def_readonly("mass_scale", &BoundaryFvPlan::mass_scale)
+      .def_readonly("diffusivity_kind", &BoundaryFvPlan::diffusivity_kind)
+      .def_readonly("constant_diffusivity",
+                    &BoundaryFvPlan::constant_diffusivity)
+      .def_readonly("has_reaction", &BoundaryFvPlan::has_reaction)
+      .def_readonly("constant_reaction", &BoundaryFvPlan::constant_reaction)
+      .def_readonly("execution", &BoundaryFvPlan::execution)
+      .def_readonly("physics_definition", &BoundaryFvPlan::physics_definition)
+      .def_readonly("fingerprint", &BoundaryFvPlan::fingerprint)
+      .def("planSummary", &BoundaryFvPlan::planSummary,
+           "Deterministic human-readable summary of this 2D FV plan.")
+      .def("planJson", &BoundaryFvPlan::planJson,
+           "Compact sorted-key JSON execution-plan report "
+           "(boundary_fv_plan_v1).");
+
+  py::class_<BoundaryFvCapabilityEntry>(
+      m, "BoundaryFvCapabilityEntry",
+      "One row of the published 2D mixed-boundary FV capability table.")
+      .def_readonly("feature", &BoundaryFvCapabilityEntry::feature)
+      .def_readonly("status", &BoundaryFvCapabilityEntry::status)
+      .def_readonly("lowering", &BoundaryFvCapabilityEntry::lowering);
+
+  m.def("lowerBoundaryFv",
+        static_cast<BoundaryFvPlan (*)(const ResolvedSystem&)>(
+            &alouette::lowerBoundaryFv),
+        py::arg("resolved"),
+        "Validate and lower an immutable ResolvedSystem to the 2D "
+        "mixed-boundary FV subset without spectral normalization. Purely "
+        "local; no init() required.");
+  m.def("lowerBoundaryFv",
+        static_cast<BoundaryFvPlan (*)(const EquationSystem&)>(
+            &alouette::lowerBoundaryFv),
+        py::arg("system"),
+        "Resolve and lower an EquationSystem builder to the 2D mixed-boundary "
+        "FV subset without spectral normalization. Purely local; no init() "
+        "required.");
+  m.def("boundaryFvCapabilityTable", &alouette::boundaryFvCapabilityTable,
+        "Published capability table rows for the P9 2D mixed-boundary FV "
+        "lowering.");
+  m.def("boundaryFvCapabilityTableJson",
+        &alouette::boundaryFvCapabilityTableJson,
+        "Published capability table for the P9 2D mixed-boundary FV lowering "
+        "as compact sorted-key JSON.");
 }
 
 }  // namespace python

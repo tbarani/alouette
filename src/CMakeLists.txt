@@ -56,11 +56,13 @@ add_library(alouette_core
   physics/ComposedModel.cxx
   equations/EquationSystem.cxx
   equations/Runtime.cxx
+  assembly/BoundaryFvLowering.cxx
   assembly/SpectralAssembly.cxx
   problems/PostProcessing.cxx
   problems/Problem.cxx
   problems/Coupling.cxx
   problems/SpectralEvolutionProblem.cxx
+  problems/BoundaryAssembly.cxx
   problems/BoundaryEvolutionProblem.cxx
   problems/SteadyConductionProblem.cxx
   problems/HomogenizationProblem.cxx

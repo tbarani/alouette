@@ -13,6 +13,7 @@
 #include "PeriodicRunner.h"
 #include "../core/MpiComm.h"
 #include "../fft/PencilBoxes.h"
+#include "alouette/assembly/BoundaryFvLowering.h"
 #include "alouette/assembly/SpectralAssembly.h"
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/BuildInfo.h"
@@ -32,6 +33,7 @@
 #include "alouette/models/PhysicsIdentity.h"
 #include "alouette/models/ThermalPhaseField.h"
 #include "alouette/physics/PhysicsPlugin.h"
+#include "alouette/problems/BoundaryAssembly.h"
 #include "alouette/problems/BoundaryCondition.h"
 #include "alouette/problems/BoundaryEvolutionProblem.h"
 #include "alouette/problems/Coupling.h"
@@ -1231,15 +1233,36 @@ int describePhysicsMain(int argc, char** argv) {
                 "'grand_potential_parabolic' (assemble via C++/Python recipes)",
                 "positional problems[i].fields arrays for model.equationSystem "
                 "(use an explicit model-name -> config-field-name object)",
-                "model.equationSystem outside spectral_evolution problems or "
-                "on non-periodic domains (no boundary conditions)",
+                "model.equationSystem in steady_conduction or homogenization "
+                "problems (boundary_evolution supports only the 2D "
+                "mixed-boundary FV subset; periodic-on-FV, 3D-on-FV, and "
+                "device-on-FV remain refused)",
                 "outputs.checkpoint or --restart with more than one "
                 "spectral_evolution problem, with any additional field "
                 "writer, or with scheme AdamsBashforthMoulton (P5 state "
                 "checkpoints cover exactly one assembled "
                 "StabilizedSemiImplicit problem)",
                 "device execution when the resolved system's execution "
-                "capabilities refuse it"}}};
+                "capabilities refuse it"}},
+              {"boundaryFv",
+               [&] {
+                 const alouette::BoundaryFvExecutionCapabilities fv_exec{};
+                 return nlohmann::json{
+                     {"supportedSubset",
+                      "C * dt(u) = div(D grad u) + Q (single scalar target, "
+                      "C > 0, constant D >= 0 or lagged D(u^n) >= 0, constant "
+                      "Q, explicit BCs on all four faces)"},
+                     {"execution",
+                      {{"hostSupported", fv_exec.host_supported},
+                       {"deviceSupported", fv_exec.device_supported},
+                       {"transferBoundary", fv_exec.transfer_boundary}}},
+                     {"capabilityTable",
+                      nlohmann::json::parse(
+                          alouette::boundaryFvCapabilityTableJson())},
+                     {"scopeNote",
+                      "Alouette is not a finite-element solver; SLOTH should "
+                      "not route FE problems through this 2D FV backend."}};
+               }()}};
         } else {
           auto model = alouette::makePhysics(target);
           desc = describeModelObject(*model, "registry");
@@ -1654,6 +1677,8 @@ int simRunMain(int argc, char** argv) {
         // checkpoint compatibility validation below.
         std::vector<std::pair<alouette::SpectralEvolutionProblem*, std::string>>
             spectral_problems;
+        // Assembled P9 boundary_evolution problems validated during --dry-run.
+        std::vector<alouette::Problem*> assembled_boundary_problems;
         // Resolved systems of assembled models, verified for rank agreement
         // after the parsing guard has coordinated local failures.
         std::vector<alouette::ResolvedSystem> assembled_resolved;
@@ -1936,64 +1961,224 @@ int simRunMain(int argc, char** argv) {
                 spectral_problems.emplace_back(prob.get(), scheme);
                 owned_problems.push_back(std::move(prob));
               } else if (pkind == "boundary_evolution") {
-                requireKnownKeys(
-                    pj,
-                    {"kind", "name", "field", "diffusivity", "mass_scale",
-                     "reaction", "bcs", "solver_params"},
-                    pwhere);
-                if (domain_kind != "boundary_2d") {
-                  throw std::invalid_argument(
-                      pwhere +
-                      ": boundary_evolution requires domain.kind == "
-                      "'boundary_2d'");
-                }
-                const std::string field_name = requireNonemptyString(
-                    pj.at("field"), pwhere + ".field");
-                if (!state->hasField(field_name)) {
-                  throw std::invalid_argument(pwhere + ".field: unknown field '" +
-                                              field_name + "'");
-                }
-                auto prob =
-                    std::make_unique<alouette::BoundaryEvolutionProblem>(
-                        pname, *boundary_grid, field_name, exec_opts.execution);
-                if (!pj.contains("diffusivity")) {
-                  throw std::invalid_argument(pwhere +
-                                              ".diffusivity is required");
-                }
-                const auto& diff_json = pj.at("diffusivity");
-                if (diff_json.is_number()) {
-                  prob->setDiffusivity(requireNonnegativeJsonNumber(
-                      diff_json, pwhere + ".diffusivity"));
-                } else {
-                  prob->setDiffusivity(parseScalarCoefficient(
-                      diff_json, run_params, pwhere + ".diffusivity"));
-                }
-                if (pj.contains("mass_scale")) {
-                  prob->setMassScale(requirePositiveJsonNumber(
-                      pj.at("mass_scale"), pwhere + ".mass_scale"));
-                }
-                if (pj.contains("reaction")) {
-                  prob->setReaction(parseScalarCoefficient(
-                      pj.at("reaction"), run_params, pwhere + ".reaction"));
-                }
-                if (pj.contains("bcs")) {
+                if (pj.contains("model")) {
+                  requireKnownKeys(
+                      pj,
+                      {"kind", "name", "model", "fields", "bcs",
+                       "solver_params"},
+                      pwhere);
+                  if (domain_kind != "boundary_2d") {
+                    throw std::invalid_argument(
+                        pwhere +
+                        ": boundary_evolution requires domain.kind == "
+                        "'boundary_2d'");
+                  }
+                  const nlohmann::json& model_spec = pj.at("model");
+                  requireKnownKeys(model_spec, {"equationSystem"},
+                                   pwhere + ".model");
+                  if (!model_spec.contains("equationSystem")) {
+                    throw std::invalid_argument(
+                        pwhere +
+                        ".model must contain 'equationSystem' for "
+                        "boundary_evolution");
+                  }
+                  const nlohmann::json& equation_json =
+                      model_spec.at("equationSystem");
+                  requireObject(equation_json,
+                                pwhere + ".model.equationSystem");
+                  const std::string document = equation_json.dump();
+                  alouette::EquationSystem system =
+                      alouette::equationSystemFromJson(document);
+                  const std::string normalized_equation_json =
+                      alouette::normalizeEquationJson(document);
+                  alouette::ResolvedSystem resolved = alouette::resolve(system);
+                  const std::string equation_plan_json =
+                      alouette::equationPlanJson(resolved);
+                  const alouette::BoundaryFvPlan plan =
+                      alouette::lowerBoundaryFv(resolved);
+
+                  // Duplicate sources of truth: equation parameters must not
+                  // collide with top-level config parameters.
+                  for (const auto& name : run_params.keys()) {
+                    if (resolved.parameters().count(name) != 0) {
+                      throw std::invalid_argument(
+                          pwhere + ": equationSystem parameter '" + name +
+                          "' collides with a top-level config parameter "
+                          "(duplicate source of truth)");
+                    }
+                  }
+                  if (exec_opts.execution != alouette::ExecutionKind::Host) {
+                    throw std::invalid_argument(
+                        pwhere +
+                        ": requested execution 'device' is refused for "
+                        "model.equationSystem on boundary_evolution: " +
+                        plan.execution.refusalReason(exec_opts.execution));
+                  }
+                  if (exec_opts.cuda_transport_set &&
+                      exec_opts.cuda_transport ==
+                          alouette::DeviceTransport::Aware) {
+                    throw std::invalid_argument(
+                        pwhere +
+                        ": transport 'aware' is refused for 2D mixed-boundary "
+                        "FV (boundary_evolution with model.equationSystem is "
+                        "Host-only)");
+                  }
+                  if (!pj.contains("bcs")) {
+                    throw std::invalid_argument(
+                        pwhere +
+                        ".bcs is required for boundary_evolution with "
+                        "model.equationSystem");
+                  }
                   std::vector<alouette::BoundaryCondition> bcs;
                   parseBoundaryConditions(pj.at("bcs"), run_params,
-                                            pwhere + ".bcs", bcs);
-                  for (const auto& bc : bcs) {
-                    prob->addBoundaryCondition(bc);
+                                          pwhere + ".bcs", bcs);
+
+                  std::string bound_field = plan.target_field;
+                  if (pj.contains("fields")) {
+                    const nlohmann::json& map_json = pj.at("fields");
+                    if (!map_json.is_object()) {
+                      throw std::invalid_argument(
+                          pwhere +
+                          ".fields must be an object mapping model field names "
+                          "to config field names when model.equationSystem is "
+                          "used (positional arrays are refused for this form)");
+                    }
+                    for (auto it = map_json.begin(); it != map_json.end();
+                         ++it) {
+                      if (it.key() != plan.target_field) {
+                        throw std::invalid_argument(
+                            pwhere + ".fields: unknown model field '" +
+                            it.key() + "'");
+                      }
+                    }
+                    if (!map_json.contains(plan.target_field)) {
+                      throw std::invalid_argument(
+                          pwhere +
+                          ".fields: missing mapping for model field '" +
+                          plan.target_field + "'");
+                    }
+                    bound_field = requireNonemptyString(
+                        map_json.at(plan.target_field),
+                        pwhere + ".fields." + plan.target_field);
                   }
+                  if (!state->hasField(bound_field)) {
+                    throw std::invalid_argument(
+                        pwhere + ": model field '" + bound_field +
+                        "' is not declared in config.fields");
+                  }
+
+                  alouette::BoundaryFvAssemblyOptions opts;
+                  opts.problem_name = pname;
+                  opts.target_field_override = bound_field;
+                  opts.execution = exec_opts.execution;
+                  if (pj.contains("solver_params")) {
+                    opts.solver_params = jsonToParameters(
+                        pj.at("solver_params"), pwhere + ".solver_params");
+                  }
+                  auto prob = alouette::assembleBoundaryFv(
+                      resolved, *boundary_grid, bcs, opts);
+
+                  assembled_resolved.push_back(resolved);
+                  assembled_boundary_problems.push_back(prob.get());
+
+                  const std::string model_summary =
+                      "equationSystem:" + resolved.name();
+                  problem_summaries.push_back(
+                      pname + " (boundary_evolution, model=" + model_summary +
+                      ", field=" + bound_field + ")");
+                  const char* layout_name =
+                      resolved.field(0).layout ==
+                              alouette::FieldLayout::Conserved
+                          ? "conserved"
+                          : "nonconserved";
+                  nlohmann::json field_mapping = nlohmann::json::array();
+                  field_mapping.push_back({{"slot", 0},
+                                           {"model", plan.target_field},
+                                           {"field", bound_field},
+                                           {"role", "evolved"},
+                                           {"layout", layout_name}});
+                  nlohmann::json problem_entry = {
+                      {"name", pname},
+                      {"kind", pkind},
+                      {"model", model_summary},
+                      {"field", bound_field},
+                      {"execution", "host"},
+                      {"transferBoundary", plan.execution.transfer_boundary},
+                      {"physicsDefinition",
+                       nlohmann::json::parse(resolved.physicsDefinition())},
+                      {"fingerprint", resolved.fingerprint()},
+                      {"equationSystem",
+                       {{"normalized",
+                         nlohmann::json::parse(normalized_equation_json)},
+                        {"plan", nlohmann::json::parse(equation_plan_json)},
+                        {"boundaryFvPlan",
+                         nlohmann::json::parse(plan.planJson())},
+                        {"parameters", resolved.parameters()},
+                        {"mapping", field_mapping}}}};
+                  problem_manifest.push_back(std::move(problem_entry));
+                  owned_problems.push_back(std::move(prob));
+                } else {
+                  requireKnownKeys(
+                      pj,
+                      {"kind", "name", "field", "diffusivity", "mass_scale",
+                       "reaction", "bcs", "solver_params"},
+                      pwhere);
+                  if (domain_kind != "boundary_2d") {
+                    throw std::invalid_argument(
+                        pwhere +
+                        ": boundary_evolution requires domain.kind == "
+                        "'boundary_2d'");
+                  }
+                  const std::string field_name = requireNonemptyString(
+                      pj.at("field"), pwhere + ".field");
+                  if (!state->hasField(field_name)) {
+                    throw std::invalid_argument(
+                        pwhere + ".field: unknown field '" + field_name + "'");
+                  }
+                  auto prob =
+                      std::make_unique<alouette::BoundaryEvolutionProblem>(
+                          pname, *boundary_grid, field_name,
+                          exec_opts.execution);
+                  if (!pj.contains("diffusivity")) {
+                    throw std::invalid_argument(pwhere +
+                                                ".diffusivity is required");
+                  }
+                  const auto& diff_json = pj.at("diffusivity");
+                  if (diff_json.is_number()) {
+                    prob->setDiffusivity(requireNonnegativeJsonNumber(
+                        diff_json, pwhere + ".diffusivity"));
+                  } else {
+                    prob->setDiffusivity(parseScalarCoefficient(
+                        diff_json, run_params, pwhere + ".diffusivity"));
+                  }
+                  if (pj.contains("mass_scale")) {
+                    prob->setMassScale(requirePositiveJsonNumber(
+                        pj.at("mass_scale"), pwhere + ".mass_scale"));
+                  }
+                  if (pj.contains("reaction")) {
+                    prob->setReaction(parseScalarCoefficient(
+                        pj.at("reaction"), run_params, pwhere + ".reaction"));
+                  }
+                  if (pj.contains("bcs")) {
+                    std::vector<alouette::BoundaryCondition> bcs;
+                    parseBoundaryConditions(pj.at("bcs"), run_params,
+                                            pwhere + ".bcs", bcs);
+                    for (const auto& bc : bcs) {
+                      prob->addBoundaryCondition(bc);
+                    }
+                  }
+                  if (pj.contains("solver_params")) {
+                    prob->setSolverParameters(jsonToParameters(
+                        pj.at("solver_params"), pwhere + ".solver_params"));
+                  }
+                  problem_summaries.push_back(
+                      pname + " (boundary_evolution, field=" + field_name +
+                      ")");
+                  problem_manifest.push_back({{"name", pname},
+                                              {"kind", pkind},
+                                              {"field", field_name}});
+                  owned_problems.push_back(std::move(prob));
                 }
-                if (pj.contains("solver_params")) {
-                  prob->setSolverParameters(jsonToParameters(
-                      pj.at("solver_params"), pwhere + ".solver_params"));
-                }
-                problem_summaries.push_back(
-                    pname + " (boundary_evolution, field=" + field_name + ")");
-                problem_manifest.push_back({{"name", pname},
-                                            {"kind", pkind},
-                                            {"field", field_name}});
-                owned_problems.push_back(std::move(prob));
               } else if (pkind == "steady_conduction") {
                 requireKnownKeys(
                     pj,
@@ -2307,6 +2492,10 @@ int simRunMain(int argc, char** argv) {
                 dry_run_built_plans = true;
               }
             }
+            for (alouette::Problem* prob : assembled_boundary_problems) {
+              prob->initialize(*state);
+              dry_run_built_plans = true;
+            }
           } catch (const std::runtime_error& e) {
             throw std::invalid_argument(e.what());
           }
@@ -2371,9 +2560,19 @@ int simRunMain(int argc, char** argv) {
             for (auto& entry : discovery) {
               entry.erase("physicsDefinition");
               if (entry.contains("equationSystem")) {
-                entry["capabilities"] = entry.at("equationSystem").at("plan").at("execution");
-                entry["equationSystem"].erase("normalized");
-                entry["equationSystem"].erase("plan");
+                if (entry.at("equationSystem").contains("boundaryFvPlan")) {
+                  entry["capabilities"] =
+                      entry.at("equationSystem")
+                          .at("boundaryFvPlan")
+                          .at("execution");
+                  entry["equationSystem"].erase("normalized");
+                  entry["equationSystem"].erase("plan");
+                } else {
+                  entry["capabilities"] =
+                      entry.at("equationSystem").at("plan").at("execution");
+                  entry["equationSystem"].erase("normalized");
+                  entry["equationSystem"].erase("plan");
+                }
               }
             }
             printIndentedJson(discovery, 4);

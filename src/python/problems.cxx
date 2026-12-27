@@ -19,6 +19,7 @@
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
 #include "alouette/models/Model.h"
 #include "alouette/physics/PhysicsPlugin.h"
+#include "alouette/problems/BoundaryAssembly.h"
 #include "alouette/problems/BoundaryCondition.h"
 #include "alouette/problems/BoundaryEvolutionProblem.h"
 #include "alouette/problems/Coupling.h"
@@ -1117,7 +1118,71 @@ void bindProblems(py::module_& m) {
            py::arg("c") = 1.0)
       .def("addBoundaryCondition",
            &alouette::BoundaryEvolutionProblem::addBoundaryCondition,
-           py::arg("bc"));
+           py::arg("bc"))
+      .def("requiresHostResidency",
+           &alouette::BoundaryEvolutionProblem::requiresHostResidency);
+
+  m.def("assembleBoundaryFv",
+        [](const alouette::ResolvedSystem& resolved,
+           const alouette::core::BoundaryGrid& grid,
+           const std::vector<alouette::BoundaryCondition>& bcs,
+           std::string name, std::string target_field,
+           const std::string& execution,
+           const alouette::Parameters& solver_params,
+           std::shared_ptr<const alouette::Coefficient> prescribed_source) {
+          requireInit("assembleBoundaryFv");
+          const auto exec =
+              parseProblemDevice(execution, "assembleBoundaryFv");
+          alouette::BoundaryFvAssemblyOptions opts;
+          opts.problem_name = std::move(name);
+          opts.target_field_override = std::move(target_field);
+          opts.execution = exec;
+          opts.solver_params = solver_params;
+          opts.prescribed_source = std::move(prescribed_source);
+          auto prob = alouette::assembleBoundaryFv(resolved, grid, bcs, opts);
+          return makeLiveShared(prob.release());
+        },
+        py::arg("resolved"), py::arg("grid"), py::arg("bcs"),
+        py::arg("name") = std::string(),
+        py::arg("target_field") = std::string(),
+        py::arg("execution") = std::string("host"),
+        py::arg("solver_params") = alouette::Parameters{},
+        py::arg("prescribed_source") =
+            std::shared_ptr<const alouette::Coefficient>(nullptr),
+        py::keep_alive<0, 2>(),
+        "Lower and assemble a strict Host-resident BoundaryEvolutionProblem "
+        "from an immutable ResolvedSystem (P9).");
+
+  m.def("assembleBoundaryFv",
+        [](const alouette::EquationSystem& system,
+           const alouette::core::BoundaryGrid& grid,
+           const std::vector<alouette::BoundaryCondition>& bcs,
+           std::string name, std::string target_field,
+           const std::string& execution,
+           const alouette::Parameters& solver_params,
+           std::shared_ptr<const alouette::Coefficient> prescribed_source) {
+          requireInit("assembleBoundaryFv");
+          const auto exec =
+              parseProblemDevice(execution, "assembleBoundaryFv");
+          alouette::BoundaryFvAssemblyOptions opts;
+          opts.problem_name = std::move(name);
+          opts.target_field_override = std::move(target_field);
+          opts.execution = exec;
+          opts.solver_params = solver_params;
+          opts.prescribed_source = std::move(prescribed_source);
+          auto prob = alouette::assembleBoundaryFv(system, grid, bcs, opts);
+          return makeLiveShared(prob.release());
+        },
+        py::arg("system"), py::arg("grid"), py::arg("bcs"),
+        py::arg("name") = std::string(),
+        py::arg("target_field") = std::string(),
+        py::arg("execution") = std::string("host"),
+        py::arg("solver_params") = alouette::Parameters{},
+        py::arg("prescribed_source") =
+            std::shared_ptr<const alouette::Coefficient>(nullptr),
+        py::keep_alive<0, 2>(),
+        "Resolve, lower, and assemble a strict Host-resident "
+        "BoundaryEvolutionProblem from an EquationSystem builder (P9).");
 
   py::class_<alouette::SteadyConductionProblem, alouette::Problem,
              std::shared_ptr<alouette::SteadyConductionProblem>>(

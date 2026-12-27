@@ -92,6 +92,20 @@ class BoundaryEvolutionProblem final : public Problem {
    */
   void addBoundaryCondition(const BoundaryCondition& bc);
 
+  /**
+   * \brief Control whether non-Host `FieldState` slabs are refused instead of staged.
+   *
+   * Defaults to `false` to preserve legacy Wave 3 behavior. Assembled P9
+   * `boundary_fv` problems enable this so Device-resident state is rejected
+   * without silent Device-to-Host staging.
+   *
+   * \param require True to refuse non-Host field slabs during `initialize()`/`solve()`.
+   */
+  void setRequireHostResidency(bool require = true) noexcept;
+
+  /// \return True when non-Host `FieldState` slabs are refused without staging.
+  bool requiresHostResidency() const noexcept;
+
   /// \copydoc Problem::name
   std::string name() const override;
 
@@ -146,6 +160,7 @@ class BoundaryEvolutionProblem final : public Problem {
 
   std::shared_ptr<const Coefficient> reaction_coeff_;
   double mass_scale_{1.0};
+  bool require_host_residency_{false};
   std::vector<BoundaryCondition> bcs_;
 
   core::PcgWorkspace pcg_ws_;

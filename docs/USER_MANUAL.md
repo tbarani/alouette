@@ -432,6 +432,105 @@ result = solver.gather(model.fieldSlot("c"))
 Run this in a function so the solver is released before session teardown.
 Every rank calls `gather`; only rank zero receives the `(Nz, Ny, Nx)` array.
 
+#### Runtime equations for 2D mixed-boundary FV
+
+For 2D non-periodic Cartesian domains (`domain.kind: "boundary_2d"`), a
+scalar subset of `EquationSystem` lowers to `BoundaryEvolutionProblem` via
+`lowerBoundaryFv` and `assembleBoundaryFv`:
+
+```text
+C * dt(u) = div(D grad u) + Q
+```
+
+Unlike the spectral path, `C`, `D`, and `Q` keep their **original,
+un-normalized** values (`setMassScale(C)`, `setDiffusivity(D)` or lagged
+`setDiffusivityFn(D(u^n))`, and `setReaction(ConstantCoefficient(Q))`) so
+harmonic interior face conductances, the SPD operator contract, and PCG
+tolerances are preserved. All four domain faces must be covered by explicit
+boundary conditions with matching kind (`Insulated` or `Dirichlet`) per axis.
+
+The published capability table (source of truth:
+`boundaryFvCapabilityTable()` in
+[BoundaryFvLowering.h](../include/alouette/assembly/BoundaryFvLowering.h)) is:
+
+| Feature | Status | Lowering / rationale |
+|---|---|---|
+| Scalar target count | supported | Exactly one evolved scalar field (no frozen inputs) |
+| Time coefficient `C > 0` | supported | Mapped un-normalized to `BoundaryEvolutionProblem::setMassScale(C)` |
+| Self diffusion `+D * lap(u)` | supported | Mapped un-normalized to `setDiffusivity(D)` with `D >= 0` and harmonic faces |
+| Conservative transport `+div(D(u) grad u)` | supported | Constant `D >= 0` summed into `setDiffusivity(D)`; target-only lagged `D(u^n) >= 0` (including expression derived values of `u`) mapped to `setDiffusivityFn`; reference split must be zero |
+| Constant reaction/source `+Q` | supported | Constant expressions (and constant derived values) mapped un-normalized to `setReaction(ConstantCoefficient(Q))` |
+| Prescribed source `Coefficient` | supported | Opt-in C++ assembly option added to any constant reaction |
+| Explicit boundary conditions | supported | All four faces must be declared explicitly (matching `Insulated` or `Dirichlet` kind per axis); `SteadyConductionProblem` stays distinct |
+| Execution & residency | host-only | `FVOperator2D`/PCG run on Host slabs; Device execution and Device-resident `FieldState` are refused without silent staging |
+| State-dependent reaction `r(u)` | refused | Not representable by `BoundaryEvolutionProblem::setReaction(Coefficient)` |
+| Frozen inputs / multi-field coupling | refused | `setDiffusivityFn` takes only the scalar target value; extra read names do not supply a general coupled evaluator |
+| Biharmonic / Cahn-Hilliard / Allen-Cahn / GP | refused | Fourth-order, scaled-Laplacian, bulk-derivative, and grand-potential operators are outside the 2D FV subset |
+| Periodic spectral flags & energy laws | refused | Nonzero stabilization, `gradient_coeff`, transport reference, `bulkLaws`, non-`None` `energyPolicy`, and periodic `solver_params` keys are refused |
+| 3D / periodic domain | refused | `BoundaryGrid` is strictly 2D non-periodic Cartesian |
+| Finite-element / SLOTH FE routing | out-of-scope | Alouette is not an FE solver; SLOTH must not route FE problems through this 2D FV backend |
+
+**Transfer boundary and scope.** `FVOperator2D` and PCG operate directly on
+Host slabs; requesting `device` execution or passing a Device-resident
+`FieldState` is refused without silent staging. `SteadyConductionProblem`
+remains completely distinct from `BoundaryEvolutionProblem`. Alouette is
+**not** a finite-element solver, and SLOTH must **not** route finite-element
+problems through this 2D FV backend.
+
+In `alouette run`, pair `domain.kind: "boundary_2d"` with a
+`boundary_evolution` problem supplying `model.equationSystem` (instead of
+explicit `diffusivity`/`mass_scale`/`reaction` keys) and explicit `bcs`:
+
+```json
+{
+  "name": "mixed_bc_heat",
+  "domain": {"kind": "boundary_2d", "nx": 16, "ny": 16, "lx": 1.0, "ly": 1.0},
+  "fields": {
+    "T": {"history": true, "initialCondition": {"kind": "uniform", "value": 0.0}}
+  },
+  "problems": [{
+    "kind": "boundary_evolution",
+    "name": "heat",
+    "model": {"equationSystem": {
+      "version": 1,
+      "name": "heat_2d",
+      "fields": [{"name": "T", "role": "evolved", "layout": "nonconserved"}],
+      "equations": [{"target": "T", "timeCoefficient": 2.0, "rhs": [
+        {"kind": "self_diffusion", "coefficient": 0.5},
+        {"kind": "reaction", "expr": "1.0"}
+      ]}]
+    }},
+    "bcs": {"x": [0.0, 1.0], "y": "insulated"},
+    "solver_params": {"max_iter": 200, "rtol": 1e-10, "atol": 1e-12}
+  }],
+  "coupling": {"scheme": "staggered", "dt": 0.05, "steps": 4},
+  "outputs": {"dir": "out_mixed_bc", "vti": {"every": 1, "initial": true}}
+}
+```
+
+In Python, inspect the plan with `lowerBoundaryFv` and construct the problem
+with `assembleBoundaryFv` inside `alouette.session()`:
+
+```python
+with alouette.session():
+    grid = alouette.BoundaryGrid(16, 16, 1.0, 1.0)
+    state = alouette.FieldState(grid)
+    state.addField("T")
+    bcs = [
+        alouette.BoundaryCondition.dirichlet(alouette.BoundarySide.XMin, 0.0),
+        alouette.BoundaryCondition.dirichlet(alouette.BoundarySide.XMax, 1.0),
+        alouette.BoundaryCondition.insulated(alouette.BoundarySide.YBoth),
+    ]
+    system = alouette.equationSystemFromJson(json.dumps(eq_json))
+    plan = alouette.lowerBoundaryFv(system)
+    prob = alouette.assembleBoundaryFv(system, grid, bcs)
+    prob.initialize(state)
+    prob.solve(state, 0.0, 0.05)
+```
+
+As with the periodic snippet above, run this inside a helper function (or
+release `prob`, `state`, and `grid`) before exiting `alouette.session()`.
+
 ### 9.2 Composable C++ API
 
 - **Foundation (`include/alouette/core/`):** `Parameters` (typed hierarchical
