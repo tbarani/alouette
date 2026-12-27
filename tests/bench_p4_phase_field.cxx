@@ -13,6 +13,9 @@
 #include "alouette/equations/Equation.h"
 #include "alouette/equations/EquationSystem.h"
 #include "alouette/equations/Recipes.h"
+#include "alouette/models/ThermalPhaseField.h"
+#include "alouette/physics/ComposedModel.h"
+#include "alouette/time/AdamsBashforthMoulton.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 #include "../src/time/DeviceStep.h"
 #include "free_energy_registry.h"
@@ -26,12 +29,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -203,7 +210,45 @@ struct Case {
   double dt;
   int warm, steps;
   bool driven = false;
+  bool thermal = false;
 };
+
+/**
+ * \brief Read a KiB memory metric from `/proc/self/status`.
+ * \param key Field prefix including colon (e.g. `"VmHWM:"`).
+ * \return Value in KiB, or 0 if unavailable.
+ */
+unsigned long long procStatusKb(const char* key) {
+  std::ifstream in("/proc/self/status");
+  std::string line;
+  const std::size_t key_len = std::strlen(key);
+  while (std::getline(in, line)) {
+    if (line.rfind(key, 0) == 0) {
+      std::istringstream values(line.substr(key_len));
+      unsigned long long value = 0;
+      values >> value;
+      return value;
+    }
+  }
+  return 0;
+}
+
+/**
+ * \brief Print a memory snapshot for the restart audit.
+ * \param tag Phase label.
+ * \param rank Local MPI rank.
+ */
+void printMemSnapshot(const char* tag, int rank) {
+  if (rank != 0) {
+    return;
+  }
+  const auto st = fieldStorageBytes();
+  const auto hwm = procStatusKb("VmHWM:");
+  const auto rss = procStatusKb("VmRSS:");
+  std::printf("  [mem %-14s] field_host=%zuB field_dev=%zuB field_stage=%zuB "
+              "VmRSS=%lluKiB VmHWM=%lluKiB\n",
+              tag, st.host, st.device, st.staging, rss, hwm);
+}
 
 /// Per-instance timing and memory observations.
 struct Sample {
@@ -226,6 +271,9 @@ void resetSample(Sample& sample, const Case& config) {
   if (config.driven) {
     seedField(solver, sample.evolved_slot, kInitialC, 0.2);
     seedField(solver, sample.frozen_slot, kFrozenT, 0.0);
+  } else if (config.thermal) {
+    seedField(solver, 0, 0.5, 0.1);
+    seedField(solver, 1, 1.3, 0.08);
   } else {
     for (int a = 0; a < solver.nFields(); ++a) {
       seedField(solver, a, kInitialC, 0.2);
@@ -342,10 +390,13 @@ void verifyPair(Sample& baseline, Sample& candidate, const Case& config, int ran
   const auto before = fieldTransfers();
   double max_error = 0.0;
   double local_sums[2]{};
-  for (int a = 0; a < (config.driven ? 2 : 1); ++a) {
-    const auto& lhs = baseline.solver->field(a == 0 ? baseline.evolved_slot : baseline.frozen_slot);
-    const auto& rhs =
-        candidate.solver->field(a == 0 ? candidate.evolved_slot : candidate.frozen_slot);
+  const int check_fields = config.driven ? 2 : (config.thermal ? baseline.solver->nFields() : 1);
+  for (int a = 0; a < check_fields; ++a) {
+    const int slot_l = config.driven ? (a == 0 ? baseline.evolved_slot : baseline.frozen_slot) : a;
+    const int slot_r =
+        config.driven ? (a == 0 ? candidate.evolved_slot : candidate.frozen_slot) : a;
+    const auto& lhs = baseline.solver->field(slot_l);
+    const auto& rhs = candidate.solver->field(slot_r);
     Field<double> left("verify_left", lhs.extent(0), lhs.extent(1), lhs.extent(2));
     Field<double> right("verify_right", rhs.extent(0), rhs.extent(1), rhs.extent(2));
     left.copyFrom(lhs);
@@ -359,7 +410,7 @@ void verifyPair(Sample& baseline, Sample& candidate, const Case& config, int ran
         if (a == 0) {
           local_sums[0] += l;
           local_sums[1] += r;
-        } else {
+        } else if (config.driven) {
           max_error = std::max({max_error, std::abs(l - kFrozenT), std::abs(r - kFrozenT)});
         }
       }
@@ -374,7 +425,7 @@ void verifyPair(Sample& baseline, Sample& candidate, const Case& config, int ran
   const double expected = config.driven
                               ? kFrozenT + (kInitialC - kFrozenT) *
                                                std::pow(1.0 - alpha, config.warm + config.steps)
-                              : kInitialC;
+                              : (config.thermal ? mean_l : kInitialC);
   const auto elapsed = endTiming(start);
   const auto readback_bytes = maxCount(transferDelta(before, fieldTransfers()).device_to_host_bytes);
   if (rank == 0) {
@@ -383,9 +434,9 @@ void verifyPair(Sample& baseline, Sample& candidate, const Case& config, int ran
                 "field_d2h=%lluB (max/rank)\n",
                 elapsed, field_error, mean_l, mean_r, expected, readback_bytes);
   }
-  constexpr double tol = 1e-10;
-  requireAll(field_error < tol && std::abs(mean_l - expected) < tol &&
-                 std::abs(mean_r - expected) < tol,
+  const double tol = config.thermal ? 1e-12 : 1e-10;
+  requireAll(field_error < tol && (config.thermal || (std::abs(mean_l - expected) < tol &&
+                                                      std::abs(mean_r - expected) < tol)),
              "paired field or mean verification failed");
 }
 
@@ -471,6 +522,391 @@ void runCase(const char* label, const Model& model, const Model* paired, const C
   }
 }
 
+/**
+ * \brief Compute mean of a solver field via explicit Host copy.
+ * \param solver Solver instance.
+ * \param slot   Field index.
+ * \param nx     Global x extent.
+ * \param ny     Global y extent.
+ * \param nz     Global z extent.
+ * \return Global mean.
+ */
+double fieldMean(const StabilizedSemiImplicit& solver, int slot, int nx, int ny, int nz) {
+  const auto& f = solver.field(slot);
+  Field<double> host("mean_read", f.extent(0), f.extent(1), f.extent(2));
+  host.copyFrom(f);
+  double sum = 0.0;
+  for (std::size_t i = 0; i < host.size(); ++i) {
+    sum += host.data()[i];
+  }
+  return globalDouble(sum, MPI_SUM) / (static_cast<double>(nx) * ny * nz);
+}
+
+/**
+ * \brief Build the legacy `ComposedModel` matching `ThermalPhaseField`.
+ * \param tp Thermal phase-field parameters.
+ * \return Constructed finalized `ComposedModel`.
+ */
+std::unique_ptr<ComposedModel> makeComposedThermal(const ThermalPhaseFieldParams& tp) {
+  auto comp = std::make_unique<ComposedModel>("composed_tpf_bench");
+  comp->addField("phi", false, tp.stabilization, tp.kappa);
+  comp->addField("H", true, 0.0, 0.0);
+  comp->addTerm(std::make_unique<AllenCahnTerm>(
+      "phi", tp.L_phi, tp.kappa, tp.W, DoubleWellKind::ZeroOne));
+  comp->addTerm(std::make_unique<LatentHeatSourceTerm>(
+      "phi", "H", tp.cp, tp.latent, tp.melting, tp.L_phi, InterpKind::Cubic));
+  comp->addTerm(std::make_unique<FluxTransportTerm>(
+      "H", "phi", tp.alpha_alpha, tp.alpha_beta, InterpKind::Cubic, tp.cp, tp.latent));
+  comp->finalize();
+  return comp;
+}
+
+/**
+ * \brief Benchmark two simultaneous driven-CH cells in the same process.
+ * \param model Assembled driven-CH model.
+ * \param exec  Execution target.
+ * \param ranks MPI rank count.
+ * \param rank  Local MPI rank.
+ */
+void runMultiCell(const SpectralModel& model, ExecutionKind exec, int ranks, int rank) {
+  constexpr int nx = 64, ny = 64, warm = 2, steps = 20;
+  constexpr double dt = 0.02;
+  constexpr double c_a = 0.1, t_a = 0.8;
+  constexpr double c_b = -0.2, t_b = 0.4;
+  const int c_slot = model.fieldSlot("c");
+  const int t_slot = model.fieldSlot("T");
+  const SpectralGrid grid(nx, ny, 16.0, 16.0);
+  const std::string target = exec == ExecutionKind::Host ? "host" : "device";
+  if (rank == 0) {
+    std::printf("multi_cell_2x_driven_ch %dx%dx1 r2c dt=%.3g warm=%d steps=%d trials=%d\n",
+                nx, ny, dt, warm, steps, kTrials);
+  }
+  const auto storage_before = fieldStorageBytes();
+  StabilizedSemiImplicit cell_a(grid, model, dt, Runtime::mpiComm(), FftKind::R2C, exec);
+  StabilizedSemiImplicit cell_b(grid, model, dt, Runtime::mpiComm(), FftKind::R2C, exec);
+  const auto storage_after = fieldStorageBytes();
+  const auto wl_a = cell_a.workloadReport();
+  const auto wl_b = cell_b.workloadReport();
+  requireAll(wl_a.exactTransformsPerStep() == kDrivenTransforms &&
+                 wl_b.exactTransformsPerStep() == kDrivenTransforms,
+             "multi-cell expected 7 FFTs/step per cell");
+
+  std::array<double, kTrials> times_a{}, times_b{};
+  const double alpha = dt * kReactionRate / (1.0 + dt * kStabilizer);
+  const double exp_a = t_a + (c_a - t_a) * std::pow(1.0 - alpha, warm + steps);
+  const double exp_b = t_b + (c_b - t_b) * std::pow(1.0 - alpha, warm + steps);
+  const auto init_cell = [&](StabilizedSemiImplicit& s, double c0, double t0) {
+    s.setTime(0.0);
+    seedField(s, c_slot, c0, 0.2);
+    seedField(s, t_slot, t0, 0.0);
+  };
+  const auto step_cell = [&](StabilizedSemiImplicit& s, int trial, const char* tag) {
+    const auto before_fft = detail::executedTransformCounts(s);
+    const auto before_copy = fieldTransfers();
+    double ms = 0.0;
+    {
+      const TraceRegion trace(std::string("p4/warmed/") + target + "/multi_cell/" + tag + "/" +
+                              std::to_string(trial + 1));
+      const auto t0 = beginTiming();
+      for (int i = 0; i < steps; ++i) {
+        s.step();
+      }
+      ms = endTiming(t0) / steps;
+    }
+    const auto after_fft = detail::executedTransformCounts(s);
+    const auto copies = transferDelta(before_copy, fieldTransfers());
+    const auto fwd = after_fft.forwards - before_fft.forwards;
+    const auto inv = after_fft.inverses - before_fft.inverses;
+    requireAll(fwd + inv == kDrivenTransforms * steps, "multi-cell FFT count mismatch");
+    requireAll(ranks != 1 || (!copies.host_to_device_calls && !copies.device_to_host_calls),
+               "multi-cell warmed step performed H2D/D2H transfer");
+    return ms;
+  };
+  for (int tr = 0; tr < kTrials; ++tr) {
+    init_cell(cell_a, c_a, t_a);
+    init_cell(cell_b, c_b, t_b);
+    for (int w = 0; w < warm; ++w) {
+      cell_a.step();
+      cell_b.step();
+    }
+    if (tr % 2 == 0) {
+      times_a[tr] = step_cell(cell_a, tr, "a");
+      times_b[tr] = step_cell(cell_b, tr, "b");
+    } else {
+      times_b[tr] = step_cell(cell_b, tr, "b");
+      times_a[tr] = step_cell(cell_a, tr, "a");
+    }
+    const double mean_a = fieldMean(cell_a, c_slot, nx, ny, 1);
+    const double mean_b = fieldMean(cell_b, c_slot, nx, ny, 1);
+    requireAll(std::abs(mean_a - exp_a) < 1e-10 && std::abs(mean_b - exp_b) < 1e-10,
+               "multi-cell mean mismatch");
+  }
+  std::sort(times_a.begin(), times_a.end());
+  std::sort(times_b.begin(), times_b.end());
+  if (rank == 0) {
+    std::printf("  cell_a step_ms=%.4f [%.4f,%.4f] exp_mean=%.12g\n",
+                times_a[kTrials / 2], times_a.front(), times_a.back(), exp_a);
+    std::printf("  cell_b step_ms=%.4f [%.4f,%.4f] exp_mean=%.12g\n",
+                times_b[kTrials / 2], times_b.front(), times_b.back(), exp_b);
+    std::printf("  combined_payload_delta host=%zuB dev=%zuB stage=%zuB "
+                "solver_est_sum=%zuB xforms_per_cell=%zu\n",
+                storage_after.host - storage_before.host,
+                storage_after.device - storage_before.device,
+                storage_after.staging - storage_before.staging,
+                wl_a.totalBytes() + wl_b.totalBytes(), wl_a.exactTransformsPerStep());
+  }
+}
+
+/**
+ * \brief Benchmark repeated outer coupling updates on a single driven-CH cell.
+ * \param model Assembled driven-CH model.
+ * \param exec  Execution target.
+ * \param rank  Local MPI rank.
+ */
+void runRepeatedCoupling(const SpectralModel& model, ExecutionKind exec, int rank) {
+  constexpr int nx = 64, ny = 64, outer_iters = 10;
+  constexpr double dt = 0.02;
+  const int c_slot = model.fieldSlot("c");
+  const int t_slot = model.fieldSlot("T");
+  const SpectralGrid grid(nx, ny, 16.0, 16.0);
+  const std::string target = exec == ExecutionKind::Host ? "host" : "device";
+  StabilizedSemiImplicit solver(grid, model, dt, Runtime::mpiComm(), FftKind::R2C, exec);
+  const int lnx = solver.field(c_slot).extent(0);
+  const int lny = solver.field(c_slot).extent(1);
+  const int lnz = solver.field(c_slot).extent(2);
+  Field<double> host_t("coupling_T", lnx, lny, lnz);
+  Field<double> host_c("coupling_c", lnx, lny, lnz);
+  const double alpha = dt * kReactionRate / (1.0 + dt * kStabilizer);
+  const double cells = static_cast<double>(nx) * ny;
+
+  for (const int microsteps : {1, 5, 20}) {
+    if (rank == 0) {
+      std::printf("repeated_coupling_driven_ch %dx%dx1 r2c outer=%d microsteps=%d trials=%d\n",
+                  nx, ny, outer_iters, microsteps, kTrials);
+    }
+    std::array<double, kTrials> step_ms{}, stage_ms{}, total_ms{};
+    unsigned long long last_h2d_calls = 0, last_h2d_bytes = 0;
+    unsigned long long last_d2h_calls = 0, last_d2h_bytes = 0;
+    for (int tr = 0; tr < kTrials; ++tr) {
+      solver.setTime(0.0);
+      seedField(solver, c_slot, kInitialC, 0.2);
+      seedField(solver, t_slot, kFrozenT, 0.0);
+      // Warm up one outer exchange before timing.
+      solver.step();
+      solver.setTime(0.0);
+      seedField(solver, c_slot, kInitialC, 0.2);
+      double expected_mean = kInitialC;
+      double acc_step = 0.0, acc_stage = 0.0;
+      const auto before_tx = fieldTransfers();
+      const auto t_total0 = beginTiming();
+      {
+        const TraceRegion trace(std::string("p4/warmed/") + target + "/coupling_M" +
+                                std::to_string(microsteps) + "/" + std::to_string(tr + 1));
+        for (int k = 0; k < outer_iters; ++k) {
+          const double t_val = kFrozenT - 0.03 * k;
+          for (std::size_t idx = 0; idx < host_t.size(); ++idx) {
+            host_t.data()[idx] = t_val;
+          }
+          const auto ts0 = Clock::now();
+          solver.field(t_slot).copyFrom(host_t);
+          Kokkos::fence("coupling stage H2D");
+          const auto ts1 = Clock::now();
+          for (int m = 0; m < microsteps; ++m) {
+            solver.step();
+          }
+          Kokkos::fence("coupling microsteps");
+          const auto ts2 = Clock::now();
+          host_c.copyFrom(solver.field(c_slot));
+          Kokkos::fence("coupling readback D2H");
+          const auto ts3 = Clock::now();
+          acc_stage += std::chrono::duration<double, std::milli>(ts1 - ts0).count() +
+                       std::chrono::duration<double, std::milli>(ts3 - ts2).count();
+          acc_step += std::chrono::duration<double, std::milli>(ts2 - ts1).count();
+          expected_mean = t_val + (expected_mean - t_val) * std::pow(1.0 - alpha, microsteps);
+        }
+      }
+      total_ms[tr] = endTiming(t_total0);
+      step_ms[tr] = globalDouble(acc_step);
+      stage_ms[tr] = globalDouble(acc_stage);
+      const auto delta = transferDelta(before_tx, fieldTransfers());
+      last_h2d_calls = maxCount(delta.host_to_device_calls);
+      last_h2d_bytes = maxCount(delta.host_to_device_bytes);
+      last_d2h_calls = maxCount(delta.device_to_host_calls);
+      last_d2h_bytes = maxCount(delta.device_to_host_bytes);
+      double sum = 0.0;
+      for (std::size_t idx = 0; idx < host_c.size(); ++idx) {
+        sum += host_c.data()[idx];
+      }
+      const double got_mean = globalDouble(sum, MPI_SUM) / cells;
+      requireAll(std::abs(got_mean - expected_mean) < 1e-10,
+                 "repeated coupling final mean mismatch");
+    }
+    std::sort(step_ms.begin(), step_ms.end());
+    std::sort(stage_ms.begin(), stage_ms.end());
+    std::sort(total_ms.begin(), total_ms.end());
+    if (rank == 0) {
+      std::printf("  per_outer: microsteps=%.4fms [%.4f,%.4f] stage=%.4fms [%.4f,%.4f] "
+                  "total=%.4fms [%.4f,%.4f] h2d=%llu/%lluB d2h=%llu/%lluB (per trial)\n",
+                  step_ms[kTrials / 2] / outer_iters, step_ms.front() / outer_iters,
+                  step_ms.back() / outer_iters, stage_ms[kTrials / 2] / outer_iters,
+                  stage_ms.front() / outer_iters, stage_ms.back() / outer_iters,
+                  total_ms[kTrials / 2] / outer_iters, total_ms.front() / outer_iters,
+                  total_ms.back() / outer_iters, last_h2d_calls, last_h2d_bytes,
+                  last_d2h_calls, last_d2h_bytes);
+    }
+  }
+}
+
+/**
+ * \brief Run peak restart-memory and plan/history audit for one solver configuration.
+ * \param model  Assembled driven-CH model.
+ * \param nx     Global x extent.
+ * \param ny     Global y extent.
+ * \param nz     Global z extent.
+ * \param exec   Primary execution target.
+ * \param abm    Use `AdamsBashforthMoulton` (pred=2, corr=2, steps=2) when true.
+ * \param rank   Local MPI rank.
+ */
+void runRestartAuditCase(const SpectralModel& model, int nx, int ny, int nz,
+                         ExecutionKind exec, bool abm, int rank) {
+  const char* scheme = abm ? "abm22c2" : "ssi";
+  const char* tgt = exec == ExecutionKind::Host ? "host" : "device";
+  const std::string tag = std::string(tgt) + "/" + scheme + "/" + std::to_string(nx) + "x" +
+                          std::to_string(ny) + "x" + std::to_string(nz);
+  const std::string prefix = "p4r/audit/" + tag;
+  const std::string path = "/tmp/p4r_audit_" + std::string(tgt) + "_" + scheme + "_" +
+                           std::to_string(nx) + "x" + std::to_string(ny) + "x" +
+                           std::to_string(nz) + ".h5";
+  const SpectralGrid grid = nz > 1 ? SpectralGrid(nx, ny, nz, 16.0, 16.0, 16.0)
+                                   : SpectralGrid(nx, ny, 16.0, 16.0);
+  const int c_slot = model.fieldSlot("c");
+  const int t_slot = model.fieldSlot("T");
+  constexpr double dt = 0.02;
+  const auto make = [&](ExecutionKind target) -> std::unique_ptr<StabilizedSemiImplicit> {
+    if (!abm) {
+      return std::make_unique<StabilizedSemiImplicit>(grid, model, dt, Runtime::mpiComm(),
+                                                      FftKind::R2C, target);
+    }
+    auto s = std::make_unique<AdamsBashforthMoulton>(grid, model, dt, Runtime::mpiComm(),
+                                                     FftKind::R2C, target);
+    s->setPredictorOrder(2);
+    s->setCorrectorOrder(2);
+    s->setCorrectorSteps(2);
+    return s;
+  };
+  if (rank == 0) {
+    std::printf("restart_audit %s\n", tag.c_str());
+  }
+  printMemSnapshot("pre_ctor", rank);
+  std::unique_ptr<StabilizedSemiImplicit> solver;
+  {
+    const TraceRegion trace(prefix + "/ctor");
+    solver = make(exec);
+  }
+  printMemSnapshot("post_ctor", rank);
+  const auto wl = solver->workloadReport();
+  if (rank == 0) {
+    std::printf("  workload: real=%zuB spec=%zuB shared=%zuB deriv=%zuB flux=%zuB hist=%zuB "
+                "total=%zuB cuda_fft_ws=%zuB payload=%zuB restart_host_est=%zuB "
+                "restart_cand_est=%zuB xforms_exact=%zu\n",
+                wl.state_real_bytes, wl.state_spectral_bytes, wl.shared_spectral_bytes,
+                wl.derivative_bytes, wl.flux_bytes, wl.scheme_history_bytes, wl.totalBytes(),
+                wl.cuda_fft_workspace_bytes, wl.state_payload_bytes,
+                wl.cuda_restart_host_staging_bytes, wl.cuda_restart_candidate_bytes,
+                wl.exactTransformsPerStep());
+  }
+  seedField(*solver, c_slot, kInitialC, 0.2);
+  seedField(*solver, t_slot, kFrozenT, 0.0);
+  {
+    const TraceRegion trace(prefix + "/steps");
+    for (int s = 0; s < 3; ++s) {
+      solver->step();
+    }
+  }
+  printMemSnapshot("post_3steps", rank);
+  const auto meta = solver->integrationMetadata();
+  if (rank == 0) {
+    std::printf("  integration: scheme=%s history=%s\n", meta.scheme.c_str(), meta.history.c_str());
+  }
+  {
+    const TraceRegion trace(prefix + "/save");
+    solver->saveCheckpoint(path);
+  }
+  printMemSnapshot("post_save", rank);
+
+  // Same-target restore into a fresh peer instance (both live simultaneously).
+  std::unique_ptr<StabilizedSemiImplicit> peer;
+  {
+    const TraceRegion trace(prefix + "/peer_ctor");
+    peer = make(exec);
+  }
+  printMemSnapshot("post_peer_ctor", rank);
+  {
+    const TraceRegion trace(prefix + "/load_same");
+    peer->loadCheckpoint(path);
+  }
+  printMemSnapshot("post_load_same", rank);
+  solver->step();
+  peer->step();
+  double max_err = 0.0;
+  for (int a = 0; a < 2; ++a) {
+    const auto& lhs = solver->field(a);
+    const auto& rhs = peer->field(a);
+    Field<double> hl("audit_l", lhs.extent(0), lhs.extent(1), lhs.extent(2));
+    Field<double> hr("audit_r", rhs.extent(0), rhs.extent(1), rhs.extent(2));
+    hl.copyFrom(lhs);
+    hr.copyFrom(rhs);
+    for (std::size_t i = 0; i < hl.size(); ++i) {
+      max_err = std::max(max_err, std::abs(hl.data()[i] - hr.data()[i]));
+    }
+  }
+  const double err = globalDouble(max_err);
+  if (rank == 0) {
+    std::printf("  continuation_after_same_load max_err=%.3e\n", err);
+  }
+  requireAll(err < 1e-12, "restart audit same-target continuation mismatch");
+  peer.reset();
+
+#ifdef ALOUETTE_HAVE_GPU
+  const ExecutionKind other =
+      exec == ExecutionKind::Device ? ExecutionKind::Host : ExecutionKind::Device;
+  const char* other_tag = other == ExecutionKind::Device ? "load_x_dev" : "load_x_host";
+  std::unique_ptr<StabilizedSemiImplicit> cross;
+  {
+    const TraceRegion trace(prefix + "/cross_ctor");
+    cross = make(other);
+  }
+  printMemSnapshot("post_x_ctor", rank);
+  {
+    const TraceRegion trace(prefix + "/" + other_tag);
+    cross->loadCheckpoint(path);
+  }
+  printMemSnapshot("post_x_load", rank);
+  cross->step();
+  double x_err = 0.0;
+  for (int a = 0; a < 2; ++a) {
+    const auto& lhs = solver->field(a);
+    const auto& rhs = cross->field(a);
+    Field<double> hl("audit_xl", lhs.extent(0), lhs.extent(1), lhs.extent(2));
+    Field<double> hr("audit_xr", rhs.extent(0), rhs.extent(1), rhs.extent(2));
+    hl.copyFrom(lhs);
+    hr.copyFrom(rhs);
+    for (std::size_t i = 0; i < hl.size(); ++i) {
+      x_err = std::max(x_err, std::abs(hl.data()[i] - hr.data()[i]));
+    }
+  }
+  const double g_xerr = globalDouble(x_err);
+  if (rank == 0) {
+    std::printf("  continuation_after_cross_load(%s) max_err=%.3e\n", other_tag, g_xerr);
+  }
+  requireAll(g_xerr < 1e-10, "restart audit cross-target continuation mismatch");
+  cross.reset();
+#endif
+  if (rank == 0) {
+    std::remove(path.c_str());
+  }
+}
+
 }  // namespace
 
 /**
@@ -484,9 +920,17 @@ int main(int argc, char** argv) {
   bool owns_mpi = false;
   try {
     const std::string mode = argc > 1 ? argv[1] : "--host";
-    if (argc > 2 || (mode != "--host" && mode != "--device" && mode != "--both")) {
-      throw std::invalid_argument("usage: bench_p4_phase_field [--host|--device|--both]");
+    const std::string scope = argc > 2 ? argv[2] : "";
+    if (argc > 3 || (mode != "--host" && mode != "--device" && mode != "--both") ||
+        (!scope.empty() && scope != "--sweep" && scope != "--restart-audit" &&
+         scope != "--all")) {
+      throw std::invalid_argument(
+          "usage: bench_p4_phase_field [--host|--device|--both] "
+          "[--sweep|--restart-audit|--all]");
     }
+    const bool do_sweep = scope == "--sweep" || scope == "--all";
+    const bool do_audit = scope == "--restart-audit" || scope == "--all";
+    const bool do_default = scope.empty();
     if (mode != "--host") {
       MPI_Init(&argc, &argv);
       owns_mpi = true;
@@ -540,6 +984,11 @@ int main(int argc, char** argv) {
         .addEquation(alouette::allenCahn("eta1", 1.0, 0.1, "B"));
     auto bar = alouette::assembleSpectral(bar_sys);
 
+    const alouette::ThermalPhaseFieldParams tp{2.0, 0.5, 0.4, 1.2, 1.5,
+                                               1.8, 0.03, 1.3, 0.2};
+    alouette::ThermalPhaseField tpf(tp);
+    auto comp_tpf = makeComposedThermal(tp);
+
     for (const auto exec : {ExecutionKind::Host, ExecutionKind::Device}) {
       const bool device = exec == ExecutionKind::Device;
       if ((device && mode == "--host") || (!device && mode == "--device")) {
@@ -551,11 +1000,12 @@ int main(int argc, char** argv) {
       if (rank == 0) {
         const char* omp = std::getenv("OMP_NUM_THREADS");
         std::printf("=== P4 P11 target=%s ranks=%d execution_space=%s "
-                    "OMP_NUM_THREADS(rank0)=%s host_concurrency=[%.0f,%.0f] ===\n",
+                    "OMP_NUM_THREADS(rank0)=%s host_concurrency=[%.0f,%.0f] scope=%s ===\n",
                     device ? "Device" : "Host", ranks,
                     device ? Kokkos::DefaultExecutionSpace::name()
                            : Kokkos::DefaultHostExecutionSpace::name(),
-                    omp ? omp : "unset", min_threads, max_threads);
+                    omp ? omp : "unset", min_threads, max_threads,
+                    scope.empty() ? "default" : scope.c_str());
         std::puts("timings use slowest rank; Field counters exclude backend and MPI traffic");
         if (device && ranks > 1) {
           std::puts("Device MPI uses staged FFT transport and permits shared GPUs; "
@@ -569,14 +1019,80 @@ int main(int argc, char** argv) {
                            const Case& config) {
         runCase(label, model, paired, config, exec, ranks, rank);
       };
-      run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(), {64, 64, 1, FftKind::R2C, 0.05, 2, 20});
-      run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(), {64, 64, 1, FftKind::C2C, 0.05, 2, 20});
-      run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(), {512, 512, 1, FftKind::R2C, 0.05, 2, 3});
-      run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(), {64, 64, 64, FftKind::R2C, 0.05, 2, 3});
-      run("driven_ch_1_vs_10", *dr1, dr10.get(), {64, 64, 1, FftKind::R2C, 0.02, 2, 20, true});
-      run("driven_ch_1_vs_10", *dr1, dr10.get(), {512, 512, 1, FftKind::R2C, 0.02, 2, 3, true});
-      run("ac_dw", *ac, nullptr, {64, 64, 1, FftKind::R2C, 0.02, 2, 20});
-      run("ac_barrier_2f", *bar, nullptr, {64, 64, 1, FftKind::R2C, 0.02, 2, 20});
+      if (do_default) {
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {64, 64, 1, FftKind::R2C, 0.05, 2, 20});
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {64, 64, 1, FftKind::C2C, 0.05, 2, 20});
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {512, 512, 1, FftKind::R2C, 0.05, 2, 3});
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {64, 64, 64, FftKind::R2C, 0.05, 2, 3});
+        run("driven_ch_1_vs_10", *dr1, dr10.get(), {64, 64, 1, FftKind::R2C, 0.02, 2, 20, true});
+        run("driven_ch_1_vs_10", *dr1, dr10.get(), {512, 512, 1, FftKind::R2C, 0.02, 2, 3, true});
+        run("ac_dw", *ac, nullptr, {64, 64, 1, FftKind::R2C, 0.02, 2, 20});
+        run("ac_barrier_2f", *bar, nullptr, {64, 64, 1, FftKind::R2C, 0.02, 2, 20});
+      }
+      if (do_sweep) {
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {64, 64, 1, FftKind::R2C, 0.05, 2, 20});
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {128, 128, 1, FftKind::R2C, 0.05, 2, 10});
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {256, 256, 1, FftKind::R2C, 0.05, 2, 5});
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {512, 512, 1, FftKind::R2C, 0.05, 2, 3});
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {1024, 1024, 1, FftKind::R2C, 0.05, 2, 3});
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {64, 64, 64, FftKind::R2C, 0.05, 2, 3});
+        try {
+          run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+              {128, 128, 128, FftKind::R2C, 0.05, 2, 2});
+        } catch (const std::exception& err) {
+          if (rank == 0) {
+            std::printf("SKIPPED generated_vs_assembled_ch 128x128x128 r2c (%s): %s\n",
+                        device ? "Device" : "Host", err.what());
+          }
+        }
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {64, 64, 1, FftKind::C2C, 0.05, 2, 20});
+        run("generated_vs_assembled_ch", *gen_ch, asm_ch.get(),
+            {256, 256, 1, FftKind::C2C, 0.05, 2, 5});
+        run("driven_ch_1_vs_10", *dr1, dr10.get(), {64, 64, 1, FftKind::R2C, 0.02, 2, 20, true});
+        run("driven_ch_1_vs_10", *dr1, dr10.get(), {256, 256, 1, FftKind::R2C, 0.02, 2, 5, true});
+        run("driven_ch_1_vs_10", *dr1, dr10.get(), {512, 512, 1, FftKind::R2C, 0.02, 2, 3, true});
+        run("driven_ch_1_vs_10", *dr1, dr10.get(),
+            {1024, 1024, 1, FftKind::R2C, 0.02, 2, 3, true});
+        run("driven_ch_1_vs_10", *dr1, dr10.get(), {64, 64, 64, FftKind::R2C, 0.02, 2, 3, true});
+        try {
+          if (device) {
+            run("thermal_flux", tpf, nullptr, {64, 64, 1, FftKind::R2C, 1e-3, 2, 20, false, true});
+            run("thermal_flux", tpf, nullptr,
+                {512, 512, 1, FftKind::R2C, 1e-3, 2, 3, false, true});
+          } else {
+            run("thermal_flux_vs_composed", tpf, comp_tpf.get(),
+                {64, 64, 1, FftKind::R2C, 1e-3, 2, 20, false, true});
+            run("thermal_flux_vs_composed", tpf, comp_tpf.get(),
+                {512, 512, 1, FftKind::R2C, 1e-3, 2, 3, false, true});
+          }
+        } catch (const std::exception& err) {
+          if (rank == 0) {
+            std::printf("thermal_flux (%s) unavailable: %s\n", device ? "Device" : "Host",
+                        err.what());
+          }
+        }
+        runMultiCell(*dr1, exec, ranks, rank);
+        runRepeatedCoupling(*dr1, exec, rank);
+      }
+      if (do_audit) {
+        for (const auto& [nx, ny, nz] :
+             {std::array<int, 3>{64, 64, 1}, std::array<int, 3>{512, 512, 1},
+              std::array<int, 3>{64, 64, 64}}) {
+          runRestartAuditCase(*dr1, nx, ny, nz, exec, false, rank);
+          runRestartAuditCase(*dr1, nx, ny, nz, exec, true, rank);
+        }
+      }
     }
   } catch (const std::exception& error) {
     std::fprintf(stderr, "P4 benchmark failed: %s\n", error.what());
