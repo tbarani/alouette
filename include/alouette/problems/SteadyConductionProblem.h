@@ -46,6 +46,8 @@ class SteadyConductionProblem final : public Problem {
   SteadyConductionProblem(std::string name, core::BoundaryGrid grid,
                           std::string target_field = "T",
                           ExecutionKind execution = ExecutionKind::Host);
+  /// \brief Release host or device solver workspace.
+  ~SteadyConductionProblem() override;
 
   /**
    * \brief Set thermal conductivity from an analytic/grid `Coefficient`.
@@ -171,6 +173,9 @@ class SteadyConductionProblem final : public Problem {
   Field<double> k_host_;
   Field<double> s_host_;
   Field<double> aux_host_;
+
+  struct DeviceState;
+  std::unique_ptr<DeviceState> device_state_;
 };
 
 }  // namespace alouette

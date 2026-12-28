@@ -308,6 +308,22 @@ void evalAssembledDensities(const detail::ResolvedSystemData& data,
                            u_pack, scratch, data.bulk_laws);
   validateAssembledGpStates<Exec>(data.bulk_laws, u_pack);
 
+  std::vector<Field<double>> barrier_scratch;
+  std::vector<const double*> barrier_sum_ptrs(data.bulk_laws.size(), nullptr);
+  if (n_cells > 0) {
+    for (std::size_t b = 0; b < data.bulk_laws.size(); ++b) {
+      const auto& law = data.bulk_laws[b];
+      if (law.kind == BulkEnergyKind::MultiPhaseBarrier && law.n_fields >= 3) {
+        barrier_scratch.emplace_back(
+            "barrier_sum_" + std::to_string(b), u[0].get().extent(0),
+            u[0].get().extent(1), u[0].get().extent(2), u[0].get().residency());
+        auto bv = detail::FieldAccess::view<Exec>(barrier_scratch.back(), false);
+        detail::evalBarrierSumSquaresPack<Exec>(law, u_pack, bv.data(), n_cells);
+        barrier_sum_ptrs[b] = bv.data();
+      }
+    }
+  }
+
   for (std::size_t a = 0; a < nf; ++a) {
     if (data.fields[a].isFrozen()) {
       continue;
@@ -318,7 +334,6 @@ void evalAssembledDensities(const detail::ResolvedSystemData& data,
           "alouette::assembly::zeroDensity",
           detail::RangePolicy<Exec>(0, n_cells),
           KOKKOS_LAMBDA(const std::size_t idx) { nv(idx) = 0.0; });
-      Exec().fence();
     }
     detail::FieldAccess::markWritten<Exec>(N[a].get());
   }
@@ -330,9 +345,11 @@ void evalAssembledDensities(const detail::ResolvedSystemData& data,
     }
     auto nv = detail::FieldAccess::view<Exec>(N[slot].get(), true);
     detail::evalDensityGroupPack<Exec>(group, data.bulk_laws, u_pack, nv.data(),
-                                       n_cells, false);
+                                       n_cells, false, barrier_sum_ptrs.data(),
+                                       false);
     detail::FieldAccess::markWritten<Exec>(N[slot].get());
   }
+  Exec().fence();
 }
 
 /**

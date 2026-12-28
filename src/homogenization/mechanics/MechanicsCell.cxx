@@ -78,6 +78,31 @@ ExecutionKind execOf(FieldResidency residency) noexcept {
                                              : ExecutionKind::Host;
 }
 
+void forwardSix(detail::CellFft& fft, const std::vector<Field<double>>& ins,
+                std::vector<Field<std::complex<double>>>& outs) {
+  std::array<const Field<double>*, kSymComponents> in_ptrs{};
+  std::array<Field<std::complex<double>>*, kSymComponents> out_ptrs{};
+  for (int a = 0; a < kSymComponents; ++a) {
+    const auto idx = static_cast<std::size_t>(a);
+    in_ptrs[idx] = &ins[idx];
+    out_ptrs[idx] = &outs[idx];
+  }
+  fft.forwardBatch(in_ptrs, out_ptrs);
+}
+
+void inverseSix(detail::CellFft& fft,
+                const std::vector<Field<std::complex<double>>>& ins,
+                std::vector<Field<double>>& outs) {
+  std::array<const Field<std::complex<double>>*, kSymComponents> in_ptrs{};
+  std::array<Field<double>*, kSymComponents> out_ptrs{};
+  for (int a = 0; a < kSymComponents; ++a) {
+    const auto idx = static_cast<std::size_t>(a);
+    in_ptrs[idx] = &ins[idx];
+    out_ptrs[idx] = &outs[idx];
+  }
+  fft.inverseBatch(in_ptrs, out_ptrs);
+}
+
 template <class Exec>
 struct ElasticPolarization {
   Kokkos::Array<detail::ConstRealView<Exec>, kSymComponents> strain;
@@ -517,10 +542,7 @@ void solveNewtonKrylovImpl(
 
   // 1. Assemble F_cur into rhs_pack (as -F_cur) using tau_hat already computed.
   green_op.applyOperator(tau_hat, ws.corr_hat_tmp);
-  for (int a = 0; a < kSymComponents; ++a) {
-    const auto idx = static_cast<std::size_t>(a);
-    fft.inverse(ws.corr_hat_tmp[idx], ws.g_tmp[idx]);
-  }
+  inverseSix(fft, ws.corr_hat_tmp, ws.g_tmp);
   double g_sum[kSymComponents]{};
   sumFieldsImpl<Exec, kSymComponents>(ws.g_tmp, nullptr, g_sum);
   MPI_Allreduce(MPI_IN_PLACE, g_sum, kSymComponents, MPI_DOUBLE, MPI_SUM, comm);
@@ -555,15 +577,9 @@ void solveNewtonKrylovImpl(
     MPI_Allreduce(MPI_IN_PLACE, vd_sums, 2 * kSymComponents, MPI_DOUBLE,
                   MPI_SUM, comm);
 
-    for (int a = 0; a < kSymComponents; ++a) {
-      const auto idx = static_cast<std::size_t>(a);
-      fft.forward(ws.tau_tmp[idx], ws.tau_hat_tmp[idx]);
-    }
+    forwardSix(fft, ws.tau_tmp, ws.tau_hat_tmp);
     green_op.applyOperator(ws.tau_hat_tmp, ws.corr_hat_tmp);
-    for (int a = 0; a < kSymComponents; ++a) {
-      const auto idx = static_cast<std::size_t>(a);
-      fft.inverse(ws.corr_hat_tmp[idx], ws.g_tmp[idx]);
-    }
+    inverseSix(fft, ws.corr_hat_tmp, ws.g_tmp);
 
     double jg_sum[kSymComponents]{};
     sumFieldsImpl<Exec, kSymComponents>(ws.g_tmp, nullptr, jg_sum);
@@ -610,15 +626,9 @@ void solveNewtonKrylovImpl(
       core::collectiveGuard(mpi_comm, "MechanicsCell::solveNewton",
                              [&] { law.stress(ws.trial, ws.sigma_tmp); });
       assembleTauImpl<Exec>(lambda0, mu0, ws.trial, ws.sigma_tmp, ws.tau_tmp);
-      for (int a = 0; a < kSymComponents; ++a) {
-        const auto idx = static_cast<std::size_t>(a);
-        fft.forward(ws.tau_tmp[idx], ws.tau_hat_tmp[idx]);
-      }
+      forwardSix(fft, ws.tau_tmp, ws.tau_hat_tmp);
       green_op.applyOperator(ws.tau_hat_tmp, ws.corr_hat_tmp);
-      for (int a = 0; a < kSymComponents; ++a) {
-        const auto idx = static_cast<std::size_t>(a);
-        fft.inverse(ws.corr_hat_tmp[idx], ws.g_tmp[idx]);
-      }
+      inverseSix(fft, ws.corr_hat_tmp, ws.g_tmp);
       double tr_sums[3 * kSymComponents]{};
       sumFieldsImpl<Exec, 2 * kSymComponents>(ws.trial, &ws.sigma_tmp,
                                                 tr_sums);
@@ -664,10 +674,7 @@ void solveNewtonKrylovImpl(
     }
   }
 
-  for (int a = 0; a < kSymComponents; ++a) {
-    const auto idx = static_cast<std::size_t>(a);
-    fft.forward(eps[idx], eps_hat[idx]);
-  }
+  forwardSix(fft, eps, eps_hat);
 }
 
 /// The v1 Newton driver's tangent-constancy floor (the D13 homogeneous
@@ -1549,10 +1556,9 @@ void MechanicsCell::setMacroLoad(const MacroLoad& load) {
   });
   for (int a = 0; a < kSymComponents; ++a) {
     const auto idx = static_cast<std::size_t>(a);
-    Field<double>& xa = eps_[idx];
-    detail::FieldOps::fill(xa, E_cur_[idx]);
-    fft_->forward(xa, eps_hat_[idx]);
+    detail::FieldOps::fill(eps_[idx], E_cur_[idx]);
   }
+  forwardSix(*fft_, eps_, eps_hat_);
 
   if (anderson_) {
     anderson_->reset();
@@ -1594,8 +1600,8 @@ void MechanicsCell::setMacroStrain(
     for (int a = 0; a < kSymComponents; ++a) {
       const auto idx = static_cast<std::size_t>(a);
       detail::FieldOps::fill(eps_[idx], E_cur_[idx]);
-      fft_->forward(eps_[idx], eps_hat_[idx]);
     }
+    forwardSix(*fft_, eps_, eps_hat_);
   }
   if (anderson_) {
     anderson_->reset();
@@ -1694,9 +1700,7 @@ bool MechanicsCell::solveNewton(int max_iter, double eta_tol,
     });
   });
 
-  for (int a = 0; a < kSymComponents; ++a) {
-    fft_->forward(eps_[a], eps_hat_[a]);
-  }
+  forwardSix(*fft_, eps_, eps_hat_);
 
   std::vector<Field<double>> tangent;
   tangent.reserve(static_cast<std::size_t>(kTangentComponents));
@@ -1813,9 +1817,7 @@ bool MechanicsCell::solveNewton(int max_iter, double eta_tol,
         }
       });
 
-      for (int a = 0; a < kSymComponents; ++a) {
-        fft_->inverse(corr_hat_[a], g_eps_[a]);
-      }
+      inverseSix(*fft_, corr_hat_, g_eps_);
       for (int a = 0; a < kSymComponents; ++a) {
         Field<double>& xa = eps_[static_cast<std::size_t>(a)];
         const Field<double>& da = g_eps_[static_cast<std::size_t>(a)];
@@ -1823,9 +1825,7 @@ bool MechanicsCell::solveNewton(int max_iter, double eta_tol,
           xa.host(c.i, c.j, c.k) += da.host(c.i, c.j, c.k);
         });
       }
-      for (int a = 0; a < kSymComponents; ++a) {
-        fft_->forward(eps_[a], eps_hat_[a]);
-      }
+      forwardSix(*fft_, eps_, eps_hat_);
       continue;
     }
 
@@ -1889,9 +1889,7 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
       }
     });
   });
-  for (int a = 0; a < kSymComponents; ++a) {
-    fft_->forward(eps_[a], eps_hat_[a]);
-  }
+  forwardSix(*fft_, eps_, eps_hat_);
 
   for (int it = 0; it < max_iter; ++it) {
     assemblePolarisation();
@@ -1950,9 +1948,7 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
     applyOperatorWithEMode();
 
     if (anderson_) {
-      for (int a = 0; a < kSymComponents; ++a) {
-        fft_->inverse(eps_hat_[a], g_eps_[a]);
-      }
+      inverseSix(*fft_, eps_hat_, g_eps_);
       detail::dispatchExec(execOf(residency), [&](auto tag) {
         computeFpResidualImpl<typename decltype(tag)::type>(
             g_eps_, eps_, fp_residual_);
@@ -1969,13 +1965,9 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
         fs.push_back(&fp_residual_[static_cast<std::size_t>(a)]);
       }
       anderson_->step(xs, gs, fs);
-      for (int a = 0; a < kSymComponents; ++a) {
-        fft_->forward(eps_[a], eps_hat_[a]);
-      }
+      forwardSix(*fft_, eps_, eps_hat_);
     } else {
-      for (int a = 0; a < kSymComponents; ++a) {
-        fft_->inverse(eps_hat_[a], eps_[a]);
-      }
+      inverseSix(*fft_, eps_hat_, eps_);
     }
   }
 
@@ -2081,9 +2073,7 @@ void MechanicsCell::applyOperatorWithEMode() {
  * `forward` (docs/DESIGN_R2C.md D3).
  */
 void MechanicsCell::runFftPair() {
-  for (int a = 0; a < kSymComponents; ++a) {
-    fft_->forward(tau_[a], tau_hat_[a]);
-  }
+  forwardSix(*fft_, tau_, tau_hat_);
 }
 
 /**

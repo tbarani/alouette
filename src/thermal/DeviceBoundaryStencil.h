@@ -54,15 +54,21 @@ class BoundaryStencil {
   /// \param output Resident destination.
   void lift(Field<double>& output) const;
 
+  /// \brief Access cached resident conductivity slab.
+  /// \return Const reference to the internal conductivity field.
+  const Field<double>& conductivity() const noexcept { return conductivity_; }
+
  private:
   using View = RealView<Exec>;
   void check(const Field<double>& field) const;
   void evaluate(const Field<double>* input, Field<double>& output) const;
+  void rebuildCoefficients();
 
   core::BoundaryGrid grid_;
   thermal::BoundaryData faces_;
   Field<double> conductivity_;
   View k_halos_, u_halos_;
+  View w_west_, w_south_, w_north_halo_, w_bc_, diag_;
   PhysicalRows<Exec> rows_;
 };
 

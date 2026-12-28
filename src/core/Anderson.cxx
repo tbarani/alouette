@@ -7,6 +7,7 @@
  */
 #include "alouette/core/Anderson.h"
 #include "alouette/core/Collective.h"
+#include "ExecSpace.h"
 #include "FieldAccess.h"
 #include "FieldOps.h"
 #include "MpiComm.h"
@@ -42,74 +43,177 @@ constexpr int kFusedHistory = 5;   // Both cell solvers use AA(5).
 constexpr int kFusedComponents = 6;
 using Rows = Kokkos::Array<const double*, kFusedHistory * kFusedComponents>;
 
-struct FusedGram {
-  using value_type = double[];
-  int value_count, history;
-  std::size_t cells;
+template <class Exec>
+using Policy1D = Kokkos::RangePolicy<Exec, Kokkos::IndexType<std::size_t>>;
+
+struct FusedSumSquares {
+  int d;
+  Kokkos::Array<const double*, kFusedComponents> fields{};
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t cell,
+                                         double& sum) const {
+    for (int ax = 0; ax < d; ++ax) {
+      const double v = fields[static_cast<std::size_t>(ax)][cell];
+      sum += v * v;
+    }
+  }
+};
+
+struct FusedCopyHistory {
+  int d;
+  Kokkos::Array<const double*, kFusedComponents> src_g{};
+  Kokkos::Array<const double*, kFusedComponents> src_f{};
+  Kokkos::Array<double*, kFusedComponents> dst_g{};
+  Kokkos::Array<double*, kFusedComponents> dst_f{};
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t cell) const {
+    for (int ax = 0; ax < d; ++ax) {
+      const std::size_t ad = static_cast<std::size_t>(ax);
+      dst_g[ad][cell] = src_g[ad][cell];
+      dst_f[ad][cell] = src_f[ad][cell];
+    }
+  }
+};
+
+struct GramRowSum {
+  double v[kFusedHistory - 1];
+};
+
+struct FusedGramRow {
+  using value_type = GramRowSum;
+  int d;
+  int n_new;
   Rows residual;
-  KOKKOS_INLINE_FUNCTION void operator()(std::size_t j, double* out) const {
-    const auto axis = j / cells, cell = j % cells;
-    const auto row = axis * history;
-    double sample[kFusedHistory];
-    for (int a = 0; a < history; ++a) sample[a] = residual[row + a][cell];
-    int p = 0;
-    for (int a = 0; a < history; ++a)
-      for (int b = a; b < history; ++b) out[p++] += sample[a] * sample[b];
+  KOKKOS_INLINE_FUNCTION void init(value_type& dst) const {
+    for (int p = 0; p < kFusedHistory - 1; ++p) dst.v[p] = 0.0;
+  }
+  KOKKOS_INLINE_FUNCTION void join(value_type& dst,
+                                   const value_type& src) const {
+    for (int p = 0; p < n_new; ++p) dst.v[p] += src.v[p];
+  }
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t cell,
+                                         value_type& out) const {
+    for (int ax = 0; ax < d; ++ax) {
+      const std::size_t row =
+          static_cast<std::size_t>(ax) * static_cast<std::size_t>(kFusedHistory);
+      const double f0 = residual[row][cell];
+      for (int p = 0; p < n_new; ++p) {
+        out.v[p] += f0 * residual[row + static_cast<std::size_t>(p + 1)][cell];
+      }
+    }
   }
 };
 
 struct FusedMix {
+  int d;
   Rows image;
   Kokkos::Array<double*, kFusedComponents> iterate;
   Kokkos::Array<double, kFusedHistory> coefficient;
-  std::size_t cells;
   int history;
-  KOKKOS_INLINE_FUNCTION void operator()(std::size_t j) const {
-    const auto axis = j / cells, cell = j % cells;
-    const auto row = axis * history;
-    double value = 0.0;
-    for (int a = 0; a < history; ++a) value += coefficient[a] * image[row + a][cell];
-    iterate[axis][cell] = value;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t cell) const {
+    for (int ax = 0; ax < d; ++ax) {
+      const std::size_t ad = static_cast<std::size_t>(ax);
+      const std::size_t row = ad * static_cast<std::size_t>(kFusedHistory);
+      double value = 0.0;
+      for (int a = 0; a < history; ++a) {
+        value += coefficient[static_cast<std::size_t>(a)] *
+                 image[row + static_cast<std::size_t>(a)][cell];
+      }
+      iterate[ad][cell] = value;
+    }
   }
 };
 
 template <class Exec>
-void fusedGramImpl(int d, int k, std::size_t cells,
-                     const std::vector<std::vector<Field<double>>>& hist_f,
-                     const std::vector<int>& slots, std::vector<double>& packed) {
-  FusedGram op{k * (k + 1) / 2, k, cells, {}};
+double fusedSumSquaresImpl(int d, std::size_t cells,
+                           const std::vector<Field<double>*>& residual) {
+  FusedSumSquares op{d, {}};
   for (int ax = 0; ax < d; ++ax) {
+    op.fields[static_cast<std::size_t>(ax)] =
+        detail::FieldAccess::view<Exec>(*residual[static_cast<std::size_t>(ax)],
+                                        true)
+            .data();
+  }
+  double sum = 0.0;
+  const Exec exec;
+  Kokkos::parallel_reduce("Anderson residual norm2",
+                          Policy1D<Exec>(exec, 0, cells), op, sum);
+  return sum;
+}
+
+template <class Exec>
+void fusedCopyHistoryImpl(int d, std::size_t cells,
+                          const std::vector<Field<double>*>& g_of_x,
+                          const std::vector<Field<double>*>& residual,
+                          std::vector<Field<double>>& dst_g,
+                          std::vector<Field<double>>& dst_f) {
+  FusedCopyHistory op{d, {}, {}, {}, {}};
+  for (int ax = 0; ax < d; ++ax) {
+    const std::size_t ad = static_cast<std::size_t>(ax);
+    op.src_g[ad] = detail::FieldAccess::view<Exec>(*g_of_x[ad], true).data();
+    op.src_f[ad] = detail::FieldAccess::view<Exec>(*residual[ad], true).data();
+    op.dst_g[ad] = detail::FieldAccess::view<Exec>(dst_g[ad], false).data();
+    op.dst_f[ad] = detail::FieldAccess::view<Exec>(dst_f[ad], false).data();
+  }
+  const Exec exec;
+  Kokkos::parallel_for("Anderson copy history",
+                       Policy1D<Exec>(exec, 0, cells), op);
+  for (int ax = 0; ax < d; ++ax) {
+    const std::size_t ad = static_cast<std::size_t>(ax);
+    detail::FieldAccess::markWritten<Exec>(dst_g[ad]);
+    detail::FieldAccess::markWritten<Exec>(dst_f[ad]);
+  }
+}
+
+template <class Exec>
+void fusedGramRowImpl(int d, int k, std::size_t cells,
+                      const std::vector<std::vector<Field<double>>>& hist_f,
+                      const std::vector<int>& slots,
+                      std::vector<double>& row_local) {
+  const int n_new = k - 1;
+  FusedGramRow op{d, n_new, {}};
+  for (int ax = 0; ax < d; ++ax) {
+    const std::size_t ad = static_cast<std::size_t>(ax);
+    const std::size_t base = ad * static_cast<std::size_t>(kFusedHistory);
     for (int a = 0; a < k; ++a) {
-      op.residual[ax * k + a] = detail::FieldAccess::view<Exec>(hist_f[slots[a]][ax], true).data();
+      op.residual[base + static_cast<std::size_t>(a)] =
+          detail::FieldAccess::view<Exec>(
+              hist_f[static_cast<std::size_t>(slots[static_cast<std::size_t>(a)])][ad],
+              true)
+              .data();
     }
   }
-  std::array<double, kFusedHistory * (kFusedHistory + 1) / 2> triangle{};
-  Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(triangle.data(),
-                                                                           op.value_count);
+  GramRowSum sum{};
   const Exec exec;
-  Kokkos::parallel_reduce("Anderson Gram", detail::RangePolicy<Exec>(exec, 0, cells * d), op,
-                          output);
-  int p = 0;
-  for (int a = 0; a < k; ++a) {
-    for (int b = a; b < k; ++b) packed[static_cast<std::size_t>(a * k + b)] = triangle[p++];
+  Kokkos::parallel_reduce("Anderson Gram row", Policy1D<Exec>(exec, 0, cells),
+                          op, sum);
+  for (int p = 0; p < n_new; ++p) {
+    row_local[static_cast<std::size_t>(p)] = sum.v[p];
   }
 }
 
 template <class Exec>
 void fusedMixImpl(int d, int k, std::size_t cells,
-                    const std::vector<std::vector<Field<double>>>& hist_g,
-                    const std::vector<int>& slots, const std::vector<double>& sol,
-                    const std::vector<Field<double>*>& iterate) {
-  FusedMix op{{}, {}, {}, cells, k};
-  for (int a = 0; a < k; ++a) op.coefficient[a] = sol[static_cast<std::size_t>(a)];
+                  const std::vector<std::vector<Field<double>>>& hist_g,
+                  const std::vector<int>& slots, const std::vector<double>& sol,
+                  const std::vector<Field<double>*>& iterate) {
+  FusedMix op{d, {}, {}, {}, k};
+  for (int a = 0; a < k; ++a) {
+    op.coefficient[static_cast<std::size_t>(a)] =
+        sol[static_cast<std::size_t>(a)];
+  }
   for (int ax = 0; ax < d; ++ax) {
-    op.iterate[ax] = detail::FieldAccess::view<Exec>(*iterate[ax], false).data();
+    const std::size_t ad = static_cast<std::size_t>(ax);
+    op.iterate[ad] = detail::FieldAccess::view<Exec>(*iterate[ad], false).data();
+    const std::size_t base = ad * static_cast<std::size_t>(kFusedHistory);
     for (int a = 0; a < k; ++a) {
-      op.image[ax * k + a] = detail::FieldAccess::view<Exec>(hist_g[slots[a]][ax], true).data();
+      op.image[base + static_cast<std::size_t>(a)] =
+          detail::FieldAccess::view<Exec>(
+              hist_g[static_cast<std::size_t>(slots[static_cast<std::size_t>(a)])][ad],
+              true)
+              .data();
     }
   }
   const Exec exec;
-  Kokkos::parallel_for("Anderson mix", detail::RangePolicy<Exec>(exec, 0, cells * d), op);
+  Kokkos::parallel_for("Anderson mix", Policy1D<Exec>(exec, 0, cells), op);
   for (auto* f : iterate) detail::FieldAccess::markWritten<Exec>(*f);
 }
 
@@ -302,8 +406,9 @@ Anderson::Anderson(int nx, int ny, int nz, int d, int m_history, void* mpi_comm,
   // steady-state step allocates no slab and no dense scratch.
   head_ = m_ - 1;
   const std::size_t mm = static_cast<std::size_t>(m_);
-  packed_.assign(mm * mm, 0.0);
-  gram_.assign(mm * mm, 0.0);
+  gram_cache_.assign(mm * mm, 0.0);
+  row_local_.assign(mm, 0.0);
+  row_global_.assign(mm, 0.0);
   const std::size_t nn = mm + 1;
   kkt_orig_.assign(nn * nn, 0.0);
   kkt_.assign(nn * nn, 0.0);
@@ -343,6 +448,8 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
                       const std::vector<Field<double>*>& residual) {
   // Pack the preflight verdict with the local norm to keep one collective
   // on the successful path. Refuse everywhere before changing history.
+  const auto kind = residency_ == FieldResidency::Host ? ExecutionKind::Host
+                                                       : ExecutionKind::Device;
   std::array<double, 2> local{};
   std::string reason;
   try {
@@ -353,14 +460,20 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
       if (std::find(iterate.begin(), it, *it) != it)
         throw std::invalid_argument("Anderson::step: iterate components must be distinct");
     }
-    const auto kind = residency_ == FieldResidency::Host ? ExecutionKind::Host
-                                                         : ExecutionKind::Device;
     detail::dispatchExec(kind, [&](auto tag) {
       using Exec = typename decltype(tag)::type;
       for (const auto* operands : {&iterate, &g_of_x, &residual})
         for (const auto* field : *operands) detail::FieldAccess::check<Exec>(*field);
     });
-    for (const auto* f : residual) local[0] += detail::FieldOps::sumSquares(*f);
+    if (d_ <= kFusedComponents) {
+      const std::size_t cells = residual[0]->size();
+      detail::dispatchExec(kind, [&](auto tag) {
+        local[0] =
+            fusedSumSquaresImpl<typename decltype(tag)::type>(d_, cells, residual);
+      });
+    } else {
+      for (const auto* f : residual) local[0] += detail::FieldOps::sumSquares(*f);
+    }
   } catch (const std::exception& error) {
     reason = error.what();
     local[1] = 1.0;
@@ -383,8 +496,20 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
   // allocated or freed. The logical order is newest-first: logical j lives at
   // (head_ - j + m_) % m_.
   head_ = (head_ + 1) % m_;
-  copyIntoHistory(g_of_x, hist_g_[static_cast<std::size_t>(head_)]);
-  copyIntoHistory(residual, hist_f_[static_cast<std::size_t>(head_)]);
+  const std::size_t head_idx = static_cast<std::size_t>(head_);
+  if (d_ <= kFusedComponents) {
+    const std::size_t cells = g_of_x[0]->size();
+    detail::dispatchExec(kind, [&](auto tag) {
+      fusedCopyHistoryImpl<typename decltype(tag)::type>(
+          d_, cells, g_of_x, residual, hist_g_[head_idx], hist_f_[head_idx]);
+    });
+  } else {
+    copyIntoHistory(g_of_x, hist_g_[head_idx]);
+    copyIntoHistory(residual, hist_f_[head_idx]);
+  }
+  // Diagonal entry <f_head_, f_head_> is already globally reduced.
+  const std::size_t mm = static_cast<std::size_t>(m_);
+  gram_cache_[head_idx * mm + head_idx] = norm2;
 
   // The newest entry is live; older ones age out at m().
   live_ = std::min(live_ + 1, m_);
@@ -423,11 +548,12 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
  * reduced globally. The logical index a is newest-first; `slot(a)` maps it to
  * the circular history.
  *
- * Only the upper triangle of the local Gram block is accumulated, then
- * mirrored before the ONE packed MPI_Allreduce: the products are commutative,
- * so G_ba is bitwise identical to G_ab and the reduction payload is unchanged.
- * The dense scratch is owned by the accelerator (sized for m() at
- * construction), so a steady-state mix allocates nothing. A singular KKT solve,
+ * Only the (k - 1) new inner products between the newest residual and the
+ * surviving live entries are accumulated and reduced in one MPI_Allreduce; the
+ * diagonal comes from step()'s already-reduced norm2 and all older pairs are
+ * reused from `gram_cache_`. The dense scratch is owned by the accelerator
+ * (sized for m() at construction), so a steady-state mix allocates nothing. A
+ * singular KKT solve,
  * or one whose backward error exceeds `kKktBackwardTolerance`, falls back to
  * alpha = (1, 0, ..., 0), the newest g(x) alone. The backward-error check is
  * the scale-aware conditioning guard: a hard rank floor on the Gram was
@@ -439,53 +565,59 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
  */
 void Anderson::mix(const std::vector<Field<double>*>& iterate) {
   const int k = live_;
+  const int n_new = k - 1;
   const std::size_t k_size = static_cast<std::size_t>(k);
-  const std::size_t kk = k_size * k_size;
+  const std::size_t mm = static_cast<std::size_t>(m_);
   MPI_Comm comm = toMpiComm(comm_);
 
-  // Packed local Gram partial sums, entry (a, b) at index a*k + b. Only the
-  // upper triangle is accumulated; the lower triangle is mirrored before the
-  // collective because the products are commutative.
-  std::fill(packed_.begin(), packed_.begin() + kk, 0.0);
+  // Only the (k - 1) inner products between the newest residual f_{slot(0)} and
+  // the surviving live entries f_{slot(1..k-1)} are new. The diagonal
+  // <f_{slot(0)}, f_{slot(0)}> was filled from step()'s norm2, and every pair
+  // among slot(1..k-1) is already globally reduced in gram_cache_.
+  std::fill_n(row_local_.begin(), n_new, 0.0);
   const auto kind = residency_ == FieldResidency::Host ? ExecutionKind::Host
                                                        : ExecutionKind::Device;
   const bool fused = k <= kFusedHistory && d_ <= kFusedComponents;
   std::vector<int> slots(k_size);
   for (int a = 0; a < k; ++a) slots[static_cast<std::size_t>(a)] = slot(a);
+  const std::size_t s0 = static_cast<std::size_t>(slots[0]);
 
   if (fused) {
     const auto cells = hist_f_[0][0].size();
     detail::dispatchExec(kind, [&](auto tag) {
-      fusedGramImpl<typename decltype(tag)::type>(d_, k, cells, hist_f_, slots, packed_);
+      fusedGramRowImpl<typename decltype(tag)::type>(d_, k, cells, hist_f_,
+                                                     slots, row_local_);
     });
   } else {
     for (int ax = 0; ax < d_; ++ax) {
       const std::size_t ad = static_cast<std::size_t>(ax);
-      const auto field = [&](std::size_t j) -> const Field<double>& {
-        return hist_f_[static_cast<std::size_t>(slots[j])][ad];
-      };
-      for (std::size_t a = 0; a < k_size; ++a) {
-        for (std::size_t b = a; b < k_size; b += 2) {
-          if (b + 1 < k_size) {
-            const auto sums = detail::FieldOps::dotPair(field(a), field(b), field(b + 1));
-            packed_[a * k_size + b] += sums[0];
-            packed_[a * k_size + b + 1] += sums[1];
-          } else {
-            packed_[a * k_size + b] += (a == b)
-                ? detail::FieldOps::sumSquares(field(a))
-                : detail::FieldOps::dot(field(a), field(b));
-          }
+      const Field<double>& f0 = hist_f_[s0][ad];
+      for (int b = 1; b < k; b += 2) {
+        const std::size_t sb =
+            static_cast<std::size_t>(slots[static_cast<std::size_t>(b)]);
+        if (b + 1 < k) {
+          const std::size_t sb1 =
+              static_cast<std::size_t>(slots[static_cast<std::size_t>(b + 1)]);
+          const auto sums =
+              detail::FieldOps::dotPair(f0, hist_f_[sb][ad], hist_f_[sb1][ad]);
+          row_local_[static_cast<std::size_t>(b - 1)] += sums[0];
+          row_local_[static_cast<std::size_t>(b)] += sums[1];
+        } else {
+          row_local_[static_cast<std::size_t>(b - 1)] +=
+              detail::FieldOps::dot(f0, hist_f_[sb][ad]);
         }
       }
     }
   }
-  for (std::size_t a = 0; a < k_size; ++a) {
-    for (std::size_t b = a + 1; b < k_size; ++b) {
-      packed_[b * k_size + a] = packed_[a * k_size + b];
-    }
-  }
-  MPI_Allreduce(packed_.data(), gram_.data(), static_cast<int>(kk), MPI_DOUBLE,
+  MPI_Allreduce(row_local_.data(), row_global_.data(), n_new, MPI_DOUBLE,
                 MPI_SUM, comm);
+  for (int b = 1; b < k; ++b) {
+    const std::size_t sb =
+        static_cast<std::size_t>(slots[static_cast<std::size_t>(b)]);
+    const double val = row_global_[static_cast<std::size_t>(b - 1)];
+    gram_cache_[s0 * mm + sb] = val;
+    gram_cache_[sb * mm + s0] = val;
+  }
 
   // Assemble [G e; e^T 0] and [0; ...; 0; 1] into the preallocated row-major
   // buffer. `sol_` holds the right-hand side, then the solution: alpha =
@@ -501,8 +633,10 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
   std::fill(kkt_.begin(), kkt_.begin() + nn, 0.0);
   std::fill(sol_.begin(), sol_.begin() + n_size, 0.0);
   for (std::size_t a = 0; a < k_size; ++a) {
+    const std::size_t sa = static_cast<std::size_t>(slots[a]);
     for (std::size_t b = 0; b < k_size; ++b) {
-      kkt_[a * n_size + b] = gram_[a * k_size + b];
+      const std::size_t sb = static_cast<std::size_t>(slots[b]);
+      kkt_[a * n_size + b] = gram_cache_[sa * mm + sb];
     }
     kkt_[a * n_size + k_size] = 1.0;  // e column
     kkt_[k_size * n_size + a] = 1.0;  // e^T row

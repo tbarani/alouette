@@ -14,6 +14,7 @@
 #include "../assembly/SpectralDeviceHooks.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/Collective.h"
+#include "../core/FieldAccess.h"
 #include "../core/MpiComm.h"
 #include "alouette/io/Checkpoint.h"
 #include "alouette/io/RunManifest.h"
@@ -138,6 +139,86 @@ void validateStepArgs(void* mpi_comm, bool distributed_cuda,
   } else {
     check();
   }
+}
+
+void ensureBarrierSumScratch(detail::StepOpsBase& ops, int nx, int ny, int nz,
+                             FieldResidency residency) {
+  if (!ops.barrier_sum_scratch.empty() || ops.bulk_laws.empty()) {
+    return;
+  }
+  bool need_any = false;
+  for (const auto& law : ops.bulk_laws) {
+    if (law.kind == BulkEnergyKind::MultiPhaseBarrier && law.n_fields >= 3) {
+      need_any = true;
+      break;
+    }
+  }
+  if (!need_any) {
+    return;
+  }
+  ops.barrier_sum_scratch.reserve(ops.bulk_laws.size());
+  for (std::size_t b = 0; b < ops.bulk_laws.size(); ++b) {
+    const auto& law = ops.bulk_laws[b];
+    const bool live =
+        law.kind == BulkEnergyKind::MultiPhaseBarrier && law.n_fields >= 3;
+    ops.barrier_sum_scratch.emplace_back(
+        "barrier_sum_" + std::to_string(b), live ? nx : 0, live ? ny : 0,
+        live ? nz : 0, residency);
+  }
+}
+
+detail::ConstFieldPack buildFieldPack(const std::vector<Field<double>>& ubl,
+                                      ExecutionKind exec) {
+  detail::ConstFieldPack pack{};
+  pack.n_fields = static_cast<int>(ubl.size());
+  pack.n_cells = ubl.empty() ? 0 : ubl[0].size();
+  detail::dispatchExec(exec, [&](auto tag) {
+    using Exec = typename decltype(tag)::type;
+    for (std::size_t a = 0; a < ubl.size(); ++a) {
+      pack.ptrs[a] = detail::FieldAccess::view<Exec>(ubl[a], true).data();
+    }
+  });
+  return pack;
+}
+
+std::vector<const double*> populateBarrierSums(
+    detail::StepOpsBase& ops, const detail::ConstFieldPack& pack,
+    std::size_t n_cells, ExecutionKind exec) {
+  std::vector<const double*> ptrs(ops.bulk_laws.size(), nullptr);
+  if (ops.barrier_sum_scratch.empty() || n_cells == 0) {
+    return ptrs;
+  }
+  detail::dispatchExec(exec, [&](auto tag) {
+    using Exec = typename decltype(tag)::type;
+    for (std::size_t b = 0; b < ops.bulk_laws.size(); ++b) {
+      const auto& law = ops.bulk_laws[b];
+      if (law.kind == BulkEnergyKind::MultiPhaseBarrier && law.n_fields >= 3) {
+        auto bv =
+            detail::FieldAccess::view<Exec>(ops.barrier_sum_scratch[b], false);
+        detail::evalBarrierSumSquaresPack<Exec>(law, pack, bv.data(), n_cells);
+        ptrs[b] = bv.data();
+      }
+    }
+  });
+  return ptrs;
+}
+
+void evalGroupedDensityNoFence(
+    const detail::ReactionGroupPackPod& group,
+    const std::vector<detail::BulkLawPod>& bulk_laws,
+    const detail::ConstFieldPack& pack,
+    const std::vector<const double*>& barrier_sum_ptrs, Field<double>& out,
+    ExecutionKind exec) {
+  detail::dispatchExec(exec, [&](auto tag) {
+    using Exec = typename decltype(tag)::type;
+    auto out_v = detail::FieldAccess::view<Exec>(out, false);
+    if (out.size() > 0) {
+      detail::evalDensityGroupPack<Exec>(group, bulk_laws, pack, out_v.data(),
+                                         out.size(), true,
+                                         barrier_sum_ptrs.data(), false);
+    }
+    detail::FieldAccess::markWritten<Exec>(out);
+  });
 }
 
 }  // namespace
@@ -661,11 +742,26 @@ void StabilizedSemiImplicit::advance(double h, double t) {
 
 void StabilizedSemiImplicit::forwardState() {
   const int nf = nFields();
-  for (int a = 0; a < nf; ++a) {
-    // The LIVE state goes in directly: FieldFft::forwardUnchecked is read-only
-    // on its real input (stages into scratch for r2c and embeds for c2c).
-    forward(u_[a], uhat_[a]);
+  if (nf == 0) {
+    return;
   }
+  if (nf == 1) {
+    // Single-field fast path: avoid batch vector allocation and span dispatch.
+    forward(u_[0], uhat_[0]);
+    return;
+  }
+  std::vector<const Field<double>*> ins;
+  std::vector<Spectrum*> outs;
+  ins.reserve(static_cast<std::size_t>(nf));
+  outs.reserve(static_cast<std::size_t>(nf));
+  for (int a = 0; a < nf; ++a) {
+    // The LIVE state goes in directly: FieldFft::forwardBatchUnchecked is
+    // read-only on its real inputs.
+    ins.push_back(&u_[static_cast<std::size_t>(a)]);
+    outs.push_back(&uhat_[static_cast<std::size_t>(a)]);
+  }
+  step_ops_->executed_forwards += static_cast<std::size_t>(nf);
+  step_ops_->fft.forwardBatchUnchecked(ins, outs);
 }
 
 void StabilizedSemiImplicit::forward(const Field<double>& in, Spectrum& out) const {
@@ -704,16 +800,39 @@ void StabilizedSemiImplicit::computeNhat(double t) {
   const int nz = snz();
 
   // Band-limited copies used to evaluate the nonlinear term.
-  for (int a = 0; a < nf; ++a) {
-    step_ops_->copyFiltered(uhat_[a], *work_hat_, dealias_);
-    inverse(*work_hat_, ubl_[a]);
-
-    // Derivatives of the SAME band-limited field the model is shown, taken from
-    // the already-dealiased spectrum in work_hat_ (read-only here). Computing
-    // them from ubl_ instead would reintroduce the aliasing that the filter
-    // just removed.
-    if (need_derivs_) {
-      computeDerivs(a, *work_hat_);
+  if (!need_derivs_ && !dealias_) {
+    if (nf == 1) {
+      inverse(uhat_[0], ubl_[0]);
+    } else if (nf > 1) {
+      std::vector<const Spectrum*> ins;
+      std::vector<Field<double>*> outs;
+      ins.reserve(static_cast<std::size_t>(nf));
+      outs.reserve(static_cast<std::size_t>(nf));
+      for (int a = 0; a < nf; ++a) {
+        ins.push_back(&uhat_[static_cast<std::size_t>(a)]);
+        outs.push_back(&ubl_[static_cast<std::size_t>(a)]);
+      }
+      step_ops_->executed_inverses += ins.size();
+      step_ops_->fft.inverseBatchUnchecked(ins, outs);
+    }
+  } else {
+    for (int a = 0; a < nf; ++a) {
+      if (dealias_) {
+        step_ops_->copyFiltered(uhat_[a], *work_hat_, true);
+        inverse(*work_hat_, ubl_[a]);
+        // Derivatives of the SAME band-limited field the model is shown, taken from
+        // the already-dealiased spectrum in work_hat_ (read-only here). Computing
+        // them from ubl_ instead would reintroduce the aliasing that the filter
+        // just removed.
+        if (need_derivs_) {
+          computeDerivs(a, *work_hat_);
+        }
+      } else {
+        inverse(uhat_[a], ubl_[a]);
+        if (need_derivs_) {
+          computeDerivs(a, uhat_[a]);
+        }
+      }
     }
   }
 
@@ -737,6 +856,21 @@ void StabilizedSemiImplicit::computeNhat(double t) {
         cudaGuard("equation stage inputs", prepare_stage);
       }
     }
+    const detail::ConstFieldPack pack =
+        prepared_stage ? stage : buildFieldPack(ubl_, execution());
+    ensureBarrierSumScratch(*step_ops_, lnx(), lny(), lnz(),
+                            step_ops_->residency());
+    const std::size_t n_cells = ubl_.empty() ? 0 : ubl_[0].size();
+    const std::vector<const double*> barrier_sum_ptrs =
+        populateBarrierSums(*step_ops_, pack, n_cells, execution());
+
+    std::vector<int> single_group_slots;
+    std::vector<const Field<double>*> single_in_ptrs;
+    std::vector<Spectrum*> single_out_ptrs;
+    single_group_slots.reserve(static_cast<std::size_t>(nf));
+    single_in_ptrs.reserve(static_cast<std::size_t>(nf));
+    single_out_ptrs.reserve(static_cast<std::size_t>(nf));
+
     for (int a = 0; a < nf; ++a) {
       if (caps_[static_cast<std::size_t>(a)].frozen) {
         continue;
@@ -745,28 +879,54 @@ void StabilizedSemiImplicit::computeNhat(double t) {
       const double reference = step_ops_->transport_reference[a];
       if (g_count == 0 && reference == 0.0) {
         step_ops_->zeroSpectrum(nhat_[a]);
-      }
-      const int g_begin = step_ops_->slot_group_offset[a];
-      for (int g = 0; g < g_count; ++g) {
-        const auto& group =
-            step_ops_->density_groups[static_cast<std::size_t>(g_begin + g)];
-        if (prepared_stage) {
-          detail::evalAssembledDensityGroup(group, step_ops_->bulk_laws, stage, nloc_[a],
-                                            execution());
-        } else {
-          detail::evalAssembledDensityGroup(group, step_ops_->bulk_laws,
-                                            ublView(), nloc_[a], execution());
+      } else if (g_count == 1) {
+        const auto& group = step_ops_->density_groups[static_cast<std::size_t>(
+            step_ops_->slot_group_offset[a])];
+        evalGroupedDensityNoFence(group, step_ops_->bulk_laws, pack,
+                                  barrier_sum_ptrs, nloc_[a], execution());
+        single_group_slots.push_back(a);
+        single_in_ptrs.push_back(&nloc_[static_cast<std::size_t>(a)]);
+        single_out_ptrs.push_back(&nhat_[static_cast<std::size_t>(a)]);
+      } else {
+        const int g_begin = step_ops_->slot_group_offset[a];
+        for (int g = 0; g < g_count; ++g) {
+          const auto& group =
+              step_ops_->density_groups[static_cast<std::size_t>(g_begin + g)];
+          evalGroupedDensityNoFence(group, step_ops_->bulk_laws, pack,
+                                    barrier_sum_ptrs, nloc_[a], execution());
+          forward(nloc_[a], *work_hat_);
+          step_ops_->accumulateFilteredScaled(*work_hat_, nhat_[a], dealias_,
+                                              group.const_factor,
+                                              group.k2_factor, g == 0);
         }
-        forward(nloc_[a], *work_hat_);
-        step_ops_->accumulateFilteredScaled(*work_hat_, nhat_[a], dealias_,
-                                            group.const_factor, group.k2_factor,
-                                            g == 0);
+        // The implicit symbol contains -reference*k^2. Compensate once at the
+        // same explicit filter boundary as the nonlinear density, without an FFT.
+        if (reference != 0.0) {
+          step_ops_->accumulateFilteredScaled(uhat_[a], nhat_[a], dealias_, 0.0,
+                                              reference, g_count == 0);
+        }
       }
-      // The implicit symbol contains -reference*k^2. Compensate once at the
-      // same explicit filter boundary as the nonlinear density, without an FFT.
-      if (reference != 0.0) {
-        step_ops_->accumulateFilteredScaled(uhat_[a], nhat_[a], dealias_, 0.0, reference,
-                                            g_count == 0);
+    }
+    if (!single_group_slots.empty()) {
+      if (single_group_slots.size() == 1) {
+        forward(*single_in_ptrs[0], *single_out_ptrs[0]);
+      } else {
+        step_ops_->executed_forwards += single_group_slots.size();
+        step_ops_->fft.forwardBatchUnchecked(single_in_ptrs, single_out_ptrs);
+      }
+      for (int a : single_group_slots) {
+        const auto& group = step_ops_->density_groups[static_cast<std::size_t>(
+            step_ops_->slot_group_offset[a])];
+        const double reference = step_ops_->transport_reference[a];
+        if (dealias_ || group.const_factor != 1.0 || group.k2_factor != 0.0) {
+          step_ops_->accumulateFilteredScaled(nhat_[a], nhat_[a], dealias_,
+                                              group.const_factor,
+                                              group.k2_factor, true);
+        }
+        if (reference != 0.0) {
+          step_ops_->accumulateFilteredScaled(uhat_[a], nhat_[a], dealias_, 0.0,
+                                              reference, false);
+        }
       }
     }
   } else {
@@ -795,13 +955,31 @@ void StabilizedSemiImplicit::computeNhat(double t) {
     }
 
     // Spectral explicit term Nhat_a = P_a . FFT(n_a).
+    std::vector<int> active_slots;
+    std::vector<const Field<double>*> in_ptrs;
+    std::vector<Spectrum*> out_ptrs;
+    active_slots.reserve(static_cast<std::size_t>(nf));
+    in_ptrs.reserve(static_cast<std::size_t>(nf));
+    out_ptrs.reserve(static_cast<std::size_t>(nf));
     for (int a = 0; a < nf; ++a) {
       if (caps_[static_cast<std::size_t>(a)].frozen) {
         continue;
       }
-      forward(nloc_[a], nhat_[a]);
-      applyDealias(nhat_[a]);
-      step_ops_->multiply(nhat_[a], Phat_[a]);
+      active_slots.push_back(a);
+      in_ptrs.push_back(&nloc_[static_cast<std::size_t>(a)]);
+      out_ptrs.push_back(&nhat_[static_cast<std::size_t>(a)]);
+    }
+    if (!active_slots.empty()) {
+      if (active_slots.size() == 1) {
+        forward(*in_ptrs[0], *out_ptrs[0]);
+      } else {
+        step_ops_->executed_forwards += active_slots.size();
+        step_ops_->fft.forwardBatchUnchecked(in_ptrs, out_ptrs);
+      }
+      for (int a : active_slots) {
+        applyDealias(nhat_[a]);
+        step_ops_->multiply(nhat_[a], Phat_[a]);
+      }
     }
   }
 
@@ -938,12 +1116,28 @@ void StabilizedSemiImplicit::computeNhat(double t) {
 
 void StabilizedSemiImplicit::inverseState() {
   const int nf = nFields();
+  if (nf == 1) {
+    if (!caps_[0].frozen) {
+      inverse(uhat_[0], u_[0]);
+    }
+    return;
+  }
+  std::vector<const Spectrum*> ins;
+  std::vector<Field<double>*> outs;
+  ins.reserve(static_cast<std::size_t>(nf));
+  outs.reserve(static_cast<std::size_t>(nf));
   for (int a = 0; a < nf; ++a) {
     if (caps_[static_cast<std::size_t>(a)].frozen) {
       continue;
     }
-    inverse(uhat_[a], u_[a]);
+    ins.push_back(&uhat_[static_cast<std::size_t>(a)]);
+    outs.push_back(&u_[static_cast<std::size_t>(a)]);
   }
+  if (ins.empty()) {
+    return;
+  }
+  step_ops_->executed_inverses += ins.size();
+  step_ops_->fft.inverseBatchUnchecked(ins, outs);
 }
 
 detail::StepOpsBase* StabilizedSemiImplicit::stepOps() noexcept {

@@ -38,6 +38,7 @@ class StepOpsBase {
   std::vector<BoundScalarExprPod> derived_exprs;  ///< Ordered stage derived definitions.
   unsigned stage_derived_mask{0};  ///< Derived slots needed by density groups.
   std::vector<Field<double>> derived_scratch;  ///< Reused pointwise stage slabs.
+  std::vector<Field<double>> barrier_sum_scratch;  ///< Lazily allocated \verbatim sum_j eta_j^2 \endverbatim slabs for multi-phase barriers.
   std::vector<TransportPod> transport_terms;  ///< Ordered flux addends (assembled path).
   double transport_reference[kMaxEquationFields]{};  ///< Explicit compensation magnitude per target.
   int slot_group_offset[kMaxEquationFields]{};  ///< First group index per canonical slot.

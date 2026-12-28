@@ -14,6 +14,8 @@
 #include <hdf5.h>
 #include <mpi.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -79,6 +81,23 @@ void equal(const alouette::StabilizedSemiImplicit& solver,
   require(std::memcmp(solver.field(0).hostData(), expected.data(),
                       expected.size() * sizeof(double)) == 0,
           "field bytes changed unexpectedly");
+}
+
+void checkAbmContinuation(const alouette::StabilizedSemiImplicit& solver,
+                          const std::vector<double>& expected, double time, int nz) {
+  double error = solver.time() == time && solver.field(0).size() == expected.size()
+                     ? 0.0 : std::numeric_limits<double>::infinity();
+  const double* data = solver.field(0).hostData();
+  for (std::size_t i = 0; i < expected.size() && std::isfinite(error); ++i) {
+    const double delta = std::abs(data[i] - expected[i]);
+    error = std::isfinite(delta) ? std::max(error, delta)
+                                 : std::numeric_limits<double>::infinity();
+  }
+  MPI_Allreduce(MPI_IN_PLACE, &error, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  int rank = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  if (rank == 0) std::cout << "ABM restart Nz=" << nz << " max error=" << error << '\n';
+  require(error <= 1e-14, "ABM restart diverged from uninterrupted integration");
 }
 
 void refuses(alouette::StabilizedSemiImplicit& solver,
@@ -193,7 +212,17 @@ void run(int nz) {
     seed(abm_cont);
     for (int n = 0; n < 5; ++n) abm_cont.step();
     saved_restored.step();
-    equal(saved_restored, bytes(abm_cont), abm_cont.time());
+    if (nz == 1) {
+      equal(saved_restored, bytes(abm_cont), abm_cont.time());
+      int rank = 0;
+      MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+      if (rank == 0) std::cout << "ABM restart Nz=1 bit-identical\n";
+    } else {
+      // 3D ABM checkpoints store spectral history in real space (inverse ->
+      // forward roundtrip for rank-count portability), matching
+      // test_phase3_abm_checkpoint.cxx.
+      checkAbmContinuation(saved_restored, bytes(abm_cont), abm_cont.time(), nz);
+    }
   }
 
   AdamsBashforthMoulton loaded(grid, *model, 0.01);

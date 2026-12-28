@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <span>
 
 namespace alouette {
 
@@ -95,6 +96,24 @@ class FieldFft {
    * \param out Real field of shape realShape() and matching residency.
    */
   void inverseUnchecked(const Field<std::complex<double>>& in, Field<double>& out);
+
+  /**
+   * \brief Compute unnormalized forward transforms on pre-validated buffers.
+   * \param ins  Real input fields, each of shape realShape() and matching residency.
+   * \param outs Complex output fields, each of shape spectralShape() and matching residency.
+   * \throws std::invalid_argument If counts mismatch or any pointer is null.
+   */
+  void forwardBatchUnchecked(std::span<const Field<double>* const> ins,
+                             std::span<Field<std::complex<double>>* const> outs);
+
+  /**
+   * \brief Compute 1/N-normalized inverse transforms on pre-validated buffers.
+   * \param ins  Complex input fields, each of shape spectralShape() and matching residency.
+   * \param outs Real output fields, each of shape realShape() and matching residency.
+   * \throws std::invalid_argument If counts mismatch or any pointer is null.
+   */
+  void inverseBatchUnchecked(std::span<const Field<std::complex<double>>* const> ins,
+                             std::span<Field<double>* const> outs);
 
   /// \cond INTERNAL
   struct ImplBase;

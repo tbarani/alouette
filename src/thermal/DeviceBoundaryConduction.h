@@ -9,8 +9,10 @@
 
 #include "DeviceBoundaryStencil.h"
 #include "../core/ExecSpace.h"
+#include "../fft/FieldRealTransform.h"
 
 #include <functional>
+#include <memory>
 
 namespace alouette::detail {
 
@@ -69,11 +71,31 @@ class BoundaryConductionDriver {
   Report solve(const Field<double>& source, Field<double>& temperature,
                int cap, double rtol, double atol, const Inverse& inverse);
 
+  /// \brief Solve with the built-in resident DCT-II/DST-II spectral preconditioner.
+  /// \param source Finite resident source slab.
+  /// \param temperature Resident destination, unchanged on failed solves.
+  /// \param cap Maximum number of iterations.
+  /// \param rtol Relative tolerance.
+  /// \param atol Positive absolute tolerance.
+  /// \return True residual and iteration count of the accepted solution.
+  Report solveSpectral(const Field<double>& source, Field<double>& temperature,
+                       int cap, double rtol, double atol);
+
+  /// \brief Access cached resident conductivity slab.
+  /// \return Const reference to the internal conductivity field.
+  const Field<double>& conductivity() const noexcept { return stencil_.conductivity(); }
+
  private:
   void jacobi(const Field<double>& r, Field<double>& z) const;
   double inner(const Field<double>& a, const Field<double>& b) const;
+  void updateSpectralReference();
   core::BoundaryGrid grid_;
+  thermal::BoundaryData faces_;
+  DeviceTransport transport_;
   BoundaryStencil<Exec> stencil_;
+  std::unique_ptr<FieldRealTransform> spectral_;
+  double k0_{0.0};
+  bool k0_dirty_{true};
   Field<double> lift_, rhs_, x_, r_, z_, p_, ap_, diagonal_;
 };
 

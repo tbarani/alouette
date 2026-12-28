@@ -130,6 +130,25 @@ void checkCase(const BoundaryGrid& g, const BoundaryData& faces) {
                           host.hostData()), "failed PCG leaves accepted field unchanged");
   }
 
+  // Built-in resident spectral PCG must match the dense oracle and CPU iteration count.
+  const auto spec_report = pcg.solveSpectral(ds, result, 3 * count, kRtol, kAtol);
+  compare("Spectral PCG dense solution");
+  require(g, spec_report.residual <= kAtol + kRtol * spec_report.rhs_norm,
+          "spectral PCG reported residual");
+  {
+    thermal::BoundaryConduction cpu_solver(g, faces);
+    Field<double> hk("cpu k", nx, ln), hs("cpu s", nx, ln);
+    std::copy_n(k.data() + offset, hk.size(), hk.hostData());
+    std::copy_n(s.data() + offset, hs.size(), hs.hostData());
+    cpu_solver.setConductivity(hk);
+    cpu_solver.setSource(hs);
+    const int cpu_iters = cpu_solver.solve(3 * count, kRtol, kAtol);
+    std::printf("CUDA Spectral PCG %dx%d rank %d iterations %d (CPU %d) residual %.3g\n",
+                nx, ny, g.rank(), spec_report.iterations, cpu_iters, spec_report.residual);
+    require(g, spec_report.iterations == cpu_iters,
+            "spectral PCG iteration parity with CPU BoundaryConduction");
+  }
+
   bool refused = false;
   try {
     stencil.apply(du, g.rank() == g.size() - 1 ? du : result);

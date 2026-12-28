@@ -19,12 +19,16 @@
 #if defined(OMPI_MAJOR_VERSION)
 #include <mpi-ext.h>
 #endif
+#if defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_CUDA)
+#include <cufft.h>
+#endif
 
 #include <algorithm>
 #include <complex>
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -147,6 +151,80 @@ void extractReal(const Exec& exec, const detail::ConstComplexView<Exec>& inverse
                        KOKKOS_LAMBDA(std::size_t i) { output(i) = inverse(i).real(); });
 }
 
+#if defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_CUDA)
+void cufftCheck(cufftResult code, const char* operation) {
+  if (code != CUFFT_SUCCESS) {
+    throw std::runtime_error(std::string("FieldFft: ") + operation +
+                             " failed with cuFFT error " +
+                             std::to_string(static_cast<int>(code)));
+  }
+}
+
+template <class Exec, std::size_t MaxB>
+void packRealBatch(const Exec& exec,
+                   const Kokkos::Array<const double*, MaxB>& src,
+                   const detail::RealView<Exec>& dst,
+                   int b, std::size_t n_real) {
+  if (n_real == 0 || b <= 0) return;
+  Kokkos::parallel_for(
+      "field_fft_pack_real_batch",
+      detail::RangePolicy<Exec>(exec, 0, n_real),
+      KOKKOS_LAMBDA(std::size_t idx) {
+        for (int c = 0; c < b; ++c) {
+          dst(static_cast<std::size_t>(c) * n_real + idx) = src[c][idx];
+        }
+      });
+}
+
+template <class Exec, std::size_t MaxB>
+void unpackComplexBatch(const Exec& exec,
+                        const detail::ConstComplexView<Exec>& src,
+                        const Kokkos::Array<Kokkos::complex<double>*, MaxB>& dst,
+                        int b, std::size_t n_spec) {
+  if (n_spec == 0 || b <= 0) return;
+  Kokkos::parallel_for(
+      "field_fft_unpack_complex_batch",
+      detail::RangePolicy<Exec>(exec, 0, n_spec),
+      KOKKOS_LAMBDA(std::size_t idx) {
+        for (int c = 0; c < b; ++c) {
+          dst[c][idx] = src(static_cast<std::size_t>(c) * n_spec + idx);
+        }
+      });
+}
+
+template <class Exec, std::size_t MaxB>
+void packComplexBatch(const Exec& exec,
+                      const Kokkos::Array<const Kokkos::complex<double>*, MaxB>& src,
+                      const detail::ComplexView<Exec>& dst,
+                      int b, std::size_t n_spec) {
+  if (n_spec == 0 || b <= 0) return;
+  Kokkos::parallel_for(
+      "field_fft_pack_complex_batch",
+      detail::RangePolicy<Exec>(exec, 0, n_spec),
+      KOKKOS_LAMBDA(std::size_t idx) {
+        for (int c = 0; c < b; ++c) {
+          dst(static_cast<std::size_t>(c) * n_spec + idx) = src[c][idx];
+        }
+      });
+}
+
+template <class Exec, std::size_t MaxB>
+void unpackRealScaledBatch(const Exec& exec,
+                           const detail::ConstRealView<Exec>& src,
+                           const Kokkos::Array<double*, MaxB>& dst,
+                           int b, std::size_t n_real, double inv_n) {
+  if (n_real == 0 || b <= 0) return;
+  Kokkos::parallel_for(
+      "field_fft_unpack_real_scaled_batch",
+      detail::RangePolicy<Exec>(exec, 0, n_real),
+      KOKKOS_LAMBDA(std::size_t idx) {
+        for (int c = 0; c < b; ++c) {
+          dst[c][idx] = src(static_cast<std::size_t>(c) * n_real + idx) * inv_n;
+        }
+      });
+}
+#endif
+
 }  // namespace
 
 /// \cond INTERNAL
@@ -159,6 +237,22 @@ struct FieldFft::ImplBase {
   virtual void inverse(const Field<std::complex<double>>& in, Field<double>& out,
                        const std::array<int, 3>& real_shape,
                        const std::array<int, 3>& spectral_shape, bool guarded) = 0;
+  virtual void forwardBatch(std::span<const Field<double>* const> ins,
+                            std::span<Field<std::complex<double>>* const> outs,
+                            const std::array<int, 3>& real_shape,
+                            const std::array<int, 3>& spectral_shape) {
+    for (std::size_t i = 0; i < ins.size(); ++i) {
+      forward(*ins[i], *outs[i], real_shape, spectral_shape, false);
+    }
+  }
+  virtual void inverseBatch(std::span<const Field<std::complex<double>>* const> ins,
+                            std::span<Field<double>* const> outs,
+                            const std::array<int, 3>& real_shape,
+                            const std::array<int, 3>& spectral_shape) {
+    for (std::size_t i = 0; i < ins.size(); ++i) {
+      inverse(*ins[i], *outs[i], real_shape, spectral_shape, false);
+    }
+  }
 };
 /// \endcond
 
@@ -178,11 +272,16 @@ struct HostFieldFftImpl final : FieldFft::ImplBase {
     preflight("FieldFft scratch allocation", [&] {
       const std::size_t workspace_count = plan->workspaceCount();
       if (plan->isR2c()) {
-        real_scratch = detail::RealView<Exec>("field_fft_real_scratch", real.count());
+        if (!plan->isDirectPocketfft()) {
+          real_scratch = detail::RealView<Exec>("field_fft_real_scratch", real.count());
+        }
       } else {
         host_inverse_scratch.resize(real.count());
       }
-      host_spectral_scratch.resize(spectral.count());
+      if (!(plan->isDirectPocketfft() && plan->isR2c() &&
+            real.size[1] == 1 && real.size[2] == 1)) {
+        host_spectral_scratch.resize(spectral.count());
+      }
       host_workspace.resize(workspace_count);
     });
   }
@@ -210,7 +309,9 @@ struct HostFieldFftImpl final : FieldFft::ImplBase {
   void forward(const Field<double>& in, Field<std::complex<double>>& out,
                const std::array<int, 3>& real_shape,
                const std::array<int, 3>& spectral_shape, bool guarded) override {
+    const double* input_real = nullptr;
     std::complex<double>* output = nullptr;
+    const bool direct = plan->isDirectPocketfft();
     auto prepare = [&] {
       if (in.shape3() != real_shape || out.shape3() != spectral_shape) {
         throw std::invalid_argument("FieldFft::forward: field shapes do not match plan");
@@ -219,7 +320,11 @@ struct HostFieldFftImpl final : FieldFft::ImplBase {
       detail::FieldAccess::check<Exec>(out);
       output = out.hostData();
       if (plan->isR2c()) {
-        std::copy_n(in.hostData(), in.size(), real_scratch.data());
+        if (direct) {
+          input_real = in.hostData();
+        } else {
+          std::copy_n(in.hostData(), in.size(), real_scratch.data());
+        }
       } else {
         const double* src = in.hostData();
         const std::size_t n = in.size();
@@ -233,9 +338,12 @@ struct HostFieldFftImpl final : FieldFft::ImplBase {
     } else {
       prepare();
     }
-    exec.fence();
     if (plan->isR2c()) {
-      plan->forwardR2c(real_scratch.data(), output, host_workspace.data());
+      if (direct) {
+        plan->forwardR2cDirect(input_real, output);
+      } else {
+        plan->forwardR2c(real_scratch.data(), output, host_workspace.data());
+      }
     } else {
       plan->forwardC2c(host_spectral_scratch.data(), output, host_workspace.data());
     }
@@ -245,7 +353,9 @@ struct HostFieldFftImpl final : FieldFft::ImplBase {
   void inverse(const Field<std::complex<double>>& in, Field<double>& out,
                const std::array<int, 3>& real_shape,
                const std::array<int, 3>& spectral_shape, bool guarded) override {
+    const std::complex<double>* input_spec = nullptr;
     double* output = nullptr;
+    const bool direct = plan->isDirectPocketfft();
     auto prepare = [&] {
       if (in.shape3() != spectral_shape || out.shape3() != real_shape) {
         throw std::invalid_argument("FieldFft::inverse: field shapes do not match plan");
@@ -253,19 +363,30 @@ struct HostFieldFftImpl final : FieldFft::ImplBase {
       detail::FieldAccess::check<Exec>(in);
       detail::FieldAccess::check<Exec>(out);
       output = out.hostData();
-      std::copy_n(in.hostData(), in.size(), host_spectral_scratch.data());
+      if (direct) {
+        input_spec = in.hostData();
+      } else {
+        std::copy_n(in.hostData(), in.size(), host_spectral_scratch.data());
+      }
     };
     if (guarded) {
       preflight("FieldFft inverse buffers", prepare);
     } else {
       prepare();
     }
-    exec.fence();
     if (plan->isR2c()) {
-      plan->backwardR2c(host_spectral_scratch.data(), output, host_workspace.data());
+      if (direct) {
+        plan->backwardR2cDirect(input_spec, output, host_spectral_scratch.data());
+      } else {
+        plan->backwardR2c(host_spectral_scratch.data(), output, host_workspace.data());
+      }
     } else {
-      plan->backwardC2c(host_spectral_scratch.data(), host_inverse_scratch.data(),
-                        host_workspace.data());
+      if (direct) {
+        plan->backwardC2cDirect(input_spec, host_inverse_scratch.data());
+      } else {
+        plan->backwardC2c(host_spectral_scratch.data(), host_inverse_scratch.data(),
+                          host_workspace.data());
+      }
       double* dst = output;
       const std::size_t n = out.size();
       for (std::size_t i = 0; i < n; ++i) {
@@ -298,7 +419,10 @@ struct DeviceFieldFftImpl final : FieldFft::ImplBase {
   DeviceFieldFftImpl(FftKind kind, const heffte::box3d<int>& real,
                      const heffte::box3d<int>& spectral, void* mpi_comm,
                      MPI_Comm comm, int ranks, DeviceTransport transport)
-      : distributed_comm(ranks > 1 ? mpi_comm : nullptr) {
+      : distributed_comm(ranks > 1 ? mpi_comm : nullptr),
+        real_dims(real.size),
+        is_r2c(kind == FftKind::R2C),
+        is_single_rank(ranks == 1) {
     preflight("FieldFft plan", [&] {
       const auto opts = Traits::makeOptions(transport);
       if (kind == FftKind::R2C) {
@@ -321,6 +445,9 @@ struct DeviceFieldFftImpl final : FieldFft::ImplBase {
 
   ~DeviceFieldFftImpl() override {
     exec.fence();
+#if defined(ALOUETTE_GPU_BACKEND_CUDA)
+    batch_plan_.destroy();
+#endif
   }
 
   template <class Fn>
@@ -333,9 +460,16 @@ struct DeviceFieldFftImpl final : FieldFft::ImplBase {
   }
 
   std::size_t workspaceBytes() const noexcept override {
+    std::size_t batch_bytes = 0;
+#if defined(ALOUETTE_GPU_BACKEND_CUDA)
+    batch_bytes = batch_plan_.real_buf.size() * sizeof(double) +
+                  batch_plan_.spec_buf.size() * sizeof(Kokkos::complex<double>) +
+                  batch_plan_.work.size();
+#endif
     return real_scratch.size() * sizeof(double) +
            (spectral_scratch.size() + inverse_scratch.size() + workspace.size()) *
-               sizeof(Kokkos::complex<double>);
+               sizeof(Kokkos::complex<double>) +
+           batch_bytes;
   }
 
   void forward(const Field<double>& in, Field<std::complex<double>>& out,
@@ -351,6 +485,9 @@ struct DeviceFieldFftImpl final : FieldFft::ImplBase {
       const detail::ConstRealView<Exec> input = detail::FieldAccess::view<Exec>(in, true);
       output = detail::FieldAccess::view<Exec>(out, false);
       if (r2c) {
+        // heFFTe 2.4.1 r2c forward can clobber a live real input when no
+        // reshape intervenes (1D line grids, np == 1); always stage the
+        // input (src/fft/AGENTS.md). Pinned by gpu.fft_field_contract.
         Kokkos::deep_copy(exec, real_scratch, input);
       } else {
         embedReal(exec, input, spectral_scratch, in.size());
@@ -403,12 +540,240 @@ struct DeviceFieldFftImpl final : FieldFft::ImplBase {
     detail::FieldAccess::markWritten<Exec>(out);
   }
 
+#if defined(ALOUETTE_GPU_BACKEND_CUDA)
+  static constexpr int kMaxBatch = 8;
+
+  struct BatchPlan {
+    int batch{0};
+    std::size_t n_real{0};
+    std::size_t n_spec{0};
+    cufftHandle fwd{};
+    cufftHandle bwd{};
+    bool has_fwd{false};
+    bool has_bwd{false};
+    detail::RealView<Exec> real_buf;
+    detail::ComplexView<Exec> spec_buf;
+    Kokkos::View<unsigned char*, detail::DeviceMem> work;
+
+    void destroy() noexcept {
+      if (has_bwd) {
+        cufftDestroy(bwd);
+        has_bwd = false;
+      }
+      if (has_fwd) {
+        cufftDestroy(fwd);
+        has_fwd = false;
+      }
+      batch = 0;
+      n_real = 0;
+      n_spec = 0;
+      real_buf = {};
+      spec_buf = {};
+      work = {};
+    }
+  };
+
+  bool canBatch(std::size_t count) const noexcept {
+    if (!is_single_rank || !is_r2c || count <= 1) {
+      return false;
+    }
+    const std::size_t nx = static_cast<std::size_t>(real_dims[0]);
+    const std::size_t ny = static_cast<std::size_t>(real_dims[1]);
+    const std::size_t nz = static_cast<std::size_t>(real_dims[2]);
+    const std::size_t nx_half = nx / 2 + 1;
+    const std::size_t max_int = static_cast<std::size_t>(std::numeric_limits<int>::max());
+    return nx > 0 && ny > 0 && nz > 0 &&
+           nx * ny <= max_int / nz &&
+           nx_half * ny <= max_int / nz;
+  }
+
+  void ensureBatchPlan(int target_batch) {
+    if (batch_plan_.batch == target_batch) {
+      return;
+    }
+    exec.fence();
+    batch_plan_.destroy();
+    const int nx = real_dims[0];
+    const int ny = real_dims[1];
+    const int nz = real_dims[2];
+    const int nx_half = nx / 2 + 1;
+    int rank = 1;
+    int n[3]{};
+    int inembed[3]{};
+    int onembed[3]{};
+    if (nz > 1) {
+      rank = 3;
+      n[0] = nz; n[1] = ny; n[2] = nx;
+      inembed[0] = nz; inembed[1] = ny; inembed[2] = nx;
+      onembed[0] = nz; onembed[1] = ny; onembed[2] = nx_half;
+    } else if (ny > 1) {
+      rank = 2;
+      n[0] = ny; n[1] = nx;
+      inembed[0] = ny; inembed[1] = nx;
+      onembed[0] = ny; onembed[1] = nx_half;
+    } else {
+      rank = 1;
+      n[0] = nx;
+      inembed[0] = nx;
+      onembed[0] = nx_half;
+    }
+    const std::size_t n_real =
+        static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny) *
+        static_cast<std::size_t>(nz);
+    const std::size_t n_spec =
+        static_cast<std::size_t>(nx_half) * static_cast<std::size_t>(ny) *
+        static_cast<std::size_t>(nz);
+    const int idist = static_cast<int>(n_real);
+    const int odist = static_cast<int>(n_spec);
+    try {
+      cufftCheck(cufftCreate(&batch_plan_.fwd), "cufftCreate(batch fwd)");
+      batch_plan_.has_fwd = true;
+      cufftCheck(cufftCreate(&batch_plan_.bwd), "cufftCreate(batch bwd)");
+      batch_plan_.has_bwd = true;
+      for (cufftHandle plan : {batch_plan_.fwd, batch_plan_.bwd}) {
+        cufftCheck(cufftSetAutoAllocation(plan, 0), "cufftSetAutoAllocation(batch)");
+        cufftCheck(cufftSetStream(plan, exec.cuda_stream()), "cufftSetStream(batch)");
+      }
+      std::size_t fbytes = 0;
+      std::size_t bbytes = 0;
+      cufftCheck(cufftMakePlanMany(batch_plan_.fwd, rank, n, inembed, 1, idist,
+                                   onembed, 1, odist, CUFFT_D2Z, target_batch,
+                                   &fbytes),
+                 "cufftMakePlanMany(D2Z)");
+      cufftCheck(cufftMakePlanMany(batch_plan_.bwd, rank, n, onembed, 1, odist,
+                                   inembed, 1, idist, CUFFT_Z2D, target_batch,
+                                   &bbytes),
+                 "cufftMakePlanMany(Z2D)");
+      const std::size_t work_bytes = std::max(fbytes, bbytes);
+      batch_plan_.work = Kokkos::View<unsigned char*, detail::DeviceMem>(
+          "field_fft_batch_work", work_bytes);
+      batch_plan_.real_buf = detail::RealView<Exec>(
+          "field_fft_batch_real", static_cast<std::size_t>(target_batch) * n_real);
+      batch_plan_.spec_buf = detail::ComplexView<Exec>(
+          "field_fft_batch_spec", static_cast<std::size_t>(target_batch) * n_spec);
+      if (work_bytes > 0) {
+        cufftCheck(cufftSetWorkArea(batch_plan_.fwd, batch_plan_.work.data()),
+                   "cufftSetWorkArea(batch D2Z)");
+        cufftCheck(cufftSetWorkArea(batch_plan_.bwd, batch_plan_.work.data()),
+                   "cufftSetWorkArea(batch Z2D)");
+      }
+      batch_plan_.batch = target_batch;
+      batch_plan_.n_real = n_real;
+      batch_plan_.n_spec = n_spec;
+    } catch (...) {
+      batch_plan_.destroy();
+      throw;
+    }
+  }
+
+  void forwardBatch(std::span<const Field<double>* const> ins,
+                    std::span<Field<std::complex<double>>* const> outs,
+                    const std::array<int, 3>& real_shape,
+                    const std::array<int, 3>& spectral_shape) override {
+    const std::size_t count = ins.size();
+    if (!canBatch(count)) {
+      ImplBase::forwardBatch(ins, outs, real_shape, spectral_shape);
+      return;
+    }
+    static_assert(sizeof(Kokkos::complex<double>) == sizeof(cufftDoubleComplex));
+    static_assert(alignof(Kokkos::complex<double>) >= alignof(cufftDoubleComplex));
+    const int active_batch = static_cast<int>(std::min<std::size_t>(count, kMaxBatch));
+    ensureBatchPlan(active_batch);
+    std::size_t pos = 0;
+    while (pos + static_cast<std::size_t>(active_batch) <= count) {
+      Kokkos::Array<const double*, kMaxBatch> src_ptrs{};
+      Kokkos::Array<Kokkos::complex<double>*, kMaxBatch> dst_ptrs{};
+      for (int c = 0; c < active_batch; ++c) {
+        const Field<double>& in_f = *ins[pos + static_cast<std::size_t>(c)];
+        Field<std::complex<double>>& out_f = *outs[pos + static_cast<std::size_t>(c)];
+        if (in_f.shape3() != real_shape || out_f.shape3() != spectral_shape) {
+          throw std::invalid_argument("FieldFft::forwardBatch: field shapes do not match plan");
+        }
+        detail::FieldAccess::check<Exec>(in_f);
+        detail::FieldAccess::check<Exec>(out_f);
+        src_ptrs[c] = detail::FieldAccess::view<Exec>(in_f, true).data();
+        dst_ptrs[c] = detail::FieldAccess::view<Exec>(out_f, false).data();
+      }
+      packRealBatch(exec, src_ptrs, batch_plan_.real_buf, active_batch,
+                    batch_plan_.n_real);
+      cufftCheck(cufftExecD2Z(batch_plan_.fwd, batch_plan_.real_buf.data(),
+                              reinterpret_cast<cufftDoubleComplex*>(
+                                  batch_plan_.spec_buf.data())),
+                 "cufftExecD2Z(batch)");
+      unpackComplexBatch(exec, batch_plan_.spec_buf, dst_ptrs, active_batch,
+                         batch_plan_.n_spec);
+      for (int c = 0; c < active_batch; ++c) {
+        detail::FieldAccess::markWritten<Exec>(*outs[pos + static_cast<std::size_t>(c)]);
+      }
+      pos += static_cast<std::size_t>(active_batch);
+    }
+    for (; pos < count; ++pos) {
+      forward(*ins[pos], *outs[pos], real_shape, spectral_shape, false);
+    }
+  }
+
+  void inverseBatch(std::span<const Field<std::complex<double>>* const> ins,
+                    std::span<Field<double>* const> outs,
+                    const std::array<int, 3>& real_shape,
+                    const std::array<int, 3>& spectral_shape) override {
+    const std::size_t count = ins.size();
+    if (!canBatch(count)) {
+      ImplBase::inverseBatch(ins, outs, real_shape, spectral_shape);
+      return;
+    }
+    static_assert(sizeof(Kokkos::complex<double>) == sizeof(cufftDoubleComplex));
+    static_assert(alignof(Kokkos::complex<double>) >= alignof(cufftDoubleComplex));
+    const int active_batch = static_cast<int>(std::min<std::size_t>(count, kMaxBatch));
+    ensureBatchPlan(active_batch);
+    const double inv_n =
+        batch_plan_.n_real > 0 ? 1.0 / static_cast<double>(batch_plan_.n_real) : 0.0;
+    std::size_t pos = 0;
+    while (pos + static_cast<std::size_t>(active_batch) <= count) {
+      Kokkos::Array<const Kokkos::complex<double>*, kMaxBatch> src_ptrs{};
+      Kokkos::Array<double*, kMaxBatch> dst_ptrs{};
+      for (int c = 0; c < active_batch; ++c) {
+        const Field<std::complex<double>>& in_f = *ins[pos + static_cast<std::size_t>(c)];
+        Field<double>& out_f = *outs[pos + static_cast<std::size_t>(c)];
+        if (in_f.shape3() != spectral_shape || out_f.shape3() != real_shape) {
+          throw std::invalid_argument("FieldFft::inverseBatch: field shapes do not match plan");
+        }
+        detail::FieldAccess::check<Exec>(in_f);
+        detail::FieldAccess::check<Exec>(out_f);
+        src_ptrs[c] = detail::FieldAccess::view<Exec>(in_f, true).data();
+        dst_ptrs[c] = detail::FieldAccess::view<Exec>(out_f, false).data();
+      }
+      packComplexBatch(exec, src_ptrs, batch_plan_.spec_buf, active_batch,
+                       batch_plan_.n_spec);
+      cufftCheck(cufftExecZ2D(batch_plan_.bwd,
+                              reinterpret_cast<cufftDoubleComplex*>(
+                                  batch_plan_.spec_buf.data()),
+                              batch_plan_.real_buf.data()),
+                 "cufftExecZ2D(batch)");
+      unpackRealScaledBatch(exec, batch_plan_.real_buf, dst_ptrs, active_batch,
+                            batch_plan_.n_real, inv_n);
+      for (int c = 0; c < active_batch; ++c) {
+        detail::FieldAccess::markWritten<Exec>(*outs[pos + static_cast<std::size_t>(c)]);
+      }
+      pos += static_cast<std::size_t>(active_batch);
+    }
+    for (; pos < count; ++pos) {
+      inverse(*ins[pos], *outs[pos], real_shape, spectral_shape, false);
+    }
+  }
+#endif
+
   Exec exec;
   void* distributed_comm = nullptr;
+  std::array<int, 3> real_dims{};
+  bool is_r2c{false};
+  bool is_single_rank{false};
   std::optional<heffte::fft3d_r2c<Backend>> r2c;
   std::optional<heffte::fft3d<Backend>> c2c;
   detail::RealView<Exec> real_scratch;
   detail::ComplexView<Exec> spectral_scratch, inverse_scratch, workspace;
+#if defined(ALOUETTE_GPU_BACKEND_CUDA)
+  BatchPlan batch_plan_;
+#endif
 };
 #endif
 
@@ -498,6 +863,42 @@ void FieldFft::forwardUnchecked(const Field<double>& in, Field<std::complex<doub
 void FieldFft::inverseUnchecked(const Field<std::complex<double>>& in, Field<double>& out) {
   if (!impl_) throw std::logic_error("FieldFft: moved-from object");
   impl_->inverse(in, out, real_shape_, spectral_shape_, false);
+}
+
+void FieldFft::forwardBatchUnchecked(
+    std::span<const Field<double>* const> ins,
+    std::span<Field<std::complex<double>>* const> outs) {
+  if (!impl_) throw std::logic_error("FieldFft: moved-from object");
+  if (ins.size() != outs.size()) {
+    throw std::invalid_argument(
+        "FieldFft::forwardBatchUnchecked: input and output counts must match");
+  }
+  if (ins.empty()) return;
+  for (std::size_t i = 0; i < ins.size(); ++i) {
+    if (ins[i] == nullptr || outs[i] == nullptr) {
+      throw std::invalid_argument(
+          "FieldFft::forwardBatchUnchecked: null field pointer in batch");
+    }
+  }
+  impl_->forwardBatch(ins, outs, real_shape_, spectral_shape_);
+}
+
+void FieldFft::inverseBatchUnchecked(
+    std::span<const Field<std::complex<double>>* const> ins,
+    std::span<Field<double>* const> outs) {
+  if (!impl_) throw std::logic_error("FieldFft: moved-from object");
+  if (ins.size() != outs.size()) {
+    throw std::invalid_argument(
+        "FieldFft::inverseBatchUnchecked: input and output counts must match");
+  }
+  if (ins.empty()) return;
+  for (std::size_t i = 0; i < ins.size(); ++i) {
+    if (ins[i] == nullptr || outs[i] == nullptr) {
+      throw std::invalid_argument(
+          "FieldFft::inverseBatchUnchecked: null field pointer in batch");
+    }
+  }
+  impl_->inverseBatch(ins, outs, real_shape_, spectral_shape_);
 }
 
 }  // namespace alouette

@@ -294,6 +294,10 @@ void DistributedRealTransform::forward(const double* rows, double* coeff) const 
   // here: a 26-unit round-trip error on an O(10) field, which is how this was
   // caught).
   line_x_->forward(rows, stage_rows_.data());
+  if (grid_.size() == 1) {
+    line_y_->forward(stage_rows_.data(), coeff);
+    return;
+  }
   toColumnsUnchecked(grid_, transpose_stage_, forward_send_, forward_sdispls_,
                        forward_recv_, forward_rdispls_, stage_rows_.data(),
                        stage_columns_a_.data());
@@ -304,6 +308,11 @@ void DistributedRealTransform::inverse(const double* coeff, double* rows) const 
   checkAlias(coeff, column_size_, rows, row_size_, "inverse");
   // The exact reverse: y first (the coefficient layout is where y lines are
   // complete), transpose, then x.
+  if (grid_.size() == 1) {
+    line_y_->inverse(coeff, stage_rows_.data());
+    line_x_->inverse(stage_rows_.data(), rows);
+    return;
+  }
   line_y_->inverse(coeff, stage_columns_b_.data());
   toRowsUnchecked(grid_, transpose_stage_, reverse_send_, reverse_sdispls_,
                     reverse_recv_, reverse_rdispls_, stage_columns_b_.data(),
@@ -326,6 +335,13 @@ void DistributedRealTransform::applyInverse(const double* rhs, double* out,
   // `local_ny*nx` samples and `local_nx*ny` coefficients, and the only global
   // traffic is the two transposes.
   line_x_->forward(rhs, stage_rows_.data());
+  if (grid_.size() == 1) {
+    line_y_->forward(stage_rows_.data(), stage_columns_b_.data());
+    divideDiagonal(stage_columns_b_.data(), mass, scale);
+    line_y_->inverse(stage_columns_b_.data(), stage_rows_.data());
+    line_x_->inverse(stage_rows_.data(), out);
+    return;
+  }
   toColumnsUnchecked(grid_, transpose_stage_, forward_send_, forward_sdispls_,
                        forward_recv_, forward_rdispls_, stage_rows_.data(),
                        stage_columns_a_.data());
