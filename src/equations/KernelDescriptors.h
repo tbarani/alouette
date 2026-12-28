@@ -704,6 +704,35 @@ struct ResolvedSystemData {
 };
 
 /**
+ * \brief Compute per-cell \verbatim sum_{j=0}^{law.n_fields-1} eta_j^2 \endverbatim
+ *        for one multi-phase barrier law without fencing.
+ * \tparam Exec    Execution space (`HostExec` or `DeviceExec`).
+ * \param law      Bulk barrier descriptor defining participating field slots.
+ * \param u        Read-only field pointer pack accessible from `Exec`.
+ * \param sum_out  Writable output array of length `n_cells` accessible from `Exec`.
+ * \param n_cells  Number of flattened cells to process.
+ */
+template <class Exec>
+void evalBarrierSumSquaresPack(const BulkLawPod& law,
+                               const ConstFieldPack& u, double* sum_out,
+                               std::size_t n_cells) {
+  if (n_cells == 0 || sum_out == nullptr || law.n_fields <= 0) {
+    return;
+  }
+  Kokkos::parallel_for(
+      "alouette::equations::evalBarrierSumSquares",
+      RangePolicy<Exec>(0, n_cells),
+      KOKKOS_LAMBDA(const std::size_t idx) {
+        double sum = 0.0;
+        for (int j = 0; j < law.n_fields; ++j) {
+          const double ej = u.ptrs[law.field_slots[j]][idx];
+          sum += ej * ej;
+        }
+        sum_out[idx] = sum;
+      });
+}
+
+/**
  * \brief Launch portable Kokkos evaluation for one density group (expressions + bulk derivatives).
  *
  * Identical local reactions share one traversal. Otherwise launch per-term
@@ -719,12 +748,17 @@ struct ResolvedSystemData {
  * \param out           Output density array accessible from `Exec`.
  * \param n_cells       Number of flattened cells to process.
  * \param assign_first  When true, overwrite `out` on the first term instead of adding.
+ * \param barrier_sums  Optional array indexed by `bulk_law_idx` giving precomputed
+ *                      \verbatim sum_j eta_j^2 \endverbatim slabs for `MultiPhaseBarrier` laws.
+ * \param fence_after   When true, fence `Exec` before returning.
  */
 template <class Exec>
 void evalDensityGroupPack(const ReactionGroupPackPod& group,
                           const std::vector<BulkLawPod>& bulk_laws,
                           const ConstFieldPack& u, double* out,
-                          std::size_t n_cells, bool assign_first) {
+                          std::size_t n_cells, bool assign_first,
+                          const double* const* barrier_sums = nullptr,
+                          bool fence_after = true) {
   if (n_cells == 0 || out == nullptr) {
     return;
   }
@@ -734,7 +768,7 @@ void evalDensityGroupPack(const ReactionGroupPackPod& group,
           "alouette::equations::zeroEmptyGroup",
           RangePolicy<Exec>(0, n_cells),
           KOKKOS_LAMBDA(const std::size_t idx) { out[idx] = 0.0; });
-      Exec().fence();
+      if (fence_after) Exec().fence();
     }
     return;
   }
@@ -752,7 +786,7 @@ void evalDensityGroupPack(const ReactionGroupPackPod& group,
           }
           out[idx] = sum;
         });
-    Exec().fence();
+    if (fence_after) Exec().fence();
     return;
   }
   for (int t = 0; t < group.n_terms; ++t) {
@@ -763,7 +797,32 @@ void evalDensityGroupPack(const ReactionGroupPackPod& group,
           bulk_laws[static_cast<std::size_t>(term.bulk_law_idx)];
       const int arg_idx = term.bulk_arg_idx;
       const double scale = term.scale;
-      if (overwrite) {
+      const double* const sum_ptr =
+          (law.kind == BulkEnergyKind::MultiPhaseBarrier &&
+           barrier_sums != nullptr)
+              ? barrier_sums[term.bulk_law_idx]
+              : nullptr;
+      if (sum_ptr != nullptr) {
+        if (overwrite) {
+          Kokkos::parallel_for(
+              "alouette::equations::evalBulkDerivSumAssign",
+              RangePolicy<Exec>(0, n_cells),
+              KOKKOS_LAMBDA(const std::size_t idx) {
+                out[idx] = scale * law.barrier.derivWithSum(
+                    u.ptrs, law.field_slots, law.n_fields, idx, arg_idx,
+                    sum_ptr[idx]);
+              });
+        } else {
+          Kokkos::parallel_for(
+              "alouette::equations::evalBulkDerivSumAdd",
+              RangePolicy<Exec>(0, n_cells),
+              KOKKOS_LAMBDA(const std::size_t idx) {
+                out[idx] += scale * law.barrier.derivWithSum(
+                    u.ptrs, law.field_slots, law.n_fields, idx, arg_idx,
+                    sum_ptr[idx]);
+              });
+        }
+      } else if (overwrite) {
         Kokkos::parallel_for(
             "alouette::equations::evalBulkDerivAssign",
             RangePolicy<Exec>(0, n_cells),
@@ -826,7 +885,7 @@ void evalDensityGroupPack(const ReactionGroupPackPod& group,
       }
     }
   }
-  Exec().fence();
+  if (fence_after) Exec().fence();
 }
 
 /**

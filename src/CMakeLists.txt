@@ -128,7 +128,7 @@ if(ALOUETTE_WITH_FFTW)
   target_compile_definitions(alouette_core PRIVATE ALOUETTE_HOST_FFT_FFTW=1)
 else()
   target_compile_definitions(alouette_core PRIVATE
-    ALOUETTE_HOST_FFT_POCKETFFT=1 POCKETFFT_NO_MULTITHREADING)
+    ALOUETTE_HOST_FFT_POCKETFFT=1 POCKETFFT_NO_MULTITHREADING POCKETFFT_CACHE_SIZE=16)
 endif()
 
 # Codegen interpreter discovery MUST happen before the JIT defaults below:
@@ -244,6 +244,11 @@ if(ALOUETTE_KOKKOS_HAS_CUDA)
       PROPERTIES COMPILE_OPTIONS "--host-only")
   endif()
   unset(_alouette_cxx_name)
+endif()
+
+if(NOT ALOUETTE_WITH_FFTW)
+  set_property(SOURCE fft/FieldFftHostPlan.cxx APPEND PROPERTY COMPILE_OPTIONS
+    "$<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-ffp-contract=off>")
 endif()
 
 if(ALOUETTE_HAVE_GPU)

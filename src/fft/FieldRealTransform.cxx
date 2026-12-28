@@ -103,24 +103,32 @@ class LineBatch {
     const bool sine = sine_;
     const auto ext = extension_;
     const auto spec = spectrum_, phase = phase_;
-    const auto count = std::size_t(n) * batch_;
-    Kokkos::parallel_for("boundary extend", RangePolicy<Exec>(e, 0, count),
-                         KOKKOS_LAMBDA(std::size_t c) {
-                           const auto b = c / n, j = c % n;
-                           const auto v = in(b * distance + j * stride);
-                           ext(b * m + j) = v;
-                           ext(b * m + m - 1 - j) = sine ? -v : v;
-                         });
+    using Policy2D = Kokkos::MDRangePolicy<
+        Exec, Kokkos::Rank<2, Kokkos::Iterate::Right, Kokkos::Iterate::Right>>;
+    if (batch_ > 0 && n > 0) {
+      Kokkos::parallel_for("boundary extend", Policy2D(e, {0, 0}, {batch_, n}),
+                           KOKKOS_LAMBDA(int b, int j) {
+                             const auto v = in(static_cast<std::size_t>(b) * distance +
+                                               static_cast<std::size_t>(j) * stride);
+                             const std::size_t base = static_cast<std::size_t>(b) * m;
+                             ext(base + j) = v;
+                             ext(base + m - 1 - j) = sine ? -v : v;
+                           });
+    }
     if constexpr (!is_device_exec_v<Exec>) e.fence();
     r2c_.forward(ext.data(), spec.data());
-    Kokkos::parallel_for("boundary dephase", RangePolicy<Exec>(e, 0, count),
-                         KOKKOS_LAMBDA(std::size_t c) {
-                           const auto b = c / n, j = c % n, k = j + sine;
-                           const auto z = spec(b * (n + 1) + k), p = phase(k);
-                           out(b * distance + j * stride) =
-                               sine ? z.real() * p.imag() - z.imag() * p.real()
-                                    : z.real() * p.real() + z.imag() * p.imag();
-                         });
+    if (batch_ > 0 && n > 0) {
+      Kokkos::parallel_for("boundary dephase", Policy2D(e, {0, 0}, {batch_, n}),
+                           KOKKOS_LAMBDA(int b, int j) {
+                             const int k = j + sine;
+                             const auto z = spec(static_cast<std::size_t>(b) * (n + 1) + k);
+                             const auto p = phase(k);
+                             out(static_cast<std::size_t>(b) * distance +
+                                 static_cast<std::size_t>(j) * stride) =
+                                 sine ? z.real() * p.imag() - z.imag() * p.real()
+                                      : z.real() * p.real() + z.imag() * p.imag();
+                           });
+    }
   }
 
   void inverse(const Exec& e, const ConstView& in, const View& out) const {
@@ -128,27 +136,34 @@ class LineBatch {
     const bool sine = sine_;
     const auto ext = extension_;
     const auto spec = spectrum_, phase = phase_;
-    Kokkos::parallel_for("boundary rephase",
-                         RangePolicy<Exec>(e, 0, std::size_t(n + 1) * batch_),
-                         KOKKOS_LAMBDA(std::size_t c) {
-                           const auto b = c / (n + 1), k = c % (n + 1);
-                           if ((sine && k == 0) || (!sine && k == static_cast<std::size_t>(n))) {
-                             spec(c) = Kokkos::complex<double>(0.0, 0.0);
-                           } else {
-                             const double v = in(b * distance + (k - sine) * stride);
-                             const auto p = phase(k);
-                             spec(c) = sine ? Kokkos::complex<double>(v * p.imag(), -v * p.real())
-                                            : Kokkos::complex<double>(v * p.real(), v * p.imag());
-                           }
-                         });
+    using Policy2D = Kokkos::MDRangePolicy<
+        Exec, Kokkos::Rank<2, Kokkos::Iterate::Right, Kokkos::Iterate::Right>>;
+    if (batch_ > 0) {
+      Kokkos::parallel_for("boundary rephase", Policy2D(e, {0, 0}, {batch_, n + 1}),
+                           KOKKOS_LAMBDA(int b, int k) {
+                             const std::size_t c = static_cast<std::size_t>(b) * (n + 1) + k;
+                             if ((sine && k == 0) || (!sine && k == n)) {
+                               spec(c) = Kokkos::complex<double>(0.0, 0.0);
+                             } else {
+                               const double v = in(static_cast<std::size_t>(b) * distance +
+                                                   static_cast<std::size_t>(k - sine) * stride);
+                               const auto p = phase(k);
+                               spec(c) = sine ? Kokkos::complex<double>(v * p.imag(), -v * p.real())
+                                              : Kokkos::complex<double>(v * p.real(), v * p.imag());
+                             }
+                           });
+    }
     if constexpr (!is_device_exec_v<Exec>) e.fence();
     r2c_.backward(spec.data(), ext.data());
-    Kokkos::parallel_for("boundary inverse samples",
-                         RangePolicy<Exec>(e, 0, std::size_t(n) * batch_),
-                         KOKKOS_LAMBDA(std::size_t c) {
-                           const auto b = c / n, j = c % n;
-                           out(b * distance + j * stride) = ext(b * m + j) / m;
-                         });
+    if (batch_ > 0 && n > 0) {
+      const double inv_m = 1.0 / static_cast<double>(m);
+      Kokkos::parallel_for("boundary inverse samples", Policy2D(e, {0, 0}, {batch_, n}),
+                           KOKKOS_LAMBDA(int b, int j) {
+                             out(static_cast<std::size_t>(b) * distance +
+                                 static_cast<std::size_t>(j) * stride) =
+                                 ext(static_cast<std::size_t>(b) * m + j) * inv_m;
+                           });
+    }
   }
 
  private:

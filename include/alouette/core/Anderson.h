@@ -125,12 +125,14 @@ class Anderson {
   // step writes slot 0; reset() restores that state.
   int head_ = 0;
 
-  // Reusable dense scratch for mix(): the packed Gram block, its reduced
-  // copy, the original KKT matrix for the backward-error check, and the KKT
-  // solution. Sized for m() at construction, so a steady-state step allocates
-  // no slab and no dense scratch.
-  std::vector<double> packed_;
-  std::vector<double> gram_;
+  // Reusable dense scratch for step()/mix(): the physical-slot-indexed
+  // symmetric Gram cache (m_ * m_, entry p * m_ + q), the single-row reduction
+  // buffers (length m_), the original KKT matrix for the backward-error check,
+  // and the KKT solution. Sized for m() at construction, so a steady-state step
+  // allocates no slab and no dense scratch.
+  std::vector<double> gram_cache_;
+  std::vector<double> row_local_;
+  std::vector<double> row_global_;
   std::vector<double> kkt_orig_;
   std::vector<double> kkt_;
   std::vector<double> sol_;

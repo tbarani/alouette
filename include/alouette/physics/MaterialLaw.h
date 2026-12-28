@@ -14,6 +14,7 @@
 #include <Kokkos_Macros.hpp>
 #include <Kokkos_MathematicalFunctions.hpp>
 
+#include <cfloat>
 #include <cstdint>
 #include <string>
 #include <type_traits>
@@ -731,6 +732,17 @@ struct UniformMultiPhaseBarrier {
   }
 
   /**
+   * \brief Evaluate the derivative from a target value and cross-phase sum.
+   * \param ei    Target order-parameter value.
+   * \param cross Precomputed \verbatim sum_{j != i} eta_j^2 \endverbatim.
+   * \return Partial derivative value.
+   */
+  KOKKOS_INLINE_FUNCTION double derivFromCross(double ei,
+                                                double cross) const noexcept {
+    return m * (ei * ei * ei - ei + 2.0 * gamma * ei * cross);
+  }
+
+  /**
    * \brief Evaluate `dB / d(eta_i)` directly from a packed array of pointers.
    * \param ptrs  Array of read-only field slab pointers.
    * \param slots Canonical slot indices of the `n` participating fields.
@@ -754,7 +766,42 @@ struct UniformMultiPhaseBarrier {
         cross += ej * ej;
       }
     }
-    return m * (ei * ei * ei - ei + 2.0 * gamma * ei * cross);
+    return derivFromCross(ei, cross);
+  }
+
+  /**
+   * \brief Evaluate `dB / d(eta_i)` using a precomputed sum of squares.
+   *
+   * Uses the direct packed derivative when the subtraction is ill-conditioned
+   * or the staged sum is non-finite, preserving NaN propagation.
+   *
+   * \param ptrs   Array of read-only field slab pointers.
+   * \param slots  Canonical slot indices of the `n` participating fields.
+   * \param n      Number of active phases (`>= 1`).
+   * \param cell   Flattened local cell index.
+   * \param i      Phase index in `[0, n)`.
+   * \param sum_e2 Precomputed \verbatim sum_{j=0}^{n-1} eta_j^2 \endverbatim at the cell.
+   * \return Partial derivative value at `cell`, or `0.0` when guarded.
+   */
+  KOKKOS_INLINE_FUNCTION double derivWithSum(
+      const double* const* ptrs, const int* slots, int n, std::size_t cell,
+      int i, double sum_e2) const noexcept {
+    if (ptrs == nullptr || slots == nullptr || n <= 0 || i < 0 || i >= n) {
+      return 0.0;
+    }
+    const double ei = ptrs[slots[i]][cell];
+    const double ei2 = ei * ei;
+    const double cross = sum_e2 - ei2;
+    const double scale = sum_e2 > ei2 ? sum_e2 : ei2;
+    constexpr double kCancellationFactor = 32.0;
+    const double cancellation_bound =
+        kCancellationFactor * DBL_EPSILON * static_cast<double>(n) * scale;
+    if (Kokkos::isfinite(ei) && Kokkos::isfinite(sum_e2) &&
+        Kokkos::isfinite(cross) && cross >= 0.0 &&
+        (cross > cancellation_bound || scale == 0.0)) {
+      return derivFromCross(ei, cross);
+    }
+    return derivFromPack(ptrs, slots, n, cell, i);
   }
 };
 

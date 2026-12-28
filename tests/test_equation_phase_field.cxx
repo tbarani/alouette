@@ -26,6 +26,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -1192,6 +1193,148 @@ void testLargeBarrierAc(MPI_Comm comm, int num_phases) {
   }
 }
 
+/**
+ * \brief Verify summed barrier derivatives near pure phases and with NaNs.
+ */
+void testBarrierSumPurePhaseRegression() {
+  constexpr int kPhases = 3;
+  constexpr std::size_t kCells = 2;
+  constexpr double kM = 10.0;
+  constexpr double kGamma = 2.0;
+  // The square is below one ulp at 1.0, so the staged sum loses it.
+  constexpr double kTiny = 1.0e-8;
+
+  std::vector<double> phase0{0.4, 1.0};
+  std::vector<double> phase1{0.3, kTiny};
+  std::vector<double> phase2{0.2, 0.0};
+  std::vector<double> sums(kCells, 0.0);
+  std::vector<double> out(kCells, 0.0);
+
+  alouette::detail::BulkLawPod law{};
+  law.kind = alouette::BulkEnergyKind::MultiPhaseBarrier;
+  law.n_fields = kPhases;
+  for (int p = 0; p < kPhases; ++p) {
+    law.field_slots[p] = p;
+  }
+  law.barrier = alouette::UniformMultiPhaseBarrier(kM, kPhases, kGamma);
+  const std::vector<alouette::detail::BulkLawPod> laws{law};
+
+  alouette::detail::ConstFieldPack u{};
+  u.n_fields = kPhases;
+  u.n_cells = kCells;
+  u.ptrs[0] = phase0.data();
+  u.ptrs[1] = phase1.data();
+  u.ptrs[2] = phase2.data();
+
+  alouette::detail::evalBarrierSumSquaresPack<alouette::detail::HostExec>(
+      law, u, sums.data(), kCells);
+  alouette::detail::HostExec().fence();
+  std::vector<const double*> barrier_sums(1, sums.data());
+
+  alouette::detail::ReactionGroupPackPod group{};
+  group.n_terms = 1;
+  group.terms[0].eval_kind =
+      alouette::detail::LocalTermEvalKind::BulkDerivative;
+  group.terms[0].bulk_law_idx = 0;
+  group.terms[0].scale = 1.0;
+
+  const std::vector<const std::vector<double>*> phases{
+      &phase0, &phase1, &phase2};
+  for (int target = 0; target < kPhases; ++target) {
+    group.terms[0].bulk_arg_idx = target;
+    alouette::detail::evalDensityGroupPack<alouette::detail::HostExec>(
+        group, laws, u, out.data(), kCells, true, barrier_sums.data(), true);
+    for (std::size_t cell = 0; cell < kCells; ++cell) {
+      long double cross = 0.0L;
+      for (int p = 0; p < kPhases; ++p) {
+        if (p != target) {
+          const long double ep = static_cast<long double>(
+              (*phases[static_cast<std::size_t>(p)])[cell]);
+          cross += ep * ep;
+        }
+      }
+      const long double ei = static_cast<long double>(
+          (*phases[static_cast<std::size_t>(target)])[cell]);
+      const long double expected = static_cast<long double>(kM) *
+          (ei * ei * ei - ei +
+           2.0L * static_cast<long double>(kGamma) * ei * cross);
+      const double tolerance = cell == 1 ? 1.0e-15 : 2.0e-15;
+      requireClose(out[cell], static_cast<double>(expected), tolerance,
+                   "summed barrier derivative near pure phases");
+    }
+  }
+
+  phase1[1] = std::numeric_limits<double>::quiet_NaN();
+  alouette::detail::evalBarrierSumSquaresPack<alouette::detail::HostExec>(
+      law, u, sums.data(), kCells);
+  alouette::detail::HostExec().fence();
+  group.terms[0].bulk_arg_idx = 0;
+  alouette::detail::evalDensityGroupPack<alouette::detail::HostExec>(
+      group, laws, u, out.data(), kCells, true, barrier_sums.data(), true);
+  require(std::isnan(out[1]),
+          "summed barrier derivative must propagate a background NaN");
+
+  // Multi-field cancellation check across nf = {2, 8, 30, 64} with eta_0 = 1 - 1e-8.
+  for (const int nf : {2, 8, 30, 64}) {
+    std::vector<double> fields(static_cast<std::size_t>(nf), 0.0);
+    fields[0] = 1.0 - kTiny;
+    fields[1] = kTiny;
+    std::vector<double> nf_sums(1, 0.0);
+    std::vector<double> nf_out(1, 0.0);
+
+    alouette::detail::BulkLawPod nf_law{};
+    nf_law.kind = alouette::BulkEnergyKind::MultiPhaseBarrier;
+    nf_law.n_fields = nf;
+    alouette::detail::ConstFieldPack nf_u{};
+    nf_u.n_fields = nf;
+    nf_u.n_cells = 1;
+    for (int p = 0; p < nf; ++p) {
+      nf_law.field_slots[p] = p;
+      nf_u.ptrs[p] = &fields[static_cast<std::size_t>(p)];
+    }
+    nf_law.barrier = alouette::UniformMultiPhaseBarrier(kM, nf, kGamma);
+    const std::vector<alouette::detail::BulkLawPod> nf_laws{nf_law};
+
+    alouette::detail::evalBarrierSumSquaresPack<alouette::detail::HostExec>(
+        nf_law, nf_u, nf_sums.data(), 1);
+    alouette::detail::HostExec().fence();
+    std::vector<const double*> nf_barrier_sums(1, nf_sums.data());
+
+    alouette::detail::ReactionGroupPackPod nf_group{};
+    nf_group.n_terms = 1;
+    nf_group.terms[0].eval_kind =
+        alouette::detail::LocalTermEvalKind::BulkDerivative;
+    nf_group.terms[0].bulk_law_idx = 0;
+    nf_group.terms[0].scale = 1.0;
+
+    for (int target = 0; target < nf; ++target) {
+      nf_group.terms[0].bulk_arg_idx = target;
+      alouette::detail::evalDensityGroupPack<alouette::detail::HostExec>(
+          nf_group, nf_laws, nf_u, nf_out.data(), 1, true,
+          nf_barrier_sums.data(), true);
+      const double direct = nf_law.barrier.derivFromPack(
+          nf_u.ptrs, nf_law.field_slots, nf, 0, target);
+      long double cross = 0.0L;
+      for (int p = 0; p < nf; ++p) {
+        if (p != target) {
+          const long double ep =
+              static_cast<long double>(fields[static_cast<std::size_t>(p)]);
+          cross += ep * ep;
+        }
+      }
+      const long double ei =
+          static_cast<long double>(fields[static_cast<std::size_t>(target)]);
+      const long double expected = static_cast<long double>(kM) *
+          (ei * ei * ei - ei +
+           2.0L * static_cast<long double>(kGamma) * ei * cross);
+      requireClose(nf_out[0], static_cast<double>(expected), 1.0e-15,
+                   "multi-field summed barrier derivative vs long double");
+      requireClose(nf_out[0], direct, 1.0e-15,
+                   "multi-field summed barrier derivative vs derivFromPack");
+    }
+  }
+}
+
 }  // namespace
 
 /**
@@ -1212,6 +1355,7 @@ int main(int argc, char** argv) {
   try {
     if (np == 1) {
       testKernelDerivativesAndIdentity();
+      testBarrierSumPurePhaseRegression();
       testAcBarrierAndRefinement(MPI_COMM_SELF);
     } else {
       testAcBarrierAndRefinement(MPI_COMM_WORLD);

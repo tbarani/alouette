@@ -101,7 +101,29 @@ class H5Id {
   herr_t (*closer_)(hid_t){nullptr};
 };
 
-H5Id makeMpioFapl(MPI_Comm comm, void* opaque_comm) {
+int commSize(MPI_Comm comm) {
+  int size = 1;
+  MPI_Comm_size(comm, &size);
+  return size;
+}
+
+bool isContiguousSlab(const OutputGrid& grid, int lnx, int lny, int lnz) {
+  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
+    return true;
+  }
+  if (lnz == 1 && lny == 1) {
+    return true;
+  }
+  if (lnz == 1 && lnx == grid.global_nx) {
+    return true;
+  }
+  return lnx == grid.global_nx && lny == grid.global_ny;
+}
+
+H5Id makeFileAccessPlist(MPI_Comm comm, void* opaque_comm, int comm_size) {
+  if (comm_size <= 1) {
+    return H5Id(H5P_DEFAULT, nullptr);
+  }
   H5Id fapl(H5Pcreate(H5P_FILE_ACCESS), H5Pclose);
   const std::string create_failure = core::collectiveFailure(
       fapl.get() >= 0, "HDF5 failed to create file-access property list",
@@ -417,7 +439,15 @@ void writeHdf5Snapshot(const std::string& path, const OutputGrid& grid,
     }
   });
 
-  H5Id fapl = makeMpioFapl(comm, opaque_comm);
+  const int comm_size = commSize(comm);
+  int all_contiguous = isContiguousSlab(grid, lnx, lny, lnz) ? 1 : 0;
+  if (comm_size > 1) {
+    int local_contiguous = all_contiguous;
+    MPI_Allreduce(&local_contiguous, &all_contiguous, 1, MPI_INT, MPI_LAND,
+                  comm);
+  }
+
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size);
 
   const std::string tmp = path + ".tmp";
   H5Id file(H5Fcreate(tmp.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl.get()),
@@ -434,6 +464,7 @@ void writeHdf5Snapshot(const std::string& path, const OutputGrid& grid,
                            static_cast<hsize_t>(grid.global_nx)};
   H5Id fspace;
   H5Id mspace;
+  H5Id dcpl;
   H5Id dxpl;
   core::collectiveGuard(opaque_comm, "writeHdf5Snapshot", [&] {
     fspace = H5Id(
@@ -442,11 +473,24 @@ void writeHdf5Snapshot(const std::string& path, const OutputGrid& grid,
     mspace = slabMemorySpace(lnx, lny, lnz);
     selectSlab(fspace.get(), grid, lnx, lny, lnz);
 
-    dxpl = H5Id(
-        require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
+    dcpl = H5Id(
+        require(H5Pcreate(H5P_DATASET_CREATE),
+                "create a dataset-creation list"),
         H5Pclose);
-    check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
-          "enable collective transfer");
+    check(H5Pset_fill_time(dcpl.get(), H5D_FILL_TIME_NEVER),
+          "disable dataset fill-value initialization");
+
+    if (comm_size <= 1) {
+      dxpl = H5Id(H5P_DEFAULT, nullptr);
+    } else {
+      dxpl = H5Id(
+          require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
+          H5Pclose);
+      check(H5Pset_dxpl_mpio(dxpl.get(), all_contiguous
+                                             ? H5FD_MPIO_INDEPENDENT
+                                             : H5FD_MPIO_COLLECTIVE),
+            "configure parallel transfer mode");
+    }
   });
 
   const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
@@ -454,7 +498,7 @@ void writeHdf5Snapshot(const std::string& path, const OutputGrid& grid,
   for (const NamedField& f : fields) {
     const std::string dset_path = "/" + f.name;
     H5Id dset(H5Dcreate2(file.get(), dset_path.c_str(), H5T_NATIVE_DOUBLE,
-                         fspace.get(), H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
+                         fspace.get(), H5P_DEFAULT, dcpl.get(), H5P_DEFAULT),
               H5Oclose);
     const std::string dcreate_failure = core::collectiveFailure(
         dset.get() >= 0,
@@ -483,7 +527,9 @@ void writeHdf5Snapshot(const std::string& path, const OutputGrid& grid,
   core::collectiveGuard(opaque_comm, "writeHdf5Snapshot",
                          [&] { file.close("close snapshot file"); });
 
-  MPI_Barrier(comm);
+  if (comm_size > 1) {
+    MPI_Barrier(comm);
+  }
 
   int rank = 0;
   MPI_Comm_rank(comm, &rank);

@@ -61,6 +61,12 @@ class HostHefftePlan {
   bool isR2c() const noexcept;
 
   /**
+   * \brief Query whether this plan uses direct PocketFFT without staging copies.
+   * \return True on single-rank PocketFFT builds.
+   */
+  bool isDirectPocketfft() const noexcept;
+
+  /**
    * \brief Execute an unnormalized forward R2C transform.
    * \param real_in  Real-space input scratch buffer (may be overwritten by backend).
    * \param spec_out Complex half-spectrum output buffer.
@@ -68,6 +74,13 @@ class HostHefftePlan {
    */
   void forwardR2c(double* real_in, std::complex<double>* spec_out,
                   std::complex<double>* work);
+
+  /**
+   * \brief Execute an unnormalized forward R2C transform without modifying `real_in`.
+   * \param real_in  Read-only real-space input buffer (valid when `isDirectPocketfft()`).
+   * \param spec_out Complex half-spectrum output buffer.
+   */
+  void forwardR2cDirect(const double* real_in, std::complex<double>* spec_out);
 
   /**
    * \brief Execute an unnormalized forward C2C transform.
@@ -88,6 +101,15 @@ class HostHefftePlan {
                    std::complex<double>* work);
 
   /**
+   * \brief Execute a 1/N-normalized inverse R2C transform without modifying `spec_in`.
+   * \param spec_in  Read-only complex half-spectrum input buffer.
+   * \param real_out Real-space output buffer.
+   * \param scratch  Complex scratch buffer of size `spec_in` count (unused in 1D).
+   */
+  void backwardR2cDirect(const std::complex<double>* spec_in, double* real_out,
+                         std::complex<double>* scratch);
+
+  /**
    * \brief Execute a 1/N-normalized inverse C2C transform.
    * \param spec_in  Complex full-spectrum input scratch buffer.
    * \param spec_out Complex real-space output scratch buffer.
@@ -95,6 +117,14 @@ class HostHefftePlan {
    */
   void backwardC2c(std::complex<double>* spec_in,
                    std::complex<double>* spec_out, std::complex<double>* work);
+
+  /**
+   * \brief Execute a 1/N-normalized inverse C2C transform without modifying `spec_in`.
+   * \param spec_in  Read-only complex full-spectrum input buffer.
+   * \param spec_out Complex real-space output buffer.
+   */
+  void backwardC2cDirect(const std::complex<double>* spec_in,
+                         std::complex<double>* spec_out);
 
  private:
   struct Impl;

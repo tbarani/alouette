@@ -9,6 +9,8 @@
 
 #include "alouette/fft/FieldFft.h"
 
+#include <span>
+
 namespace alouette::detail {
 
 /// Thin homogenization wrapper around FieldFft.
@@ -47,6 +49,20 @@ class CellFft {
   /// \param out Real slab; overwritten.
   void inverse(const Field<std::complex<double>>& in, Field<double>& out) {
     fft_.inverseUnchecked(in, out);
+  }
+  /// \brief Apply unnormalized forward transforms over a matched batch.
+  /// \param ins Real input slabs; preserved.
+  /// \param outs Spectral output slabs; overwritten.
+  void forwardBatch(std::span<const Field<double>* const> ins,
+                    std::span<Field<std::complex<double>>* const> outs) {
+    fft_.forwardBatchUnchecked(ins, outs);
+  }
+  /// \brief Apply 1/N-normalized inverse transforms over a matched batch.
+  /// \param ins Spectral input slabs; preserved.
+  /// \param outs Real output slabs; overwritten.
+  void inverseBatch(std::span<const Field<std::complex<double>>* const> ins,
+                    std::span<Field<double>* const> outs) {
+    fft_.inverseBatchUnchecked(ins, outs);
   }
 
  private:

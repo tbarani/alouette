@@ -12,6 +12,7 @@
 #include "alouette/core/SpectralGrid.h"
 
 #include <array>
+#include <memory>
 #include <vector>
 
 namespace alouette {
@@ -198,6 +199,8 @@ class GreenOperator {
   int ny_;
   int nz_;
   SpectralGrid grid_;
+  struct SymbolTables;
+  std::shared_ptr<SymbolTables> tables_;
 };
 
 }  // namespace mechanics

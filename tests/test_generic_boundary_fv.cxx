@@ -217,6 +217,146 @@ void testSteadyConductionMappedSource(void* opaque_comm) {
 }
 
 /**
+ * \brief Verify a rank-local failure in the device solve path is refused
+ *        uniformly on every rank before the first device collective.
+ *
+ * The conductivity map and the Dirichlet boundary coefficient are user
+ * callbacks evaluated rank-locally. The device path coordinates a failure on
+ * ANY rank through core::collectiveGuard, so every rank must throw the same
+ * std::runtime_error naming the failing rank instead of stranding peers
+ * inside the solver's collectives. Only meaningful when the device path is
+ * compiled in; the np=2 MPI variant is the actual regression (a rank-local
+ * unwind or a hang fails it).
+ * \param opaque_comm Opaque MPI communicator pointer.
+ */
+void testSteadyConductionRankLocalRefusal(void* opaque_comm) {
+  // Sanctioned opaque void* -> MPI_Comm boundary conversion.
+  MPI_Comm comm = reinterpret_cast<MPI_Comm>(opaque_comm);
+  int rank = 0;
+  int size = 1;
+  MPI_Comm_rank(comm, &rank);
+  MPI_Comm_size(comm, &size);
+
+  if (!alouette::deviceExecutionCompiled()) {
+    if (rank == 0) {
+      std::printf("testSteadyConductionRankLocalRefusal skipped: "
+                  "device path not compiled in this build\n");
+    }
+    return;
+  }
+  const int fail_rank = size - 1;
+
+  // Solve and check the coordinated refusal. Every verdict is reduced before
+  // it is acted on, so broken coordination fails uniformly on all ranks
+  // instead of deadlocking the survivors.
+  const auto expectUniformRefusal = [&](alouette::SteadyConductionProblem& cond,
+                                        alouette::FieldState& state,
+                                        const std::string& injected,
+                                        const char* label) {
+    bool threw = false;
+    std::string message;
+    try {
+      cond.solve(state, 0.0, 0.0);
+    } catch (const std::exception& error) {
+      threw = true;
+      message = error.what();
+    }
+
+    const std::string prefix = "rank " + std::to_string(fail_rank) + ": ";
+    const int local_ok = (threw && message.compare(0, prefix.size(), prefix) == 0 &&
+                          message.find(injected) != std::string::npos)
+                             ? 1
+                             : 0;
+    int ok_min = 0;
+    MPI_Allreduce(&local_ok, &ok_min, 1, MPI_INT, MPI_MIN, comm);
+    require(ok_min == 1,
+            std::string(label) +
+                ": rank-local failure must throw the coordinated refusal "
+                "on every rank");
+
+    // Byte-identical messages across ranks: length and FNV-1a hash agree.
+    const unsigned long long length =
+        static_cast<unsigned long long>(message.size());
+    unsigned long long hash = 1469598103934665603ULL;
+    for (const char ch : message) {
+      hash ^= static_cast<unsigned char>(ch);
+      hash *= 1099511628211ULL;
+    }
+    unsigned long long lo = 0;
+    unsigned long long hi = 0;
+    MPI_Allreduce(&length, &lo, 1, MPI_UNSIGNED_LONG_LONG, MPI_MIN, comm);
+    MPI_Allreduce(&length, &hi, 1, MPI_UNSIGNED_LONG_LONG, MPI_MAX, comm);
+    require(lo == hi,
+            std::string(label) + ": refusal lengths differ across ranks");
+    MPI_Allreduce(&hash, &lo, 1, MPI_UNSIGNED_LONG_LONG, MPI_MIN, comm);
+    MPI_Allreduce(&hash, &hi, 1, MPI_UNSIGNED_LONG_LONG, MPI_MAX, comm);
+    require(lo == hi,
+            std::string(label) + ": refusal messages differ across ranks");
+  };
+
+  constexpr int kNx = 8;
+  constexpr int kNy = 8;
+  alouette::core::BoundaryGrid grid(kNx, kNy, 1.0, 2.0, opaque_comm);
+
+  // Case 1: the conductivity map throws on one rank inside the guarded device
+  // setup, before the solver's first collective.
+  {
+    alouette::FieldState state(grid, alouette::ExecutionKind::Host);
+    state.addField("phi", /*with_history=*/true);
+    state.addField("T", /*with_history=*/true);
+    state.initializeField("phi", alouette::ConstantCoefficient(0.25), 0.0);
+
+    alouette::SteadyConductionProblem cond("steady_rank_local_map", grid, "T",
+                                           alouette::ExecutionKind::Device);
+    cond.setConductivityField("phi", [rank, fail_rank](double phi) {
+      if (rank == fail_rank) {
+        throw std::runtime_error(
+            "injected rank-local conductivity map failure");
+      }
+      return 1.0 + phi;
+    });
+    cond.addBoundaryCondition(
+        alouette::BoundaryCondition::insulated(alouette::BoundarySide::XBoth));
+    cond.addBoundaryCondition(alouette::BoundaryCondition::dirichlet(
+        alouette::BoundarySide::YBoth, 50.0));
+
+    expectUniformRefusal(cond, state,
+                         "injected rank-local conductivity map failure",
+                         "device setup conductivity map");
+  }
+
+  // Case 2: the Dirichlet boundary coefficient throws on one rank inside the
+  // guarded prologue (buildBoundaryData), before any device work.
+  {
+    alouette::FieldState state(grid, alouette::ExecutionKind::Host);
+    state.addField("T", /*with_history=*/true);
+
+    alouette::SteadyConductionProblem cond("steady_rank_local_bc", grid, "T",
+                                           alouette::ExecutionKind::Device);
+    cond.setConductivity(
+        std::make_shared<alouette::ConstantCoefficient>(3.5));
+    cond.addBoundaryCondition(
+        alouette::BoundaryCondition::insulated(alouette::BoundarySide::XBoth));
+    cond.addBoundaryCondition(alouette::BoundaryCondition::dirichlet(
+        alouette::BoundarySide::YMin,
+        std::make_shared<alouette::FunctionCoefficient>(
+            [rank, fail_rank](double, double, double, double) {
+              if (rank == fail_rank) {
+                throw std::runtime_error(
+                    "injected rank-local boundary coefficient failure");
+              }
+              return 100.0;
+            })));
+    cond.addBoundaryCondition(alouette::BoundaryCondition::dirichlet(
+        alouette::BoundarySide::YMax, 200.0));
+
+    expectUniformRefusal(cond, state,
+                         "injected rank-local boundary coefficient failure",
+                         "device prologue boundary coefficient");
+  }
+}
+
+/**
  * \brief Verify exponential modal decay of `BoundaryEvolutionProblem` (constant `D`).
  * \param opaque_comm Opaque MPI communicator pointer.
  */
@@ -441,6 +581,7 @@ int main(int argc, char** argv) {
 
     testSteadyConductionLinear(opaque_comm);
     testSteadyConductionMappedSource(opaque_comm);
+    testSteadyConductionRankLocalRefusal(opaque_comm);
     testBoundaryEvolutionDecay(opaque_comm);
     testBoundaryEvolutionNonlinearDiff(opaque_comm);
     testStaggeredBoundaryCoupling(opaque_comm);

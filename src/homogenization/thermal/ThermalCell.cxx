@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -38,6 +39,35 @@ namespace {
 ExecutionKind execOf(FieldResidency residency) noexcept {
   return residency == FieldResidency::Host ? ExecutionKind::Host
                                            : ExecutionKind::Device;
+}
+
+void forwardDim(detail::CellFft& fft, const std::vector<Field<double>>& ins,
+                std::vector<Field<std::complex<double>>>& outs, int d) {
+  std::array<const Field<double>*, 3> in_ptrs{};
+  std::array<Field<std::complex<double>>*, 3> out_ptrs{};
+  for (int a = 0; a < d; ++a) {
+    const auto au = static_cast<std::size_t>(a);
+    in_ptrs[au] = &ins[au];
+    out_ptrs[au] = &outs[au];
+  }
+  const auto count = static_cast<std::size_t>(d);
+  fft.forwardBatch(std::span<const Field<double>* const>(in_ptrs.data(), count),
+                   std::span<Field<std::complex<double>>* const>(out_ptrs.data(), count));
+}
+
+void inverseDim(detail::CellFft& fft,
+                const std::vector<Field<std::complex<double>>>& ins,
+                std::vector<Field<double>>& outs, int d) {
+  std::array<const Field<std::complex<double>>*, 3> in_ptrs{};
+  std::array<Field<double>*, 3> out_ptrs{};
+  for (int a = 0; a < d; ++a) {
+    const auto au = static_cast<std::size_t>(a);
+    in_ptrs[au] = &ins[au];
+    out_ptrs[au] = &outs[au];
+  }
+  const auto count = static_cast<std::size_t>(d);
+  fft.inverseBatch(std::span<const Field<std::complex<double>>* const>(in_ptrs.data(), count),
+                   std::span<Field<double>* const>(out_ptrs.data(), count));
 }
 
 /// Convert a flat x-fastest linear index back to local voxel coordinates `(i, j, k)`.
@@ -1128,8 +1158,8 @@ void ThermalCell::setAppliedGradient(const std::array<double, 3>& E) {
   for (int a = 0; a < d_; ++a) {
     const std::size_t au = static_cast<std::size_t>(a);
     detail::FieldOps::fill(eps_[au], E_[au]);
-    fft_->forward(eps_[au], eps_hat_[au]);
   }
+  forwardDim(*fft_, eps_, eps_hat_, d_);
 
   // The mixed sequence is load-specific: a fresh load must not inherit the
   // previous load's history.
@@ -1172,8 +1202,8 @@ void ThermalCell::setMacroGradient(const std::array<double, 3>& E,
     for (int a = 0; a < d_; ++a) {
       const std::size_t au = static_cast<std::size_t>(a);
       detail::FieldOps::fill(eps_[au], E_[au]);
-      fft_->forward(eps_[au], eps_hat_[au]);
     }
+    forwardDim(*fft_, eps_, eps_hat_, d_);
   }
   if (anderson_) {
     anderson_->reset();
@@ -1371,9 +1401,7 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
   // reading would then mix two different states. Re-establish the invariant
   // defensively (d forward transforms, once per solve): the monitor and the
   // polarisation must describe one and the same iterate.
-  for (int a = 0; a < d_; ++a) {
-    fft_->forward(eps_[a], eps_hat_[a]);
-  }
+  forwardDim(*fft_, eps_, eps_hat_, d_);
 
   for (int it = 0; it < max_iter; ++it) {
     assemblePolarisation();
@@ -1428,9 +1456,7 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
     applyOperatorWithEMode();
 
     if (anderson_) {
-      for (int a = 0; a < d_; ++a) {
-        fft_->inverse(eps_hat_[a], g_eps_[a]);
-      }
+      inverseDim(*fft_, eps_hat_, g_eps_, d_);
       detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
         computeFpResidualsImpl<typename decltype(tag)::type>(
             g_eps_, eps_, fp_residual_, d_);
@@ -1451,15 +1477,11 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
       anderson_->step(xs, gs, fs);
       // Re-establish the invariant: before the next monitor reads eps_hat_ it
       // must be the transform of the new eps_.
-      for (int a = 0; a < d_; ++a) {
-        fft_->forward(eps_[a], eps_hat_[a]);
-      }
+      forwardDim(*fft_, eps_, eps_hat_, d_);
     } else {
       // The inverse re-establishes the invariant for free: eps is IFFT of the
       // transformed state, exactly.
-      for (int a = 0; a < d_; ++a) {
-        fft_->inverse(eps_hat_[a], eps_[a]);
-      }
+      inverseDim(*fft_, eps_hat_, eps_, d_);
     }
   }
 
@@ -1567,9 +1589,7 @@ void ThermalCell::applyOperatorWithEMode() {
  * eps/eps_hat invariant afterwards.
  */
 void ThermalCell::runFftPair() {
-  for (int a = 0; a < d_; ++a) {
-    fft_->forward(P_[a], P_hat_[a]);
-  }
+  forwardDim(*fft_, P_, P_hat_, d_);
 }
 
 /**

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <mpi.h>
 #include <stdexcept>
 #include <string>
@@ -37,6 +38,27 @@ void applyDiagonalInverse(const ConstRealView<Exec>& r, const ConstRealView<Exec
                        KOKKOS_LAMBDA(std::size_t i) { z(i) = r(i) / d(i); });
 }
 
+template <class Exec>
+std::array<double, 2> conductivityExtremes(const ConstRealView<Exec>& k) {
+  using MinMax = Kokkos::MinMax<double>;
+  typename MinMax::value_type result{
+      std::numeric_limits<double>::infinity(),
+      -std::numeric_limits<double>::infinity()};
+  if (k.extent(0) > 0) {
+    const Exec exec;
+    Kokkos::parallel_reduce(
+        "boundary conductivity extremes",
+        RangePolicy<Exec>(exec, 0, k.extent(0)),
+        KOKKOS_LAMBDA(std::size_t i, typename MinMax::value_type& r) {
+          const double v = k(i);
+          if (v < r.min_val) r.min_val = v;
+          if (v > r.max_val) r.max_val = v;
+        },
+        MinMax(result));
+  }
+  return {result.min_val, result.max_val};
+}
+
 MPI_Comm comm(const core::BoundaryGrid& g) {
   // BoundaryGrid carries the MPI handle as an opaque value.
   return core::toMpiComm(g.communicator());
@@ -49,6 +71,8 @@ BoundaryConductionDriver<Exec>::BoundaryConductionDriver(const core::BoundaryGri
                                                          const Field<double>& conductivity,
                                                          DeviceTransport transport)
     : grid_(grid),
+      faces_(faces),
+      transport_(transport),
       stencil_(grid, faces, conductivity, transport),
       lift_(slab<Exec>(grid, "boundary lift")),
       rhs_(slab<Exec>(grid, "boundary rhs")),
@@ -64,6 +88,45 @@ BoundaryConductionDriver<Exec>::BoundaryConductionDriver(const core::BoundaryGri
 template <class Exec>
 void BoundaryConductionDriver<Exec>::setConductivity(const Field<double>& conductivity) {
   stencil_.setConductivity(conductivity);
+  k0_dirty_ = true;
+}
+
+template <class Exec>
+void BoundaryConductionDriver<Exec>::updateSpectralReference() {
+  if (!k0_dirty_) return;
+  const auto extremes =
+      conductivityExtremes<Exec>(FieldAccess::view<Exec>(stencil_.conductivity(), true));
+  double k_min = extremes[0];
+  double k_max = extremes[1];
+  if (grid_.size() > 1) {
+    const double packed[2] = {k_min, -k_max};
+    double reduced[2]{};
+    MPI_Allreduce(packed, reduced, 2, MPI_DOUBLE, MPI_MIN, comm(grid_));
+    k_min = reduced[0];
+    k_max = -reduced[1];
+  }
+  k0_ = 0.5 * (k_min + k_max);
+  k0_dirty_ = false;
+}
+
+template <class Exec>
+BoundaryConductionReport BoundaryConductionDriver<Exec>::solveSpectral(
+    const Field<double>& source, Field<double>& temperature, int cap, double rtol, double atol) {
+  if (!spectral_) {
+    const bool x_dir = faces_.x_faces == thermal::FaceKind::Dirichlet;
+    const bool y_dir = faces_.y_faces == thermal::FaceKind::Dirichlet;
+    const fft::RealBasis bx = x_dir ? fft::RealBasis::SineII : fft::RealBasis::CosineII;
+    const fft::RealBasis by = y_dir ? fft::RealBasis::SineII : fft::RealBasis::CosineII;
+    const ExecutionKind kind =
+        is_device_exec_v<Exec> ? ExecutionKind::Device : ExecutionKind::Host;
+    spectral_ = std::make_unique<FieldRealTransform>(grid_, bx, by, kind, transport_);
+  }
+  updateSpectralReference();
+  const double k0 = k0_;
+  return solve(source, temperature, cap, rtol, atol,
+               [this, k0](const Field<double>& r, Field<double>& z) {
+                 spectral_->applyInverseUnchecked(r, z, 0.0, k0);
+               });
 }
 
 template <class Exec>

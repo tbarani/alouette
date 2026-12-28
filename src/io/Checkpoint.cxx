@@ -130,7 +130,29 @@ class H5Id {
   herr_t (*closer_)(hid_t){nullptr};
 };
 
-H5Id makeMpioFapl(MPI_Comm comm, void* opaque_comm) {
+int commSize(MPI_Comm comm) {
+  int size = 1;
+  MPI_Comm_size(comm, &size);
+  return size;
+}
+
+bool isContiguousSlab(const OutputGrid& grid, int lnx, int lny, int lnz) {
+  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
+    return true;
+  }
+  if (lnz == 1 && lny == 1) {
+    return true;
+  }
+  if (lnz == 1 && lnx == grid.global_nx) {
+    return true;
+  }
+  return lnx == grid.global_nx && lny == grid.global_ny;
+}
+
+H5Id makeFileAccessPlist(MPI_Comm comm, void* opaque_comm, int comm_size) {
+  if (comm_size <= 1) {
+    return H5Id(H5P_DEFAULT, nullptr);
+  }
   H5Id fapl(H5Pcreate(H5P_FILE_ACCESS), H5Pclose);
   const std::string create_failure = core::collectiveFailure(
       fapl.get() >= 0, "HDF5 failed to create file-access property list",
@@ -558,9 +580,18 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
     }
   });
 
+  const int comm_size = commSize(comm);
+  int all_contiguous = isContiguousSlab(grid, lnx, lny, lnz) ? 1 : 0;
+  if (comm_size > 1) {
+    int local_contiguous = all_contiguous;
+    MPI_Allreduce(&local_contiguous, &all_contiguous, 1, MPI_INT, MPI_LAND,
+                  comm);
+  }
+
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
-  // every rank has passed the preflight guard above.
-  H5Id fapl = makeMpioFapl(comm, opaque_comm);
+  // every rank has passed the preflight guard above. For a single rank we
+  // bypass MPI-IO and use the native POSIX file driver.
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size);
 
   // A09 (the 2026-11-09 audit): never truncate the destination in place. The
   // previous recovery point survives an interrupted save because the new file
@@ -602,6 +633,7 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
                            static_cast<hsize_t>(grid.global_nx)};
   H5Id fspace;
   H5Id mspace;
+  H5Id dcpl;
   H5Id dxpl;
   core::collectiveGuard(opaque_comm, "writeCheckpoint", [&] {
     fspace = H5Id(
@@ -610,11 +642,24 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
     mspace = slabMemorySpace(lnx, lny, lnz);
     selectSlab(fspace.get(), grid, lnx, lny, lnz);
 
-    dxpl = H5Id(
-        require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
+    dcpl = H5Id(
+        require(H5Pcreate(H5P_DATASET_CREATE),
+                "create a dataset-creation list"),
         H5Pclose);
-    check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
-          "enable collective transfer");
+    check(H5Pset_fill_time(dcpl.get(), H5D_FILL_TIME_NEVER),
+          "disable dataset fill-value initialization");
+
+    if (comm_size <= 1) {
+      dxpl = H5Id(H5P_DEFAULT, nullptr);
+    } else {
+      dxpl = H5Id(
+          require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
+          H5Pclose);
+      check(H5Pset_dxpl_mpio(dxpl.get(), all_contiguous
+                                             ? H5FD_MPIO_INDEPENDENT
+                                             : H5FD_MPIO_COLLECTIVE),
+            "configure parallel transfer mode");
+    }
   });
 
   const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
@@ -622,7 +667,7 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
   auto write_one_dataset = [&](const std::string& dname,
                                const Field<double>& src) {
     H5Id dset(H5Dcreate2(file.get(), dname.c_str(), H5T_NATIVE_DOUBLE,
-                         fspace.get(), H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
+                         fspace.get(), H5P_DEFAULT, dcpl.get(), H5P_DEFAULT),
               H5Oclose);
     const std::string dcreate_failure = core::collectiveFailure(
         dset.get() >= 0, "checkpoint: HDF5 failed to create a dataset",
@@ -664,7 +709,9 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
   core::collectiveGuard(opaque_comm, "writeCheckpoint",
                          [&] { file.close("close the checkpoint file"); });
 
-  MPI_Barrier(comm);
+  if (comm_size > 1) {
+    MPI_Barrier(comm);
+  }
 
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
@@ -697,8 +744,9 @@ CheckpointHistoryPayload readAbmHistoryDatasets(
     int lnx, int lny, int lnz, void* mpi_comm) {
   MPI_Comm comm = asComm(mpi_comm);
   void* const opaque_comm = core::fromMpiComm(comm);
+  const int comm_size = commSize(comm);
 
-  H5Id fapl = makeMpioFapl(comm, opaque_comm);
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size);
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
   const std::string open_failure = core::collectiveFailure(
@@ -724,11 +772,15 @@ CheckpointHistoryPayload readAbmHistoryDatasets(
       static_cast<std::size_t>(info.n_fields);
   core::collectiveGuard(opaque_comm, "readCheckpoint ABM history", [&] {
     mspace = slabMemorySpace(lnx, lny, lnz);
-    dxpl = H5Id(
-        require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
-        H5Pclose);
-    check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
-          "enable collective transfer");
+    if (comm_size <= 1) {
+      dxpl = H5Id(H5P_DEFAULT, nullptr);
+    } else {
+      dxpl = H5Id(
+          require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
+          H5Pclose);
+      check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_INDEPENDENT),
+            "enable independent parallel transfer");
+    }
     payload.real_slots.reserve(total_slots);
     for (int s = 0; s < info.abm_hist_len; ++s) {
       for (int a = 0; a < info.n_fields; ++a) {
@@ -850,9 +902,12 @@ CheckpointInfo readCheckpoint(const std::string& path, const OutputGrid& grid,
     }
   });
 
+  const int comm_size = commSize(comm);
+
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
-  // every rank has passed the preflight guard above.
-  H5Id fapl = makeMpioFapl(comm, opaque_comm);
+  // every rank has passed the preflight guard above. For a single rank we
+  // bypass MPI-IO and use the native POSIX file driver.
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size);
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
   const std::string open_failure = core::collectiveFailure(
@@ -1001,11 +1056,15 @@ CheckpointInfo readCheckpoint(const std::string& path, const OutputGrid& grid,
   std::vector<std::vector<double>> staging;
   core::collectiveGuard(opaque_comm, "readCheckpoint", [&] {
     mspace = slabMemorySpace(lnx, lny, lnz);
-    dxpl = H5Id(
-        require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
-        H5Pclose);
-    check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
-          "enable collective transfer");
+    if (comm_size <= 1) {
+      dxpl = H5Id(H5P_DEFAULT, nullptr);
+    } else {
+      dxpl = H5Id(
+          require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
+          H5Pclose);
+      check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_INDEPENDENT),
+            "enable independent parallel transfer");
+    }
     // ---- stage every dataset in buffers WE own, then commit (audit F09) ---
     staging.assign(static_cast<std::size_t>(info.n_fields),
                    std::vector<double>(slab_cells, 0.0));
