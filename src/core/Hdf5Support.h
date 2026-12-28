@@ -1,0 +1,436 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright 2026 Tommaso Barani
+/**
+ * \file Hdf5Support.h
+ * \brief Shared private RAII handle wrapper and attribute/dataspace helpers for HDF5.
+ * \author Tommaso Barani
+ */
+#pragma once
+
+#include "alouette/core/Collective.h"
+
+#include <hdf5.h>
+#include <mpi.h>
+
+#include <stdexcept>
+#include <string>
+
+namespace alouette::core::h5 {
+
+/**
+ * \brief Throw a prefixed runtime error describing an HDF5 failure.
+ * \param prefix Caller-specific diagnostic prefix (without trailing colon).
+ * \param what   Operation description appended after `"HDF5 failed to "`.
+ * \throws std::runtime_error Always.
+ */
+[[noreturn]] inline void fail(const char* prefix, const std::string& what) {
+  throw std::runtime_error(std::string(prefix) + ": HDF5 failed to " + what);
+}
+
+/**
+ * \brief Validate an HDF5 identifier returned by a create/open call.
+ * \param id     HDF5 handle to validate.
+ * \param prefix Caller-specific diagnostic prefix.
+ * \param what   Operation description for error reporting.
+ * \return The validated non-negative handle.
+ * \throws std::runtime_error If `id < 0`.
+ */
+inline hid_t require(hid_t id, const char* prefix, const std::string& what) {
+  if (id < 0) {
+    fail(prefix, what);
+  }
+  return id;
+}
+
+/**
+ * \brief Validate an HDF5 status code returned by an API call.
+ * \param status HDF5 status return value.
+ * \param prefix Caller-specific diagnostic prefix.
+ * \param what   Operation description for error reporting.
+ * \throws std::runtime_error If `status < 0`.
+ */
+inline void check(herr_t status, const char* prefix, const std::string& what) {
+  if (status < 0) {
+    fail(prefix, what);
+  }
+}
+
+/**
+ * \brief Move-only RAII wrapper for an HDF5 handle with an explicit closer.
+ *
+ * HDF5 requires a distinct close function per handle kind (`H5Fclose`,
+ * `H5Sclose`, `H5Pclose`, `H5Aclose`, `H5Tclose`, `H5Oclose`, `H5Gclose`).
+ */
+class H5Id {
+ public:
+  /// Construct an empty handle wrapper.
+  H5Id() = default;
+
+  /**
+   * \brief Adopt an HDF5 handle with its matching closer function.
+   * \param id     HDF5 handle (may be negative or `H5P_DEFAULT`).
+   * \param closer Matching close callback, or `nullptr` for non-owned handles.
+   */
+  H5Id(hid_t id, herr_t (*closer)(hid_t)) noexcept : id_(id), closer_(closer) {}
+
+  /// Destructor closing any owned handle without throwing.
+  ~H5Id() { close(); }
+
+  H5Id(const H5Id&) = delete;
+  H5Id& operator=(const H5Id&) = delete;
+
+  /**
+   * \brief Move constructor transferring handle ownership.
+   * \param other Source handle wrapper (left empty).
+   */
+  H5Id(H5Id&& other) noexcept : id_(other.id_), closer_(other.closer_) {
+    other.id_ = -1;
+    other.closer_ = nullptr;
+  }
+
+  /**
+   * \brief Move assignment closing any current handle and transferring ownership.
+   * \param other Source handle wrapper (left empty).
+   * \return Reference to this wrapper.
+   */
+  H5Id& operator=(H5Id&& other) noexcept {
+    if (this != &other) {
+      close();
+      id_ = other.id_;
+      closer_ = other.closer_;
+      other.id_ = -1;
+      other.closer_ = nullptr;
+    }
+    return *this;
+  }
+
+  /**
+   * \brief Return the wrapped HDF5 handle.
+   * \return Raw `hid_t` handle.
+   */
+  hid_t get() const noexcept { return id_; }
+
+  /**
+   * \brief Close the handle explicitly and throw if the closer reports failure.
+   *
+   * Releases ownership before invoking the closer so the destructor cannot
+   * close the same handle twice if an exception is raised.
+   *
+   * \param prefix Caller-specific diagnostic prefix.
+   * \param what   Operation description for error reporting.
+   * \throws std::runtime_error If the closer returns a negative status.
+   */
+  void close(const char* prefix, const char* what) {
+    if (id_ >= 0 && closer_ != nullptr) {
+      const hid_t id = id_;
+      const auto closer = closer_;
+      id_ = -1;
+      closer_ = nullptr;
+      if (closer(id) < 0) {
+        fail(prefix, what);
+      }
+    }
+  }
+
+  /// No-throw close used by the destructor and early-exit paths.
+  void close() noexcept {
+    if (id_ >= 0 && closer_ != nullptr) {
+      closer_(id_);
+    }
+    id_ = -1;
+    closer_ = nullptr;
+  }
+
+ private:
+  hid_t id_{-1};
+  herr_t (*closer_)(hid_t){nullptr};
+};
+
+/**
+ * \brief Create a file-access property list, enabling MPI-IO when `comm_size > 1`.
+ * \param comm        MPI communicator handle.
+ * \param opaque_comm Opaque communicator pointer for `core::collectiveFailure`.
+ * \param comm_size   Number of ranks in `comm`.
+ * \return `H5P_DEFAULT` wrapper for serial runs, or an MPI-IO FAPL otherwise.
+ * \throws std::runtime_error Collectively if FAPL creation or MPI-IO setup fails.
+ */
+inline H5Id makeFileAccessPlist(MPI_Comm comm, void* opaque_comm, int comm_size) {
+  if (comm_size <= 1) {
+    return H5Id(H5P_DEFAULT, nullptr);
+  }
+  H5Id fapl(H5Pcreate(H5P_FILE_ACCESS), H5Pclose);
+  const std::string create_failure = core::collectiveFailure(
+      fapl.get() >= 0, "HDF5 failed to create file-access property list",
+      opaque_comm);
+  if (!create_failure.empty()) {
+    throw std::runtime_error(create_failure);
+  }
+  const herr_t rc = H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL);
+  const std::string mpio_failure = core::collectiveFailure(
+      rc >= 0, "HDF5 failed to enable parallel file access", opaque_comm);
+  if (!mpio_failure.empty()) {
+    throw std::runtime_error(mpio_failure);
+  }
+  return fapl;
+}
+
+/**
+ * \brief Human-readable name for an HDF5 dataspace class.
+ * \param c HDF5 dataspace class value.
+ * \return Static string literal describing `c`.
+ */
+inline const char* spaceClassName(H5S_class_t c) noexcept {
+  switch (c) {
+    case H5S_SCALAR:
+      return "scalar";
+    case H5S_SIMPLE:
+      return "simple";
+    case H5S_NULL:
+      return "null";
+    default:
+      return "unknown";
+  }
+}
+
+/**
+ * \brief Human-readable name for an HDF5 datatype class.
+ * \param c HDF5 datatype class value.
+ * \return Static string literal describing `c`.
+ */
+inline const char* typeClassName(H5T_class_t c) noexcept {
+  switch (c) {
+    case H5T_INTEGER:
+      return "integer";
+    case H5T_FLOAT:
+      return "float";
+    case H5T_STRING:
+      return "string";
+    case H5T_NO_CLASS:
+      return "none";
+    default:
+      return "other";
+  }
+}
+
+/**
+ * \brief Verify that an opened attribute is a single scalar of the expected class.
+ * \param attr      Open HDF5 attribute handle.
+ * \param name      Attribute name for diagnostics.
+ * \param want      Expected HDF5 type class.
+ * \param want_name Human-readable expected type name for diagnostics.
+ * \param prefix    Caller-specific diagnostic prefix.
+ * \throws std::runtime_error If the dataspace is not single-element or type mismatches.
+ */
+inline void requireScalarAttr(hid_t attr, const char* name, H5T_class_t want,
+                              const char* want_name, const char* prefix) {
+  H5Id space(require(H5Aget_space(attr), prefix,
+                     std::string("get the dataspace of attribute ") + name),
+             H5Sclose);
+  const H5S_class_t sc = H5Sget_simple_extent_type(space.get());
+  const int ndims = H5Sget_simple_extent_ndims(space.get());
+  const hssize_t npoints = H5Sget_simple_extent_npoints(space.get());
+  const bool one_element = (sc == H5S_SCALAR && npoints == 1) ||
+                           (sc == H5S_SIMPLE && ndims == 1 && npoints == 1);
+  if (!one_element) {
+    throw std::runtime_error(
+        std::string(prefix) + ": attribute '" + name +
+        "' is not a single scalar (dataspace class " + spaceClassName(sc) +
+        ", rank " + std::to_string(ndims) + ", " + std::to_string(npoints) +
+        " elements) -- the file is malformed");
+  }
+  H5Id type(require(H5Aget_type(attr), prefix,
+                    std::string("get the type of attribute ") + name),
+            H5Tclose);
+  const H5T_class_t tc = H5Tget_class(type.get());
+  if (tc != want) {
+    throw std::runtime_error(
+        std::string(prefix) + ": attribute '" + name + "' has type class " +
+        typeClassName(tc) + " (expected " + want_name +
+        ") -- the file is malformed");
+  }
+}
+
+/**
+ * \brief Write a scalar integer attribute.
+ * \param loc    Target HDF5 file, group, or dataset handle.
+ * \param name   Attribute name.
+ * \param value  Integer value to write.
+ * \param prefix Caller-specific diagnostic prefix.
+ * \throws std::runtime_error If any HDF5 call fails.
+ */
+inline void writeIntAttr(hid_t loc, const char* name, int value,
+                         const char* prefix) {
+  H5Id space(require(H5Screate(H5S_SCALAR), prefix, "create a scalar dataspace"),
+             H5Sclose);
+  H5Id attr(require(H5Acreate2(loc, name, H5T_NATIVE_INT, space.get(),
+                               H5P_DEFAULT, H5P_DEFAULT),
+                    prefix, std::string("create attribute ") + name),
+            H5Aclose);
+  check(H5Awrite(attr.get(), H5T_NATIVE_INT, &value), prefix, name);
+}
+
+/**
+ * \brief Write a scalar double attribute.
+ * \param loc    Target HDF5 file, group, or dataset handle.
+ * \param name   Attribute name.
+ * \param value  Double value to write.
+ * \param prefix Caller-specific diagnostic prefix.
+ * \throws std::runtime_error If any HDF5 call fails.
+ */
+inline void writeDoubleAttr(hid_t loc, const char* name, double value,
+                            const char* prefix) {
+  H5Id space(require(H5Screate(H5S_SCALAR), prefix, "create a scalar dataspace"),
+             H5Sclose);
+  H5Id attr(require(H5Acreate2(loc, name, H5T_NATIVE_DOUBLE, space.get(),
+                               H5P_DEFAULT, H5P_DEFAULT),
+                    prefix, std::string("create attribute ") + name),
+            H5Aclose);
+  check(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value), prefix, name);
+}
+
+/**
+ * \brief Write a variable-length scalar string attribute.
+ * \param loc    Target HDF5 file, group, or dataset handle.
+ * \param name   Attribute name.
+ * \param value  String value to write.
+ * \param prefix Caller-specific diagnostic prefix.
+ * \throws std::runtime_error If any HDF5 call fails.
+ */
+inline void writeStringAttr(hid_t loc, const char* name,
+                            const std::string& value, const char* prefix) {
+  H5Id strtype(require(H5Tcopy(H5T_C_S1), prefix, "copy a string type"),
+               H5Tclose);
+  check(H5Tset_size(strtype.get(), H5T_VARIABLE), prefix, "size a string type");
+  H5Id space(require(H5Screate(H5S_SCALAR), prefix, "create a scalar dataspace"),
+             H5Sclose);
+  H5Id attr(require(H5Acreate2(loc, name, strtype.get(), space.get(),
+                               H5P_DEFAULT, H5P_DEFAULT),
+                    prefix, std::string("create attribute ") + name),
+            H5Aclose);
+  const char* p = value.c_str();
+  check(H5Awrite(attr.get(), strtype.get(), &p), prefix, name);
+}
+
+/**
+ * \brief Read and validate a scalar integer attribute.
+ * \param loc    Source HDF5 file, group, or dataset handle.
+ * \param name   Attribute name.
+ * \param prefix Caller-specific diagnostic prefix.
+ * \return The attribute value.
+ * \throws std::runtime_error If the attribute is missing, malformed, or unreadable.
+ */
+inline int readIntAttr(hid_t loc, const char* name, const char* prefix) {
+  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
+  if (attr.get() < 0) {
+    throw std::runtime_error(std::string(prefix) + ": missing attribute " +
+                             name);
+  }
+  requireScalarAttr(attr.get(), name, H5T_INTEGER, "integer", prefix);
+  int v = 0;
+  check(H5Aread(attr.get(), H5T_NATIVE_INT, &v), prefix, name);
+  return v;
+}
+
+/**
+ * \brief Read and validate a scalar double attribute.
+ * \param loc    Source HDF5 file, group, or dataset handle.
+ * \param name   Attribute name.
+ * \param prefix Caller-specific diagnostic prefix.
+ * \return The attribute value.
+ * \throws std::runtime_error If the attribute is missing, malformed, or unreadable.
+ */
+inline double readDoubleAttr(hid_t loc, const char* name, const char* prefix) {
+  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
+  if (attr.get() < 0) {
+    throw std::runtime_error(std::string(prefix) + ": missing attribute " +
+                             name);
+  }
+  requireScalarAttr(attr.get(), name, H5T_FLOAT, "float", prefix);
+  double v = 0.0;
+  check(H5Aread(attr.get(), H5T_NATIVE_DOUBLE, &v), prefix, name);
+  return v;
+}
+
+/**
+ * \brief Read and validate a variable-length scalar string attribute.
+ * \param loc    Source HDF5 file, group, or dataset handle.
+ * \param name   Attribute name.
+ * \param prefix Caller-specific diagnostic prefix.
+ * \return The attribute value as a `std::string`.
+ * \throws std::runtime_error If the attribute is missing, malformed, or unreadable.
+ */
+inline std::string readStringAttr(hid_t loc, const char* name,
+                                  const char* prefix) {
+  H5Id strtype(require(H5Tcopy(H5T_C_S1), prefix, "copy a string type"),
+               H5Tclose);
+  check(H5Tset_size(strtype.get(), H5T_VARIABLE), prefix, "size a string type");
+  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
+  if (attr.get() < 0) {
+    throw std::runtime_error(std::string(prefix) + ": missing attribute " +
+                             name);
+  }
+  requireScalarAttr(attr.get(), name, H5T_STRING, "string", prefix);
+  char* raw = nullptr;
+  check(H5Aread(attr.get(), strtype.get(), &raw), prefix, name);
+  const std::string out = (raw != nullptr) ? raw : "";
+  if (raw != nullptr) {
+    H5free_memory(raw);
+  }
+  return out;
+}
+
+/**
+ * \brief Create a 3-D memory dataspace `(lnz, lny, lnx)`, or `H5S_NULL` if empty.
+ * \param lnx    Local x extent.
+ * \param lny    Local y extent.
+ * \param lnz    Local z extent.
+ * \param prefix Caller-specific diagnostic prefix.
+ * \return Owning `H5Id` wrapping the created dataspace.
+ * \throws std::runtime_error If dataspace creation fails.
+ */
+inline H5Id slabMemorySpace(int lnx, int lny, int lnz, const char* prefix) {
+  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
+    return H5Id(require(H5Screate(H5S_NULL), prefix, "create a null dataspace"),
+                H5Sclose);
+  }
+  const hsize_t mdims[3] = {static_cast<hsize_t>(lnz),
+                            static_cast<hsize_t>(lny),
+                            static_cast<hsize_t>(lnx)};
+  return H5Id(require(H5Screate_simple(3, mdims, nullptr), prefix,
+                      "create the memory dataspace"),
+              H5Sclose);
+}
+
+/**
+ * \brief Validate that a dataset dataspace is a 3-D simple array `(nz, ny, nx)`.
+ * \param fspace Open HDF5 file dataspace handle.
+ * \param name   Dataset name for diagnostics.
+ * \param nx     Expected x extent.
+ * \param ny     Expected y extent.
+ * \param nz     Expected z extent.
+ * \param prefix Caller-specific diagnostic prefix.
+ * \throws std::runtime_error If rank, class, or dimensions do not match.
+ */
+inline void validateDatasetSpace3d(hid_t fspace, const std::string& name,
+                                   int nx, int ny, int nz, const char* prefix) {
+  if (H5Sget_simple_extent_type(fspace) != H5S_SIMPLE ||
+      H5Sget_simple_extent_ndims(fspace) != 3) {
+    throw std::runtime_error(std::string(prefix) + ": dataset " + name +
+                             " is not a 3-D (nz, ny, nx) array -- the file is "
+                             "malformed");
+  }
+  hsize_t dims[3] = {0, 0, 0};
+  check(H5Sget_simple_extent_dims(fspace, dims, nullptr), prefix,
+        "get the dimensions of dataset " + name);
+  if (dims[0] != static_cast<hsize_t>(nz) ||
+      dims[1] != static_cast<hsize_t>(ny) ||
+      dims[2] != static_cast<hsize_t>(nx)) {
+    throw std::runtime_error(
+        std::string(prefix) + ": dataset " + name + " has shape (" +
+        std::to_string(dims[0]) + ", " + std::to_string(dims[1]) + ", " +
+        std::to_string(dims[2]) + "), expected (" + std::to_string(nz) + ", " +
+        std::to_string(ny) + ", " + std::to_string(nx) + ")");
+  }
+}
+
+}  // namespace alouette::core::h5

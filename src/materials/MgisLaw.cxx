@@ -7,6 +7,7 @@
  */
 #include "alouette/materials/MgisLaw.h"
 
+#include "../core/Hdf5Support.h"
 #include "../core/MpiComm.h"
 #include "MgisHelpers.h"
 #include "alouette/core/Collective.h"
@@ -39,190 +40,45 @@ namespace {
 constexpr int kStateFormatVersion = 1;
 constexpr int kMaxStateComponents = 1024;
 
-void failH5(const std::string& what) {
-  throw std::runtime_error("MgisLaw checkpoint: HDF5 failed to " + what);
-}
+constexpr const char* kH5Prefix = "MgisLaw checkpoint";
+
+using core::h5::H5Id;
 
 hid_t requireH5(hid_t id, const std::string& what) {
-  if (id < 0) {
-    failH5(what);
-  }
-  return id;
+  return core::h5::require(id, kH5Prefix, what);
 }
 
 void checkH5(herr_t status, const std::string& what) {
-  if (status < 0) {
-    failH5(what);
-  }
-}
-
-class H5Id {
- public:
-  H5Id() = default;
-  H5Id(hid_t id, herr_t (*closer)(hid_t)) : id_(id), closer_(closer) {}
-  ~H5Id() { close(); }
-  H5Id(const H5Id&) = delete;
-  H5Id& operator=(const H5Id&) = delete;
-  H5Id(H5Id&& other) noexcept : id_(other.id_), closer_(other.closer_) {
-    other.id_ = -1;
-    other.closer_ = nullptr;
-  }
-  H5Id& operator=(H5Id&& other) noexcept {
-    if (this != &other) {
-      close();
-      id_ = other.id_;
-      closer_ = other.closer_;
-      other.id_ = -1;
-      other.closer_ = nullptr;
-    }
-    return *this;
-  }
-  hid_t get() const { return id_; }
-
-  void close(const char* what) {
-    if (id_ >= 0 && closer_ != nullptr) {
-      const hid_t id = id_;
-      const auto closer = closer_;
-      id_ = -1;
-      closer_ = nullptr;
-      if (closer(id) < 0) {
-        failH5(what);
-      }
-    }
-  }
-
-  void close() {
-    if (id_ >= 0 && closer_ != nullptr) {
-      closer_(id_);
-    }
-    id_ = -1;
-    closer_ = nullptr;
-  }
-
- private:
-  hid_t id_{-1};
-  herr_t (*closer_)(hid_t){nullptr};
-};
-
-void requireScalarAttr(hid_t attr, const char* name, H5T_class_t want,
-                         const char* want_name) {
-  H5Id space(requireH5(H5Aget_space(attr),
-                        std::string("get dataspace of attribute ") + name),
-             H5Sclose);
-  const H5S_class_t sc = H5Sget_simple_extent_type(space.get());
-  const int ndims = H5Sget_simple_extent_ndims(space.get());
-  const hssize_t npoints = H5Sget_simple_extent_npoints(space.get());
-  const bool one = (sc == H5S_SCALAR && npoints == 1) ||
-                   (sc == H5S_SIMPLE && ndims == 1 && npoints == 1);
-  if (!one) {
-    throw std::runtime_error(
-        std::string("MgisLaw checkpoint: attribute '") + name +
-        "' is not a single scalar");
-  }
-  H5Id type(requireH5(H5Aget_type(attr),
-                       std::string("get type of attribute ") + name),
-            H5Tclose);
-  if (H5Tget_class(type.get()) != want) {
-    throw std::runtime_error(
-        std::string("MgisLaw checkpoint: attribute '") + name +
-        "' does not have expected type class " + want_name);
-  }
+  core::h5::check(status, kH5Prefix, what);
 }
 
 void writeIntAttr(hid_t loc, const char* name, int value) {
-  H5Id space(requireH5(H5Screate(H5S_SCALAR), "create scalar dataspace"),
-             H5Sclose);
-  H5Id attr(requireH5(H5Acreate2(loc, name, H5T_NATIVE_INT, space.get(),
-                                  H5P_DEFAULT, H5P_DEFAULT),
-                       std::string("create attribute ") + name),
-            H5Aclose);
-  checkH5(H5Awrite(attr.get(), H5T_NATIVE_INT, &value), name);
+  core::h5::writeIntAttr(loc, name, value, kH5Prefix);
 }
 
 void writeDoubleAttr(hid_t loc, const char* name, double value) {
-  H5Id space(requireH5(H5Screate(H5S_SCALAR), "create scalar dataspace"),
-             H5Sclose);
-  H5Id attr(requireH5(H5Acreate2(loc, name, H5T_NATIVE_DOUBLE, space.get(),
-                                  H5P_DEFAULT, H5P_DEFAULT),
-                       std::string("create attribute ") + name),
-            H5Aclose);
-  checkH5(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
+  core::h5::writeDoubleAttr(loc, name, value, kH5Prefix);
 }
 
 void writeStringAttr(hid_t loc, const char* name, const std::string& value) {
-  H5Id strtype(requireH5(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
-  checkH5(H5Tset_size(strtype.get(), H5T_VARIABLE), "size string type");
-  H5Id space(requireH5(H5Screate(H5S_SCALAR), "create scalar dataspace"),
-             H5Sclose);
-  H5Id attr(requireH5(H5Acreate2(loc, name, strtype.get(), space.get(),
-                                  H5P_DEFAULT, H5P_DEFAULT),
-                       std::string("create attribute ") + name),
-            H5Aclose);
-  const char* p = value.c_str();
-  checkH5(H5Awrite(attr.get(), strtype.get(), &p), name);
+  core::h5::writeStringAttr(loc, name, value, kH5Prefix);
 }
 
 int readIntAttr(hid_t loc, const char* name) {
-  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
-  if (attr.get() < 0) {
-    throw std::runtime_error(std::string("MgisLaw checkpoint: missing attribute ") +
-                             name);
-  }
-  requireScalarAttr(attr.get(), name, H5T_INTEGER, "integer");
-  int v = 0;
-  checkH5(H5Aread(attr.get(), H5T_NATIVE_INT, &v), name);
-  return v;
+  return core::h5::readIntAttr(loc, name, kH5Prefix);
 }
 
 double readDoubleAttr(hid_t loc, const char* name) {
-  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
-  if (attr.get() < 0) {
-    throw std::runtime_error(std::string("MgisLaw checkpoint: missing attribute ") +
-                             name);
-  }
-  requireScalarAttr(attr.get(), name, H5T_FLOAT, "float");
-  double v = 0.0;
-  checkH5(H5Aread(attr.get(), H5T_NATIVE_DOUBLE, &v), name);
-  return v;
+  return core::h5::readDoubleAttr(loc, name, kH5Prefix);
 }
 
 std::string readStringAttr(hid_t loc, const char* name) {
-  H5Id strtype(requireH5(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
-  checkH5(H5Tset_size(strtype.get(), H5T_VARIABLE), "size string type");
-  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
-  if (attr.get() < 0) {
-    throw std::runtime_error(std::string("MgisLaw checkpoint: missing attribute ") +
-                             name);
-  }
-  requireScalarAttr(attr.get(), name, H5T_STRING, "string");
-  char* raw = nullptr;
-  checkH5(H5Aread(attr.get(), strtype.get(), &raw), name);
-  const std::string out = (raw != nullptr) ? raw : "";
-  if (raw != nullptr) {
-    H5free_memory(raw);
-  }
-  return out;
+  return core::h5::readStringAttr(loc, name, kH5Prefix);
 }
 
 void validateDatasetSpace3d(hid_t fspace, const std::string& name, int nx,
-                               int ny, int nz) {
-  if (H5Sget_simple_extent_type(fspace) != H5S_SIMPLE ||
-      H5Sget_simple_extent_ndims(fspace) != 3) {
-    throw std::runtime_error("MgisLaw checkpoint: dataset '" + name +
-                             "' is not a 3D (nz, ny, nx) array");
-  }
-  hsize_t dims[3] = {0, 0, 0};
-  checkH5(H5Sget_simple_extent_dims(fspace, dims, nullptr),
-           "get dimensions of dataset " + name);
-  if (dims[0] != static_cast<hsize_t>(nz) ||
-      dims[1] != static_cast<hsize_t>(ny) ||
-      dims[2] != static_cast<hsize_t>(nx)) {
-    throw std::runtime_error(
-        "MgisLaw checkpoint: dataset '" + name + "' has shape (" +
-        std::to_string(dims[0]) + ", " + std::to_string(dims[1]) + ", " +
-        std::to_string(dims[2]) + "), expected (" + std::to_string(nz) + ", " +
-        std::to_string(ny) + ", " + std::to_string(nx) + ")");
-  }
+                            int ny, int nz) {
+  core::h5::validateDatasetSpace3d(fspace, name, nx, ny, nz, kH5Prefix);
 }
 
 void writeTemperatureInitial(mgis::behaviour::MaterialStateManager& state,
@@ -601,7 +457,7 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
           H5Dwrite(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                    dxpl.get(), slab_buf.data());
       core::collectiveGuard(opaque_comm, "MgisLaw::saveState", [&] {
-        dset.close(("close dataset " + dname).c_str());
+        dset.close(kH5Prefix, ("close dataset " + dname).c_str());
       });
       const std::string write_fail = core::collectiveFailure(
           write_status >= 0,
@@ -621,7 +477,7 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
                         manager_->s0.internal_state_variables.data(), n_isv);
 
   core::collectiveGuard(opaque_comm, "MgisLaw::saveState",
-                         [&] { file.close("close checkpoint file"); });
+                         [&] { file.close(kH5Prefix, "close checkpoint file"); });
   MPI_Barrier(comm);
 
   int rank = 0;
@@ -819,7 +675,7 @@ void MgisLaw::loadState(const std::string& path, const SpectralGrid& grid,
           H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                   dxpl.get(), stage[static_cast<std::size_t>(c)].data());
       core::collectiveGuard(opaque_comm, "MgisLaw::loadState", [&] {
-        dset.close(("close dataset " + dname).c_str());
+        dset.close(kH5Prefix, ("close dataset " + dname).c_str());
       });
       const std::string read_fail = core::collectiveFailure(
           read_status >= 0,
@@ -844,7 +700,7 @@ void MgisLaw::loadState(const std::string& path, const SpectralGrid& grid,
   read_component_group("s0_isv_", n_isv, isv_stage);
 
   core::collectiveGuard(opaque_comm, "MgisLaw::loadState",
-                         [&] { file.close("close checkpoint file"); });
+                         [&] { file.close(kH5Prefix, "close checkpoint file"); });
 
   // Commit staged data to s0 and s1 only after all checks succeeded.
   dt_ = loaded_dt;

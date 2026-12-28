@@ -9,6 +9,7 @@
 
 #include "alouette/equations/Runtime.h"
 
+#include "../core/ScalarExprIdentifiers.h"
 #include "alouette/equations/Recipes.h"
 #include "core/StrictJson.h"
 
@@ -47,29 +48,11 @@ double cleanZero(double value) noexcept {
 // ---- identifiers (mirrors the resolver's rules) -----------------------------
 
 bool isBuiltinFunction(const std::string& ident) {
-  static const std::set<std::string> kBuiltins = {
-      "sin", "cos",   "tanh", "exp", "log", "sqrt", "abs", "min",
-      "max", "hypot", "clamp", "h3", "h5",  "g",    "mix"};
-  return kBuiltins.find(ident) != kBuiltins.end();
+  return core::isScalarExprBuiltin(ident);
 }
 
 void requireIdentifier(const std::string& name, const std::string& path) {
-  if (name.empty()) {
-    fail(path, "identifier must not be empty");
-  }
-  const unsigned char first = static_cast<unsigned char>(name[0]);
-  if (!(std::isalpha(first) || name[0] == '_')) {
-    fail(path, "invalid identifier '" + name + "'");
-  }
-  for (std::size_t i = 1; i < name.size(); ++i) {
-    const unsigned char ch = static_cast<unsigned char>(name[i]);
-    if (!(std::isalnum(ch) || name[i] == '_')) {
-      fail(path, "invalid identifier '" + name + "'");
-    }
-  }
-  if (isBuiltinFunction(name)) {
-    fail(path, "identifier '" + name + "' collides with a ScalarExpr built-in");
-  }
+  core::requireValidScalarIdentifier(name, path);
 }
 
 // ---- JSON helpers -----------------------------------------------------------

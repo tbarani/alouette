@@ -7,6 +7,7 @@
  */
 #include "alouette/problems/PostProcessing.h"
 
+#include "../core/Hdf5Support.h"
 #include "../core/MpiComm.h"
 #include "../core/FieldOps.h"
 #include "alouette/core/Collective.h"
@@ -39,168 +40,40 @@ constexpr int kCsvPrecision = 17;
 
 MPI_Comm asComm(void* comm) { return core::toMpiComm(comm); }
 
-void h5Fail(const std::string& what) {
-  throw std::runtime_error("field_state_h5: HDF5 failed to " + what);
-}
+constexpr const char* kH5Prefix = "field_state_h5";
+
+using core::h5::H5Id;
 
 hid_t h5Require(hid_t id, const std::string& what) {
-  if (id < 0) {
-    h5Fail(what);
-  }
-  return id;
+  return core::h5::require(id, kH5Prefix, what);
 }
 
 void h5Check(herr_t status, const std::string& what) {
-  if (status < 0) {
-    h5Fail(what);
-  }
-}
-
-class H5Id {
- public:
-  H5Id() = default;
-  H5Id(hid_t id, herr_t (*closer)(hid_t)) : id_(id), closer_(closer) {}
-  ~H5Id() { close(); }
-  H5Id(const H5Id&) = delete;
-  H5Id& operator=(const H5Id&) = delete;
-  H5Id(H5Id&& other) noexcept : id_(other.id_), closer_(other.closer_) {
-    other.id_ = -1;
-    other.closer_ = nullptr;
-  }
-  H5Id& operator=(H5Id&& other) noexcept {
-    if (this != &other) {
-      close();
-      id_ = other.id_;
-      closer_ = other.closer_;
-      other.id_ = -1;
-      other.closer_ = nullptr;
-    }
-    return *this;
-  }
-
-  hid_t get() const noexcept { return id_; }
-
-  void close(const char* what) {
-    if (id_ >= 0 && closer_ != nullptr) {
-      const hid_t id = id_;
-      const auto closer = closer_;
-      id_ = -1;
-      closer_ = nullptr;
-      if (closer(id) < 0) {
-        h5Fail(what);
-      }
-    }
-  }
-
-  void close() noexcept {
-    if (id_ >= 0 && closer_ != nullptr) {
-      closer_(id_);
-    }
-    id_ = -1;
-    closer_ = nullptr;
-  }
-
- private:
-  hid_t id_{-1};
-  herr_t (*closer_)(hid_t){nullptr};
-};
-
-void requireScalarAttr(hid_t attr, const char* name, H5T_class_t want,
-                         const char* want_name) {
-  H5Id space(h5Require(H5Aget_space(attr),
-                        std::string("get dataspace of attribute ") + name),
-             H5Sclose);
-  const H5S_class_t sc = H5Sget_simple_extent_type(space.get());
-  const int ndims = H5Sget_simple_extent_ndims(space.get());
-  const hssize_t npoints = H5Sget_simple_extent_npoints(space.get());
-  const bool one_element = (sc == H5S_SCALAR && npoints == 1) ||
-                           (sc == H5S_SIMPLE && ndims == 1 && npoints == 1);
-  if (!one_element) {
-    throw std::runtime_error(std::string("field_state_h5: attribute '") + name +
-                             "' is not a scalar");
-  }
-  H5Id type(h5Require(H5Aget_type(attr),
-                       std::string("get type of attribute ") + name),
-            H5Tclose);
-  if (H5Tget_class(type.get()) != want) {
-    throw std::runtime_error(std::string("field_state_h5: attribute '") + name +
-                             "' is not of type " + want_name);
-  }
+  core::h5::check(status, kH5Prefix, what);
 }
 
 void writeIntAttr(hid_t loc, const char* name, int value) {
-  H5Id space(h5Require(H5Screate(H5S_SCALAR), "create scalar dataspace"),
-             H5Sclose);
-  H5Id attr(h5Require(H5Acreate2(loc, name, H5T_NATIVE_INT, space.get(),
-                                  H5P_DEFAULT, H5P_DEFAULT),
-                       std::string("create attribute ") + name),
-            H5Aclose);
-  h5Check(H5Awrite(attr.get(), H5T_NATIVE_INT, &value), name);
+  core::h5::writeIntAttr(loc, name, value, kH5Prefix);
 }
 
 void writeDoubleAttr(hid_t loc, const char* name, double value) {
-  H5Id space(h5Require(H5Screate(H5S_SCALAR), "create scalar dataspace"),
-             H5Sclose);
-  H5Id attr(h5Require(H5Acreate2(loc, name, H5T_NATIVE_DOUBLE, space.get(),
-                                  H5P_DEFAULT, H5P_DEFAULT),
-                       std::string("create attribute ") + name),
-            H5Aclose);
-  h5Check(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
+  core::h5::writeDoubleAttr(loc, name, value, kH5Prefix);
 }
 
 void writeStringAttr(hid_t loc, const char* name, const std::string& value) {
-  H5Id strtype(h5Require(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
-  h5Check(H5Tset_size(strtype.get(), H5T_VARIABLE), "set variable string");
-  H5Id space(h5Require(H5Screate(H5S_SCALAR), "create scalar dataspace"),
-             H5Sclose);
-  H5Id attr(h5Require(H5Acreate2(loc, name, strtype.get(), space.get(),
-                                  H5P_DEFAULT, H5P_DEFAULT),
-                       std::string("create attribute ") + name),
-            H5Aclose);
-  const char* ptr = value.c_str();
-  h5Check(H5Awrite(attr.get(), strtype.get(), &ptr), name);
+  core::h5::writeStringAttr(loc, name, value, kH5Prefix);
 }
 
 int readIntAttr(hid_t loc, const char* name) {
-  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
-  if (attr.get() < 0) {
-    throw std::runtime_error(std::string("field_state_h5: missing attribute '") +
-                             name + "'");
-  }
-  requireScalarAttr(attr.get(), name, H5T_INTEGER, "integer");
-  int value = 0;
-  h5Check(H5Aread(attr.get(), H5T_NATIVE_INT, &value), name);
-  return value;
+  return core::h5::readIntAttr(loc, name, kH5Prefix);
 }
 
 double readDoubleAttr(hid_t loc, const char* name) {
-  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
-  if (attr.get() < 0) {
-    throw std::runtime_error(std::string("field_state_h5: missing attribute '") +
-                             name + "'");
-  }
-  requireScalarAttr(attr.get(), name, H5T_FLOAT, "float");
-  double value = 0.0;
-  h5Check(H5Aread(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
-  return value;
+  return core::h5::readDoubleAttr(loc, name, kH5Prefix);
 }
 
 std::string readStringAttr(hid_t loc, const char* name) {
-  H5Id strtype(h5Require(H5Tcopy(H5T_C_S1), "copy string type"), H5Tclose);
-  h5Check(H5Tset_size(strtype.get(), H5T_VARIABLE), "set variable string");
-  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
-  if (attr.get() < 0) {
-    throw std::runtime_error(std::string("field_state_h5: missing attribute '") +
-                             name + "'");
-  }
-  requireScalarAttr(attr.get(), name, H5T_STRING, "string");
-  char* raw = nullptr;
-  h5Check(H5Aread(attr.get(), strtype.get(), &raw), name);
-  const std::string out = (raw != nullptr) ? raw : "";
-  if (raw != nullptr) {
-    H5free_memory(raw);
-  }
-  return out;
+  return core::h5::readStringAttr(loc, name, kH5Prefix);
 }
 
 std::vector<std::string> parseStringList(const std::string& json_text,
@@ -232,34 +105,12 @@ void checkClose(const char* what, double got, double want) {
 }
 
 void validateDatasetSpace(hid_t fspace, const std::string& label, int nx,
-                            int ny, int nz) {
-  if (H5Sget_simple_extent_type(fspace) != H5S_SIMPLE ||
-      H5Sget_simple_extent_ndims(fspace) != 3) {
-    throw std::runtime_error("field_state_h5: dataset '" + label +
-                             "' is not a 3-D (nz, ny, nx) array");
-  }
-  hsize_t dims[3] = {0, 0, 0};
-  h5Check(H5Sget_simple_extent_dims(fspace, dims, nullptr),
-           "get dimensions of dataset " + label);
-  if (dims[0] != static_cast<hsize_t>(nz) ||
-      dims[1] != static_cast<hsize_t>(ny) ||
-      dims[2] != static_cast<hsize_t>(nx)) {
-    throw std::runtime_error("field_state_h5: dataset '" + label +
-                             "' shape mismatch");
-  }
+                          int ny, int nz) {
+  core::h5::validateDatasetSpace3d(fspace, label, nx, ny, nz, kH5Prefix);
 }
 
 H5Id slabMemorySpace(int lnx, int lny, int lnz) {
-  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
-    return H5Id(h5Require(H5Screate(H5S_NULL), "create null dataspace"),
-                H5Sclose);
-  }
-  const hsize_t mdims[3] = {static_cast<hsize_t>(lnz),
-                            static_cast<hsize_t>(lny),
-                            static_cast<hsize_t>(lnx)};
-  return H5Id(h5Require(H5Screate_simple(3, mdims, nullptr),
-                         "create memory dataspace"),
-              H5Sclose);
+  return core::h5::slabMemorySpace(lnx, lny, lnz, kH5Prefix);
 }
 
 void selectSlab(hid_t fspace, const CoefficientGrid& g) {
@@ -367,7 +218,7 @@ void writeH5FieldDataset(hid_t group, const std::string& dset_name,
   bool close_ok = true;
   std::string close_msg;
   try {
-    dset.close("close dataset");
+    dset.close(kH5Prefix, "close dataset");
   } catch (const std::exception& e) {
     close_ok = false;
     close_msg = e.what();
@@ -415,7 +266,7 @@ void readH5FieldDataset(hid_t group, const std::string& dset_name,
   bool close_ok = true;
   std::string close_msg;
   try {
-    dset.close("close dataset");
+    dset.close(kH5Prefix, "close dataset");
   } catch (const std::exception& e) {
     close_ok = false;
     close_msg = e.what();
@@ -563,13 +414,13 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
   }
 
   core::collectiveGuard(opaque_comm, "saveFieldStateH5", [&] {
-    previous_group.close("close previous group");
-    current_group.close("close current group");
-    dxpl.close("close transfer list");
-    mspace.close("close memory dataspace");
-    fspace.close("close file dataspace");
-    file.close("close file");
-    fapl.close("close file access list");
+    previous_group.close(kH5Prefix, "close previous group");
+    current_group.close(kH5Prefix, "close current group");
+    dxpl.close(kH5Prefix, "close transfer list");
+    mspace.close(kH5Prefix, "close memory dataspace");
+    fspace.close(kH5Prefix, "close file dataspace");
+    file.close(kH5Prefix, "close file");
+    fapl.close(kH5Prefix, "close file access list");
   });
 
   MPI_Barrier(comm);
@@ -702,12 +553,12 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
   }
 
   core::collectiveGuard(opaque_comm, "loadFieldStateH5", [&] {
-    previous_group.close("close previous group");
-    current_group.close("close current group");
-    dxpl.close("close transfer list");
-    mspace.close("close memory dataspace");
-    file.close("close file");
-    fapl.close("close file access list");
+    previous_group.close(kH5Prefix, "close previous group");
+    current_group.close(kH5Prefix, "close current group");
+    dxpl.close(kH5Prefix, "close transfer list");
+    mspace.close(kH5Prefix, "close memory dataspace");
+    file.close(kH5Prefix, "close file");
+    fapl.close(kH5Prefix, "close file access list");
   });
 
   // Transactional commit: only reached once every rank validated and read all datasets.

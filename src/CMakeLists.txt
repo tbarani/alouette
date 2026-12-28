@@ -56,6 +56,7 @@ add_library(alouette_core
   physics/MaterialLaw.cxx
   physics/ComposedModel.cxx
   equations/EquationSystem.cxx
+  equations/EquationResolver.cxx
   equations/Runtime.cxx
   assembly/BoundaryFvLowering.cxx
   assembly/SpectralAssembly.cxx
@@ -359,7 +360,8 @@ target_sources(alouette_core PRIVATE models/FissionGas.cxx
 # fission_gas_run.cxx is the stage-5 fission-gas command's own TU
 add_executable(alouette cli/main.cxx cli/Arguments.cxx cli/CliCommon.cxx
                         cli/PeriodicRunner.cxx cli/fission_gas_run.cxx
-                        cli/sim_run.cxx)
+                        cli/PhysicsQuery.cxx cli/SimRunConfig.cxx
+                        cli/SimRunProblems.cxx cli/sim_run.cxx)
 target_link_libraries(alouette PRIVATE alouette_core)
 set_target_properties(alouette PROPERTIES ENABLE_EXPORTS ON)
 # The CLI includes generated free-energy headers, so it must wait for the

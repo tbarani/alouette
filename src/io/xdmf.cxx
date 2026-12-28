@@ -7,6 +7,7 @@
  */
 #include "alouette/io/xdmf.h"
 
+#include "../core/Hdf5Support.h"
 #include "../core/MpiComm.h"
 #include "alouette/core/Collective.h"
 #include "alouette/io/Output.h"
@@ -36,70 +37,18 @@ namespace {
 
 MPI_Comm asComm(void* comm) { return core::toMpiComm(comm); }
 
-void fail(const std::string& what) {
-  throw std::runtime_error("xdmf: HDF5 failed to " + what);
-}
+constexpr const char* kH5Prefix = "xdmf";
+
+using core::h5::H5Id;
+using core::h5::makeFileAccessPlist;
 
 hid_t require(hid_t id, const std::string& what) {
-  if (id < 0) {
-    fail(what);
-  }
-  return id;
+  return core::h5::require(id, kH5Prefix, what);
 }
 
 void check(herr_t status, const std::string& what) {
-  if (status < 0) {
-    fail(what);
-  }
+  core::h5::check(status, kH5Prefix, what);
 }
-
-class H5Id {
- public:
-  H5Id() = default;
-  H5Id(hid_t id, herr_t (*closer)(hid_t)) : id_(id), closer_(closer) {}
-  ~H5Id() { close(); }
-  H5Id(const H5Id&) = delete;
-  H5Id& operator=(const H5Id&) = delete;
-  H5Id(H5Id&& o) noexcept : id_(o.id_), closer_(o.closer_) {
-    o.id_ = -1;
-    o.closer_ = nullptr;
-  }
-  H5Id& operator=(H5Id&& o) noexcept {
-    if (this != &o) {
-      close();
-      id_ = o.id_;
-      closer_ = o.closer_;
-      o.id_ = -1;
-      o.closer_ = nullptr;
-    }
-    return *this;
-  }
-  hid_t get() const { return id_; }
-
-  void close(const char* what) {
-    if (id_ >= 0 && closer_ != nullptr) {
-      const hid_t id = id_;
-      const auto closer = closer_;
-      id_ = -1;
-      closer_ = nullptr;
-      if (closer(id) < 0) {
-        fail(what);
-      }
-    }
-  }
-
-  void close() {
-    if (id_ >= 0 && closer_ != nullptr) {
-      closer_(id_);
-    }
-    id_ = -1;
-    closer_ = nullptr;
-  }
-
- private:
-  hid_t id_{-1};
-  herr_t (*closer_)(hid_t){nullptr};
-};
 
 int commSize(MPI_Comm comm) {
   int size = 1;
@@ -120,37 +69,8 @@ bool isContiguousSlab(const OutputGrid& grid, int lnx, int lny, int lnz) {
   return lnx == grid.global_nx && lny == grid.global_ny;
 }
 
-H5Id makeFileAccessPlist(MPI_Comm comm, void* opaque_comm, int comm_size) {
-  if (comm_size <= 1) {
-    return H5Id(H5P_DEFAULT, nullptr);
-  }
-  H5Id fapl(H5Pcreate(H5P_FILE_ACCESS), H5Pclose);
-  const std::string create_failure = core::collectiveFailure(
-      fapl.get() >= 0, "HDF5 failed to create file-access property list",
-      opaque_comm);
-  if (!create_failure.empty()) {
-    throw std::runtime_error(create_failure);
-  }
-  const herr_t rc = H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL);
-  const std::string mpio_failure = core::collectiveFailure(
-      rc >= 0, "HDF5 failed to enable parallel file access", opaque_comm);
-  if (!mpio_failure.empty()) {
-    throw std::runtime_error(mpio_failure);
-  }
-  return fapl;
-}
-
 H5Id slabMemorySpace(int lnx, int lny, int lnz) {
-  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
-    return H5Id(require(H5Screate(H5S_NULL), "create a null dataspace"),
-                H5Sclose);
-  }
-  const hsize_t mdims[3] = {static_cast<hsize_t>(lnz),
-                            static_cast<hsize_t>(lny),
-                            static_cast<hsize_t>(lnx)};
-  return H5Id(require(H5Screate_simple(3, mdims, nullptr),
-                      "create the memory dataspace"),
-              H5Sclose);
+  return core::h5::slabMemorySpace(lnx, lny, lnz, kH5Prefix);
 }
 
 void selectSlab(hid_t fspace, const OutputGrid& grid, int lnx, int lny,
@@ -514,7 +434,7 @@ void writeHdf5Snapshot(const std::string& path, const OutputGrid& grid,
                  dxpl.get(), buf);
     const std::string close_what = "close dataset " + dset_path;
     core::collectiveGuard(opaque_comm, "writeHdf5Snapshot",
-                           [&] { dset.close(close_what.c_str()); });
+                           [&] { dset.close(kH5Prefix, close_what.c_str()); });
     const std::string write_failure = core::collectiveFailure(
         write_status >= 0,
         "writeHdf5Snapshot: HDF5 failed to write dataset " + dset_path,
@@ -525,7 +445,7 @@ void writeHdf5Snapshot(const std::string& path, const OutputGrid& grid,
   }
 
   core::collectiveGuard(opaque_comm, "writeHdf5Snapshot",
-                         [&] { file.close("close snapshot file"); });
+                         [&] { file.close(kH5Prefix, "close snapshot file"); });
 
   if (comm_size > 1) {
     MPI_Barrier(comm);

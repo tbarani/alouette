@@ -9,6 +9,7 @@
 
 #include "../core/ExecSpace.h"
 #include "../core/FieldAccess.h"
+#include "../core/ScalarExprIdentifiers.h"
 #include "alouette/core/ScalarExpr.h"
 #include "alouette/models/PhysicsIdentity.h"
 
@@ -91,63 +92,8 @@ void requireFinite(double v, const char* label) {
 
 bool isAutoOverride(double v) noexcept { return v == kAutoSentinel; }
 
-bool isBuiltinFunction(const std::string& ident) {
-  static const std::set<std::string> kBuiltins = {
-      "sin", "cos",   "tanh", "exp", "log", "sqrt", "abs", "min",
-      "max", "hypot", "clamp", "h3", "h5",  "g",    "mix"};
-  return kBuiltins.find(ident) != kBuiltins.end();
-}
-
 std::vector<std::string> extractIdentifiers(const std::string& expr) {
-  std::vector<std::string> ids;
-  std::set<std::string> seen;
-  const std::size_t n = expr.size();
-  std::size_t i = 0;
-  while (i < n) {
-    const unsigned char ch = static_cast<unsigned char>(expr[i]);
-    if (std::isdigit(ch) ||
-        (expr[i] == '.' && i + 1 < n &&
-         std::isdigit(static_cast<unsigned char>(expr[i + 1])))) {
-      while (i < n &&
-             (std::isdigit(static_cast<unsigned char>(expr[i])) ||
-              expr[i] == '.')) {
-        ++i;
-      }
-      if (i < n && (expr[i] == 'e' || expr[i] == 'E')) {
-        ++i;
-        if (i < n && (expr[i] == '+' || expr[i] == '-')) {
-          ++i;
-        }
-        while (i < n && std::isdigit(static_cast<unsigned char>(expr[i]))) {
-          ++i;
-        }
-      }
-      continue;
-    }
-    if (std::isalpha(ch) || expr[i] == '_') {
-      const std::size_t start = i;
-      while (i < n &&
-             (std::isalnum(static_cast<unsigned char>(expr[i])) ||
-              expr[i] == '_')) {
-        ++i;
-      }
-      std::string ident = expr.substr(start, i - start);
-      std::size_t j = i;
-      while (j < n && std::isspace(static_cast<unsigned char>(expr[j]))) {
-        ++j;
-      }
-      const bool is_call = (j < n && expr[j] == '(');
-      if (is_call && isBuiltinFunction(ident)) {
-        continue;
-      }
-      if (seen.insert(ident).second) {
-        ids.push_back(std::move(ident));
-      }
-      continue;
-    }
-    ++i;
-  }
-  return ids;
+  return core::extractScalarIdentifiers(expr, true);
 }
 
 // ---- device-safe mathematical primitives -----------------------------------

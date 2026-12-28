@@ -7,8 +7,9 @@
  */
 #include "alouette/io/Checkpoint.h"
 
-#include "alouette/core/Collective.h"
+#include "../core/Hdf5Support.h"
 #include "../core/MpiComm.h"
+#include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/models/PhysicsIdentity.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
@@ -45,90 +46,42 @@ constexpr int kFormatVersion = 5;
 constexpr int kIntegrationVersion = CheckpointIntegration::kCurrentVersion;
 constexpr int kSchemaOneMaxAbmOrder = 5;
 
-void fail(const std::string& what) {
-  throw std::runtime_error("checkpoint: HDF5 failed to " + what);
-}
+constexpr const char* kH5Prefix = "checkpoint";
 
-// HDF5 reports failure as a negative id.
+using core::h5::H5Id;
+using core::h5::makeFileAccessPlist;
+
 hid_t require(hid_t id, const std::string& what) {
-  if (id < 0) {
-    fail(what);
-  }
-  return id;
+  return core::h5::require(id, kH5Prefix, what);
 }
 
-// Every HDF5 call that returns a status goes through this.
 void check(herr_t status, const std::string& what) {
-  if (status < 0) {
-    fail(what);
-  }
+  core::h5::check(status, kH5Prefix, what);
 }
 
-// RAII for an HDF5 handle. The closer is supplied explicitly because HDF5 needs
-// a different one per kind (H5Fclose for files, H5Sclose for dataspaces,
-// H5Pclose for property lists, H5Aclose for attributes, H5Tclose for types,
-// H5Oclose for objects): a generic "close by id" silently does the wrong thing
-// for a file or a dataspace.
-class H5Id {
- public:
-  H5Id() = default;
-  H5Id(hid_t id, herr_t (*closer)(hid_t)) : id_(id), closer_(closer) {}
-  ~H5Id() { close(); }
-  H5Id(const H5Id&) = delete;
-  H5Id& operator=(const H5Id&) = delete;
-  H5Id(H5Id&& o) noexcept : id_(o.id_), closer_(o.closer_) {
-    o.id_ = -1;
-    o.closer_ = nullptr;
-  }
-  H5Id& operator=(H5Id&& o) noexcept {
-    if (this != &o) {
-      close();
-      id_ = o.id_;
-      closer_ = o.closer_;
-      o.id_ = -1;
-      o.closer_ = nullptr;
-    }
-    return *this;
-  }
-  hid_t get() const { return id_; }
+void writeDoubleAttr(hid_t loc, const char* name, double value) {
+  core::h5::writeDoubleAttr(loc, name, value, kH5Prefix);
+}
 
-  /**
-   * \brief Close the handle explicitly and refuse a FAILED close.
-   *
-   * A dataset or file close can fail while flushing (A09 of the 2026-11-09
-   * audit). The no-argument close used by the destructor cannot throw, so
-   * callers that must know about a failure call this one: the id is released
-   * BEFORE the closer runs, so the destructor cannot close it twice after a
-   * refusal.
-   *
-   * \param what The operation, for the refusal message.
-   * \throws std::runtime_error If the closer reports failure.
-   */
-  void close(const char* what) {
-    if (id_ >= 0 && closer_ != nullptr) {
-      const hid_t id = id_;
-      const auto closer = closer_;
-      id_ = -1;
-      closer_ = nullptr;
-      if (closer(id) < 0) {
-        fail(what);
-      }
-    }
-  }
+void writeIntAttr(hid_t loc, const char* name, int value) {
+  core::h5::writeIntAttr(loc, name, value, kH5Prefix);
+}
 
-  /// The no-throw backstop for early-exit paths.
-  void close() {
-    if (id_ >= 0 && closer_ != nullptr) {
-      closer_(id_);
-    }
-    id_ = -1;
-    closer_ = nullptr;
-  }
+void writeStringAttr(hid_t loc, const char* name, const std::string& value) {
+  core::h5::writeStringAttr(loc, name, value, kH5Prefix);
+}
 
- private:
-  hid_t id_{-1};
-  herr_t (*closer_)(hid_t){nullptr};
-};
+double readDoubleAttr(hid_t loc, const char* name) {
+  return core::h5::readDoubleAttr(loc, name, kH5Prefix);
+}
+
+int readIntAttr(hid_t loc, const char* name) {
+  return core::h5::readIntAttr(loc, name, kH5Prefix);
+}
+
+std::string readStringAttr(hid_t loc, const char* name) {
+  return core::h5::readStringAttr(loc, name, kH5Prefix);
+}
 
 int commSize(MPI_Comm comm) {
   int size = 1;
@@ -147,170 +100,6 @@ bool isContiguousSlab(const OutputGrid& grid, int lnx, int lny, int lnz) {
     return true;
   }
   return lnx == grid.global_nx && lny == grid.global_ny;
-}
-
-H5Id makeFileAccessPlist(MPI_Comm comm, void* opaque_comm, int comm_size) {
-  if (comm_size <= 1) {
-    return H5Id(H5P_DEFAULT, nullptr);
-  }
-  H5Id fapl(H5Pcreate(H5P_FILE_ACCESS), H5Pclose);
-  const std::string create_failure = core::collectiveFailure(
-      fapl.get() >= 0, "HDF5 failed to create file-access property list",
-      opaque_comm);
-  if (!create_failure.empty()) {
-    throw std::runtime_error(create_failure);
-  }
-  const herr_t rc = H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL);
-  const std::string mpio_failure = core::collectiveFailure(
-      rc >= 0, "HDF5 failed to enable parallel file access", opaque_comm);
-  if (!mpio_failure.empty()) {
-    throw std::runtime_error(mpio_failure);
-  }
-  return fapl;
-}
-
-// ---- malformed-file validation (audit F08) --------------------------------
-//
-// H5Aread() writes the WHOLE attribute into a caller-provided scalar, so the
-// attribute's dataspace, element count and type class must be verified FIRST:
-// a file with `nz` stored as three integers otherwise writes 12 bytes into a
-// 4-byte int, and a variable-length string read into an int would write a
-// pointer into it. A malformed file is refused with a named error before any
-// such read -- never a partial one.
-
-const char* spaceClassName(H5S_class_t c) {
-  switch (c) {
-    case H5S_SCALAR:
-      return "scalar";
-    case H5S_SIMPLE:
-      return "simple";
-    case H5S_NULL:
-      return "null";
-    default:
-      return "unknown";
-  }
-}
-
-const char* typeClassName(H5T_class_t c) {
-  switch (c) {
-    case H5T_INTEGER:
-      return "integer";
-    case H5T_FLOAT:
-      return "float";
-    case H5T_STRING:
-      return "string";
-    case H5T_NO_CLASS:
-      return "none";
-    default:
-      return "other";
-  }
-}
-
-// Require a single-element attribute of the given type class. HDF5's own
-// scalar form (rank 0) and a rank-1/1-element simple dataspace both qualify;
-// anything else is a malformed file.
-void requireScalarAttr(hid_t attr, const char* name, H5T_class_t want,
-                         const char* want_name) {
-  H5Id space(require(H5Aget_space(attr),
-                     std::string("get the dataspace of attribute ") + name),
-             H5Sclose);
-  const H5S_class_t sc = H5Sget_simple_extent_type(space.get());
-  const int ndims = H5Sget_simple_extent_ndims(space.get());
-  const hssize_t npoints = H5Sget_simple_extent_npoints(space.get());
-  const bool one_element = (sc == H5S_SCALAR && npoints == 1) ||
-                           (sc == H5S_SIMPLE && ndims == 1 && npoints == 1);
-  if (!one_element) {
-    throw std::runtime_error(
-        std::string("checkpoint: attribute '") + name +
-        "' is not a single scalar (dataspace class " + spaceClassName(sc) +
-        ", rank " + std::to_string(ndims) + ", " + std::to_string(npoints) +
-        " elements) -- the file is malformed");
-  }
-  H5Id type(require(H5Aget_type(attr),
-                    std::string("get the type of attribute ") + name),
-            H5Tclose);
-  const H5T_class_t tc = H5Tget_class(type.get());
-  if (tc != want) {
-    throw std::runtime_error(
-        std::string("checkpoint: attribute '") + name + "' has type class " +
-        typeClassName(tc) + " (expected " + want_name +
-        ") -- the file is malformed");
-  }
-}
-
-void writeDoubleAttr(hid_t loc, const char* name, double value) {
-  H5Id space(require(H5Screate(H5S_SCALAR), "create a scalar dataspace"),
-             H5Sclose);
-  H5Id attr(require(H5Acreate2(loc, name, H5T_NATIVE_DOUBLE, space.get(),
-                               H5P_DEFAULT, H5P_DEFAULT),
-                    std::string("create attribute ") + name),
-            H5Aclose);
-  check(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
-}
-
-void writeIntAttr(hid_t loc, const char* name, int value) {
-  H5Id space(require(H5Screate(H5S_SCALAR), "create a scalar dataspace"),
-             H5Sclose);
-  H5Id attr(require(H5Acreate2(loc, name, H5T_NATIVE_INT, space.get(),
-                               H5P_DEFAULT, H5P_DEFAULT),
-                    std::string("create attribute ") + name),
-            H5Aclose);
-  check(H5Awrite(attr.get(), H5T_NATIVE_INT, &value), name);
-}
-
-void writeStringAttr(hid_t loc, const char* name, const std::string& value) {
-  H5Id strtype(require(H5Tcopy(H5T_C_S1), "copy a string type"), H5Tclose);
-  check(H5Tset_size(strtype.get(), H5T_VARIABLE), "size a string type");
-  H5Id space(require(H5Screate(H5S_SCALAR), "create a scalar dataspace"),
-             H5Sclose);
-  H5Id attr(require(H5Acreate2(loc, name, strtype.get(), space.get(),
-                               H5P_DEFAULT, H5P_DEFAULT),
-                    std::string("create attribute ") + name),
-            H5Aclose);
-  const char* p = value.c_str();
-  check(H5Awrite(attr.get(), strtype.get(), &p), name);
-}
-
-double readDoubleAttr(hid_t loc, const char* name) {
-  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
-  if (attr.get() < 0) {
-    throw std::runtime_error(std::string("checkpoint: missing attribute ") +
-                             name);
-  }
-  requireScalarAttr(attr.get(), name, H5T_FLOAT, "float");
-  double v = 0.0;
-  check(H5Aread(attr.get(), H5T_NATIVE_DOUBLE, &v), name);
-  return v;
-}
-
-int readIntAttr(hid_t loc, const char* name) {
-  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
-  if (attr.get() < 0) {
-    throw std::runtime_error(std::string("checkpoint: missing attribute ") +
-                             name);
-  }
-  requireScalarAttr(attr.get(), name, H5T_INTEGER, "integer");
-  int v = 0;
-  check(H5Aread(attr.get(), H5T_NATIVE_INT, &v), name);
-  return v;
-}
-
-std::string readStringAttr(hid_t loc, const char* name) {
-  H5Id strtype(require(H5Tcopy(H5T_C_S1), "copy a string type"), H5Tclose);
-  check(H5Tset_size(strtype.get(), H5T_VARIABLE), "size a string type");
-  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
-  if (attr.get() < 0) {
-    throw std::runtime_error(std::string("checkpoint: missing attribute ") +
-                             name);
-  }
-  requireScalarAttr(attr.get(), name, H5T_STRING, "string");
-  char* raw = nullptr;
-  check(H5Aread(attr.get(), strtype.get(), &raw), name);
-  const std::string out = (raw != nullptr) ? raw : "";
-  if (raw != nullptr) {
-    H5free_memory(raw);
-  }
-  return out;
 }
 
 void checkClose(const char* what, double got, double want) {
@@ -338,42 +127,12 @@ constexpr int kMaxFields = 1024;
 // shape (nz, ny, nx) -- rather than the reader inferring it from the root
 // attributes (audit F08).
 void validateFieldDatasetSpace(hid_t fspace, const std::string& name, int nx,
-                                  int ny, int nz) {
-  if (H5Sget_simple_extent_type(fspace) != H5S_SIMPLE ||
-      H5Sget_simple_extent_ndims(fspace) != 3) {
-    throw std::runtime_error("readCheckpoint: dataset " + name +
-                             " is not a 3-D (nz, ny, nx) array -- the file is "
-                             "malformed");
-  }
-  hsize_t dims[3] = {0, 0, 0};
-  check(H5Sget_simple_extent_dims(fspace, dims, nullptr),
-        "get the dimensions of dataset " + name);
-  if (dims[0] != static_cast<hsize_t>(nz) ||
-      dims[1] != static_cast<hsize_t>(ny) ||
-      dims[2] != static_cast<hsize_t>(nx)) {
-    throw std::runtime_error(
-        "readCheckpoint: dataset " + name + " has shape (" +
-        std::to_string(dims[0]) + ", " + std::to_string(dims[1]) + ", " +
-        std::to_string(dims[2]) + ") but the header says (" +
-        std::to_string(nz) + ", " + std::to_string(ny) + ", " +
-        std::to_string(nx) + ") -- the file is malformed");
-  }
+                               int ny, int nz) {
+  core::h5::validateDatasetSpace3d(fspace, name, nx, ny, nz, "readCheckpoint");
 }
 
-// A (nz, ny, nx) memory dataspace for this rank's slab, or H5S_NULL when the
-// rank owns no cells (a 0-length dimension is legal but a 0 hyperslab count is
-// not, so an empty rank selects nothing and is handed a dummy buffer).
 H5Id slabMemorySpace(int lnx, int lny, int lnz) {
-  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
-    return H5Id(require(H5Screate(H5S_NULL), "create a null dataspace"),
-                H5Sclose);
-  }
-  const hsize_t mdims[3] = {static_cast<hsize_t>(lnz),
-                            static_cast<hsize_t>(lny),
-                            static_cast<hsize_t>(lnx)};
-  return H5Id(require(H5Screate_simple(3, mdims, nullptr),
-                      "create the memory dataspace"),
-              H5Sclose);
+  return core::h5::slabMemorySpace(lnx, lny, lnz, kH5Prefix);
 }
 
 void selectSlab(hid_t fspace, const OutputGrid& grid, int lnx, int lny,
@@ -682,7 +441,7 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
                  dxpl.get(), buf);
     const std::string close_what = "close dataset " + dname;
     core::collectiveGuard(opaque_comm, "writeCheckpoint",
-                           [&] { dset.close(close_what.c_str()); });
+                           [&] { dset.close(kH5Prefix, close_what.c_str()); });
     const std::string write_failure = core::collectiveFailure(
         write_status >= 0, "checkpoint: HDF5 failed to write a dataset",
         opaque_comm);
@@ -707,7 +466,7 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
   }
 
   core::collectiveGuard(opaque_comm, "writeCheckpoint",
-                         [&] { file.close("close the checkpoint file"); });
+                         [&] { file.close(kH5Prefix, "close the checkpoint file"); });
 
   if (comm_size > 1) {
     MPI_Barrier(comm);
@@ -824,7 +583,7 @@ CheckpointHistoryPayload readAbmHistoryDatasets(
           H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                   dxpl.get(), buf);
       core::collectiveGuard(opaque_comm, "readCheckpoint ABM history", [&] {
-        dset.close(("close dataset " + dname).c_str());
+        dset.close(kH5Prefix, ("close dataset " + dname).c_str());
       });
       const std::string read_failure = core::collectiveFailure(
           read_status >= 0,
@@ -847,7 +606,7 @@ CheckpointHistoryPayload readAbmHistoryDatasets(
   }
 
   core::collectiveGuard(opaque_comm, "readCheckpoint ABM history", [&] {
-    file.close("close the checkpoint file");
+    file.close(kH5Prefix, "close the checkpoint file");
   });
   return payload;
 }
@@ -1097,7 +856,7 @@ CheckpointInfo readCheckpoint(const std::string& path, const OutputGrid& grid,
         H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                 dxpl.get(), buf);
     core::collectiveGuard(opaque_comm, "readCheckpoint", [&] {
-      dset.close(("close dataset " + dname).c_str());
+      dset.close(kH5Prefix, ("close dataset " + dname).c_str());
     });
     const std::string read_failure = core::collectiveFailure(
         read_status >= 0, "checkpoint: HDF5 failed to read dataset " + dname,
@@ -1108,7 +867,7 @@ CheckpointInfo readCheckpoint(const std::string& path, const OutputGrid& grid,
   }
 
   core::collectiveGuard(opaque_comm, "readCheckpoint", [&] {
-    file.close("close the checkpoint file");
+    file.close(kH5Prefix, "close the checkpoint file");
   });
 
   // Every dataset has been read, so this commit cannot fail halfway through.
