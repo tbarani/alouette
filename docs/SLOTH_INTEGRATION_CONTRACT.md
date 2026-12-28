@@ -1,6 +1,6 @@
 # SLOTH integration development contract
 
-**Status: Host APIs implemented; downstream sign-off is separate.** This
+**Status: Signed off for fixed-mesh Host coupling (2026-12-28); Device/GPU qualification remains separate.** This
 document specifies deliverables and acceptance tests, not hardware
 qualification. See [Host verification](SLOTH_HOST_VERIFICATION.md) for the
 build-tree, installed-package and downstream checks. P0 makes the in-process backend
@@ -186,7 +186,7 @@ cell before optimizing batches. For each item:
 
    ```sh
    OMP_NUM_THREADS=1 ctest --output-on-failure --no-tests=error \
-     -R '^(Unit\.(FFTRuntime|FFTReviewChecks|ThermalRvePool)\.np|FFT2D(CoupledCHHeat|MultiscaleThermalFE2))'
+     -R '^(Unit\.(FFTRuntime|FFTReviewChecks|ThermalRvePool)\.np|FFT2DCoupledCHHeat|FFT[23]DMultiscaleThermalFE2)'
    ```
 
    Confirm the equation-specific cases were compiled, not skipped by a
@@ -196,3 +196,32 @@ cell before optimizing batches. For each item:
    commands, results and remaining exclusions. Mark an item complete only
    after both sides pass. Qualify Device paths separately on actual hardware;
    Host success is not GPU evidence.
+
+## Host sign-off record (2026-12-28)
+
+Signed off for fixed-mesh Host coupling against installed Alouette `8893c2c`
+(`feat/composable-equations`, no tracked edits) and SLOTH `0b9b8e3` (`fft`),
+built in `Release`, C++20, Host, Open MPI 4.1.8, `SLOTH_USE_ALOUETTE=ON`,
+`OMP_NUM_THREADS=1`, `OMP_PROC_BIND=false`.
+
+| Item | Status | Alouette & SLOTH evidence |
+|---|---|---|
+| `FFT-1` | Signed off (Host) | Alouette `sloth_fft` (`18/18` installed consumers); SLOTH removed `filtered_mode_23`, `compute_spectral_gradient_slab` and `aux_fft_`, with GDB plan-count check at `d3c9832` (26 factory calls, 26 non-move `FieldFft` constructions, 48 `SpectralOperators::gradient` calls per rank at np1 and np2). |
+| `FIELD-1` | Signed off (Host) | Alouette `sloth_field` (0 staged copies/bytes on 1, 2 and 4 ranks); SLOTH `Unit_FFTReviewChecks` covers frozen aliases, rebinding, ABM retry and absent vs non-finite energy. |
+| `RVE-1` | Signed off (Host) | Alouette `sloth_rve`; SLOTH `Unit_ThermalRvePool`, 2D/3D `FFT*MultiscaleThermalFE2` (3D rejection/retry parity for owning and borrowed modes) and heterogeneous 3D `[sloth-rve-benchmark]` at 16³ (np1) and 24³ (np8). `transactional_trials` and `transactional_borrowed_fields` remain opt-in (`false` default). |
+| `MPI-1` | Signed off (Host) | Alouette `embedding.field_split_mpi` and `test_problems_coupling` MPI rollback; SLOTH empty-rank, one-rank failure coordination and 2D/3D MPI extrema checks (`1cee322`, `0b9b8e3`). |
+| `TENSOR-1` | Signed off (Host) | Alouette `sloth_tensor`; SLOTH `Unit_FFTRuntime` (`test_TypedTensors.cpp`) thermal/mechanical column parity (`2e-9` comparison, `1e-12` solver tolerance; mechanics secants are not labeled consistent tangents). |
+| `BATCH-1` | Signed off (Host, scalar default) | Alouette `sloth_batch` (0 max diff vs `1e-12` limit; faster in 4/11 2D and 5/11 3D runs). Per contract policy, SLOTH keeps scalar pool execution with no production batching switch. |
+
+**Verification boundary:** Alouette's installed consumer suite passed `18/18`.
+SLOTH's focused `FFT|ThermalRvePool` run passed `30/30` at `0b9b8e3`. The full
+SLOTH Host regression passed `332/332` cumulatively at `955f858` (with 3D pool
+edits) prior to the test-only commits `1cee322` and `0b9b8e3`.
+
+**Exclusions:** Device/GPU qualification, stateful RVE migration across macro
+mesh changes, MGIS migration, and interpolation/threading/scaling work remain
+outside this sign-off. Legacy non-transactional paths remain for native models
+(e.g., `spinodal_ch`) and unmatched homogenization options. See
+[SLOTH_HOST_VERIFICATION.md](SLOTH_HOST_VERIFICATION.md) and SLOTH's
+`doc/ALOUETTE_MIGRATION_PLAN.md` for full command lines, tolerances and
+measurements.

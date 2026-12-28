@@ -1,10 +1,47 @@
 # SLOTH Host integration checks
 
-The compatibility target is the working tree of `../SLOTH` at `3eaff69`,
-including local spectral, mechanics, thermal and RVE pool changes, not a clean
-checkout of that revision. The Alouette base is `1d56f6b`. These checks
-exercise the installed C++20 interface; neither build needs the other's
-private headers. Use a single Host Spack view for MPI, Kokkos and heFFTe.
+The signed-off Host pair is installed Alouette `8893c2c`
+(`feat/composable-equations`, no tracked edits) and `../SLOTH` `0b9b8e3`
+(`fft`). These checks exercise the installed C++20 `alouette::core` interface;
+neither build needs the other's private headers. Use a single Host Spack view
+for MPI (Open MPI 4.1.8), Kokkos and heFFTe.
+
+## Host verification record (2026-12-28)
+
+- **Build and runtime:** `Release`, C++20, Host, `-DALOUETTE_BUILD_PYTHON=OFF`,
+  `-DSLOTH_USE_ALOUETTE=ON`, Open MPI 4.1.8, `OMP_NUM_THREADS=1`,
+  `OMP_PROC_BIND=false`.
+- **Installed consumers (`alouette` `8893c2c`):** `18/18` passed
+  (`ctest --test-dir "$client" -V`). `sloth_field` reported 0 staged copies and
+  0 staged bytes on 1, 2 and 4 ranks. `sloth_batch` (11 runs, scalar vs
+  grouped) had 0 max difference (limit `1e-12`) and was faster in 4/11 2D and
+  5/11 3D runs, so SLOTH retains scalar pool execution.
+- **Downstream focused suite (`SLOTH` `0b9b8e3`):** `30/30` passed
+  (`FFT|ThermalRvePool`, np1/np2 unit tests and np1/np4 2D and 3D coupled
+  examples).
+  - 3D thermal FE² linear temperature L² errors were `3.46e-14` (np1) and
+    `1.57e-11` (np4), limit `1e-9`.
+  - Transient rejection/retry (owning and borrowed) matched the clean 6-step
+    schedule within `1e-9` final temperature DOFs, `1e-10` all six tensor
+    components and `1e-12` clocks and phase means; T `[350, 550]`, micro clocks
+    `[0.364676, 0.891802]`.
+- **Direct Host FFT plan counts (`d3c9832`):** GDB counted 26 spectral engine
+  factory calls, 26 non-move `FieldFft` constructions and 48
+  `SpectralOperators::gradient` calls per rank at both np1 and np2.
+- **Heterogeneous 3D transactions (`f228196`):** `[sloth-rve-benchmark]` passed
+  at 16³ (np1, 8 steps) and 24³ (np8, 16 steps). On 24³, the last accepted
+  trial staged 774144 B owning vs 442368 B borrowed (-43%), with 3 plan owners
+  and median accepted-step times of 102.7 vs 103.2 ms/RVE (shared-host, no
+  speedup; borrowed fields remain opt-in).
+- **Full SLOTH Host regression (`955f858` + 3D pool edits):** `332/332` passed
+  cumulatively (6 timeouts and 6 dependent comparisons rerun with isolated CPUs
+  and fresh output directories; no numerical tolerances relaxed).
+- **Exclusions:** Device/GPU qualification, stateful RVE migration across macro
+  mesh changes, MGIS migration, and interpolation/threading/scaling
+  optimization remain outside this verification. `transactional_trials` and
+  `transactional_borrowed_fields` remain opt-in (`false` default), and legacy
+  paths remain for native models (`spinodal_ch`) and unmatched homogenization
+  options.
 
 ## Installed examples
 
@@ -57,7 +94,7 @@ The sources in `tests/installed_consumer` are public-header usage examples:
   each point retains its own plans and mutable state. This is opt-in and does
   not change SLOTH's default execution path.
 
-## Existing SLOTH adapters
+## Downstream SLOTH checks
 
 Set `mfem_prefix` to the compatible MFEM/Catch2 installation (locally the
 `alouette-sloth` view). Use the same MPI installation as Alouette.
@@ -67,15 +104,15 @@ cmake -S ../SLOTH -B "$work/downstream" -DSLOTH_USE_ALOUETTE=ON \
   -DAlouette_DIR="$package" -DMFEM_DIR="$mfem_prefix" \
   -DCatch2_DIR="$mfem_prefix/lib/cmake/Catch2" -DSLOTH_ENABLE_LTO=OFF
 cmake --build "$work/downstream" -j12 --target Unit_FFTRuntime \
-  Unit_FFTReviewChecks Unit_ThermalRvePool FFT2DCoupledCHHeat FFT2DMultiscaleThermalFE2
+  Unit_FFTReviewChecks Unit_ThermalRvePool FFT2DCoupledCHHeat FFT2DMultiscaleThermalFE2 FFT3DMultiscaleThermalFE2
 "$work/downstream/tests/Unit/Unit_FFTReviewChecks" --list-tests | grep -E 'equation-system JSON|equation bindings match'
 "$work/downstream/tests/Unit/Unit_ThermalRvePool" --list-tests | grep 'frozen macro T'
 ctest --test-dir "$work/downstream" --output-on-failure --no-tests=error \
-  -R '^(Unit\.(FFTRuntime|FFTReviewChecks|ThermalRvePool)\.np|FFT2D(CoupledCHHeat|MultiscaleThermalFE2))'
+  -R '^(Unit\.(FFTRuntime|FFTReviewChecks|ThermalRvePool)\.np|FFT2DCoupledCHHeat|FFT[23]DMultiscaleThermalFE2)'
 ```
 
 The two listings distinguish compiled equation cases from an older installation
 that silently excludes them. The unit tests run on one and two ranks, the
-coupled examples on one and four. Passing these tests establishes compatibility
-with the current adapters, not migration of those adapters to the new APIs,
-Device support or a batching speedup.
+coupled examples on one and four. Passing these tests verifies the migrated
+Host adapters, not Device support, stateful RVE migration across macro mesh
+changes, MGIS, or a batching speedup.
