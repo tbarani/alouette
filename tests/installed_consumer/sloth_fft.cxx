@@ -26,8 +26,10 @@
 #include <cstddef>
 #include <cstdio>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -194,6 +196,42 @@ void testCutoffPredicate() {
     threw = true;
   }
   require(threw, "invalid cutoff index must throw");
+}
+
+void testRebindOffsetContract() {
+  const std::array<int, 3> shape{2, 2, 1};
+  const std::array<int, 3> offsets{3, 4, 0};
+  const std::size_t count = alouette::fieldElementCount(shape);
+  std::vector<double> first(count, 1.0);
+  std::vector<double> second(count, 2.0);
+  Field<double> field("sloth_rebind", shape[0], shape[1], shape[2]);
+
+  field.rebind(alouette::FieldBinding::contiguous(
+      "sloth_rebind", first.data(), shape, offsets,
+      alouette::FieldAccessMode::ReadWrite));
+  require(field.isBorrowed() && field.offsets() == offsets &&
+              field.hostData() == first.data(),
+          "initial owning-to-borrowed solver binding failed");
+
+  field.rebind(alouette::FieldBinding::contiguous(
+      "sloth_rebind", second.data(), shape, offsets,
+      alouette::FieldAccessMode::ReadWrite));
+  require(field.hostData() == second.data() && field.offsets() == offsets,
+          "same-offset borrowed rebind did not replace the buffer");
+
+  auto shifted_offsets = offsets;
+  shifted_offsets[0] += 1;
+  bool threw = false;
+  try {
+    field.rebind(alouette::FieldBinding::contiguous(
+        "sloth_rebind", first.data(), shape, shifted_offsets,
+        alouette::FieldAccessMode::ReadWrite));
+  } catch (const std::invalid_argument&) {
+    threw = true;
+  }
+  require(threw, "borrowed rebind changed global offsets");
+  require(field.hostData() == second.data() && field.offsets() == offsets,
+          "rejected borrowed rebind modified the current binding");
 }
 
 void runSuite(FftKind kind, const std::array<int, 3>& shape,
@@ -469,6 +507,14 @@ void runSuite(FftKind kind, const std::array<int, 3>& shape,
         operators.laplacian(input, out);
       },
       comm, "rank-local shape mismatch");
+  if (shape[2] == 1) {
+    expectCollectiveFailure(
+        [&] {
+          const Field<double>& z_input = rank == 0 ? wrong : vz;
+          operators.divergence(vx, vy, z_input, div);
+        },
+        comm, "2D divergence z input validation");
+  }
   expectCollectiveFailure(
       [&] { operators.laplacian(a, rank == 0 ? a : out); }, comm,
       "rank-local input/output alias");
@@ -516,6 +562,22 @@ void runSuite(FftKind kind, const std::array<int, 3>& shape,
   expectCollectiveFailure(
       [&] { SpectralOperators invalid(plan, bad_lengths); }, comm,
       "rank-local physical lengths");
+
+  FieldFft rank_local_plan(kind, shape, alouette::Runtime::mpiComm(),
+                           alouette::ExecutionKind::Host);
+  std::optional<FieldFft> moved_plan;
+  SpectralOperators rank_local_operators(rank_local_plan, lengths);
+  if (rank == 0) {
+    moved_plan.emplace(std::move(rank_local_plan));
+  }
+  require(rank_local_plan.valid() == (rank != 0),
+          "moved-from plan validity mismatch");
+  expectCollectiveFailure(
+      [&] { SpectralOperators invalid(rank_local_plan, lengths); }, comm,
+      "rank-local moved-from plan setup");
+  expectCollectiveFailure(
+      [&] { rank_local_operators.laplacian(a, out); }, comm,
+      "rank-local moved-from plan transform");
 
   // A valid collective call still succeeds after all coordinated refusals.
   operators.laplacian(a, out);
@@ -640,6 +702,7 @@ int main(int argc, char** argv) {
   {
     try {
       testCutoffPredicate();
+      testRebindOffsetContract();
       for (const FftKind kind : {FftKind::R2C, FftKind::C2C}) {
         runSuite(kind, {9, 9, 1}, {2.3, 3.1, 1.0}, MPI_COMM_WORLD, rank);
         runSuite(kind, {8, 8, 1}, {2.3, 3.1, 1.0}, MPI_COMM_WORLD, rank);

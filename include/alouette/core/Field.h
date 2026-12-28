@@ -227,8 +227,9 @@ class Field {
 
   /**
    * \brief Replace Field storage with a compatible borrowed buffer.
-   * \param binding New buffer description; its extents must match the current shape.
-   * \throws std::invalid_argument On an incompatible description or shape.
+   * \param binding New buffer description with matching extents. A field
+   * already borrowing a slab also requires matching global offsets.
+   * \throws std::invalid_argument On an incompatible description or geometry.
    */
   void rebind(const FieldBinding& binding);
 
@@ -275,7 +276,11 @@ class Field {
   /// \return Element strides along the three axes.
   /// \throws std::logic_error If the Field is moved from.
   std::array<std::ptrdiff_t, 3> strides() const;
-  /// \return A descriptor that can rebind another Field to the same storage.
+  /// \return A descriptor preserving access to the same storage, not a copy.
+  /// \throws std::logic_error If the Field is moved from.
+  FieldBinding binding();
+  /// \return A read-only view of owned storage. Borrowed descriptors retain
+  /// the caller's explicit access mode for rebinding canonical solver slots.
   /// \throws std::logic_error If the Field is moved from.
   FieldBinding binding() const;
 

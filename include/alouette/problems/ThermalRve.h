@@ -14,6 +14,7 @@
 #include "alouette/problems/Problem.h"
 #include "alouette/problems/SpectralEvolutionProblem.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -36,6 +37,12 @@ namespace alouette {
  * The ExecutionContext is borrowed, non-null, and used for every collective.
  * It must remain alive until the problems and all their plans/cells are
  * destroyed. This class does not initialize or finalize MPI or Kokkos.
+ *
+ * The working state is exposed read-only: trial inputs change only through
+ * the setTrial* setters, and every input change or failed trial operation
+ * invalidates the pending homogenization until homogenize() runs again.
+ * beginTrial(0) stages a zero-duration trial that may homogenize the frozen
+ * working state but refuses advance() and never moves the micro clock.
  */
 class ThermalRve final {
   template <typename Fn>
@@ -45,6 +52,8 @@ class ThermalRve final {
       return std::forward<Fn>(fn)();
     } catch (...) {
       failed_ = true;
+      // Do not start a new collective during exception unwinding.
+      homogenization_.clearPendingEvaluation();
       throw;
     }
   }
@@ -105,7 +114,14 @@ class ThermalRve final {
 
   /**
    * \brief Start a trial from the current accepted state.
-   * \param dt Positive finite proposed micro/macro step size.
+   *
+   * A zero `dt` stages a zero-duration trial: no evolution trial begins,
+   * the micro clock stays put, homogenize() may evaluate the frozen working
+   * state, and advance() is refused. Every rank must agree on whether `dt`
+   * is zero, because the zero-duration branch skips the evolution trial.
+   * \param dt Non-negative finite proposed micro/macro step size.
+   * \throws std::invalid_argument If `dt` is negative, non-finite, or ranks
+   *         disagree on zero versus positive `dt`.
    */
   void beginTrial(double dt) {
     core::collectiveGuard(context_.mpiComm(),
@@ -113,7 +129,24 @@ class ThermalRve final {
       if (active_) {
         throw std::logic_error("ThermalRve: a trial is already active");
       }
+      if (!std::isfinite(dt) || dt < 0.0) {
+        throw std::invalid_argument(
+            "ThermalRve: trial dt must be finite and non-negative");
+      }
     });
+    // Reduce the zero/nonzero verdict before branching so every rank takes
+    // the same path through the evolution and homogenization trials.
+    const std::string nonzero_dt = core::collectiveFailure(
+        dt == 0.0, "ThermalRve: rank holds a nonzero trial dt",
+        context_.mpiComm());
+    const std::string zero_dt = core::collectiveFailure(
+        dt != 0.0, "ThermalRve: rank holds a zero trial dt",
+        context_.mpiComm());
+    if (!nonzero_dt.empty() && !zero_dt.empty()) {
+      throw std::invalid_argument(
+          "ThermalRve: ranks disagree on zero versus positive trial dt");
+    }
+    const bool zero_duration = nonzero_dt.empty();
     if (!prepared_) {
       prepare();
     }
@@ -125,12 +158,19 @@ class ThermalRve final {
         transfer_report_ = {};
         transfer_report_.staged_fields = accepted_.fieldNames().size();
         auto work = cloneAccepted();
-        auto backup = cloneFields(evolution_.writes());
         work_ = std::move(work);
-        accepted_backup_ = std::move(backup);
+        if (zero_duration) {
+          // No evolution runs, so no accepted-field rollback snapshot is
+          // staged for a zero-duration trial.
+          accepted_backup_.reset();
+        } else {
+          accepted_backup_ = cloneFields(evolution_.writes());
+        }
       });
-      evolution_.beginTrial(*work_, dt);
-      evolution_started = true;
+      if (!zero_duration) {
+        evolution_.beginTrial(*work_, dt);
+        evolution_started = true;
+      }
       homogenization_.beginTrial(*work_, dt);
     } catch (...) {
       if (evolution_started) {
@@ -139,16 +179,12 @@ class ThermalRve final {
       work_.reset();
       accepted_backup_.reset();
       transfer_report_ = {};
+      zero_duration_ = false;
       throw;
     }
     active_ = true;
     failed_ = false;
-  }
-
-  /// \return Mutable working state; only valid during an active trial.
-  FieldState& trialState() {
-    requireActive("trialState");
-    return *work_;
+    zero_duration_ = zero_duration;
   }
 
   /// \return Read-only working state; only valid during an active trial.
@@ -162,7 +198,10 @@ class ThermalRve final {
    *
    * This is a no-op when `field_name` is absent, matching an equation system
    * without frozen T. The field schema must be consistent across the owning
-   * communicator.
+   * communicator. Only frozen model inputs may be written: evolved fields
+   * and fields outside the assembled model are refused collectively. A
+   * successful write invalidates the pending homogenization, so homogenize()
+   * must run again before accept().
    * \param temperature Finite uniform temperature.
    * \param field_name Frozen input field name, `T` by default.
    * \return True when the field was present and updated.
@@ -178,6 +217,21 @@ class ThermalRve final {
               "ThermalRve: temperature must be finite");
         }
         if (present) {
+          const std::vector<std::string> evolved = evolution_.writes();
+          const std::vector<std::string> model_fields = evolution_.reads();
+          const bool is_evolved =
+              std::find(evolved.begin(), evolved.end(), field_name) !=
+              evolved.end();
+          const bool in_model =
+              std::find(model_fields.begin(), model_fields.end(), field_name) !=
+              model_fields.end();
+          if (is_evolved || !in_model) {
+            throw std::invalid_argument(
+                "ThermalRve: the temperature setter only writes frozen model "
+                "inputs; '" +
+                field_name + "' is " +
+                (is_evolved ? "evolved" : "not a model field"));
+          }
           auto& field = work_->current(field_name);
           for (int k = 0; k < field.extent(2); ++k) {
             for (int j = 0; j < field.extent(1); ++j) {
@@ -188,36 +242,60 @@ class ThermalRve final {
           }
         }
       });
+      if (present) {
+        // The frozen input changed: the pending homogenization is stale.
+        homogenization_.invalidateTrialEvaluation();
+      }
       return present;
     });
   }
 
   /**
    * \brief Set micro substeps for the active trial without rebuilding plans.
+   *
+   * Refused in a zero-duration trial, which has no evolution to substep. A
+   * successful change invalidates the pending homogenization.
    * \param nsub Number of internal updates per outer step (`>= 1`).
    */
   void setTrialSubsteps(int nsub) {
-    trialCall("setTrialSubsteps",
-              [&] { evolution_.setTrialSubsteps(nsub); });
+    trialCall("setTrialSubsteps", [&] {
+      core::collectiveGuard(context_.mpiComm(),
+                            "ThermalRve::setTrialSubsteps", [&] {
+        if (zero_duration_) {
+          throw std::logic_error(
+              "ThermalRve: a zero-duration trial has no evolution to substep");
+        }
+      });
+      evolution_.setTrialSubsteps(nsub);
+      homogenization_.invalidateTrialEvaluation();
+    });
   }
 
   /**
    * \brief Override phase conductivities for the next trial homogenization.
+   *
+   * Invalidates the pending homogenization; homogenize() must run again
+   * before accept().
    * \param prop0 Phase-0 positive finite conductivity.
    * \param prop1 Phase-1 positive finite conductivity.
    */
   void setTrialConductivity(double prop0, double prop1) {
-    trialCall("setTrialConductivity",
-              [&] { homogenization_.setTrialConductivity(prop0, prop1); });
+    trialCall("setTrialConductivity", [&] {
+      homogenization_.setTrialConductivity(prop0, prop1);
+    });
   }
 
   /**
    * \brief Supply a caller-mapped Host conductivity field for this trial.
+   *
+   * Invalidates the pending homogenization; homogenize() must run again
+   * before accept().
    * \param conductivity Local caller-mapped Host conductivity slab.
    */
   void setTrialConductivity(const Field<double>& conductivity) {
-    trialCall("setTrialConductivity",
-              [&] { homogenization_.setTrialConductivity(conductivity); });
+    trialCall("setTrialConductivity", [&] {
+      homogenization_.setTrialConductivity(conductivity);
+    });
   }
 
   /// \return Mutable accepted state between trials, never during a trial.
@@ -237,9 +315,16 @@ class ThermalRve final {
    * \param t Trial interval start.
    * \param dt Positive finite trial step.
    * \return The spectral trial report.
+   * \throws std::logic_error If the active trial has zero duration.
    */
   SolveReport advance(double t, double dt) {
     return trialCall("advance", [&] {
+      core::collectiveGuard(context_.mpiComm(), "ThermalRve::advance", [&] {
+        if (zero_duration_) {
+          throw std::logic_error(
+              "ThermalRve: a zero-duration trial cannot advance");
+        }
+      });
       homogenization_.invalidateTrialEvaluation();
       auto report = evolution_.solve(*work_, t, dt);
       if (!report.converged) {
@@ -251,8 +336,11 @@ class ThermalRve final {
 
   /**
    * \brief Homogenize the spectral working state without committing it.
+   *
+   * In a zero-duration trial this evaluates the frozen working state without
+   * evolution and without moving the micro clock.
    * \param t Trial interval start.
-   * \param dt Positive finite trial step.
+   * \param dt Finite trial step.
    * \return The pending homogenization report.
    */
   SolveReport homogenize(double t, double dt) {
@@ -280,33 +368,51 @@ class ThermalRve final {
       failed_ = true;
       throw;
     }
-    publishAccepted();
-    try {
-      evolution_.update(*work_);
-      homogenization_.update(*work_);
-    } catch (...) {
-      failed_ = true;
-      restoreAcceptedBackup();
-      throw;
+    if (zero_duration_) {
+      // No evolution ran and the read-only working state keeps evolved
+      // fields identical to the accepted ones: commit the pending
+      // homogenization only, without publishing fields or moving the micro
+      // clock.
+      try {
+        homogenization_.update(*work_);
+      } catch (...) {
+        failed_ = true;
+        throw;
+      }
+    } else {
+      publishAccepted();
+      try {
+        evolution_.update(*work_);
+        homogenization_.update(*work_);
+      } catch (...) {
+        failed_ = true;
+        restoreAcceptedBackup();
+        throw;
+      }
     }
     work_.reset();
     accepted_backup_.reset();
     active_ = false;
     failed_ = false;
+    zero_duration_ = false;
   }
 
   /// \brief Discard the working trial and restore the accepted internal state.
   void discard() {
     if (!active_) {
       failed_ = false;
+      zero_duration_ = false;
       return;
     }
+    // revert() is a no-op on a problem without an active trial, which covers
+    // the skipped evolution trial of a zero-duration trial.
     evolution_.revert(*work_);
     homogenization_.revert(*work_);
     work_.reset();
     accepted_backup_.reset();
     active_ = false;
     failed_ = false;
+    zero_duration_ = false;
   }
 
   /// \return Accepted micro time, excluding an active trial.
@@ -323,6 +429,9 @@ class ThermalRve final {
 
   /// \return Whether the active trial must be discarded before commit.
   bool trialFailed() const noexcept { return failed_; }
+
+  /// \return Whether the active trial has zero duration (advance is refused).
+  bool zeroDurationTrial() const noexcept { return active_ && zero_duration_; }
 
   /// \return Whether persistent plans have been prepared.
   bool prepared() const noexcept { return prepared_; }
@@ -562,6 +671,7 @@ class ThermalRve final {
   bool prepared_{false};
   bool active_{false};
   bool failed_{false};
+  bool zero_duration_{false};
 };
 
 }  // namespace alouette

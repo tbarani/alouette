@@ -27,8 +27,9 @@ enum class SpectralFilter {
  *
  * The facade owns two exclusive spectral scratch fields, allocated at setup and
  * reused by every call. It never creates another plan. The referenced plan must
- * remain alive and must not be moved or destroyed before this facade. Calls on
- * one facade are sequential, not thread-safe.
+ * remain alive and unmoved while this facade is used. A moved-from plan is
+ * refused collectively before any plan-based operation. Calls on one facade
+ * are sequential, not thread-safe.
  *
  * This implementation accepts Host plans; Device plans are refused at setup and
  * require separate hardware qualification. Every operation is collective over
@@ -120,7 +121,8 @@ class SpectralOperators {
    * \brief Compute the periodic divergence of three real component fields.
    * \param in_x Read-only local x component with plan().realShape().
    * \param in_y Read-only local y component with plan().realShape().
-   * \param in_z Read-only local z component with plan().realShape(); ignored for Nz = 1.
+   * \param in_z Read-only local z component with plan().realShape(); for Nz = 1 its
+   *        values are not transformed, but layout, residency and aliasing are validated.
    * \param out Writable local divergence with plan().realShape().
    * \param filter_selection Mask applied before each component derivative symbol.
    */

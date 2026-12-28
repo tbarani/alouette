@@ -22,6 +22,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -320,6 +321,51 @@ int main(int argc, char** argv) {
     require(state.current("c").hostData() == state_c.data() &&
                 state.binding("c").data == state_c.data(),
             "FieldState rebinding updates the current buffer");
+
+    // FieldState::binding returns by value: the copy is a stable snapshot
+    // across rebinding, and its lifetime token keeps the referenced buffer
+    // alive independently of the state manager.
+    static_assert(
+        std::is_same_v<decltype(std::declval<const alouette::FieldState&>()
+                                    .binding("c")),
+                       alouette::FieldBinding>,
+        "FieldState::binding must return FieldBinding by value");
+    const alouette::FieldBinding& snapshot_binding = state.binding("c");
+    std::vector<double> newer_c(count, 0.55);
+    state.rebindField(alouette::FieldBinding::contiguous(
+        "c", newer_c.data(), shape, offsets,
+        alouette::FieldAccessMode::ReadWrite));
+    require(snapshot_binding.data == state_c.data() &&
+                state.binding("c").data == newer_c.data(),
+            "by-value binding snapshot changed across a rebind");
+
+    // Binding lifetime: the returned copy retains the lifetime token, so
+    // the buffer outlives both a rebind and the destruction of the manager.
+    auto token_buffer = std::make_shared<std::vector<double>>(count, 0.75);
+    std::weak_ptr<std::vector<double>> weak_token = token_buffer;
+    alouette::FieldBinding retained;
+    {
+      alouette::FieldState transient(grid, alouette::ExecutionKind::Host,
+                                     shape[0], shape[1], shape[2], offsets[0],
+                                     offsets[1], offsets[2]);
+      transient.bindField(alouette::FieldBinding::contiguous(
+          "c", token_buffer->data(), shape, offsets,
+          alouette::FieldAccessMode::ReadWrite,
+          alouette::FieldScalarType::Float64, token_buffer));
+      retained = transient.binding("c");
+      token_buffer.reset();
+      require(!weak_token.expired(),
+              "state manager dropped the binding lifetime token");
+    }
+    require(!weak_token.expired(),
+            "by-value binding did not keep the buffer alive after state "
+            "destruction");
+    require(retained.data != nullptr &&
+                *static_cast<const double*>(retained.data) == 0.75,
+            "retained binding lost its live buffer");
+    retained.lifetime.reset();
+    require(weak_token.expired(),
+            "binding lifetime token outlived its last owner");
 
     // Rebind both slots between steps. The shared c owner is released locally;
     // the solver must retain it through the borrowed Field lifetime token.

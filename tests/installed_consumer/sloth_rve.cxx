@@ -103,6 +103,17 @@ void requireFieldEqualOn(MPI_Comm comm, const Field<double>& a,
   }
 }
 
+template <typename Fn>
+void requireThrowsOn(MPI_Comm comm, Fn&& fn, const char* message) {
+  bool threw = false;
+  try {
+    fn();
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  requireOn(comm, threw, message);
+}
+
 std::shared_ptr<SpectralModel> makeModel(bool with_temperature,
                                          bool single_phase) {
   alouette::EquationSystem system("sloth_rve_installed");
@@ -383,7 +394,8 @@ void transactionSuite(MPI_Comm comm) {
 
   const auto accepted_tensor = retried.rve->acceptedEffectiveTensor();
   retried.rve->beginTrial(kDt);
-  auto caller = mappedFieldLike(retried.rve->trialState().current("phi"), 7.0);
+  auto caller = mappedFieldLike(
+      std::as_const(*retried.rve).trialState().current("phi"), 7.0);
   retried.rve->setTrialConductivity(caller);
   retried.rve->homogenize(retry_dt + kDt, kDt);
   requireNearOn(comm, retried.rve->trialEffectiveTensor()[0], 7.0,
@@ -396,7 +408,8 @@ void transactionSuite(MPI_Comm comm) {
 
   for (auto* fixture : {&clean, &retried}) {
     fixture->rve->beginTrial(kDt);
-    auto mapped = mappedFieldLike(fixture->rve->trialState().current("phi"), 7.0);
+    auto mapped = mappedFieldLike(
+        std::as_const(*fixture->rve).trialState().current("phi"), 7.0);
     fixture->rve->setTrialConductivity(mapped);
     fixture->rve->homogenize(retry_dt + kDt, kDt);
     fixture->rve->accept();
@@ -406,7 +419,8 @@ void transactionSuite(MPI_Comm comm) {
                 kTolerance, "accepted caller conductivity was not retained");
 
   retried.rve->beginTrial(kDt);
-  auto bad = mappedFieldLike(retried.rve->trialState().current("phi"), 7.0);
+  auto bad = mappedFieldLike(
+      std::as_const(*retried.rve).trialState().current("phi"), 7.0);
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
   if (rank == 0 && bad.size() > 0) {
@@ -567,7 +581,8 @@ void slothLikeSuite(MPI_Comm comm) {
             "SLOTH-style frozen T slot was not bound by name");
   fixture.rve->setTrialSubsteps(3);
   fixture.rve->advance(0.0, kDt);
-  auto caller = mappedFieldLike(fixture.rve->trialState().current("phi"), 7.0);
+  auto caller = mappedFieldLike(
+      std::as_const(*fixture.rve).trialState().current("phi"), 7.0);
   fixture.rve->setTrialConductivity(caller);
   fixture.rve->homogenize(0.0, kDt);
   fixture.rve->accept();
@@ -585,6 +600,207 @@ void optionalTemperatureAndFrozenSuite(MPI_Comm comm) {
   fixture.rve->accept();
   requireNearOn(comm, fixture.rve->acceptedEffectiveTensor()[0], 2.0,
                 kTolerance, "frozen microstructure changed conductivity");
+}
+
+void frozenInputSuite(MPI_Comm comm) {
+  Fixture fixture(comm);
+  const auto accepted_phi =
+      snapshot(acceptedInspection(fixture).current("phi"));
+
+  fixture.rve->beginTrial(kDt);
+  requireOn(comm, fixture.rve->setTrialTemperature(0.75),
+            "frozen T was not settable in a trial");
+  fixture.rve->advance(0.0, kDt);
+  const auto evolved_phi =
+      snapshot(std::as_const(*fixture.rve).trialState().current("phi"));
+  requireOn(comm, fixture.rve->trialState().current("phi").binding().access ==
+                      alouette::FieldAccessMode::ReadOnly,
+            "trial inspection exported a writable phase alias");
+  requireOn(comm, !fixture.rve->setTrialTemperature(0.5, "missing"),
+            "absent field was not a no-op");
+
+  // The temperature setter is frozen-only: evolved fields are refused
+  // collectively, and a refused setter leaves the evolved working state
+  // untouched.
+  requireThrowsOn(comm, [&] { fixture.rve->setTrialTemperature(0.9, "phi"); },
+                  "evolved phi overwrite via the temperature setter was not "
+                  "refused");
+  requireThrowsOn(comm, [&] { fixture.rve->setTrialTemperature(0.9, "c"); },
+                  "evolved c overwrite via the temperature setter was not "
+                  "refused");
+  requireThrowsOn(
+      comm,
+      [&] {
+        fixture.rve->setTrialTemperature(
+            std::numeric_limits<double>::quiet_NaN());
+      },
+      "non-finite temperature was not refused");
+  requireOn(comm,
+            snapshot(std::as_const(*fixture.rve).trialState().current("phi")) ==
+                evolved_phi,
+            "a refused temperature setter mutated the evolved working phi");
+  requireOn(comm,
+            snapshot(acceptedInspection(fixture).current("phi")) ==
+                accepted_phi,
+            "a refused temperature setter mutated the accepted phi");
+  fixture.rve->discard();
+}
+
+void invalidationSuite(MPI_Comm comm) {
+  Fixture fixture(comm);
+  runTrial(fixture, 0.0, kDt, 0.75, 1);
+  const auto accepted_tensor = fixture.rve->acceptedEffectiveTensor();
+  requireOn(comm, accepted_tensor.size() == 9,
+            "baseline trial produced no accepted tensor");
+
+  // A frozen-input change after homogenize invalidates the pending result:
+  // accept is refused until homogenize runs again.
+  fixture.rve->beginTrial(kDt);
+  fixture.rve->homogenize(kDt, kDt);
+  requireOn(comm, fixture.rve->trialEffectiveTensor().size() == 9,
+            "pending tensor missing before the input change");
+  requireOn(comm, fixture.rve->setTrialTemperature(0.9),
+            "frozen T update failed");
+  requireThrowsOn(comm, [&] { fixture.rve->accept(); },
+                  "accept after a frozen-input change was not refused");
+  requireOn(comm, fixture.rve->acceptedEffectiveTensor() == accepted_tensor,
+            "refused accept changed the accepted tensor");
+  fixture.rve->discard();
+
+  // A fresh trial must not present the previous accepted tensor as its own
+  // pending result before homogenize runs.
+  fixture.rve->beginTrial(kDt);
+  bool stale_presented = false;
+  try {
+    stale_presented = fixture.rve->trialEffectiveTensor() == accepted_tensor;
+  } catch (const std::exception&) {
+    stale_presented = false;
+  }
+  requireOn(comm, !stale_presented,
+            "a fresh trial presented the previous tensor as pending");
+  fixture.rve->discard();
+
+  // Rank-zero-only NaN conductivity after advance: every rank must throw, the
+  // pre-failure pending result must not stay readable, and the next trial
+  // must match an untouched reference.
+  Fixture retried(comm);
+  Fixture clean(comm);
+  runTrial(retried, 0.0, kDt, 0.75, 1);
+  runTrial(clean, 0.0, kDt, 0.75, 1);
+  const auto accepted_before = retried.rve->acceptedEffectiveTensor();
+
+  retried.rve->beginTrial(kDt);
+  requireOn(comm, retried.rve->setTrialTemperature(0.875),
+            "frozen T update failed");
+  retried.rve->advance(kDt, kDt);
+  auto good = mappedFieldLike(
+      std::as_const(*retried.rve).trialState().current("phi"), 7.0);
+  retried.rve->setTrialConductivity(good);
+  retried.rve->homogenize(kDt, kDt);
+  requireNearOn(comm, retried.rve->trialEffectiveTensor()[0], 7.0, kTolerance,
+                "pending caller conductivity missing before the failure");
+
+  auto bad = mappedFieldLike(
+      std::as_const(*retried.rve).trialState().current("phi"), 7.0);
+  int rank = 0;
+  MPI_Comm_rank(comm, &rank);
+  if (rank == 0 && bad.size() > 0) {
+    bad.host(0, 0, 0) = std::numeric_limits<double>::quiet_NaN();
+  }
+  retried.rve->setTrialConductivity(bad);
+  requireThrowsOn(comm, [&] { retried.rve->homogenize(kDt, kDt); },
+                  "rank-zero-only NaN homogenize after advance was not refused "
+                  "on every rank");
+  requireOn(comm, retried.rve->trialFailed(),
+            "failed homogenize did not mark the trial failed");
+  bool stale_after_failure = false;
+  try {
+    const auto& pending = retried.rve->trialEffectiveTensor();
+    stale_after_failure =
+        pending.size() == 9 && std::abs(pending[0] - 7.0) <= kTolerance;
+  } catch (const std::exception&) {
+    stale_after_failure = false;
+  }
+  requireOn(comm, !stale_after_failure,
+            "failed homogenize left the pre-failure tensor readable as pending");
+  requireThrowsOn(comm, [&] { retried.rve->accept(); },
+                  "failed trial was accepted");
+  requireOn(comm, retried.rve->acceptedEffectiveTensor() == accepted_before,
+            "failed trial changed the accepted tensor");
+  retried.rve->discard();
+  requireOn(comm, !retried.rve->trialFailed(),
+            "discard did not clear the failed-trial marker");
+
+  runTrial(retried, kDt, kDt, 0.875, 1);
+  runTrial(clean, kDt, kDt, 0.875, 1);
+  compareAccepted(retried, clean);
+}
+
+void zeroDurationSuite(MPI_Comm comm) {
+  Fixture fixture(comm);
+  const std::size_t plans = fixture.rve->planCreationCount();
+  const auto accepted_c = snapshot(acceptedInspection(fixture).current("c"));
+  const auto accepted_phi =
+      snapshot(acceptedInspection(fixture).current("phi"));
+  const auto accepted_t = snapshot(acceptedInspection(fixture).current("T"));
+
+  // A zero-duration trial homogenizes the frozen working state without
+  // evolution and without moving the micro clock.
+  fixture.rve->beginTrial(0.0);
+  requireOn(comm,
+            fixture.rve->trialActive() && fixture.rve->zeroDurationTrial(),
+            "zero-duration trial did not start");
+  requireOn(comm, fixture.rve->setTrialTemperature(0.9),
+            "frozen T update failed in a zero-duration trial");
+  const auto report = fixture.rve->homogenize(0.0, 0.0);
+  requireOn(comm, report.converged,
+            "zero-duration homogenize did not converge");
+  requireOn(comm, fixture.rve->trialEffectiveTensor().size() == 9,
+            "zero-duration homogenize produced no tensor");
+  requireNearOn(comm, fixture.rve->trialEffectiveTensor()[0], 2.0, kTolerance,
+                "zero-duration tensor mismatch");
+  requireOn(comm, fixture.rve->trialTime() == fixture.rve->acceptedTime(),
+            "zero-duration trial moved the micro clock");
+  fixture.rve->accept();
+  requireOn(comm, !fixture.rve->trialActive(),
+            "zero-duration accept left the trial active");
+  requireNearOn(comm, fixture.rve->acceptedEffectiveTensor()[0], 2.0,
+                kTolerance, "zero-duration accept did not publish the tensor");
+  requireNearOn(comm, fixture.rve->acceptedTime(), 0.0, 0.0,
+                "zero-duration accept moved the accepted micro clock");
+  requireOn(comm,
+            snapshot(acceptedInspection(fixture).current("c")) == accepted_c &&
+                snapshot(acceptedInspection(fixture).current("phi")) ==
+                    accepted_phi &&
+                snapshot(acceptedInspection(fixture).current("T")) == accepted_t,
+            "zero-duration accept changed accepted fields");
+  requireOn(comm, fixture.rve->planCreationCount() == plans,
+            "zero-duration trial rebuilt a plan");
+
+  // advance and substeps are refused in a zero-duration trial, on every rank.
+  fixture.rve->beginTrial(0.0);
+  requireThrowsOn(comm, [&] { fixture.rve->advance(0.0, kDt); },
+                  "advance in a zero-duration trial was not refused");
+  requireOn(comm, fixture.rve->trialFailed(),
+            "refused advance did not mark the trial failed");
+  fixture.rve->discard();
+
+  fixture.rve->beginTrial(0.0);
+  requireThrowsOn(comm, [&] { fixture.rve->setTrialSubsteps(2); },
+                  "substeps in a zero-duration trial were not refused");
+  fixture.rve->discard();
+
+  // Negative and non-finite durations are refused collectively.
+  requireThrowsOn(comm, [&] { fixture.rve->beginTrial(-kDt); },
+                  "negative trial dt was not refused");
+  requireThrowsOn(
+      comm,
+      [&] {
+        fixture.rve->beginTrial(std::numeric_limits<double>::quiet_NaN());
+      },
+      "non-finite trial dt was not refused");
+  requireOn(comm, !fixture.rve->trialActive(),
+            "refused beginTrial left a trial active");
 }
 
 double isolatedTrial(double temperature) {
@@ -616,6 +832,9 @@ int main(int argc, char** argv) {
     laminateSuite(MPI_COMM_WORLD);
     slothLikeSuite(MPI_COMM_WORLD);
     optionalTemperatureAndFrozenSuite(MPI_COMM_WORLD);
+    frozenInputSuite(MPI_COMM_WORLD);
+    invalidationSuite(MPI_COMM_WORLD);
+    zeroDurationSuite(MPI_COMM_WORLD);
 
     if (rank == 0) {
       (void)isolatedTrial(0.75);

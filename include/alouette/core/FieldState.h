@@ -129,12 +129,19 @@ class FieldState {
 
   /**
    * \brief Return the external descriptor for a borrowed field.
+   *
+   * The descriptor is returned by value: the copy is a stable snapshot that
+   * keeps describing the buffer it was taken from across later
+   * `rebindField()` calls, and it retains the binding lifetime token, so
+   * the referenced allocation stays alive as long as the copy does, even
+   * after this state manager is rebound or destroyed.
+   *
    * \param name Registered borrowed field name.
-   * \return The descriptor used for the current binding.
+   * \return A copy of the descriptor used for the current binding.
    * \throws std::out_of_range If the name is not registered.
    * \throws std::logic_error If the field is owning rather than borrowed.
    */
-  const FieldBinding& binding(const std::string& name) const;
+  FieldBinding binding(const std::string& name) const;
 
   /**
    * \brief Check whether a field name is registered.

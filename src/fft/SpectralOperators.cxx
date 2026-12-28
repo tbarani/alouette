@@ -89,6 +89,12 @@ void validateFilter(SpectralFilter filter_selection) {
   }
 }
 
+void validatePlan(const FieldFft& plan) {
+  if (!plan.valid()) {
+    throw std::logic_error("SpectralOperators: moved-from FFT plan");
+  }
+}
+
 int broadcastFilter(void* mpi_comm, SpectralFilter filter_selection) {
   int root = static_cast<int>(filter_selection);
   MPI_Bcast(&root, 1, MPI_INT, 0, core::toMpiComm(mpi_comm));
@@ -261,6 +267,7 @@ SpectralOperators::SpectralOperators(FieldFft& plan, std::array<double, 3> lengt
   MPI_Bcast(root_lengths.data(), static_cast<int>(root_lengths.size()), MPI_DOUBLE, 0,
             core::toMpiComm(plan_->mpiComm()));
   core::collectiveGuard(plan_->mpiComm(), "SpectralOperators setup", [&] {
+    validatePlan(*plan_);
     for (const double length : root_lengths) {
       if (!(length > 0.0) || !std::isfinite(length)) {
         throw std::invalid_argument(
@@ -318,6 +325,7 @@ void SpectralOperators::gradient(const Field<double>& in, Field<double>& out_x,
   Complex* spectrum = nullptr;
   Complex* work = nullptr;
   core::collectiveGuard(plan_->mpiComm(), "SpectralOperators::gradient validation", [&] {
+    validatePlan(*plan_);
     validateFilterAgreement(filter_selection, root_filter);
     inputData(in, plan_->realShape(), "gradient input");
     output_ptrs[0] = outputData(out_x, plan_->realShape(), "gradient x output");
@@ -358,6 +366,7 @@ void SpectralOperators::divergence(const Field<double>& in_x,
   Complex* accumulator = nullptr;
   Complex* work = nullptr;
   core::collectiveGuard(plan_->mpiComm(), "SpectralOperators::divergence validation", [&] {
+    validatePlan(*plan_);
     validateFilterAgreement(filter_selection, root_filter);
     inputData(in_x, plan_->realShape(), "divergence x input");
     inputData(in_y, plan_->realShape(), "divergence y input");
@@ -388,6 +397,7 @@ void SpectralOperators::laplacian(const Field<double>& in, Field<double>& out,
   const int root_filter = broadcastFilter(plan_->mpiComm(), filter_selection);
   Complex* work = nullptr;
   core::collectiveGuard(plan_->mpiComm(), "SpectralOperators::laplacian validation", [&] {
+    validatePlan(*plan_);
     validateFilterAgreement(filter_selection, root_filter);
     inputData(in, plan_->realShape(), "Laplacian input");
     outputData(out, plan_->realShape(), "Laplacian output");
@@ -405,6 +415,7 @@ void SpectralOperators::filter(const Field<double>& in, Field<double>& out) {
   Complex* spectrum = nullptr;
   Complex* work = nullptr;
   core::collectiveGuard(plan_->mpiComm(), "SpectralOperators::filter validation", [&] {
+    validatePlan(*plan_);
     inputData(in, plan_->realShape(), "filter input");
     outputData(out, plan_->realShape(), "filter output");
     requireDistinct(in, out, "SpectralOperators::filter: input aliases output");
@@ -423,6 +434,7 @@ void SpectralOperators::filterSpectrum(
   const Complex* input = nullptr;
   Complex* output = nullptr;
   core::collectiveGuard(plan_->mpiComm(), "SpectralOperators::filterSpectrum validation", [&] {
+    validatePlan(*plan_);
     input = inputData(in, plan_->spectralShape(), "spectral filter input");
     output = outputData(out, plan_->spectralShape(), "spectral filter output");
     requireDistinct(in, out,

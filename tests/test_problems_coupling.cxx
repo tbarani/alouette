@@ -490,6 +490,140 @@ void testElasticHomogenization2d(void* opaque_comm) {
 }
 
 /**
+ * \brief Fill a Host field slab with one uniform value on every rank.
+ * \param state FieldState owning the field.
+ * \param name  Field name to overwrite.
+ * \param value Uniform value written to every local voxel.
+ */
+void fillUniform(alouette::FieldState& state, const std::string& name,
+                 double value) {
+  double* data = state.current(name).hostData();
+  const std::size_t n = state.current(name).size();
+  for (std::size_t idx = 0; idx < n; ++idx) {
+    data[idx] = value;
+  }
+}
+
+/**
+ * \brief Regression: cadence 2 advances once per accepted step across trials.
+ *
+ * Two solve() calls inside one trial must share a single run/skip decision:
+ * with cadence 2 the first trial (accepted step 0) evaluates both solves and
+ * the second solve picks up a changed phase field, the next trial (accepted
+ * step 1) skips while keeping the accepted tensor, and the following trial
+ * (accepted step 2) evaluates again. Uniform phase fields give the analytic
+ * anchors k_eff equal to the respective phase conductivity.
+ * \param opaque_comm Opaque MPI communicator pointer.
+ */
+void testHomogenizationCadencePerAcceptedStep(void* opaque_comm) {
+  constexpr int kNx = 8;
+  constexpr int kNy = 8;
+  constexpr double kLx = 1.0;
+  constexpr double kLy = 1.0;
+  constexpr double kProp0 = 2.0;
+  constexpr double kProp1 = 7.0;
+  constexpr double kDt = 0.125;
+  constexpr double kAnchorTol = 2.0e-7;
+
+  const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
+  alouette::FieldState state = makeLocalState(grid, opaque_comm);
+  state.addField("phi", /*with_history=*/true);
+
+  alouette::HomogenizationProblem hom(
+      "cadence_per_accepted_step", grid, alouette::HomogenizationKind::Thermal,
+      alouette::ExecutionKind::Host, opaque_comm);
+  hom.setPhaseField("phi", 0.0, 1.0);
+  hom.setScalarMap(
+      alouette::homogenization::composite::ScalarMap::Threshold, kProp0,
+      kProp1);
+  hom.setCadence(2);
+  alouette::Parameters cell_options;
+  cell_options.set("max_iter", 300);
+  cell_options.set("eta_tol", 1.0e-11);
+  hom.setSolverParameters(cell_options);
+  hom.initialize(state);
+
+  // Accepted step 0: cadence runs; both solves of the trial must evaluate.
+  fillUniform(state, "phi", 0.0);
+  hom.beginTrial(state, kDt);
+  const alouette::SolveReport first = hom.solve(state, 0.0, kDt);
+  require(first.converged, "cadence trial: first solve must converge");
+  require(!first.metrics.getOr<bool>("skipped", true),
+          "cadence trial: accepted step 0 must evaluate");
+  requireClose(first.metrics.getDouble("k_eff_xx"), kProp0, kAnchorTol,
+               "cadence trial: uniform phase-0 k_eff_xx");
+  require(hom.trialEffectiveTensor().size() == 9,
+          "cadence trial: pending tensor must have 9 entries");
+  requireClose(hom.trialEffectiveTensor()[0], kProp0, kAnchorTol,
+               "cadence trial: pending tensor after first solve");
+  require(hom.lastEffectiveTensor().empty(),
+          "cadence trial: accepted tensor published before commit");
+
+  // Changed phase inside the same trial: the second solve shares the run
+  // decision and must re-evaluate against the new phase.
+  fillUniform(state, "phi", 1.0);
+  const alouette::SolveReport second = hom.solve(state, 0.0, kDt);
+  require(second.converged, "cadence trial: second solve must converge");
+  require(!second.metrics.getOr<bool>("skipped", true),
+          "cadence trial: second solve of a running trial must evaluate");
+  requireClose(second.metrics.getDouble("k_eff_xx"), kProp1, kAnchorTol,
+               "cadence trial: second solve must see the changed phase");
+  requireClose(hom.trialEffectiveTensor()[0], kProp1, kAnchorTol,
+               "cadence trial: pending tensor after second solve");
+  hom.update(state);
+  const std::vector<double> accepted = hom.lastEffectiveTensor();
+  require(accepted.size() == 9,
+          "cadence trial: committed tensor must have 9 entries");
+  requireClose(accepted[0], kProp1, kAnchorTol,
+               "cadence trial: committed k_eff_xx after first trial");
+  requireClose(accepted[4], kProp1, kAnchorTol,
+               "cadence trial: committed k_eff_yy after first trial");
+
+  // Accepted step 1: cadence skips; the accepted tensor must survive.
+  hom.beginTrial(state, kDt);
+  const alouette::SolveReport skipped = hom.solve(state, kDt, kDt);
+  require(skipped.converged, "cadence trial: skipped report must converge");
+  require(skipped.metrics.getOr<bool>("skipped", false),
+          "cadence trial: accepted step 1 must skip");
+  require(!skipped.metrics.contains("k_eff_xx"),
+          "cadence trial: skipped report must not carry tensor metrics");
+  require(hom.trialEffectiveTensor() == accepted,
+          "cadence trial: skipped step lost the accepted tensor");
+  hom.update(state);
+  require(hom.lastEffectiveTensor() == accepted,
+          "cadence trial: skipped commit changed the accepted tensor");
+
+  // Accepted step 2: the trial after the skipped step evaluates again.
+  fillUniform(state, "phi", 0.0);
+  hom.beginTrial(state, kDt);
+  const alouette::SolveReport third = hom.solve(state, 2.0 * kDt, kDt);
+  require(third.converged, "cadence trial: post-skip solve must converge");
+  require(!third.metrics.getOr<bool>("skipped", true),
+          "cadence trial: accepted step 2 must evaluate after the skip");
+  requireClose(third.metrics.getDouble("k_eff_xx"), kProp0, kAnchorTol,
+               "cadence trial: post-skip k_eff_xx");
+  requireClose(hom.trialEffectiveTensor()[0], kProp0, kAnchorTol,
+               "cadence trial: post-skip pending tensor");
+  hom.update(state);
+  requireClose(hom.lastEffectiveTensor()[0], kProp0, kAnchorTol,
+               "cadence trial: post-skip committed tensor");
+
+  // A coefficient change must supersede a skip without advancing the clock.
+  hom.beginTrial(state, 0.0);
+  require(hom.solve(state, 3.0 * kDt, 0.0).metrics.getOr<bool>("skipped", false),
+          "cadence trial: expected an initial skip");
+  hom.setTrialConductivity(kProp1, kProp0);
+  require(hom.trialEffectiveTensor().empty(),
+          "cadence trial: override exposed the skipped tensor");
+  const auto forced = hom.solve(state, 3.0 * kDt, 0.0);
+  requireClose(forced.metrics.getDouble("k_eff_xx"), kProp1, kAnchorTol,
+               "cadence trial: override did not force evaluation");
+  hom.revert(state);
+  requireClose(hom.lastEffectiveTensor()[0], kProp0, kAnchorTol,
+               "cadence trial: rejected override changed accepted tensor");
+}
+
+/**
  * \brief Test `PicardCoupling` on the linear fixed-point system
  *        `x = 0.5*y + 1`, `y = 0.5*x + 2` (exact solution `(8/3, 10/3)`).
  * \param opaque_comm Opaque MPI communicator pointer.
@@ -795,6 +929,7 @@ int main(int argc, char** argv) {
     testStaggeredSpectralThermal(/*three_d=*/false, opaque_comm);
     testStaggeredSpectralThermal(/*three_d=*/true, opaque_comm);
     testElasticHomogenization2d(opaque_comm);
+    testHomogenizationCadencePerAcceptedStep(opaque_comm);
     testPicardLinearFixedPoint(opaque_comm);
     testPostProcessingAndCheckpoint(rank, size, comm, opaque_comm);
     testMgisHostOnlyGuard(opaque_comm);

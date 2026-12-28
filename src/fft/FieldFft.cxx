@@ -474,6 +474,8 @@ FieldFft::~FieldFft() = default;
 FieldFft::FieldFft(FieldFft&&) noexcept = default;
 FieldFft& FieldFft::operator=(FieldFft&&) noexcept = default;
 
+bool FieldFft::valid() const noexcept { return impl_ != nullptr; }
+
 std::size_t FieldFft::workspaceBytes() const noexcept {
   return impl_ ? impl_->workspaceBytes() : 0;
 }

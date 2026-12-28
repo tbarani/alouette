@@ -1,18 +1,18 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 cmake_minimum_required(VERSION 3.20)
-project(alouette_installed_consumer LANGUAGES C CXX)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+  project(alouette_installed_consumer LANGUAGES C CXX)
+  find_package(Alouette CONFIG REQUIRED)
+  find_package(MPI REQUIRED)
+  include(CTest)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Alouette CONFIG REQUIRED)
-find_package(MPI REQUIRED)
-
-include(CTest)
-
-# Exercise embedding through the installed target, never the source tree.
+# Standalone builds use only the installed package's public target.
 foreach(component IN ITEMS fft field tensor rve batch)
   set(client sloth_${component})
   add_executable(${client} ${client}.cxx)
@@ -33,6 +33,10 @@ if(MPIEXEC_EXECUTABLE AND MPIEXEC_MAX_NUMPROCS GREATER_EQUAL 4)
     ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:sloth_field> ${MPIEXEC_POSTFLAGS})
   set_tests_properties(embedding.field_split_mpi PROPERTIES TIMEOUT 90 LABELS mpi
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+if(NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+  return()
 endif()
 
 add_executable(installed_legacy_test installed_legacy_test.cxx)

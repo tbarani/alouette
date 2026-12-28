@@ -33,6 +33,23 @@ constexpr double kDefaultEtaTol = 1e-8;
 constexpr int kElasticTensorSize = 36;
 constexpr int kSymCount = homogenization::mechanics::kSymComponents;
 
+// Collectively verify that the cadence and step count agree on every rank
+// before any rank-local run/skip branch. Every rank reaches this call (it
+// follows a core::collectiveGuard validation) and throws the same message.
+void requireCadenceAgreement(void* opaque_comm, const char* where,
+                             int every_steps, int active_step, int override_mode = 0) {
+  MPI_Comm comm = core::toMpiComm(opaque_comm);
+  const std::array<int, 3> local{every_steps, active_step, override_mode};
+  auto root = local;
+  MPI_Bcast(root.data(), static_cast<int>(root.size()), MPI_INT, 0, comm);
+  const auto error = core::collectiveFailure(
+      local == root, "rank-disagreeing homogenization cadence, step or override",
+      opaque_comm);
+  if (!error.empty()) {
+    throw std::runtime_error(std::string(where) + ": " + error);
+  }
+}
+
 FftKind parseFftKind(const Parameters& params) {
   const std::string fft_name = params.getOr<std::string>("fft", "r2c");
   if (fft_name == "r2c" || fft_name == "R2C") {
@@ -360,24 +377,34 @@ void HomogenizationProblem::prepare(const FieldState& state) {
 void HomogenizationProblem::beginTrial(const FieldState& state, double dt) {
   void* comm = problemCommunicator();
   core::collectiveGuard(comm, "HomogenizationProblem::beginTrial", [&] {
-    if (trial_ || !(dt > 0.0) || !std::isfinite(dt)) {
+    if (trial_) {
       throw std::invalid_argument(
-          "HomogenizationProblem: active trial or invalid trial dt");
+          "HomogenizationProblem: cannot begin a trial during an active trial");
+    }
+    if (!std::isfinite(dt)) {
+      throw std::invalid_argument(
+          "HomogenizationProblem::beginTrial: dt must be finite");
+    }
+    if (dt < 0.0 || (dt == 0.0 && kind_ != HomogenizationKind::Thermal)) {
+      throw std::invalid_argument(
+          "HomogenizationProblem::beginTrial: dt must be positive, or zero "
+          "for Thermal homogenization");
     }
   });
+  requireCadenceAgreement(comm, "HomogenizationProblem::beginTrial",
+                          every_steps_, step_count_);
   if (kind_ == HomogenizationKind::Thermal && !conductivity_from_caller_) {
     refreshThermalCell(state, nullptr, nullptr);
   }
 
   auto next = std::make_unique<Trial>();
   next->accepted_step_count = step_count_;
-  next->pending_step_count = step_count_;
+  // The cadence advances once per accepted step: commit publishes
+  // accepted + 1 regardless of how many solve() calls the trial made.
+  next->pending_step_count = step_count_ + 1;
   next->accepted_report = last_report_;
-  next->pending_report = last_report_;
   next->accepted_tensor = last_effective_tensor_;
-  next->pending_tensor = last_effective_tensor_;
   next->accepted_conductivity_result = last_conductivity_result_;
-  next->pending_conductivity_result = last_conductivity_result_;
   next->accepted_conductivity_from_caller = conductivity_from_caller_;
   next->pending_conductivity_from_caller = conductivity_from_caller_;
   if (thermal_cell_ && thermal_conductivity_) {
@@ -392,6 +419,7 @@ void HomogenizationProblem::beginTrial(const FieldState& state, double dt) {
 }
 
 void HomogenizationProblem::setTrialConductivity(double prop0, double prop1) {
+  clearPendingEvaluation();
   void* comm = problemCommunicator();
   core::collectiveGuard(comm, "HomogenizationProblem::setTrialConductivity", [&] {
     if (!trial_) {
@@ -414,6 +442,7 @@ void HomogenizationProblem::setTrialConductivity(double prop0, double prop1) {
 
 void HomogenizationProblem::setTrialConductivity(
     const Field<double>& conductivity) {
+  clearPendingEvaluation();
   void* comm = problemCommunicator();
   core::collectiveGuard(comm, "HomogenizationProblem::setTrialConductivity", [&] {
     if (!trial_) {
@@ -450,7 +479,16 @@ void HomogenizationProblem::invalidateTrialEvaluation() {
           "HomogenizationProblem: invalidation requires an active trial");
     }
   });
+  clearPendingEvaluation();
+}
+
+void HomogenizationProblem::clearPendingEvaluation() noexcept {
+  if (!trial_) {
+    return;
+  }
   trial_->pending_evaluated = false;
+  trial_->pending_tensor.clear();
+  trial_->pending_conductivity_result.reset();
 }
 
 void HomogenizationProblem::validateTrialCommit() const {
@@ -520,28 +558,58 @@ void HomogenizationProblem::revert(FieldState&) {
 
 SolveReport HomogenizationProblem::solve(FieldState& state, double t,
                                          double dt) {
+  void* comm = problemCommunicator();
   if (trial_) {
-    trial_->pending_evaluated = false;
+    // Drop stale pending results up front: they are only republished by a
+    // fully successful evaluation below, so any failure exit leaves the trial
+    // without committable pending state.
+    clearPendingEvaluation();
   }
-  if (!std::isfinite(t) || !std::isfinite(dt)) {
-    throw std::invalid_argument(
-        "HomogenizationProblem::solve: t and dt must be finite");
-  }
-  if (mgis_host_only_guard_ && execution_ != ExecutionKind::Host) {
-    throw std::invalid_argument(
-        "HomogenizationProblem::solve: MGIS constitutive laws are Host-only");
-  }
-  if (phi_field_.empty()) {
-    throw std::logic_error(
-        "HomogenizationProblem::solve: phase field has not been set");
-  }
-  const Field<double>& phi_src = state.current(phi_field_);
+  int max_iter = kDefaultMaxIter;
+  double eta_tol = kDefaultEtaTol;
+  FftKind fft_kind = FftKind::R2C;
+  // Validate collectively BEFORE any rank-local branch: a rank-local refusal
+  // (e.g. a NaN t on one rank only) would unwind that rank while its peers
+  // walk into the next collective and hang.
+  core::collectiveGuard(comm, "HomogenizationProblem::solve", [&] {
+    if (!std::isfinite(t) || !std::isfinite(dt)) {
+      throw std::invalid_argument(
+          "HomogenizationProblem::solve: t and dt must be finite");
+    }
+    if (dt < 0.0) {
+      throw std::invalid_argument(
+          "HomogenizationProblem::solve: dt must not be negative");
+    }
+    if (mgis_host_only_guard_ && execution_ != ExecutionKind::Host) {
+      throw std::invalid_argument(
+          "HomogenizationProblem::solve: MGIS constitutive laws are Host-only");
+    }
+    if (phi_field_.empty()) {
+      throw std::logic_error(
+          "HomogenizationProblem::solve: phase field has not been set");
+    }
+    if (!state.hasField(phi_field_)) {
+      throw std::out_of_range(
+          "HomogenizationProblem::solve: missing phase field '" + phi_field_ +
+          "' in FieldState");
+    }
+    max_iter = solver_params_.getOr<int>("max_iter", kDefaultMaxIter);
+    eta_tol = solver_params_.getDoubleOr("eta_tol", kDefaultEtaTol);
+    fft_kind = parseFftKind(solver_params_);
+  });
 
-  const int active_step = trial_ ? trial_->pending_step_count : step_count_;
-  const bool run_now = ((active_step % every_steps_) == 0);
-  if (trial_) {
-    ++trial_->pending_step_count;
-  } else {
+  // The cadence and step count must agree on every rank before the run/skip
+  // branch: a skipping rank returns without collectives and would hang peers
+  // that evaluate.
+  const int active_step = trial_ ? trial_->accepted_step_count : step_count_;
+  // Explicit coefficients or a supplied slab must take effect even on an
+  // otherwise skipped step, including every subsequent Picard sweep.
+  const int override_mode = trial_ && trial_->conductivity_override ? 2
+                            : trial_ && trial_->has_property_override ? 1 : 0;
+  requireCadenceAgreement(comm, "HomogenizationProblem::solve", every_steps_,
+                          active_step, override_mode);
+  const bool run_now = override_mode != 0 || active_step % every_steps_ == 0;
+  if (!trial_) {
     ++step_count_;
   }
   if (!run_now) {
@@ -551,7 +619,12 @@ SolveReport HomogenizationProblem::solve(FieldState& state, double t,
     skipped.residual = 0.0;
     skipped.metrics.set("skipped", true);
     if (trial_) {
+      // An intentional cadence skip keeps the accepted results visible and
+      // committable instead of exposing stale or empty pending state.
       trial_->pending_report = skipped;
+      trial_->pending_tensor = trial_->accepted_tensor;
+      trial_->pending_conductivity_result =
+          trial_->accepted_conductivity_result;
       trial_->pending_evaluated = true;
     } else {
       last_report_ = skipped;
@@ -559,24 +632,19 @@ SolveReport HomogenizationProblem::solve(FieldState& state, double t,
     return skipped;
   }
 
-  void* comm = problemCommunicator();
-  const int max_iter =
-      solver_params_.getOr<int>("max_iter", kDefaultMaxIter);
-  const double eta_tol =
-      solver_params_.getDoubleOr("eta_tol", kDefaultEtaTol);
-  const FftKind fft_kind = parseFftKind(solver_params_);
-
-  const auto shape = phi_src.shape3();
-  Field<double> phi_host("hom_phi_host", shape[0], shape[1], shape[2],
-                         FieldResidency::Host);
-  phi_host.copyFrom(phi_src);
-
   long band_voxels = 0;
   long fallback_voxels = 0;
   std::optional<homogenization::composite::InterfaceGeometry> elastic_geom;
   if (kind_ == HomogenizationKind::Thermal) {
+    // refreshThermalCell stages its own Host copy of the phase field inside
+    // mapConductivity; the thermal path needs no solve-local copy.
     refreshThermalCell(state, &band_voxels, &fallback_voxels);
   } else {
+    const Field<double>& phi_src = state.current(phi_field_);
+    const auto shape = phi_src.shape3();
+    Field<double> phi_host("hom_phi_host", shape[0], shape[1], shape[2],
+                           FieldResidency::Host);
+    phi_host.copyFrom(phi_src);
     homogenization::composite::PhaseFieldMap pf_map(
         grid_, comm, phi_phase0_, phi_phase1_, fft_kind, ExecutionKind::Host);
     elastic_geom.emplace(pf_map.compute(phi_host));

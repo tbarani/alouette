@@ -1,7 +1,9 @@
 # SLOTH integration development contract
 
-**Status: proposed.** This document specifies deliverables and acceptance tests,
-not shipped APIs or hardware qualification. P0 makes the in-process backend
+**Status: Host APIs implemented; downstream sign-off is separate.** This
+document specifies deliverables and acceptance tests, not hardware
+qualification. See [Host verification](SLOTH_HOST_VERIFICATION.md) for the
+build-tree, installed-package and downstream checks. P0 makes the in-process backend
 usable without duplicating numerical work. P1 makes it easier to extend and
 scale. The identifiers below are work items, not API names.
 
@@ -51,6 +53,11 @@ Specify physical lengths, global mode offsets, normalization, Nyquist handling,
 filter selection and aliasing rules. A read-only input must survive a transform
 even when the vendor backend overwrites its working buffer.
 
+`SpectralOperators` borrows a live, unmoved `FieldFft`. Serialize access,
+keep the communicator alive and enter each operation on all owning ranks.
+Reject a moved-from plan collectively before any transform. Supply three
+components even in 2D: divergence validates the z layout but ignores its values.
+
 **Accept when:** analytic periodic modes on odd and even grids, constants,
 Nyquist modes and both sides of the cutoff pass for R2C and C2C on one and
 multiple ranks. Check the discrete gradient/divergence adjoint identity.
@@ -66,6 +73,11 @@ residency, access mode, lifetime and synchronization. Validate before
 execution. Incompatible layouts must fail or use an explicitly requested
 staging path. Report copies and bytes staged; do not imply that FE projection
 or FFT transposes disappear.
+
+`FieldState::binding(name)` returns a descriptor by value. It retains any
+supplied lifetime token, not a copy of the data. Keep unpinned buffers alive
+until all aliases are released. Rebind between steps only, preserving the
+local shape and global offsets. Do not write through frozen inputs.
 
 **Accept when:** an installed client advances compatible Host buffers without
 an extra full-field import/export copy. Frozen buffers remain unchanged.
@@ -83,6 +95,23 @@ or discard it. A retry starts from the same accepted state with possibly
 different temperature and step size. Cover fields, micro time, integrator
 history, material history, effective properties and any cache or warm start
 that affects the result. A failed trial must remain discardable.
+
+For `ThermalRve`:
+
+- `beginTrial(0)` starts a property-only trial. Set frozen inputs and
+  conductivities as needed, then call `homogenize(tau, 0)`. Do not set
+  substeps or call `advance`. Acceptance publishes properties without
+  evolving fields, changing integrator history or advancing micro time.
+- Inspect `trialState()` read-only. `setTrialTemperature` accepts a frozen
+  model input, returns false for an absent field and rejects an evolved
+  field. A new trial, input change, advance or failed operation invalidates
+  pending results. Never use a previous convergence flag to accept a trial.
+  Discard failed trials. Read committed values via the accepted accessors.
+- Within a transaction, schedule homogenization by accepted step, not
+  Picard sweep. Reevaluate every sweep on scheduled steps. An intentional
+  skip reports `skipped` and carries forward the accepted tensor; an explicit
+  conductivity override forces evaluation even off cadence. Rejection does
+  not consume a step. SLOTH retains its own clock and scheduling policy.
 
 **Accept when:** rejecting after successful homogenization and retrying
 matches a clean run at the retry inputs, including the next accepted step.
@@ -106,6 +135,8 @@ with unequal or zero local RVEs make independent `MPI_COMM_SELF` calls.
 Inject a failure on one rank. Coordinate it on the owning communicator before
 the next collective, then let SLOTH propagate failure at its macro boundary.
 No world collective inside a local RVE, hang or premature finalization.
+Exercise a non-finite time on just one rank and inconsistent cadence before
+the run/skip branch. Require coordinated failure, not a timeout.
 
 ### TENSOR-1: typed homogenization results
 
@@ -126,6 +157,13 @@ After RVE-1 and MPI-1, group compatible grids and execution spaces. Share
 immutable plans or workspaces where safe, never mutable physical history.
 Preserve global point identity, heterogeneous temperatures, per-point status,
 rollback and deterministic initialization across partitions.
+
+`ThermalRveBatch` is opt-in, sequential and rank-local. Borrowed states
+use singleton groups. Only read-only inputs may overlap across points;
+reject even partial overlap involving a writable current or history field
+at registration and after rebinding, before publication. Keep `discard()`
+available for recovery. Use separate groups or scalar execution for
+different micro intervals. Grouping alone does not imply FFT fusion or speedup.
 
 **Accept when:** compare scalar and batched trajectories for empty, singleton,
 partial and full batches, including one failed point and a retry. Record setup

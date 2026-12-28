@@ -1,8 +1,8 @@
 # SLOTH Host integration checks
 
-The compatibility target is the working tree of `../SLOTH` at `623d78c`,
-including its local equation-system and thermal-pool changes, not a clean
-checkout of that revision. The Alouette base is `4c21545`. These checks
+The compatibility target is the working tree of `../SLOTH` at `3eaff69`,
+including local spectral, mechanics, thermal and RVE pool changes, not a clean
+checkout of that revision. The Alouette base is `1d56f6b`. These checks
 exercise the installed C++20 interface; neither build needs the other's
 private headers. Use a single Host Spack view for MPI, Kokkos and heFFTe.
 
@@ -24,6 +24,8 @@ cmake --build "$work/client" -j8
 ctest --test-dir "$work/client" --no-tests=error --output-on-failure
 ```
 
+The main CTest suite also runs `embedding.*` against the build tree. Repeat
+the standalone checks above to catch packaging and export errors.
 Each client runs directly and on two MPI ranks. On hosts advertising at least
 four MPI slots, `embedding.field_split_mpi` also runs two disjoint two-rank
 solvers. Only one communicator receives a bad binding; the other uses a
@@ -66,7 +68,7 @@ cmake -S ../SLOTH -B "$work/downstream" -DSLOTH_USE_ALOUETTE=ON \
   -DCatch2_DIR="$mfem_prefix/lib/cmake/Catch2" -DSLOTH_ENABLE_LTO=OFF
 cmake --build "$work/downstream" -j12 --target Unit_FFTRuntime \
   Unit_FFTReviewChecks Unit_ThermalRvePool FFT2DCoupledCHHeat FFT2DMultiscaleThermalFE2
-"$work/downstream/tests/Unit/Unit_FFTReviewChecks" --list-tests | grep 'equation-system JSON'
+"$work/downstream/tests/Unit/Unit_FFTReviewChecks" --list-tests | grep -E 'equation-system JSON|equation bindings match'
 "$work/downstream/tests/Unit/Unit_ThermalRvePool" --list-tests | grep 'frozen macro T'
 ctest --test-dir "$work/downstream" --output-on-failure --no-tests=error \
   -R '^(Unit\.(FFTRuntime|FFTReviewChecks|ThermalRvePool)\.np|FFT2D(CoupledCHHeat|MultiscaleThermalFE2))'

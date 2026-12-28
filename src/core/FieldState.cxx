@@ -135,7 +135,7 @@ bool FieldState::isBorrowed(const std::string& name) const noexcept {
   return it != index_.end() && entries_[it->second].borrowed;
 }
 
-const FieldBinding& FieldState::binding(const std::string& name) const {
+FieldBinding FieldState::binding(const std::string& name) const {
   const Entry& entry = findEntry(name);
   if (!entry.borrowed) {
     throw std::logic_error("FieldState::binding: field '" + name +

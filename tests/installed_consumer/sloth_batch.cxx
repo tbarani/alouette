@@ -79,6 +79,17 @@ void requireOn(MPI_Comm comm, bool condition, const char* message) {
   }
 }
 
+template <typename Exception, typename Fn>
+bool throwsAs(Fn&& fn) {
+  try {
+    fn();
+  } catch (const Exception&) {
+    return true;
+  } catch (...) {
+  }
+  return false;
+}
+
 void fill(Field<double>& field, double value) {
   for (int k = 0; k < field.extent(2); ++k) {
     for (int j = 0; j < field.extent(1); ++j) {
@@ -904,6 +915,159 @@ bool determinismSuite(const alouette::ResolvedSystem& resolved) {
   return global_min == global_max;
 }
 
+// The batch refuses cross-point buffer overlaps that involve a writable
+// buffer: exact and partial borrowed aliases, borrowed aliases of another
+// point's owning buffer, writable vs read-only overlaps, and overlaps
+// introduced by a rebind after registration are all rejected before any
+// operation or commit runs, while discard() stays available for recovery.
+// Aliasing inside a single point and read-only/read-only overlaps stay
+// accepted.
+void overlapRejectionProbe(const alouette::ResolvedSystem& resolved) {
+  const auto rebindC = [](PointFixture& fixture, const void* data) {
+    const auto shape = fixture.state->localShape();
+    const auto& g = fixture.state->geometry();
+    fixture.state->rebindField(alouette::FieldBinding::contiguous(
+        "c", data, shape, {g.ox0, g.oy0, g.oz0},
+        alouette::FieldAccessMode::ReadWrite,
+        alouette::FieldScalarType::Float64));
+  };
+  const auto borrowAll = [](std::uint64_t id) {
+    PointSpec spec = makeSpec(id, 0.5, PhiInit::Uniform0);
+    spec.borrow_all = true;
+    return spec;
+  };
+
+  // Exact borrowed-vs-borrowed alias refused at registration.
+  {
+    PointFixture a(borrowAll(801), resolved);
+    PointFixture b(borrowAll(802), resolved);
+    rebindC(b, a.c_buf_.data());
+    require(throwsAs<std::invalid_argument>([&] {
+              ThermalRveBatch batch({{801, a.rve.get(), ""},
+                                     {802, b.rve.get(), ""}});
+              (void)batch;
+            }),
+            "exact cross-point borrowed alias accepted at registration");
+  }
+
+  // Partial overlap (shifted window over the same buffer) refused.
+  {
+    PointFixture a(borrowAll(811), resolved);
+    PointFixture b(borrowAll(812), resolved);
+    require(a.c_buf_.size() >= 2,
+            "probe: buffer too small for a partial overlap");
+    rebindC(b, a.c_buf_.data() + a.c_buf_.size() / 2);
+    require(throwsAs<std::invalid_argument>([&] {
+              ThermalRveBatch batch({{811, a.rve.get(), ""},
+                                     {812, b.rve.get(), ""}});
+              (void)batch;
+            }),
+            "partial cross-point overlap accepted at registration");
+  }
+
+  // Borrowed alias of another point's OWNING buffer refused.
+  {
+    PointFixture a(makeSpec(821, 0.5, PhiInit::Uniform0), resolved);
+    PointFixture b(borrowAll(822), resolved);
+    rebindC(b, a.state->current("c").hostData());
+    require(throwsAs<std::invalid_argument>([&] {
+              ThermalRveBatch batch({{821, a.rve.get(), ""},
+                                     {822, b.rve.get(), ""}});
+              (void)batch;
+            }),
+            "borrowed alias of an owning buffer accepted at registration");
+  }
+
+  // A rebind after registration is caught before operations and commit.
+  {
+    PointFixture a(makeSpec(831, 0.5, PhiInit::Uniform0), resolved);
+    PointFixture b(borrowAll(832), resolved);
+    ThermalRveBatch batch({{831, a.rve.get(), ""}, {832, b.rve.get(), ""}});
+    const auto shape = b.state->localShape();
+    const auto& g = b.state->geometry();
+    const std::array<int, 3> offsets{g.ox0, g.oy0, g.oz0};
+    batch.point(832).acceptedState().rebindField(
+        alouette::FieldBinding::contiguous(
+            "c", a.state->current("c").hostData(), shape, offsets,
+            alouette::FieldAccessMode::ReadWrite,
+            alouette::FieldScalarType::Float64));
+    require(throwsAs<std::logic_error>([&] { batch.beginTrial(kDt); }),
+            "post-registration rebind overlap not refused before beginTrial");
+    require(throwsAs<std::logic_error>([&] { batch.accept(); }),
+            "post-registration rebind overlap not refused before commit");
+    require(batch.status(831) == RvePointStatus::Pending &&
+                batch.status(832) == RvePointStatus::Pending,
+            "a point ran before the overlap rejection");
+    // discard() remains available as the recovery path during a conflict.
+    batch.discard();
+    // Rebinding back to disjoint buffers lifts the refusal.
+    batch.point(832).acceptedState().rebindField(
+        alouette::FieldBinding::contiguous(
+            "c", b.c_buf_.data(), shape, offsets,
+            alouette::FieldAccessMode::ReadWrite,
+            alouette::FieldScalarType::Float64));
+    require(!throwsAs<std::logic_error>([&] { batch.discard(); }),
+            "repaired batch still refuses operations");
+    require(!throwsAs<std::invalid_argument>([&] {
+              ThermalRveBatch repaired({{831, a.rve.get(), ""},
+                                         {832, b.rve.get(), ""}});
+              (void)repaired;
+            }),
+            "repaired buffers still refused at registration");
+  }
+
+  // Out of scope, still accepted: aliasing inside ONE point, and
+  // read-only/read-only overlaps between points.
+  {
+    PointFixture a(borrowAll(851), resolved);
+    const auto shape = a.state->localShape();
+    const auto& g = a.state->geometry();
+    a.state->rebindField(alouette::FieldBinding::contiguous(
+        "phi", a.c_buf_.data(), shape, {g.ox0, g.oy0, g.oz0},
+        alouette::FieldAccessMode::ReadWrite,
+        alouette::FieldScalarType::Float64));
+    require(!throwsAs<std::invalid_argument>([&] {
+              ThermalRveBatch batch({{851, a.rve.get(), ""}});
+              (void)batch;
+            }),
+            "single-point aliasing refused at registration");
+  }
+  {
+    // Read-only/read-only overlap between two points stays accepted.
+    PointFixture a(borrowAll(852), resolved);
+    PointFixture b(borrowAll(853), resolved);
+    const auto shape = b.state->localShape();
+    const auto& g = b.state->geometry();
+    b.state->rebindField(alouette::FieldBinding::contiguous(
+        "T", a.t_buf_.data(), shape, {g.ox0, g.oy0, g.oz0},
+        alouette::FieldAccessMode::ReadOnly,
+        alouette::FieldScalarType::Float64));
+    require(!throwsAs<std::invalid_argument>([&] {
+              ThermalRveBatch batch({{852, a.rve.get(), ""},
+                                     {853, b.rve.get(), ""}});
+              (void)batch;
+            }),
+            "read-only/read-only overlap refused at registration");
+  }
+  {
+    // Writable vs read-only overlap between two points is refused.
+    PointFixture owning(makeSpec(854, 0.5, PhiInit::Uniform0), resolved);
+    PointFixture viewer(borrowAll(855), resolved);
+    const auto shape = viewer.state->localShape();
+    const auto& g = viewer.state->geometry();
+    viewer.state->rebindField(alouette::FieldBinding::contiguous(
+        "T", owning.state->current("c").hostData(), shape,
+        {g.ox0, g.oy0, g.oz0}, alouette::FieldAccessMode::ReadOnly,
+        alouette::FieldScalarType::Float64));
+    require(throwsAs<std::invalid_argument>([&] {
+              ThermalRveBatch batch({{854, owning.rve.get(), ""},
+                                     {855, viewer.rve.get(), ""}});
+              (void)batch;
+            }),
+            "writable vs read-only overlap accepted at registration");
+  }
+}
+
 }  // namespace
 
 /**
@@ -947,6 +1111,7 @@ int main(int argc, char** argv) {
 
     classificationProbe(resolved);
     distributedRejectionProbe(resolved);
+    overlapRejectionProbe(resolved);
 
     requireOn(MPI_COMM_WORLD, independenceSuite(resolved, g_rank),
               "rank-local independent batches failed");

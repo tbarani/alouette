@@ -41,6 +41,9 @@ class FieldFft {
   /// \return Reference to `*this`.
   FieldFft& operator=(FieldFft&& other) noexcept;
 
+  /// \return True when this plan is live; false after it has been moved from.
+  bool valid() const noexcept;
+
   /// \return Execution kind this plan was constructed for.
   ExecutionKind execution() const noexcept { return execution_; }
   /// \return Required Field residency for operands.

@@ -624,6 +624,10 @@ void Field<T>::rebind(const FieldBinding& binding) {
   if (impl_ && impl_->leased) {
     throw std::logic_error("Field::rebind: host staging lease is active");
   }
+  if (impl_ && impl_->borrowed && impl_->offsets != binding.offsets) {
+    throw std::invalid_argument(
+        "Field::rebind: borrowed field offsets cannot change");
+  }
   Field replacement(binding);
   *this = std::move(replacement);
 }
@@ -717,6 +721,13 @@ std::array<std::ptrdiff_t, 3> Field<T>::strides() const {
 }
 
 template <typename T>
+FieldBinding Field<T>::binding() {
+  auto result = std::as_const(*this).binding();
+  result.access = impl_->access;
+  return result;
+}
+
+template <typename T>
 FieldBinding Field<T>::binding() const {
   if (!impl_) throw std::logic_error("Field::binding: moved-from field");
   FieldBinding result;
@@ -727,7 +738,7 @@ FieldBinding Field<T>::binding() const {
   result.strides = impl_->strides;
   result.scalar_type = scalarType();
   result.residency = residency();
-  result.access = impl_->access;
+  result.access = impl_->borrowed ? impl_->access : FieldAccessMode::ReadOnly;
   result.synchronization = impl_->synchronization;
   result.lifetime = impl_->lifetime;
   if (!result.lifetime) {

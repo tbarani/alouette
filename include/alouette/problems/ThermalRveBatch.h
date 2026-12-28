@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -88,6 +89,20 @@ struct ThermalRveBatchMeasurements {
  * continue; `retry()` re-enters one point from its accepted state with a
  * possibly different step size.
  *
+ * Buffer-aliasing invariant: two registered points must never overlap in
+ * memory when at least one of them writes through the buffer. Every buffer
+ * of every point (owning current/history slabs and borrowed bindings,
+ * writable and read-only) is collected as a contiguous Host element range,
+ * and any cross-point overlap involving a writable buffer, partial overlaps
+ * included, is refused at registration (`std::invalid_argument`) and again
+ * before every operation or commit (`std::logic_error`), so a rebind
+ * performed through `point(id)` after registration is caught before any
+ * point runs. Read-only/read-only overlaps and aliasing inside one point
+ * are allowed, and `discard()` never refuses: it remains the recovery path
+ * while a conflict exists. The check costs O(n log n) in the number of
+ * buffers (address-sorted sweep tracking the two farthest ends of distinct
+ * points), never a quadratic per-point comparison.
+ *
  * The registered `ThermalRve` objects are borrowed and must outlive the batch.
  * This class does not initialize or finalize MPI or Kokkos.
  */
@@ -111,8 +126,9 @@ class ThermalRveBatch final {
    * \brief Register points and derive the deterministic group order.
    * \param points Borrowed point registrations in any order.
    * \throws std::invalid_argument On a null `rve`, a duplicate `global_id`, a
-   *         shared accepted state, or a point whose communicator size is not
-   *         1 (distributed points are rejected before any setup).
+   *         shared accepted state, a point whose communicator size is not
+   *         1 (distributed points are rejected before any setup), or
+   *         cross-point buffer overlaps involving a writable buffer.
    */
   explicit ThermalRveBatch(std::vector<Point> points) {
     std::vector<Entry> entries;
@@ -160,6 +176,7 @@ class ThermalRveBatch final {
       groups_.back().push_back(i);
       entries_[i].group = groups_.size() - 1;
     }
+    validateWritableBuffers(true);
   }
 
   /// \return Number of registered points.
@@ -236,8 +253,12 @@ class ThermalRveBatch final {
    *
    * Points already prepared, active, or failed are skipped. A point that
    * throws is recorded as `Failed` and does not stop the remaining points.
+   * \throws std::logic_error If a rebind after registration introduced a
+   *         cross-point buffer overlap involving a writable buffer
+   *         (checked before any point runs).
    */
   void prepare() {
+    validateWritableBuffers(false);
     const auto start = std::chrono::steady_clock::now();
     for (auto& entry : entries_) {
       if (entry.status != RvePointStatus::Pending) {
@@ -261,9 +282,14 @@ class ThermalRveBatch final {
    * trial (a `Pending` point prepares lazily inside `ThermalRve::beginTrial`).
    * `TrialActive` and `Failed` points are skipped. A point that throws is
    * recorded as `Failed`.
-   * \param dt Positive finite proposed micro/macro step size.
+   * \param dt Non-negative finite proposed micro/macro step size; zero
+   *         stages a zero-duration trial (see `ThermalRve::beginTrial`).
+   * \throws std::logic_error If a rebind after registration introduced a
+   *         cross-point buffer overlap involving a writable buffer
+   *         (checked before any point runs).
    */
   void beginTrial(double dt) {
+    validateWritableBuffers(false);
     for (auto& entry : entries_) {
       if (entry.status == RvePointStatus::TrialActive ||
           entry.status == RvePointStatus::Failed) {
@@ -287,8 +313,12 @@ class ThermalRveBatch final {
    * starts from the accepted state.
    * \param t Trial interval start.
    * \param dt Positive finite trial step.
+   * \throws std::logic_error If a rebind after registration introduced a
+   *         cross-point buffer overlap involving a writable buffer
+   *         (checked before any point runs).
    */
   void advance(double t, double dt) {
+    validateWritableBuffers(false);
     const auto start = std::chrono::steady_clock::now();
     for (auto& entry : entries_) {
       if (entry.status != RvePointStatus::TrialActive) {
@@ -317,9 +347,13 @@ class ThermalRveBatch final {
    * `Failed` and its trial is discarded best-effort. Non-converged tensors are
    * never published: `ThermalRve::accept()` alone does not refuse them.
    * \param t Trial interval start.
-   * \param dt Positive finite trial step.
+   * \param dt Non-negative finite trial step.
+   * \throws std::logic_error If a rebind after registration introduced a
+   *         cross-point buffer overlap involving a writable buffer
+   *         (checked before any point runs).
    */
   void homogenize(double t, double dt) {
+    validateWritableBuffers(false);
     const auto start = std::chrono::steady_clock::now();
     for (auto& entry : entries_) {
       if (entry.status != RvePointStatus::TrialActive) {
@@ -346,8 +380,12 @@ class ThermalRveBatch final {
    *
    * A point that throws is recorded as `Failed` and its trial is discarded
    * best-effort.
+   * \throws std::logic_error If a rebind after registration introduced a
+   *         cross-point buffer overlap involving a writable buffer
+   *         (checked before any point runs).
    */
   void accept() {
+    validateWritableBuffers(false);
     for (auto& entry : entries_) {
       if (entry.status != RvePointStatus::TrialActive) {
         continue;
@@ -366,7 +404,9 @@ class ThermalRveBatch final {
   /**
    * \brief Roll back every active trial to its accepted state.
    *
-   * A point that throws is recorded as `Failed`.
+   * A point that throws is recorded as `Failed`. This is the recovery
+   * path: it runs even while a cross-point buffer conflict exists, so a
+   * caller can always roll back and rebind before the next operation.
    */
   void discard() {
     for (auto& entry : entries_) {
@@ -391,11 +431,15 @@ class ThermalRveBatch final {
    * calls. The caller may change accepted-state inputs (for example the frozen
    * temperature through `point(id).acceptedState()`) before calling retry.
    * \param global_id Registered global point identity.
-   * \param dt Positive finite proposed step size for the retried trial.
+   * \param dt Non-negative finite proposed step size for the retried trial.
    * \throws std::out_of_range If `global_id` is not registered.
+   * \throws std::logic_error If a rebind after registration introduced a
+   *         cross-point buffer overlap involving a writable buffer
+   *         (checked before any point runs).
    */
   void retry(std::uint64_t global_id, double dt) {
     Entry& entry = findEntry(global_id);
+    validateWritableBuffers(false);
     discardBestEffort(entry);
     entry.error.clear();
     ++entry.retries;
@@ -680,6 +724,204 @@ class ThermalRveBatch final {
       entry.point.rve->discard();
     } catch (...) {
     }
+  }
+
+  /**
+   * \brief Half-open element range of one buffer of one point.
+   */
+  struct BufferSpan {
+    const double* lo{};       ///< First element (inclusive).
+    const double* hi{};       ///< One past the last element.
+    std::uint64_t point{};    ///< Identity of the owning point.
+    bool writable{};          ///< Whether this point writes through it.
+    std::string label{};      ///< Diagnostic origin of the range.
+  };
+
+  /**
+   * \brief Append the element range of one field buffer to `spans`.
+   *
+   * Batch fields are contiguous Host slabs, so the range is `hostData()`
+   * to `hostData() + size()`; the const overload also serves read-only
+   * borrowed fields. Device-resident and empty fields cannot alias another
+   * point's Host buffer and are skipped.
+   *
+   * \param field Field whose storage is measured.
+   * \param label Diagnostic origin of the range.
+   * \param point Identity of the owning point.
+   * \param spans Output list, appended in place.
+   */
+  static void appendSpan(const Field<double>& field, const std::string& label,
+                         std::uint64_t point, std::vector<BufferSpan>& spans) {
+    if (field.residency() != FieldResidency::Host || field.size() == 0) {
+      return;
+    }
+    const double* lo = field.hostData();
+    spans.push_back({lo, lo + field.size(), point, field.writable(), label});
+  }
+
+  /**
+   * \brief Append every buffer range of one state to `spans`.
+   * \param state Accepted or working state of one point.
+   * \param point Identity of the owning point.
+   * \param spans Output list, appended in place.
+   */
+  static void appendSpans(const FieldState& state, std::uint64_t point,
+                          std::vector<BufferSpan>& spans) {
+    for (const auto& name : state.fieldNames()) {
+      const std::string origin =
+          "point " + std::to_string(point) + " field '" + name + "'";
+      appendSpan(state.current(name), origin, point, spans);
+      if (state.hasHistory(name)) {
+        appendSpan(state.previous(name), origin + " (history)", point, spans);
+      }
+    }
+  }
+
+  /**
+   * \brief Two farthest one-past-the-end addresses of distinct points.
+   *
+   * Tracks the top two distinct points by farthest end among the spans
+   * offered so far, which answers "farthest end among points other than X"
+   * without comparing spans pairwise.
+   */
+  struct FarthestEnds {
+    const double* hi[2] = {nullptr, nullptr};  ///< Farthest ends, descending.
+    std::uint64_t point[2] = {0, 0};           ///< Owning point of each end.
+  };
+
+  /**
+   * \brief Farthest offered end whose point differs from `point`.
+   * \param ends Tracker to query.
+   * \param point Point to exclude.
+   * \param other Output identity of the point owning the returned end.
+   * \return The farthest end of another point, or null when none was offered.
+   */
+  static const double* farthestOther(const FarthestEnds& ends,
+                                     std::uint64_t point, std::uint64_t& other) {
+    if (ends.hi[0] != nullptr && ends.point[0] != point) {
+      other = ends.point[0];
+      return ends.hi[0];
+    }
+    if (ends.hi[1] != nullptr && ends.point[1] != point) {
+      other = ends.point[1];
+      return ends.hi[1];
+    }
+    return nullptr;
+  }
+
+  /**
+   * \brief Offer one span end to the tracker.
+   * \param ends Tracker to update.
+   * \param hi One-past-the-end address of the offered span.
+   * \param point Identity of the owning point.
+   */
+  static void offerEnd(FarthestEnds& ends, const double* hi,
+                       std::uint64_t point) {
+    const std::less<const double*> less;
+    for (int slot = 0; slot < 2 && ends.hi[slot] != nullptr; ++slot) {
+      if (ends.point[slot] == point) {
+        if (less(ends.hi[slot], hi)) {
+          ends.hi[slot] = hi;
+        }
+        if (slot == 1 && less(ends.hi[0], ends.hi[1])) {
+          std::swap(ends.hi[0], ends.hi[1]);
+          std::swap(ends.point[0], ends.point[1]);
+        }
+        return;
+      }
+    }
+    if (ends.hi[0] == nullptr || less(ends.hi[0], hi)) {
+      ends.hi[1] = ends.hi[0];
+      ends.point[1] = ends.point[0];
+      ends.hi[0] = hi;
+      ends.point[0] = point;
+    } else if (ends.hi[1] == nullptr || less(ends.hi[1], hi)) {
+      ends.hi[1] = hi;
+      ends.point[1] = point;
+    }
+  }
+
+  /**
+   * \brief Refuse cross-point overlaps that involve a writable buffer.
+   *
+   * Read-only/read-only overlaps and aliasing inside one point are allowed.
+   * Runs in O(n log n) over the n collected spans: spans are sorted by start
+   * address, then one sweep tracks the two farthest ends of distinct points
+   * over all spans and over writable spans, which answers whether an earlier
+   * span of another point still reaches into the current span.
+   *
+   * \param spans Buffer spans in any order.
+   * \param registration True when called from the constructor.
+   * \throws std::invalid_argument On a conflict present at registration.
+   * \throws std::logic_error On a conflict introduced after registration.
+   */
+  static void requireNoConflict(std::vector<BufferSpan>& spans,
+                                bool registration) {
+    const std::less<const double*> less;
+    std::sort(spans.begin(), spans.end(),
+              [&](const BufferSpan& a, const BufferSpan& b) {
+                if (less(a.lo, b.lo)) {
+                  return true;
+                }
+                if (less(b.lo, a.lo)) {
+                  return false;
+                }
+                return less(a.hi, b.hi);
+              });
+    FarthestEnds all{};
+    FarthestEnds writers{};
+    for (const auto& span : spans) {
+      std::uint64_t otherAll = 0;
+      std::uint64_t otherWriters = 0;
+      const double* reachedAll = farthestOther(all, span.point, otherAll);
+      const double* reachedWriters =
+          farthestOther(writers, span.point, otherWriters);
+      const bool hitAll = reachedAll != nullptr && less(span.lo, reachedAll);
+      const bool hitWriters =
+          reachedWriters != nullptr && less(span.lo, reachedWriters);
+      if ((span.writable && hitAll) || hitWriters) {
+        const std::uint64_t other = hitWriters ? otherWriters : otherAll;
+        const std::string message =
+            "ThermalRveBatch: cross-point buffer overlap involving a writable"
+            " buffer: " + span.label + " overlaps a buffer of point " +
+            std::to_string(other);
+        if (registration) {
+          throw std::invalid_argument(message);
+        }
+        throw std::logic_error(message);
+      }
+      offerEnd(all, span.hi, span.point);
+      if (span.writable) {
+        offerEnd(writers, span.hi, span.point);
+      }
+    }
+  }
+
+  /**
+   * \brief Re-validate the cross-point buffer-aliasing invariant.
+   *
+   * Collects the buffer ranges of every point's accepted state, plus its
+   * working state while a trial is active, and refuses any cross-point
+   * overlap that involves a writable buffer. Called at registration and
+   * before every operation except `discard()`, so a rebind performed through
+   * `point(id)` after registration is rejected before any operation or commit
+   * runs; `discard()` stays available as the recovery path while a conflict
+   * exists.
+   *
+   * \param registration True when called from the constructor.
+   * \throws std::invalid_argument On a conflict present at registration.
+   * \throws std::logic_error On a conflict introduced after registration.
+   */
+  void validateWritableBuffers(bool registration) const {
+    std::vector<BufferSpan> spans;
+    for (const auto& entry : entries_) {
+      const ThermalRve& rve = std::as_const(*entry.point.rve);
+      appendSpans(rve.acceptedState(), entry.point.global_id, spans);
+      if (rve.trialActive()) {
+        appendSpans(rve.trialState(), entry.point.global_id, spans);
+      }
+    }
+    requireNoConflict(spans, registration);
   }
 
   /**

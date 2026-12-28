@@ -14,6 +14,9 @@
 # and the wall-time gate m2.strong_scale needs a quiet machine. ADDING AN
 # MPI TEST MEANS ADDING THE LABEL.
 
+# Run the same Host embedding regressions against the build-tree target.
+add_subdirectory(installed_consumer)
+
 if(MPI_CXX_LIBRARY_VERSION_STRING MATCHES "Open MPI")
   set(_alouette_default_mpirun_flags "-x;OMP_NUM_THREADS=1")
   set(_alouette_default_oversubscribe "--oversubscribe")

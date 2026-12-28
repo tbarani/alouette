@@ -101,8 +101,16 @@ class HomogenizationProblem final : public Problem {
                                     double nu1);
 
   /**
-   * \brief Set how often (in `solve()` calls) homogenization is evaluated.
-   * \param every_steps Positive integer cadence (`1` runs every call).
+   * \brief Set how often homogenization is evaluated.
+   * \param every_steps Positive integer cadence (`1` runs every step).
+   *
+   * Outside a trial each `solve()` call is one step; inside a trial the
+   * cadence advances once per accepted step, so every `solve()` call of the
+   * same trial shares one schedule. Explicit trial conductivity overrides
+   * force evaluation even off cadence. The cadence and step count must
+   * agree across every rank of the problem communicator: `beginTrial` and
+   * `solve` refuse collectively on rank-disagreeing values before any
+   * cadence branch.
    * \throws std::invalid_argument If `every_steps < 1`.
    */
   void setCadence(int every_steps);
@@ -144,8 +152,13 @@ class HomogenizationProblem final : public Problem {
 
   /**
    * \brief Capture accepted homogenization state before a trial.
+   *
+   * Pending tensor and typed conductivity results start cleared; the accepted
+   * snapshots are preserved for `revert` and for cadence-skipped solves.
    * \param state Accepted field state.
-   * \param dt Proposed trial step; must be positive and finite.
+   * \param dt Proposed trial step; must be finite and non-negative. Zero is
+   *        allowed for `HomogenizationKind::Thermal` (steady-state sweeps);
+   *        `HomogenizationKind::Elastic` requires a positive step.
    */
   void beginTrial(const FieldState& state, double dt);
 
@@ -171,8 +184,9 @@ class HomogenizationProblem final : public Problem {
   /**
    * \brief Invalidate pending homogenization after the working state advances.
    *
-   * Collective over the problem communicator. The next commit requires a new
-   * homogenization call.
+   * Collective over the problem communicator. Pending tensor and typed
+   * conductivity results are cleared; accepted snapshots are preserved. The
+   * next commit requires a new homogenization call.
    * \throws std::logic_error If no trial is active.
    */
   void invalidateTrialEvaluation();
@@ -212,13 +226,17 @@ class HomogenizationProblem final : public Problem {
    * `"eta_tol"` (default 1e-8), `"fft"` (`"r2c"` default or `"c2c"`).
    *
    * \param state Shared field state supplying the phase field (staged to Host if needed).
-   * \param t     Current simulation time.
-   * \param dt    Time-step size.
+   * \param t     Current simulation time; must be finite.
+   * \param dt    Time-step size; must be finite and non-negative (zero is
+   *              allowed, e.g. steady-state thermal sweeps).
    * \return Solve report carrying effective tensor entries and convergence stats.
-   * \throws std::invalid_argument If the MGIS Host-only guard is violated or
-   *         solver parameters are invalid.
-   * \throws std::logic_error If required phase/property parameters are unset.
-   * \throws std::out_of_range If the phase field is absent from `state`.
+   * \throws std::runtime_error Collective refusal, identical on every rank,
+   *         when any rank fails validation (non-finite `t`/`dt`, negative
+   *         `dt`, MGIS Host-only guard, unset or missing phase field,
+   *         invalid solver parameters) or when the cadence/step count
+   *         disagrees across ranks; raised before any rank-local branch.
+   * \throws std::logic_error If required phase/property parameters are unset
+   *         during evaluation.
    */
   SolveReport solve(FieldState& state, double t, double dt) override;
 
@@ -233,7 +251,10 @@ class HomogenizationProblem final : public Problem {
    * \brief Effective tensor produced by the active trial, or the accepted tensor.
    *
    * Unlike `lastEffectiveTensor()`, this exposes the pending value for an
-   * accept/reject decision without publishing it as accepted state.
+   * accept/reject decision without publishing it as accepted state. The
+   * pending value is cleared on `beginTrial`, `invalidateTrialEvaluation`,
+   * and failed solves; an intentional cadence skip repopulates it from the
+   * accepted snapshot so skipped steps keep the accepted results.
    */
   const std::vector<double>& trialEffectiveTensor() const noexcept;
 
@@ -247,6 +268,10 @@ class HomogenizationProblem final : public Problem {
 
   /**
    * \brief Pending typed conductivity result for the active trial.
+   *
+   * Cleared on `beginTrial`, `invalidateTrialEvaluation`, and failed
+   * solves; an intentional cadence skip repopulates it from the accepted
+   * snapshot.
    * \return The pending result, or the accepted result between trials.
    * \throws std::logic_error If no thermal sweep has completed or the kind is not thermal.
    */
@@ -254,24 +279,33 @@ class HomogenizationProblem final : public Problem {
   trialConductivityResult() const;
 
  private:
+  friend class ThermalRve;
   void* problemCommunicator() const;
+  /// \brief Clear pending trial results on begin, invalidation, and failure.
+  void clearPendingEvaluation() noexcept;
   Field<double> mapConductivity(const FieldState& state, long* band_voxels,
                                 long* fallback_voxels);
   void refreshThermalCell(const FieldState& state, long* band_voxels,
                           long* fallback_voxels);
 
   struct Trial {
+    /// Step count snapshot when the trial began.
     int accepted_step_count{0};
+    /// Step count published on commit: the cadence advances once per accepted
+    /// step, not per `solve()` call inside the trial.
     int pending_step_count{0};
     SolveReport accepted_report;
     SolveReport pending_report;
     /// True after a solve call in this trial, including an intentional cadence
-    /// skip.
+    /// skip; cleared on begin, invalidation, and failure.
     bool pending_evaluated{false};
     std::vector<double> accepted_tensor;
+    /// Pending tensor; cleared on begin/invalidation/failure and repopulated
+    /// from `accepted_tensor` on an intentional cadence skip.
     std::vector<double> pending_tensor;
     std::optional<homogenization::thermal::ConductivityResult>
         accepted_conductivity_result;
+    /// Pending typed result; cleared like `pending_tensor`.
     std::optional<homogenization::thermal::ConductivityResult>
         pending_conductivity_result;
     std::unique_ptr<Field<double>> accepted_conductivity;
