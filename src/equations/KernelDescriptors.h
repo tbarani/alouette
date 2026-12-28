@@ -25,12 +25,12 @@
 
 namespace alouette::detail {
 
-static_assert(kMaxEquationFields == kMaxGrandPotentialPhases + 1,
+static_assert(kMaxEquationFields >= kMaxGrandPotentialPhases + 1,
               "KernelDescriptors field pack must hold GP phases plus composition");
 static_assert(kMaxEquationExprVars == CompiledExpr::kMaxVars,
               "kMaxEquationExprVars must match CompiledExpr::kMaxVars");
-static_assert(kMaxBulkLawFields == MultiPhaseBarrier::kMaxPhases,
-              "kMaxBulkLawFields must match MultiPhaseBarrier::kMaxPhases");
+static_assert(kMaxBulkLawFields <= kMaxEquationFields,
+              "kMaxBulkLawFields must not exceed kMaxEquationFields");
 
 /// Per-cell GP validation failures, ordered for a max reduction.
 enum class GpValidationError : int {
@@ -85,7 +85,7 @@ struct BulkLawPod {
   int n_fields{0};  ///< Active arguments; barriers use kMaxBulkLawFields, GP uses the field pack capacity.
   int field_slots[kMaxEquationFields]{};  ///< Canonical slot indices for arguments.
   DoubleWell double_well{};  ///< Verified `W * phi^2 * (1 - phi)^2` potential.
-  MultiPhaseBarrier barrier{};  ///< Verified Moelans barrier (also handles symmetric double well for `n_fields == 1`).
+  UniformMultiPhaseBarrier barrier{};  ///< Compact Moelans barrier (also handles symmetric double well for `n_fields == 1`).
   GrandPotentialInterpolation gp_interpolation{GrandPotentialInterpolation::Cubic};
   ParabolicPhase gp_phases[kMaxGrandPotentialPhases]{};  ///< Legendre-shifted shared parabolic laws.
   MoelansCubic gp_cubic{};
@@ -490,11 +490,7 @@ struct BulkLawPod {
       return (n_fields >= 1) ? double_well.eval(u.ptrs[field_slots[0]][cell])
                              : 0.0;
     }
-    double eta[kMaxBulkLawFields]{};
-    for (int i = 0; i < n_fields; ++i) {
-      eta[i] = u.ptrs[field_slots[i]][cell];
-    }
-    return barrier.eval(eta, n_fields);
+    return barrier.evalFromPack(u.ptrs, field_slots, n_fields, cell);
   }
 
   /**
@@ -514,11 +510,7 @@ struct BulkLawPod {
     if (kind == BulkEnergyKind::DoubleWellZeroOne) {
       return double_well.deriv(u.ptrs[field_slots[0]][cell]);
     }
-    double eta[kMaxBulkLawFields]{};
-    for (int i = 0; i < n_fields; ++i) {
-      eta[i] = u.ptrs[field_slots[i]][cell];
-    }
-    return barrier.deriv(eta, n_fields, arg_index);
+    return barrier.derivFromPack(u.ptrs, field_slots, n_fields, cell, arg_index);
   }
 };
 
@@ -655,6 +647,10 @@ static_assert(std::is_trivially_copyable_v<TransportPod>);
 static_assert(std::is_trivially_copyable_v<FieldLinearSymbolPod>);
 static_assert(std::is_trivially_copyable_v<LinearSystemPackPod>);
 static_assert(std::is_trivially_copyable_v<ReactionGroupPackPod>);
+static_assert(sizeof(ConstFieldPack) <= 1024,
+              "ConstFieldPack must stay compact for device capture");
+static_assert(sizeof(BulkLawPod) <= 2048,
+              "BulkLawPod must stay well within CUDA kernel parameter limits");
 
 /**
  * \brief Identity metadata for one law-backed derived value.

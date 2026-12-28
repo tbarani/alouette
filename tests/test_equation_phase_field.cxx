@@ -77,6 +77,25 @@ double globalMax(double local_max, MPI_Comm comm) {
 }
 
 /**
+ * \brief Accumulate a pointwise error without hiding NaN behind `fmax`.
+ * \param worst Rank-local worst error.
+ * \param error New pointwise error.
+ */
+void updateErrorMax(double& worst, double error) {
+  worst = std::isfinite(error) ? std::fmax(worst, error) : INFINITY;
+}
+
+/**
+ * \brief Compute a collective maximum error, mapping non-finite values to infinity.
+ * \param local_error Rank-local maximum error.
+ * \param comm        MPI communicator.
+ * \return Global maximum error, or infinity when any rank is non-finite.
+ */
+double globalErrorMax(double local_error, MPI_Comm comm) {
+  return globalMax(std::isfinite(local_error) ? local_error : INFINITY, comm);
+}
+
+/**
  * \brief Compute global mean of a distributed real field.
  * \param f     Local field slab.
  * \param cells Total global cell count.
@@ -1047,6 +1066,132 @@ void testAcBarrierAndRefinement(MPI_Comm comm) {
   }
 }
 
+/**
+ * \brief Verify parameterized `multiPhaseBarrier` AC energy, RHS, and Lyapunov decay.
+ * \param comm       MPI communicator.
+ * \param num_phases Number of order-parameter fields.
+ */
+void testLargeBarrierAc(MPI_Comm comm, int num_phases) {
+  void* opaque = reinterpret_cast<void*>(comm);  // MPI_Comm handle as void*
+  constexpr int kN = 16;
+  constexpr double kScale = 1.0;
+  constexpr double kGamma = 2.0;
+  constexpr double kL = 5.0;
+  constexpr double kKappa = 0.1;
+  const std::string label = std::to_string(num_phases) + "-phase barrier";
+
+  std::vector<std::string> names;
+  names.reserve(static_cast<std::size_t>(num_phases));
+  alouette::EquationSystem sys("barrier_" + std::to_string(num_phases) + "_ac");
+  sys.setEnergyPolicy(alouette::EnergyPolicy::Dissipation);
+  for (int g = 0; g < num_phases; ++g) {
+    const std::string name = "phi_" + std::to_string(g);
+    names.push_back(name);
+    sys.addField(name, alouette::FieldLayout::Nonconserved, 25.0, kKappa);
+  }
+  sys.addBulkEnergy(alouette::multiPhaseBarrier("B", names, kScale, kGamma));
+  for (const auto& name : names) {
+    sys.addEquation(alouette::allenCahn(name, kL, kKappa, "B"));
+  }
+  auto model = alouette::assembleSpectral(sys);
+  require(model->nFields() == num_phases, label + " model field count");
+
+  alouette::SpectralGrid grid(kN, kN, 32.0, 32.0);
+  alouette::StabilizedSemiImplicit solver(grid, *model, 0.002, opaque);
+  const int lnx = solver.field(0).extent(0);
+  const int lny = solver.field(0).extent(1);
+  for (int j = 0; j < lny; ++j) {
+    const double y = kTwoPi * (solver.localY0() + j) / kN;
+    for (int i = 0; i < lnx; ++i) {
+      const double x = kTwoPi * (solver.localX0() + i) / kN;
+      const int owner =
+          ((solver.localX0() + i) / 4 + 4 * ((solver.localY0() + j) / 4)) % num_phases;
+      for (int g = 0; g < num_phases; ++g) {
+        const double v = (g == owner) ? (0.85 + 0.05 * std::cos(x + y))
+                                      : (0.02 * (1.0 + 0.5 * std::sin(x - y + 0.1 * g)));
+        solver.field(g).host(i, j, 0) = v;
+      }
+    }
+  }
+
+  alouette::ConstFields u;
+  u.reserve(static_cast<std::size_t>(num_phases));
+  std::vector<alouette::Field<double>> rhs_fields;
+  rhs_fields.reserve(static_cast<std::size_t>(num_phases));
+  alouette::Fields rhs;
+  rhs.reserve(static_cast<std::size_t>(num_phases));
+  for (int g = 0; g < num_phases; ++g) {
+    u.emplace_back(std::cref(solver.field(g)));
+    rhs_fields.emplace_back("rhs_" + std::to_string(g), lnx, lny, 1);
+  }
+  for (int g = 0; g < num_phases; ++g) {
+    rhs.emplace_back(std::ref(rhs_fields[g]));
+  }
+  alouette::Field<double> bulk_out("bulk_" + std::to_string(num_phases), lnx, lny, 1);
+  model->bulkDensity(u, bulk_out);
+  model->explicitRhs(u, rhs);
+
+  std::vector<long double> phase_e2(static_cast<std::size_t>(num_phases), 0.0L);
+  double local_b_err = 0.0;
+  double local_r_err = 0.0;
+  for (int j = 0; j < lny; ++j) {
+    for (int i = 0; i < lnx; ++i) {
+      long double self_sum = 0.0L;
+      long double sum_e2 = 0.0L;
+      for (int g = 0; g < num_phases; ++g) {
+        const long double e = static_cast<long double>(solver.field(g).host(i, j, 0));
+        const long double e2 = e * e;
+        phase_e2[static_cast<std::size_t>(g)] = e2;
+        self_sum += 0.25L * e2 * e2 - 0.5L * e2;
+        sum_e2 += e2;
+      }
+
+      // Independent O(n^2) pairwise energy reference, unlike the packed running sum.
+      long double pair_sum = 0.0L;
+      for (int g = 0; g < num_phases; ++g) {
+        for (int h = g + 1; h < num_phases; ++h) {
+          pair_sum += phase_e2[static_cast<std::size_t>(g)] *
+                      phase_e2[static_cast<std::size_t>(h)];
+        }
+      }
+      const long double b_ref = static_cast<long double>(kScale) *
+                                (self_sum + static_cast<long double>(kGamma) * pair_sum + 0.25L);
+      const double b_error = static_cast<double>(
+          std::fabs(static_cast<long double>(bulk_out.host(i, j, 0)) - b_ref));
+      updateErrorMax(local_b_err, b_error);
+
+      for (int g = 0; g < num_phases; ++g) {
+        const long double e = static_cast<long double>(solver.field(g).host(i, j, 0));
+        const long double cross = sum_e2 - phase_e2[static_cast<std::size_t>(g)];
+        const long double r_ref =
+            -static_cast<long double>(kL) * static_cast<long double>(kScale) *
+            (e * e * e - e +
+             2.0L * static_cast<long double>(kGamma) * e * cross);
+        const double r_error = static_cast<double>(std::fabs(
+            static_cast<long double>(rhs_fields[static_cast<std::size_t>(g)].host(i, j, 0)) -
+            r_ref));
+        updateErrorMax(local_r_err, r_error);
+      }
+    }
+  }
+  require(globalErrorMax(local_b_err, comm) <= 1e-12, label + " bulkDensity parity");
+  require(globalErrorMax(local_r_err, comm) <= 1e-12, label + " explicitRhs parity");
+
+  double prev_lyap = solver.lyapunov();
+  require(std::isfinite(prev_lyap), label + " initial Lyapunov must be finite");
+  for (int s = 0; s < 5; ++s) {
+    solver.step();
+    const double cur_lyap = solver.lyapunov();
+    require(std::isfinite(cur_lyap), label + " Lyapunov must be finite");
+    if (!(cur_lyap <= prev_lyap + 1e-10)) {
+      throw std::runtime_error(label + " Lyapunov increased at step " + std::to_string(s) +
+                               ": " + std::to_string(prev_lyap) + " -> " +
+                               std::to_string(cur_lyap));
+    }
+    prev_lyap = cur_lyap;
+  }
+}
+
 }  // namespace
 
 /**
@@ -1070,6 +1215,13 @@ int main(int argc, char** argv) {
       testAcBarrierAndRefinement(MPI_COMM_SELF);
     } else {
       testAcBarrierAndRefinement(MPI_COMM_WORLD);
+    }
+    const MPI_Comm barrier_comm = np == 1 ? MPI_COMM_SELF : MPI_COMM_WORLD;
+    for (const int num_phases : {1, 8, 9, 30, 64}) {
+      if (num_phases <= alouette::kMaxEquationFields &&
+          num_phases <= alouette::kMaxBulkLawFields) {
+        testLargeBarrierAc(barrier_comm, num_phases);
+      }
     }
     testClosedChParity(MPI_COMM_WORLD, 16, 12, 1, alouette::FftKind::R2C);
     testClosedChParity(MPI_COMM_WORLD, 16, 12, 1, alouette::FftKind::C2C);

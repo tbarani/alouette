@@ -455,7 +455,7 @@ void testNegativeSyntax() {
   }
   {
     nlohmann::json doc = baseDoc();
-    for (int i = 0; i < 17; ++i) {
+    for (int i = 0; i < alouette::kMaxEquationFields; ++i) {
       doc["fields"].push_back({{"name", "f" + std::to_string(i)}, {"role", "input"}});
     }
     expectFromJson(doc.dump(), "exceeds maximum field capacity", "field capacity");
@@ -794,6 +794,217 @@ void testResolveValidationSplit() {
   }
 }
 
+/// Verify index expansion macros ("for", "{a..b}", "sum(...)") and refusals,
+/// including the unified kMaxMacroIndex bound limit, overflow-safe extremes
+/// (INT64_MAX, unsigned beyond INT64_MAX), and nested sum(...) rejection.
+void testIndexExpansions() {
+  // 1. 30-grain multi_phase_barrier via "for" and "{0..29}".
+  {
+    const std::string macro_json = R"json({
+      "version": 1,
+      "name": "grains_30",
+      "energyPolicy": "dissipation",
+      "parameters": {"L": 5.0, "kappa": 0.1, "scale": 1.0, "gamma": 2.0},
+      "fields": [
+        {"for": {"i": [0, 29]}, "name": "phi_{i}", "layout": "nonconserved",
+         "stabilization": 25.0, "gradientCoeff": 0.1}
+      ],
+      "bulkLaws": [
+        {"id": "B", "kind": "multi_phase_barrier", "fields": ["phi_{0..29}"],
+         "scale": "scale", "gamma": "gamma"}
+      ],
+      "equations": [
+        {"for": {"i": [0, 29]}, "target": "phi_{i}",
+         "rhs": [{"kind": "allen_cahn", "mobility": "L", "kappa": "kappa", "bulkLaw": "B"}]}
+      ]
+    })json";
+
+    alouette::EquationSystem direct("grains_30");
+    direct.setEnergyPolicy(alouette::EnergyPolicy::Dissipation)
+        .setParameter("L", 5.0)
+        .setParameter("kappa", 0.1)
+        .setParameter("scale", 1.0)
+        .setParameter("gamma", 2.0);
+    std::vector<std::string> names;
+    for (int i = 0; i < 30; ++i) {
+      const std::string name = "phi_" + std::to_string(i);
+      names.push_back(name);
+      direct.addField(name, alouette::FieldLayout::Nonconserved, 25.0, 0.1);
+    }
+    direct.addBulkEnergy(alouette::multiPhaseBarrier(
+        "B", names, alouette::ScalarRef::parameter("scale"),
+        alouette::ScalarRef::parameter("gamma")));
+    for (const auto& name : names) {
+      direct.addEquation(alouette::allenCahn(
+          name, alouette::ScalarRef::parameter("L"),
+          alouette::ScalarRef::parameter("kappa"), "B"));
+    }
+
+    const alouette::ResolvedSystem lhs =
+        alouette::resolve(alouette::equationSystemFromJson(macro_json));
+    const alouette::ResolvedSystem rhs = alouette::resolve(direct);
+    require(lhs == rhs, "30-grain macro JSON must equal direct builder");
+    const std::string norm1 = alouette::normalizeEquationJson(macro_json);
+    const std::string norm2 = alouette::normalizeEquationJson(norm1);
+    require(norm1 == norm2, "normalizeEquationJson must be idempotent after macro expansion");
+  }
+
+  // 2. Derived slots must coexist with a full field pack, including its last field.
+  {
+    const std::string sum_json = R"json({
+      "version": 1,
+      "name": "sum_test",
+      "energyPolicy": "none",
+      "fields": [
+        {"for": {"i": [1, 64]}, "name": "eta_{i}", "layout": "nonconserved"}
+      ],
+      "derived": {
+        "S2": {"expr": "sum(i=61..64: eta_{i}*eta_{i})"},
+        "H": {"expr": "sum(i=61..64: h5(eta_{i}))"}
+      },
+      "equations": [
+        {"for": {"i": [1, 64]}, "target": "eta_{i}",
+         "rhs": [{"kind": "reaction", "expr": "eta_{i}*(S2 - H)"}]}
+      ]
+    })json";
+    const alouette::ResolvedSystem sys =
+        alouette::resolve(alouette::equationSystemFromJson(sum_json));
+    require(sys.nFields() == 64, "sum_test expanded 64 fields");
+    require(sys.equations().size() == 64, "sum_test expanded 64 equations");
+  }
+
+  // 3. Negative cases.
+  auto bad_for = [](const std::string& for_obj, const char* needle, const char* label) {
+    const std::string text = std::string("{\"version\":1,\"name\":\"bad\",\"fields\":[{\"for\":") +
+                             for_obj +
+                             ",\"name\":\"u_{i}\"}],\"equations\":[{\"target\":\"u_0\",\"rhs\":[{\"kind\":\"self_diffusion\",\"coefficient\":1}]}]}";
+    requireThrowsInvalid([&] { (void)alouette::equationSystemFromJson(text); }, needle, label);
+  };
+  bad_for("{\"i\":[3,1]}", "range start exceeds end", "for start > end");
+  bad_for("{\"i\":[-1,1]}", "non-negative", "for negative bound");
+  bad_for("{\"i\":[0.5,1]}", "2-element integer array", "for non-integer bound");
+  bad_for("{\"i\":[0,1],\"j\":[0,1]}", "exactly one index variable", "for multi-key");
+  bad_for("{\"i\":[0,100]}", "exceeds maximum field capacity", "for oversized range");
+
+  requireThrowsInvalid(
+      [&] {
+        (void)alouette::equationSystemFromJson(R"json({
+          "version":1,"name":"bad_range",
+          "fields":[{"for":{"i":[0,2]},"name":"p_{i}"}],
+          "bulkLaws":[{"id":"B","kind":"multi_phase_barrier","fields":["p_{2..0}"]}],
+          "equations":[{"for":{"i":[0,2]},"target":"p_{i}","rhs":[{"kind":"self_diffusion","coefficient":1}]}]
+        })json");
+      },
+      "range start exceeds end", "bulkLaws range start > end");
+
+  requireThrowsInvalid(
+      [&] {
+        (void)alouette::equationSystemFromJson(R"json({
+          "version":1,"name":"bad_range_tok",
+          "fields":[{"for":{"i":[0,2]},"name":"p_{i}"}],
+          "bulkLaws":[{"id":"B","kind":"multi_phase_barrier","fields":["p_{a..b}"]}],
+          "equations":[{"for":{"i":[0,2]},"target":"p_{i}","rhs":[{"kind":"self_diffusion","coefficient":1}]}]
+        })json");
+      },
+      "non-negative integers", "bulkLaws non-numeric range");
+
+  auto bad_sum = [](const char* expr, const char* needle, const char* label) {
+    const std::string text = std::string(R"json({"version":1,"name":"bad_sum","fields":[{"name":"u"}],"derived":{"s":{"expr":")json") +
+                             expr + R"json("}},"equations":[{"target":"u","rhs":[{"kind":"reaction","expr":"s"}]}]})json";
+    requireThrowsInvalid([&] { (void)alouette::equationSystemFromJson(text); }, needle, label);
+  };
+  bad_sum("sum(i=1..2: u", "unbalanced parentheses", "sum unbalanced parens");
+  bad_sum("sum(i=3..1: u)", "range start exceeds end", "sum start > end");
+  bad_sum("sum(i=1..2 u)", "requires ':'", "sum missing colon");
+  bad_sum("sum(i=1..2:   )", "must not be empty", "sum empty body");
+
+  // 4. Unified index limit (kMaxMacroIndex): every macro form rejects bounds
+  // above the cap, INT64_MAX, and unsigned values beyond INT64_MAX, and
+  // nested sum(...) macros are refused explicitly.
+  bad_for("{\"i\":[0,1000001]}", "maximum index value", "for bound above cap");
+  bad_for("{\"i\":[0,9223372036854775807]}", "maximum index value",
+          "for INT64_MAX bound");
+  bad_for("{\"i\":[9223372036854775807,9223372036854775807]}", "maximum index value",
+          "for singleton at INT64_MAX");
+  bad_for("{\"i\":[0,9223372036854775808]}", "maximum index value",
+          "for unsigned beyond INT64_MAX");
+  bad_for("{\"i\":[0,18446744073709551615]}", "maximum index value",
+          "for UINT64_MAX bound");
+  bad_sum("sum(i=0..1000001: u)", "maximum index value", "sum bound above cap");
+  bad_sum("sum(i=0..9223372036854775807: u)", "maximum index value",
+          "sum INT64_MAX bound");
+  bad_sum("sum(i=1..2: sum(j=1..2: u))", "nested sum", "sum nested macro");
+  bad_sum("sum(i=1..2: (sum(j=1..2: u)))", "nested sum", "sum nested in parens");
+
+  requireThrowsInvalid(
+      [&] {
+        (void)alouette::equationSystemFromJson(R"json({
+          "version":1,"name":"bad_range_cap",
+          "fields":[{"for":{"i":[0,2]},"name":"p_{i}"}],
+          "bulkLaws":[{"id":"B","kind":"multi_phase_barrier","fields":["p_{0..1000001}"]}],
+          "equations":[{"for":{"i":[0,2]},"target":"p_{i}","rhs":[{"kind":"self_diffusion","coefficient":1}]}]
+        })json");
+      },
+      "maximum index value", "bulkLaws range bound above cap");
+
+  // 5. Bounds exactly at kMaxMacroIndex still expand in every macro form, and
+  // sequential (non-nested) sum(...) macros in one expression remain valid.
+  {
+    const std::string text = R"json({
+      "version":1,"name":"cap_for",
+      "fields":[{"for":{"i":[1000000,1000000]},"name":"u_{i}","role":"evolved","layout":"conserved"}],
+      "equations":[{"target":"u_1000000","rhs":[{"kind":"self_diffusion","coefficient":1}]}]
+    })json";
+    require(alouette::normalizeEquationJson(text).find("u_1000000") != std::string::npos,
+            "for bound at kMaxMacroIndex expands");
+  }
+  {
+    const std::string text = R"json({
+      "version":1,"name":"cap_sum","energyPolicy":"none",
+      "fields":[{"for":{"i":[1000000,1000000]},"name":"eta_{i}","layout":"nonconserved"}],
+      "derived":{"S2":{"expr":"sum(i=1000000..1000000: eta_{i}*eta_{i})"}},
+      "equations":[{"target":"eta_1000000","rhs":[{"kind":"reaction","expr":"eta_1000000*S2"}]}]
+    })json";
+    const std::string norm = alouette::normalizeEquationJson(text);
+    require(norm.find("eta_1000000*eta_1000000") != std::string::npos,
+            "sum bound at kMaxMacroIndex expands");
+    require(norm.find("sum(") == std::string::npos,
+            "sum macro fully expanded at kMaxMacroIndex");
+  }
+  {
+    const std::string text = R"json({
+      "version": 1,
+      "name": "cap_range",
+      "energyPolicy": "dissipation",
+      "parameters": {"L": 5.0, "kappa": 0.1, "scale": 1.0, "gamma": 2.0},
+      "fields": [
+        {"for": {"i": [999999, 1000000]}, "name": "phi_{i}", "layout": "nonconserved",
+         "stabilization": 25.0, "gradientCoeff": 0.1}
+      ],
+      "bulkLaws": [
+        {"id": "B", "kind": "multi_phase_barrier", "fields": ["phi_{999999..1000000}"],
+         "scale": "scale", "gamma": "gamma"}
+      ],
+      "equations": [
+        {"for": {"i": [999999, 1000000]}, "target": "phi_{i}",
+         "rhs": [{"kind": "allen_cahn", "mobility": "L", "kappa": "kappa", "bulkLaw": "B"}]}
+      ]
+    })json";
+    require(alouette::normalizeEquationJson(text).find("phi_1000000") != std::string::npos,
+            "range shorthand bound at kMaxMacroIndex expands");
+  }
+  {
+    const std::string text = R"json({
+      "version":1,"name":"seq_sum",
+      "fields":[{"name":"eta","role":"evolved","layout":"nonconserved"}],
+      "derived":{"S2":{"expr":"sum(i=1..2: eta) + sum(j=1..2: eta)"}},
+      "equations":[{"target":"eta","rhs":[{"kind":"reaction","expr":"eta*S2"}]}]
+    })json";
+    require(alouette::normalizeEquationJson(text).find("sum(") == std::string::npos,
+            "sequential sum macros both expand");
+  }
+}
+
 }  // namespace
 
 /**
@@ -820,6 +1031,7 @@ int main(int argc, char** argv) {
       testNegativeSyntax();
       testElementaryKappaDoesNotDeclareGradientEnergy();
       testResolveValidationSplit();
+      testIndexExpansions();
       std::printf("PASS: test_equation_runtime\n");
     }
   } catch (const std::exception& e) {

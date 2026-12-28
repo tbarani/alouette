@@ -20,8 +20,8 @@ namespace alouette {
 
 /// Maximum number of GP phases (one OP per phase in the multi-OP switch).
 inline constexpr int kMaxGrandPotentialPhases = 16;
-/// Maximum total fields (evolved + input), including 16 OPs plus composition.
-inline constexpr int kMaxEquationFields = kMaxGrandPotentialPhases + 1;
+/// Maximum total fields (evolved + input) in one assembled equation system.
+inline constexpr int kMaxEquationFields = 64;
 /// Maximum number of named pointwise derived values (not solver fields).
 inline constexpr int kMaxEquationDerived = 16;
 /// Maximum number of distinct variables referenced by one scalar reaction expression.
@@ -33,7 +33,7 @@ inline constexpr int kMaxEquationGroupsPerTarget = 8;
 /// Maximum number of declared bulk free-energy laws per system.
 inline constexpr int kMaxEquationBulkLaws = 16;
 /// Maximum number of field arguments in a single multi-phase bulk energy law.
-inline constexpr int kMaxBulkLawFields = 8;
+inline constexpr int kMaxBulkLawFields = 64;
 
 /**
  * \brief Explicit gradient-energy coefficient declaration for one evolved field.

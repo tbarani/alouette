@@ -673,6 +673,95 @@ static_assert(std::is_trivially_copyable_v<MultiPhaseBarrier>,
               "MultiPhaseBarrier must be trivially copyable for device capture");
 
 /**
+ * \brief Compact uniform-interaction Moelans multi-phase barrier potential.
+ *
+ * Evaluates the same polynomial family as `MultiPhaseBarrier` with a single
+ * shared off-diagonal interaction parameter `gamma`, supporting arbitrary
+ * active phase counts without an \verbatim O(kMaxPhases^2) \endverbatim matrix:
+ * \verbatim
+ *   B(eta) = m * [sum_i (eta_i^4/4 - eta_i^2/2)
+ *                 + gamma * sum_{i < j} eta_i^2 * eta_j^2 + 1/4]
+ * \endverbatim
+ * Both `evalFromPack` and `derivFromPack` run in \verbatim O(n) \endverbatim
+ * time directly over packed field pointers with zero per-cell buffer copies.
+ */
+struct UniformMultiPhaseBarrier {
+  double m{1.0};      ///< Barrier scale factor (finite, `>= 0`).
+  double gamma{1.5};  ///< Uniform off-diagonal interaction parameter (finite).
+  int n_phases{2};    ///< Active phase count (`>= 1`).
+
+  /// \brief Default-construct with `m = 1.0`, `gamma = 1.5`, `n_phases = 2`.
+  UniformMultiPhaseBarrier() = default;
+
+  /**
+   * \brief Construct and validate a uniform multi-phase barrier.
+   * \param m_scale       Finite non-negative barrier scale `m`.
+   * \param num_phases    Active phase count (`>= 1`).
+   * \param uniform_gamma Finite off-diagonal interaction parameter `gamma`.
+   * \throws std::invalid_argument If any parameter is invalid or non-finite.
+   */
+  UniformMultiPhaseBarrier(double m_scale, int num_phases,
+                           double uniform_gamma);
+
+  /**
+   * \brief Evaluate `B(eta)` directly from a packed array of field pointers.
+   * \param ptrs  Array of read-only field slab pointers.
+   * \param slots Canonical slot indices of the `n` participating fields.
+   * \param n     Number of active phases (`>= 1`).
+   * \param cell  Flattened local cell index.
+   * \return Potential energy density at `cell`, or `0.0` when guarded.
+   */
+  KOKKOS_INLINE_FUNCTION double evalFromPack(const double* const* ptrs,
+                                             const int* slots, int n,
+                                             std::size_t cell) const noexcept {
+    if (ptrs == nullptr || slots == nullptr || n <= 0) {
+      return 0.0;
+    }
+    double self_sum = 0.0;
+    double pair_sum = 0.0;
+    double running_e2 = 0.0;
+    for (int i = 0; i < n; ++i) {
+      const double ei = ptrs[slots[i]][cell];
+      const double ei2 = ei * ei;
+      self_sum += 0.25 * ei2 * ei2 - 0.5 * ei2;
+      pair_sum += running_e2 * ei2;
+      running_e2 += ei2;
+    }
+    return m * (self_sum + gamma * pair_sum + 0.25);
+  }
+
+  /**
+   * \brief Evaluate `dB / d(eta_i)` directly from a packed array of pointers.
+   * \param ptrs  Array of read-only field slab pointers.
+   * \param slots Canonical slot indices of the `n` participating fields.
+   * \param n     Number of active phases (`>= 1`).
+   * \param cell  Flattened local cell index.
+   * \param i     Phase index in `[0, n)`.
+   * \return Partial derivative value at `cell`, or `0.0` when guarded.
+   */
+  KOKKOS_INLINE_FUNCTION double derivFromPack(const double* const* ptrs,
+                                              const int* slots, int n,
+                                              std::size_t cell,
+                                              int i) const noexcept {
+    if (ptrs == nullptr || slots == nullptr || n <= 0 || i < 0 || i >= n) {
+      return 0.0;
+    }
+    const double ei = ptrs[slots[i]][cell];
+    double cross = 0.0;
+    for (int j = 0; j < n; ++j) {
+      if (j != i) {
+        const double ej = ptrs[slots[j]][cell];
+        cross += ej * ej;
+      }
+    }
+    return m * (ei * ei * ei - ei + 2.0 * gamma * ei * cross);
+  }
+};
+
+static_assert(std::is_trivially_copyable_v<UniformMultiPhaseBarrier>,
+              "UniformMultiPhaseBarrier must be trivially copyable for device capture");
+
+/**
  * \brief Binary regular-solution mixing free energy with safe log clamping.
  * \verbatim
  *   f(c)   = a * c * (1 - c) + R * T * [c * log(c) + (1 - c) * log(1 - c)]

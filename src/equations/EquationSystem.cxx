@@ -1377,9 +1377,9 @@ ResolvedSystem resolve(const EquationSystem& system) {
     if (law.kind() == BulkEnergyKind::DoubleWellZeroOne) {
       pod.double_well = DoubleWell(scale);
     } else if (law.kind() == BulkEnergyKind::DoubleWellSymmetric) {
-      // MultiPhaseBarrier(scale, 1, 0.0) evaluates scale * (u^4/4 - u^2/2 + 1/4)
-      // == scale * (u^2 - 1)^2 / 4, and deriv() evaluates scale * (u^3 - u).
-      pod.barrier = MultiPhaseBarrier(scale, 1, kZero);
+      // UniformMultiPhaseBarrier(scale, 1, 0.0) evaluates scale * (u^4/4 - u^2/2 + 1/4)
+      // == scale * (u^2 - 1)^2 / 4, and derivFromPack() evaluates scale * (u^3 - u).
+      pod.barrier = UniformMultiPhaseBarrier(scale, 1, kZero);
     } else if (law.kind() == BulkEnergyKind::GrandPotentialParabolic) {
       pod.double_well = DoubleWell(scale);
       for (std::size_t phase_idx = 0;
@@ -1410,7 +1410,7 @@ ResolvedSystem resolve(const EquationSystem& system) {
       }
     } else {
       pod.barrier =
-          MultiPhaseBarrier(scale, static_cast<int>(lfields.size()), gamma);
+          UniformMultiPhaseBarrier(scale, static_cast<int>(lfields.size()), gamma);
     }
 
     bulk_id_to_idx[rlaw.id] = static_cast<int>(data->bulk_laws.size());

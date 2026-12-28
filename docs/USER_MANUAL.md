@@ -432,6 +432,47 @@ result = solver.gather(model.fieldSlot("c"))
 Run this in a function so the solver is released before session teardown.
 Every rank calls `gather`; only rank zero receives the `(Nz, Ny, Nx)` array.
 
+#### Indexed fields and uniform barriers
+
+The spectral equation system accepts up to **64 fields**, counting both
+evolved fields and inputs. This inner `equationSystem` defines 30 Allen–Cahn
+equations sharing one uniform barrier:
+
+```json
+{
+  "version": 1,
+  "name": "grains",
+  "energyPolicy": "dissipation",
+  "fields": [
+    {"for": {"i": [0, 29]}, "name": "phi_{i}", "layout": "nonconserved",
+     "stabilization": 25.0, "gradientCoeff": 0.1}
+  ],
+  "bulkLaws": [
+    {"id": "B", "kind": "multi_phase_barrier", "fields": ["phi_{0..29}"],
+     "scale": 1.0, "gamma": 2.0}
+  ],
+  "equations": [
+    {"for": {"i": [0, 29]}, "target": "phi_{i}",
+     "rhs": [{"kind": "allen_cahn", "mobility": 5.0, "kappa": 0.1, "bulkLaw": "B"}]}
+  ]
+}
+```
+
+`for` expands entries in `fields` and `equations` in ascending order.
+The range notation in `fields` lists of named or inline bulk laws also
+works in RHS `deps` lists. In a derived or RHS `expr`, use
+`sum(i=0..3: phi_{i}*phi_{i})` to add four squared fields. Sums cannot
+nest. Each expression still has a **16-variable limit**; use a bulk law
+rather than a single scalar expression for the 30-field barrier.
+
+All bounds are inclusive integers from 0 to 1,000,000. The start must not
+exceed the end. Expansion precedes model validation; `normalizeEquationJson`
+returns the expanded form. The outer initial conditions are not expanded.
+
+The runtime barrier uses one `gamma` for every pair. The separate C++
+`MultiPhaseBarrier` with a pair-specific interaction matrix still supports
+at most eight phases.
+
 #### Runtime equations for 2D mixed-boundary FV
 
 For 2D non-periodic Cartesian domains (`domain.kind: "boundary_2d"`), a

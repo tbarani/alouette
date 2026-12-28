@@ -173,15 +173,13 @@ std::unique_ptr<StabilizedSemiImplicit> makeSolver(const SpectralGrid& grid, con
 /// \return Global maximum pointwise error (infinity if any entry is non-finite).
 double maxFieldError(const std::vector<Field<double>>& expected,
                      const std::vector<Field<double>>& actual, MPI_Comm comm) {
-  if (expected.size() != actual.size()) {
-    return INFINITY;
-  }
-  double worst = 0.0;
-  for (std::size_t a = 0; a < expected.size(); ++a) {
+  double worst = expected.size() == actual.size() ? 0.0 : INFINITY;
+  for (std::size_t a = 0; a < expected.size() && a < actual.size(); ++a) {
     const auto& lhs = expected[a];
     const auto& rhs = actual[a];
     if (lhs.shape3() != rhs.shape3()) {
-      return INFINITY;
+      worst = INFINITY;
+      continue;
     }
     for (int k = 0; k < lhs.extent(2); ++k) {
       for (int j = 0; j < lhs.extent(1); ++j) {
@@ -331,19 +329,60 @@ std::vector<Field<double>> initDrivenCh(const StabilizedSemiImplicit& solver) {
   return state;
 }
 
-/// \brief Build the three-OP multi-phase barrier Allen-Cahn system.
+/// \brief Build a multi-phase barrier Allen-Cahn system.
+/// \param num_phases Number of order-parameter fields.
 /// \return Mutable EquationSystem ready for `assembleSpectral`.
-EquationSystem makeBarrierSystem() {
+EquationSystem makeBarrierSystem(int num_phases) {
   constexpr double kappa = 0.02;
   EquationSystem sys("multi_phase_barrier_ac");
-  sys.addField("eta0", FieldLayout::Nonconserved, 0.1, kappa);
-  sys.addField("eta1", FieldLayout::Nonconserved, 0.1, kappa);
-  sys.addField("eta2", FieldLayout::Nonconserved, 0.1, kappa);
-  sys.addBulkEnergy(alouette::multiPhaseBarrier("barrier", {"eta0", "eta1", "eta2"}, 1.0, 1.5));
-  for (const std::string field_name : {"eta0", "eta1", "eta2"}) {
-    sys.addEquation(alouette::allenCahn(field_name, 1.0, 0.8, kappa, "barrier"));
+  std::vector<std::string> names;
+  names.reserve(static_cast<std::size_t>(num_phases));
+  for (int phase = 0; phase < num_phases; ++phase) {
+    const std::string name = "eta" + std::to_string(phase);
+    names.push_back(name);
+    sys.addField(name, FieldLayout::Nonconserved, 0.1, kappa);
+  }
+  sys.addBulkEnergy(alouette::multiPhaseBarrier("barrier", names, 1.0, 1.5));
+  for (const auto& name : names) {
+    sys.addEquation(alouette::allenCahn(name, 1.0, 0.8, kappa, "barrier"));
   }
   return sys;
+}
+
+/// \brief Initialize a barrier state, retaining the legacy three-OP profile.
+/// \param solver     Target solver providing global offsets and local extents.
+/// \param num_phases Number of order-parameter fields.
+/// \return Host-resident initial state ready for `restoreHostState`.
+std::vector<Field<double>> initBarrierState(const StabilizedSemiImplicit& solver,
+                                             int num_phases) {
+  if (num_phases == 3) {
+    return initThreeOp(solver, false);
+  }
+
+  auto state = solver.stageHostState();
+  const auto& grid = solver.grid();
+  for (int k = 0; k < state[0].extent(2); ++k) {
+    const int gz = solver.localZ0() + k;
+    for (int j = 0; j < state[0].extent(1); ++j) {
+      const int gy = solver.localY0() + j;
+      for (int i = 0; i < state[0].extent(0); ++i) {
+        const int gx = solver.localX0() + i;
+        const double x = gx * grid.dx;
+        const double y = gy * grid.dy;
+        const double z = gz * grid.dz;
+        const int owner = (gx + 2 * gy + 4 * gz + 3 * gx * gy) % num_phases;
+        const double owner_value = 0.55 + 0.18 * std::sin(x + y) + 0.08 * std::cos(z);
+        for (int phase = 0; phase < num_phases; ++phase) {
+          const double background =
+              0.02 * (1.0 + 0.5 * std::sin(x - y + 0.1 * phase) +
+                      0.25 * std::cos(z + 0.07 * phase));
+          state[static_cast<std::size_t>(phase)].host(i, j, k) =
+              phase == owner ? owner_value : background;
+        }
+      }
+    }
+  }
+  return state;
 }
 
 /// \brief Build the standard ThermalPhaseField parameters used by qualification tests.
@@ -476,16 +515,21 @@ void checkDerivedFields(const Model& model, const StabilizedSemiImplicit& host_s
 /// \param comm Participating MPI communicator.
 /// \param rank World rank.
 /// \param check_device Run Device execution and cross-target checkpoint continuation.
-/// \param residency Require zero warmed H2D/D2H explicit Field transfers.
+/// \param residency  Require zero warmed H2D/D2H explicit Field transfers.
+/// \param num_phases Number of order-parameter fields.
 void runBarrierSuite(const SpectralGrid& grid, const std::string& mode, MPI_Comm comm, int rank,
-                     bool check_device, bool residency) {
-  const auto model = alouette::assembleSpectral(makeBarrierSystem());
+                     bool check_device, bool residency, int num_phases) {
+  const auto model = alouette::assembleSpectral(makeBarrierSystem(num_phases));
+  std::string case_name = "barrier";
+  if (num_phases != 3) {
+    case_name += std::to_string(num_phases);
+  }
   for (const auto fft : {FftKind::R2C, FftKind::C2C}) {
     for (const bool abm : {false, true}) {
       const std::string scheme = abm ? "abm" : "ssi";
-      const std::string label = "barrier/" + fftTag(fft) + "/" + scheme;
+      const std::string label = case_name + "/" + fftTag(fft) + "/" + scheme;
       auto host = makeSolver(grid, *model, abm, comm, fft, ExecutionKind::Host);
-      const auto init = initThreeOp(*host, false);
+      const auto init = initBarrierState(*host, num_phases);
       host->restoreHostState(init, 0.0, "", {}, {});
 
       std::unique_ptr<StabilizedSemiImplicit> dev;
@@ -497,10 +541,10 @@ void runBarrierSuite(const SpectralGrid& grid, const std::string& mode, MPI_Comm
       double worst = 0.0;
       std::unique_ptr<StabilizedSemiImplicit> resumed_from_host;
       std::unique_ptr<StabilizedSemiImplicit> resumed_from_dev;
-      const std::string host_path =
-          "eq_qual_" + mode + "_barrier_host_" + fftTag(fft) + "_" + scheme + ".h5";
-      const std::string dev_path =
-          "eq_qual_" + mode + "_barrier_dev_" + fftTag(fft) + "_" + scheme + ".h5";
+      const std::string host_path = "eq_qual_" + mode + "_" + case_name + "_host_" +
+                                    fftTag(fft) + "_" + scheme + ".h5";
+      const std::string dev_path = "eq_qual_" + mode + "_" + case_name + "_dev_" +
+                                   fftTag(fft) + "_" + scheme + ".h5";
 
       for (int step = 1; step <= kSteps; ++step) {
         host->step();
@@ -1062,7 +1106,15 @@ int main(int argc, char** argv) {
       runNegativeControls(grid, comm, rank);
     }
 
-    runBarrierSuite(grid, mode, comm, rank, device_mode, residency);
+    runBarrierSuite(grid, mode, comm, rank, device_mode, residency, 3);
+    if (device_mode) {
+      for (const int num_phases : {30, 64}) {
+        if (num_phases <= alouette::kMaxEquationFields &&
+            num_phases <= alouette::kMaxBulkLawFields) {
+          runBarrierSuite(grid, mode, comm, rank, device_mode, residency, num_phases);
+        }
+      }
+    }
 
     if (!mpi_mode) {
       runRecipeSuite("thermal_q0", *thermal_q0, &thermal_legacy,

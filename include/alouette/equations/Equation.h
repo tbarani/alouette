@@ -235,7 +235,7 @@ BulkEnergyLaw doubleWellSymmetric(std::string id, std::string field,
  * backed by `MaterialLaw::MultiPhaseBarrier` (version `"multi_phase_barrier_v1"`).
  *
  * \param id     Unique law identifier within `EquationSystem`.
- * \param fields Ordered names of participating fields (`1..8` distinct fields).
+ * \param fields Ordered names of participating fields (`1..64` distinct fields).
  * \param scale  Non-negative finite barrier scale \verbatim m \endverbatim.
  * \param gamma  Finite off-diagonal interaction parameter \verbatim gamma \endverbatim.
  * \return Configured `BulkEnergyLaw` descriptor.

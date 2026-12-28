@@ -217,6 +217,18 @@ MultiPhaseBarrier::MultiPhaseBarrier(double m_scale, int num_phases,
   validate();
 }
 
+UniformMultiPhaseBarrier::UniformMultiPhaseBarrier(double m_scale,
+                                                   int num_phases,
+                                                   double uniform_gamma)
+    : m(m_scale), gamma(uniform_gamma), n_phases(num_phases) {
+  material_detail::requireNonNegative(m, "m");
+  material_detail::requireFinite(gamma, "gamma");
+  if (n_phases < 1) {
+    throw std::invalid_argument(
+        "UniformMultiPhaseBarrier: 'n_phases' must be >= 1");
+  }
+}
+
 void MultiPhaseBarrier::setGamma(int i, int j, double value) {
   if (i < 0 || i >= n_phases || j < 0 || j >= n_phases) {
     throw std::invalid_argument(

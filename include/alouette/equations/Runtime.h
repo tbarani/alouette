@@ -10,12 +10,20 @@
 
 #include "alouette/equations/EquationSystem.h"
 
+#include <cstdint>
 #include <string>
 
 namespace alouette {
 
 /// Runtime equation JSON syntax version implemented by this converter.
 inline constexpr int kRuntimeEquationJsonVersion = 1;
+
+/// Unified upper bound for index values in every pre-validation macro
+/// expansion form: `"for"` bounds, `"{start..end}"` range shorthand, and
+/// `sum(...)` ranges all accept non-negative indices up to this value.
+/// Kept well below INT64_MAX so range-count arithmetic (`end - start + 1`)
+/// and expansion-loop increments cannot overflow.
+inline constexpr std::int64_t kMaxMacroIndex = 1000000;
 
 /**
  * \brief Convert a versioned runtime equation description into a builder.
@@ -66,7 +74,7 @@ inline constexpr int kRuntimeEquationJsonVersion = 1;
  * - "double_well_zero_one": field, optional scale (barrier W, default 1)
  * - "symmetric_double_well": field, optional scale (default 1);
  *   f(u) = scale * (u^2 - 1)^2 / 4
- * - "multi_phase_barrier": fields (1..8 distinct), optional scale (default 1)
+ * - "multi_phase_barrier": fields (1..64 distinct), optional scale (default 1)
  *   and gamma (default 1.5)
  * "grand_potential_parabolic" is gated: assemble GP systems with the C++
  * grandPotential recipe instead.
@@ -116,6 +124,28 @@ inline constexpr int kRuntimeEquationJsonVersion = 1;
  * Top-level "bulkLaws" register in array order; inline laws register in first
  * appearance order (equation array order, then rhs order) after all top-level
  * laws. Field slots follow resolve() canonical layout order, never JSON order.
+ *
+ * \par Index expansions (pre-validation)
+ * Repetitive multi-field systems may use three deterministic shorthands,
+ * expanded before validation and emitted in expanded form by
+ * `normalizeEquationJson`:
+ * - `"for": {"i": [start, end]}` on an entry in `"fields"` or `"equations"`
+ *   repeats that entry for integer `k` in `[start, end]`, replacing `{i}` in
+ *   nested string values.
+ * - `"prefix{start..end}suffix"` inside `"bulkLaws[*].fields"`, inline
+ *   `bulkLaw.fields`, or `"deps"` expands in place to the indexed identifiers.
+ * - `sum(i=start..end: body)` inside `"derived[*].expr"` or
+ *   `"equations[*].rhs[*].expr"` expands to `((body_start) + ... + (body_end))`,
+ *   replacing `{i}` in `body`. A body may not contain another `sum(...)`
+ *   macro; nesting is rejected explicitly.
+ *
+ * All three forms share one index limit: bounds are non-negative integers no
+ * larger than `kMaxMacroIndex`, with `start <= end`, and JSON unsigned values
+ * beyond INT64_MAX are rejected explicitly instead of wrapping. Expansions are
+ * additionally capped by the target capacity -- `kMaxEquationFields` entries
+ * for `"fields"`, `"equations"`, and each `sum(...)` range (at most 16
+ * `sum(...)` macros per expression), `kMaxBulkLawFields` for law field lists,
+ * and `kMaxEquationExprVars` for `"deps"`.
  *
  * \param text JSON text of the inner "equationSystem" object.
  * \return Mutable builder; call resolve() to validate physics and snapshot.
