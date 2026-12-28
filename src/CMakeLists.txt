@@ -44,6 +44,7 @@ add_library(alouette_core
   io/Checkpoint.cxx
   io/RunManifest.cxx
   io/voxel.cxx
+  io/VoxelPhaseMap.cxx
   io/png.cxx
   time/AdamsBashforthMoulton.cxx
   time/StabilizedSemiImplicit.cxx
@@ -58,6 +59,8 @@ add_library(alouette_core
   equations/EquationSystem.cxx
   equations/EquationResolver.cxx
   equations/Runtime.cxx
+  equations/RuntimeMacros.cxx
+  equations/RuntimePlan.cxx
   assembly/BoundaryFvLowering.cxx
   assembly/SpectralAssembly.cxx
   problems/PostProcessing.cxx
