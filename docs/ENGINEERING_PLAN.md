@@ -529,7 +529,96 @@ All 60 solves converged. The maximum relative error was below `4.49e-11`
 in 2D and `2.60e-11` in 3D. This checks one thermal tensor column on a
 shared host, not arbitrary microstructures or mechanical homogenization.
 
-Next cover mechanical homogenization;
-compare R2C and C2C separately. Record time per step, cells per second,
-efficiency and peak memory. Keep device measurements separate and never
-interpret shared-device MPI results as multi-GPU scaling.
+#### Wave 4: M5 mechanical homogenization (R2C and C2C)
+
+The optional `test_m5_rank` scaling modes apply a unit normal strain
+across four equal mixed-Poisson-ratio layers (`mu = {1, 2, 5, 10}`,
+`lambda = {1.5, 2, 7.5, 12}`; 10× shear contrast). The layers vary along
+y in 2D (`256²`) and z in 3D (`64³`). On the voxel-centred scheme the
+exact continuum response is `C*_{axis,axis} = 13440/1817`, transverse
+coupling `C*_{b,axis} = 5260/1817` (`b != axis`, `b in {0, 1, 2}`), and
+zero shear. Each solve starts from a deterministic zero-mean
+global-index perturbation (zero mean along x on every `(j, k)` line so
+non-zero `k_x` modes are exercised while preserving `<eps> = E`) and
+must converge within 2000 iterations at `eta <= 1e-10`, matching the
+exact normal and transverse entries within `1e-8` relative, shears
+within `1e-9 * C*_{axis,axis}`, and `<eps>` within `1e-10`.
+
+```bash
+cmake --build build-mgis -j12 --target test_m5_rank
+for mode in --scale-2d --scale-3d; do
+  for kind in r2c c2c; do
+    for np in 1 2 4 8 16 32; do
+      OMP_NUM_THREADS=1 OMP_PROC_BIND=false mpirun -np "$np" --map-by core \
+        --bind-to core --report-bindings \
+        /usr/bin/time -f "RSS_KB %M" \
+        build-mgis/tests/test_m5_rank "$mode" "$kind"
+    done
+  done
+done
+```
+
+`LAMINATE` reports FFT kind, ranks, sample index, slowest-rank solve
+seconds, iterations, residual, normal stiffness, maximum relative error,
+and maximum absolute shear error. One Host+MGIS Release launch per
+configuration, five solves on the same cell, resetting strain, applying
+the perturbation, and clearing Anderson history before each timed solve
+(setup is untimed). Bindings and world sizes were verified on physical
+cores `0..np-1`; peak RSS is the largest rank high-water mark rounded to
+0.5 MiB. Every solve converged in exactly 44 iterations. Speedup uses
+same-grid, same-FFT median time to convergence; `Mcells/s` is
+per-iteration cell throughput (`Ncells / (s_per_iter * 1e6)`).
+
+| Grid | FFT | Ranks | Iterations | ms/solve | ms/iter | Mcells/s | Speedup | Efficiency | Peak MiB/rank |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 256² | R2C | 1 | 44 | 1026.31 | 23.33 | 2.81 | 1.00× | 100% | 73 |
+| 256² | R2C | 2 | 44 | 634.13 | 14.41 | 4.55 | 1.62× | 81% | 46.5 |
+| 256² | R2C | 4 | 44 | 327.38 | 7.44 | 8.81 | 3.13× | 78% | 32 |
+| 256² | R2C | 8 | 44 | 230.88 | 5.25 | 12.49 | 4.45× | 56% | 26 |
+| 256² | R2C | 16 | 44 | 162.35 | 3.69 | 17.76 | 6.32× | 40% | 23.5 |
+| 256² | R2C | 32 | 44 | 123.92 | 2.82 | 23.27 | 8.28× | 26% | 27 |
+| 256² | C2C | 1 | 44 | 1557.42 | 35.40 | 1.85 | 1.00× | 100% | 84 |
+| 256² | C2C | 2 | 44 | 1168.76 | 26.56 | 2.47 | 1.33× | 67% | 52.5 |
+| 256² | C2C | 4 | 44 | 586.83 | 13.34 | 4.91 | 2.65× | 66% | 35 |
+| 256² | C2C | 8 | 44 | 385.47 | 8.76 | 7.48 | 4.04× | 51% | 27.5 |
+| 256² | C2C | 16 | 44 | 294.34 | 6.69 | 9.80 | 5.29× | 33% | 25.5 |
+| 256² | C2C | 32 | 44 | 187.97 | 4.27 | 15.34 | 8.29× | 26% | 27.5 |
+| 64³ | R2C | 1 | 44 | 4608.93 | 104.75 | 2.50 | 1.00× | 100% | 244 |
+| 64³ | R2C | 2 | 44 | 3006.93 | 68.34 | 3.84 | 1.53× | 77% | 135.5 |
+| 64³ | R2C | 4 | 44 | 1615.33 | 36.71 | 7.14 | 2.85× | 71% | 77 |
+| 64³ | R2C | 8 | 44 | 1024.30 | 23.28 | 11.26 | 4.50× | 56% | 49 |
+| 64³ | R2C | 16 | 44 | 886.89 | 20.16 | 13.01 | 5.20× | 32% | 37 |
+| 64³ | R2C | 32 | 44 | 506.07 | 11.50 | 22.79 | 9.11× | 28% | 33 |
+| 64³ | C2C | 1 | 44 | 6433.33 | 146.21 | 1.79 | 1.00× | 100% | 284.5 |
+| 64³ | C2C | 2 | 44 | 5162.55 | 117.33 | 2.23 | 1.25× | 62% | 157.5 |
+| 64³ | C2C | 4 | 44 | 2901.64 | 65.95 | 3.98 | 2.22× | 55% | 88 |
+| 64³ | C2C | 8 | 44 | 1605.67 | 36.49 | 7.18 | 4.01× | 50% | 55 |
+| 64³ | C2C | 16 | 44 | 1291.91 | 29.36 | 8.93 | 4.98× | 31% | 41 |
+| 64³ | C2C | 32 | 44 | 861.54 | 19.58 | 13.39 | 7.47× | 23% | 38.5 |
+
+All 120 solves converged. Across 24 launches, maximum relative error was
+`2.262e-11` for both 2D R2C and C2C, and `7.354e-12` for both 3D R2C and
+C2C; worst absolute shear error was `1.735e-26` (2D) and `7.125e-27`
+(3D).
+
+**R2C vs C2C.** At 1 rank, C2C took `1.52×` R2C in 2D and `1.40×` in 3D,
+with peak RSS higher by 11.0 MiB (+15%) and 40.5 MiB (+17%). Across
+distributed runs the timing gap widened: C2C/R2C reached `1.84×` (2D,
+np=2), `1.79×` (2D, np=4), `1.72×` (3D, np=2), and `1.80×` (3D, np=4),
+with R2C remaining 28–46% faster and using 1.8–14.3% less peak memory
+per rank across all configurations. Distributed Host PocketFFT currently
+disables `use_reorder` only for `FftKind::R2C`, not `FftKind::C2C`, in
+`src/fft/FieldFftHostPlan.cxx`; that asymmetry is consistent with the
+wider distributed C2C/R2C gap at 2–4 ranks, though it was not isolated
+with a paired C2C probe here.
+
+**Shared-host note.** This machine is shared with other users, so the
+high-rank (16–32 core) efficiencies reflect shared-host contention and
+are not reserved-node qualification. This measures one normal column of
+linear elasticity on Host only, not MGIS/plasticity or device execution.
+
+Next, evaluate strided distributed Host C2C (with paired probes on low
+rank counts or reserved cores) if C2C performance matters, and collect
+separate single-GPU CUDA measurements. Record time per step, cells per
+second, efficiency and peak memory. Keep device measurements separate
+and never interpret shared-device MPI results as multi-GPU scaling.

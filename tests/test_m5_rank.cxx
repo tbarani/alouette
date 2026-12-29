@@ -966,15 +966,207 @@ int runAnchor(const std::filesystem::path& dir, int rank, int np) {
 }
 
 /**
- * \brief Dispatch: the np = 1 anchor (FIXTURES_SETUP) or the np > 1
- *        comparison.
+ * \brief Time a normal load across four equal mixed-Poisson-ratio layers with
+ *        known exact continuum stiffness.
+ *
+ * The four layers have equal thickness along `y` in 2D (`256^2`) and along `z`
+ * in 3D (`64^3`), matching M4's single-axis decomposition. For layers normal
+ * to `axis`, the voxel-centred scheme reproduces the continuum laminate
+ * stiffness identically: `C*_{axis,axis} = 1 / A`, `C*_{b,axis} = B / A` for
+ * the two transverse normal components `b != axis`, and zero shear stress.
+ *
+ * \param volume   Select the 3D z-split (`64^3`) rather than the 2D y-split
+ *                 (`256^2`).
+ * \param fft_kind Transform backend kind (`FftKind::R2C` or `FftKind::C2C`).
+ * \param rank     World rank.
+ * \param np       World size.
+ * \return Zero if every repeated solve converges and matches the exact
+ *         continuum stiffness within tolerance.
+ */
+int scaleLaminate(bool volume, alouette::FftKind fft_kind, int rank, int np) {
+  constexpr std::array<double, 4> kLayerMu{1.0, 2.0, 5.0, 10.0};
+  constexpr std::array<double, 4> kLayerLambda{1.5, 2.0, 7.5, 12.0};
+  constexpr double kTolerance = 1e-10;
+  constexpr double kRelTol = 1e-8;
+  constexpr double kShearTolFactor = 1e-9;
+  constexpr double kMeanStrainCheckTol = 1e-10;
+  constexpr int kMaxIterations = 2000;
+  constexpr int kSamples = 5;
+
+  double sum_inv = 0.0;
+  double sum_lam_inv = 0.0;
+  for (std::size_t m = 0; m < kLayerMu.size(); ++m) {
+    const double p = kLayerLambda[m] + 2.0 * kLayerMu[m];
+    sum_inv += 1.0 / p;
+    sum_lam_inv += kLayerLambda[m] / p;
+  }
+  const double a_mean = 0.25 * sum_inv;
+  const double b_mean = 0.25 * sum_lam_inv;
+  const double expected_normal = 1.0 / a_mean;
+  const double expected_transverse = b_mean / a_mean;
+
+  const int edge = volume ? 64 : 256;
+  if (edge % np != 0) {
+    if (rank == 0) {
+      std::fprintf(stderr, "rank count %d must divide %d\n", np, edge);
+    }
+    return 1;
+  }
+  const int slab = edge / np;
+  const int axis = volume ? 2 : 1;
+  const double length = static_cast<double>(edge);
+  const alouette::SpectralGrid grid(edge, edge, volume ? edge : 1, length,
+                                    length, volume ? length : 1.0);
+
+  // IsotropicLaw borrows both fields by reference; declare before cell.
+  alouette::Field<double> lambda("laminate_lambda", edge,
+                                 volume ? edge : slab, volume ? slab : 1);
+  alouette::Field<double> mu("laminate_mu", edge,
+                             volume ? edge : slab, volume ? slab : 1);
+  for (int k = 0; k < lambda.extent(2); ++k) {
+    for (int j = 0; j < lambda.extent(1); ++j) {
+      const int plane = rank * slab + (volume ? k : j);
+      const std::size_t layer =
+          static_cast<std::size_t>(plane) * kLayerMu.size() /
+          static_cast<std::size_t>(edge);
+      const double lam_val = kLayerLambda[layer];
+      const double mu_val = kLayerMu[layer];
+      for (int i = 0; i < edge; ++i) {
+        lambda.host(i, j, k) = lam_val;
+        mu.host(i, j, k) = mu_val;
+      }
+    }
+  }
+
+  alouette::homogenization::mechanics::MechanicsCell cell(
+      grid, alouette::Runtime::mpiComm(), lambda, mu,
+      alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1,
+      alouette::homogenization::mechanics::kAutoMidpoint,
+      alouette::homogenization::mechanics::kAutoMidpoint,
+      /*use_anderson=*/true, fft_kind);
+
+  const std::array<int, 3> expected_low{0, volume ? 0 : rank * slab,
+                                        volume ? rank * slab : 0};
+  const std::array<int, 3> actual_low = cell.localLow();
+  if (actual_low != expected_low) {
+    std::fprintf(stderr,
+                 "FAIL: rank %d: unexpected localLow (%d,%d,%d), expected "
+                 "(%d,%d,%d)\n",
+                 rank, actual_low[0], actual_low[1], actual_low[2],
+                 expected_low[0], expected_low[1], expected_low[2]);
+    return 1;
+  }
+
+  std::array<double, alouette::homogenization::mechanics::kSymComponents> load{};
+  load[static_cast<std::size_t>(axis)] = 1.0;
+  const char* kind_label = (fft_kind == alouette::FftKind::R2C) ? "r2c" : "c2c";
+
+  for (int sample = 0; sample < kSamples; ++sample) {
+    cell.setAppliedStrain(load);
+    // Deterministic zero-mean global-index perturbation (exact zero mean along
+    // x on every (j, k) line) so non-zero k_x modes are exercised and R2C vs
+    // C2C differ genuinely across all active axes.
+    const double inv_edge = m5ref::kTwoPi / static_cast<double>(edge);
+    for (int a = 0; a < alouette::homogenization::mechanics::kSymComponents;
+         ++a) {
+      alouette::Field<double>& eps = cell.strain(a);
+      const double phase = static_cast<double>(a) * m5ref::kNoisePhaseStep;
+      for (int k = 0; k < eps.extent(2); ++k) {
+        const int gk = volume ? (rank * slab + k) : 0;
+        const double ck =
+            volume ? std::cos(inv_edge * static_cast<double>(gk)) : 1.0;
+        for (int j = 0; j < eps.extent(1); ++j) {
+          const int gj = volume ? j : (rank * slab + j);
+          const double cjk =
+              std::cos(inv_edge * static_cast<double>(gj)) * ck;
+          for (int i = 0; i < eps.extent(0); ++i) {
+            eps.host(i, j, k) +=
+                m5ref::kNoiseAmplitude *
+                std::sin(inv_edge * static_cast<double>(i) + phase) * cjk;
+          }
+        }
+      }
+    }
+    MPI_Barrier(MPI_COMM_WORLD);
+    const double start = MPI_Wtime();
+    const bool converged = cell.solve(kMaxIterations, kTolerance);
+    const double elapsed = MPI_Wtime() - start;
+    double slowest = 0.0;
+    MPI_Reduce(&elapsed, &slowest, 1, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
+
+    bool ok = converged;
+    double max_rel_err = 0.0;
+    double max_shear_abs = 0.0;
+    const double c_normal = cell.meanStress(axis);
+    if (!std::isfinite(c_normal)) {
+      ok = false;
+    } else {
+      const double rel =
+          std::abs(c_normal - expected_normal) / expected_normal;
+      max_rel_err = std::max(max_rel_err, rel);
+      if (rel > kRelTol) {
+        ok = false;
+      }
+    }
+    for (int b = 0; b < 3; ++b) {
+      if (b == axis) {
+        continue;
+      }
+      const double c_trans = cell.meanStress(b);
+      if (!std::isfinite(c_trans)) {
+        ok = false;
+      } else {
+        const double rel =
+            std::abs(c_trans - expected_transverse) / expected_transverse;
+        max_rel_err = std::max(max_rel_err, rel);
+        if (rel > kRelTol) {
+          ok = false;
+        }
+      }
+    }
+    for (int s = 3; s < alouette::homogenization::mechanics::kSymComponents;
+         ++s) {
+      const double c_shear = cell.meanStress(s);
+      if (!std::isfinite(c_shear)) {
+        ok = false;
+      } else {
+        const double abs_err = std::abs(c_shear);
+        max_shear_abs = std::max(max_shear_abs, abs_err);
+        if (abs_err > kShearTolFactor * expected_normal) {
+          ok = false;
+        }
+      }
+    }
+    for (int a = 0; a < alouette::homogenization::mechanics::kSymComponents;
+         ++a) {
+      const double eps_a = cell.meanStrain(a);
+      if (!std::isfinite(eps_a) ||
+          std::abs(eps_a - load[static_cast<std::size_t>(a)]) >
+              kMeanStrainCheckTol) {
+        ok = false;
+      }
+    }
+
+    if (rank == 0) {
+      std::printf("LAMINATE %s %d %d %.9f %d %.9e %.17g %.3e %.3e\n",
+                  kind_label, np, sample, slowest, cell.iterations(),
+                  cell.residual(), c_normal, max_rel_err, max_shear_abs);
+    }
+    if (!ok) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/**
+ * \brief Dispatch the anchor, comparison, or optional laminate timing modes.
  *
  * `--anchor` is optional: the ctest wiring of this trio passes only the
  * output directory, so np = 1 IS the anchor mode. An explicit `--anchor` at
  * np > 1 is refused by runAnchor rather than mislabelling its output.
  *
- * \param argc The process' argument count (argv[1] is the output directory,
- *             argv[2], when present, must be --anchor).
+ * \param argc The process' argument count.
  * \param argv The process' argument vector.
  * \return 0 on success, non-zero on a failure or a misuse of the modes.
  */
@@ -984,8 +1176,37 @@ int run(int argc, char** argv) {
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
+  if (argc >= 2 && (std::strcmp(argv[1], "--scale-2d") == 0 ||
+                    std::strcmp(argv[1], "--scale-3d") == 0)) {
+    const bool volume = (std::strcmp(argv[1], "--scale-3d") == 0);
+    alouette::FftKind fft_kind = alouette::FftKind::R2C;
+    if (argc == 3) {
+      if (std::strcmp(argv[2], "r2c") == 0) {
+        fft_kind = alouette::FftKind::R2C;
+      } else if (std::strcmp(argv[2], "c2c") == 0) {
+        fft_kind = alouette::FftKind::C2C;
+      } else {
+        if (rank == 0) {
+          std::fprintf(stderr,
+                       "FAIL: unknown FFT kind '%s' (expected 'r2c' or "
+                       "'c2c')\n",
+                       argv[2]);
+        }
+        return 1;
+      }
+    } else if (argc > 3) {
+      if (rank == 0) {
+        std::fprintf(stderr,
+                     "usage: test_m5_rank --scale-2d|--scale-3d [r2c|c2c]\n");
+      }
+      return 1;
+    }
+    return scaleLaminate(volume, fft_kind, rank, np);
+  }
+
   const char* usage =
       "usage: test_m5_rank <out_dir> [--anchor]\n"
+      "       test_m5_rank --scale-2d|--scale-3d [r2c|c2c]\n"
       "  <out_dir>   directory shared by the np=1 anchor and the mpirun "
       "entries\n"
       "  --anchor    np=1 only: write strain_<load>_<comp>.bin and "
