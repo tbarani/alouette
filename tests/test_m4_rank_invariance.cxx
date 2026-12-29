@@ -829,10 +829,61 @@ int runAnchor(const std::filesystem::path& dir, int rank, int np) {
 }
 
 /**
- * \brief Dispatch: `--anchor` (np=1, FIXTURES_SETUP) or the np>1 comparison.
+ * \brief Time a normal load across four equal layers with known series conductivity.
+ * \param volume Select the 3D z split rather than the 2D y split.
+ * \param rank World rank.
+ * \param np World size.
+ * \return Zero if every repeated solve converges to the harmonic mean.
+ */
+int scaleLaminate(bool volume, int rank, int np) {
+  constexpr std::array conductivity{1.0, 4.0, 10.0, 100.0};
+  constexpr double expected = 4.0 / (1.0 + 0.25 + 0.1 + 0.01);
+  constexpr double tolerance = 1e-10;
+  constexpr int max_iterations = 2000;
+  const int edge = volume ? 64 : 256;
+  if (edge % np != 0) {
+    if (rank == 0) std::fprintf(stderr, "rank count must divide %d\n", edge);
+    return 1;
+  }
+  const int slab = edge / np;
+  const int axis = volume ? 2 : 1;
+  const double length = edge;
+  const alouette::SpectralGrid grid(edge, edge, volume ? edge : 1, length, length,
+                                    volume ? length : 1.0);
+  alouette::Field<double> lambda("laminate", edge, volume ? edge : slab, volume ? slab : 1);
+  for (int k = 0; k < lambda.extent(2); ++k) {
+    for (int j = 0; j < lambda.extent(1); ++j) {
+      const int plane = rank * slab + (volume ? k : j);
+      const double value = conductivity[plane * conductivity.size() / edge];
+      for (int i = 0; i < edge; ++i) lambda.host(i, j, k) = value;
+    }
+  }
+  alouette::homogenization::thermal::ThermalCell cell(
+      grid, alouette::Runtime::mpiComm(), lambda);
+  std::array<double, 3> load{};
+  load[axis] = 1.0;
+  for (int sample = 0; sample < 5; ++sample) {
+    cell.setAppliedGradient(load);
+    MPI_Barrier(MPI_COMM_WORLD);
+    const double start = MPI_Wtime();
+    const bool converged = cell.solve(max_iterations, tolerance);
+    const double elapsed = MPI_Wtime() - start;
+    double slowest = 0.0;
+    MPI_Reduce(&elapsed, &slowest, 1, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
+    const double result = cell.effective(axis, axis);
+    if (rank == 0)
+      std::printf("LAMINATE %d %d %.9f %d %.9e %.17g\n", np, sample, slowest,
+                  cell.iterations(), cell.residual(), result);
+    if (!converged || !std::isfinite(result) || std::abs(result - expected) > 1e-8 * expected)
+      return 1;
+  }
+  return 0;
+}
+
+/**
+ * \brief Dispatch the anchor, comparison or optional laminate timing modes.
  *
- * \param argc The process' argument count (argv[1] is the output directory,
- *             argv[2], when present, must be --anchor).
+ * \param argc The process' argument count.
  * \param argv The process' argument vector.
  * \return 0 on success, non-zero on a failure or a misuse of the modes.
  */
@@ -842,8 +893,14 @@ int run(int argc, char** argv) {
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
+  if (argc == 2 && std::strcmp(argv[1], "--scale-2d") == 0)
+    return scaleLaminate(false, rank, np);
+  if (argc == 2 && std::strcmp(argv[1], "--scale-3d") == 0)
+    return scaleLaminate(true, rank, np);
+
   const char* usage =
       "usage: test_m4_rank_invariance <out_dir> [--anchor]\n"
+      "       test_m4_rank_invariance --scale-2d|--scale-3d\n"
       "  <out_dir>   directory shared by the np=1 anchor and the mpirun "
       "entries\n"
       "  --anchor    np=1 only: write eps0.bin, eps1.bin, lambda_star.txt\n";

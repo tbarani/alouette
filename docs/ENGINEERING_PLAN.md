@@ -483,7 +483,53 @@ all 30 distributed launches. The largest absolute energy discrepancy
 was `5.69e-14` or less on both grids. These shared-host observations
 check decomposition invariance, not physical validation.
 
-Next cover homogenization;
+#### Wave 4: M4 thermal homogenization
+
+The optional `test_m4_rank_invariance` scaling modes apply a unit gradient
+normal to four equal layers of conductivity 1, 4, 10 and 100. The layers
+vary along y in 2D and z in 3D. With harmonic face conductivities the
+series answer is exactly `4 / (1 + 1/4 + 1/10 + 1/100) = 50/17`.
+Each solve must converge within 2000 iterations at `eta <= 1e-10` and
+match that conductivity within `1e-8` relative.
+
+```bash
+cmake --build build-mgis -j12 --target test_m4_rank_invariance
+for mode in --scale-2d --scale-3d; do
+  for np in 1 2 4 8 16 32; do
+    OMP_NUM_THREADS=1 OMP_PROC_BIND=false mpirun -np "$np" --map-by core \
+      --bind-to core --report-bindings \
+      build-mgis/tests/test_m4_rank_invariance "$mode"
+  done
+done
+```
+
+`LAMINATE` reports ranks, sample index, slowest-rank solve seconds,
+iterations, residual and effective conductivity. One Host+MGIS launch
+per configuration, five solves on the same cell, resetting gradient
+and Anderson history before each timed solve. Bindings and world sizes
+verified; peak RSS is the largest rank high-water mark. Speedup uses
+median time to convergence, **not** a fixed iteration count.
+
+| Grid | Ranks | Iterations | ms/solve | Speedup | Efficiency | Peak MiB/rank |
+|---|---:|---:|---:|---:|---:|---:|
+| 256² | 1 | 76 | 654.99 | 1.00× | 100% | 37.5 |
+| 256² | 2 | 75 | 401.95 | 1.63× | 82% | 28.5 |
+| 256² | 4 | 79 | 227.67 | 2.88× | 72% | 23 |
+| 256² | 8 | 78 | 138.75 | 4.72× | 59% | 21 |
+| 256² | 16 | 75 | 84.19 | 7.78× | 49% | 21 |
+| 256² | 32 | 76 | 74.01 | 8.85× | 28% | 25.5 |
+| 64³ | 1 | 83 | 4901.41 | 1.00× | 100% | 147.5 |
+| 64³ | 2 | 81 | 3157.34 | 1.55× | 78% | 86.5 |
+| 64³ | 4 | 85 | 1779.57 | 2.75× | 69% | 52.5 |
+| 64³ | 8 | 85 | 1114.48 | 4.40× | 55% | 36.5 |
+| 64³ | 16 | 81 | 830.15 | 5.90× | 37% | 31 |
+| 64³ | 32 | 77 | 405.12 | 12.10× | 38% | 29.5 |
+
+All 60 solves converged. The maximum relative error was below `4.49e-11`
+in 2D and `2.60e-11` in 3D. This checks one thermal tensor column on a
+shared host, not arbitrary microstructures or mechanical homogenization.
+
+Next cover mechanical homogenization;
 compare R2C and C2C separately. Record time per step, cells per second,
 efficiency and peak memory. Keep device measurements separate and never
 interpret shared-device MPI results as multi-GPU scaling.
