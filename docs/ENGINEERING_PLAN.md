@@ -436,7 +436,54 @@ maximum absolute difference was zero at every rank count. Extending the
 Host gradient accumulator alone did not reduce the worst discrepancy;
 that experiment was reverted. The energy discrepancy remains open.
 
-Next cover multiphase and homogenization;
+#### Wave 4: five-field multiphase Host baseline
+
+The fission-gas rank-invariance worker now accepts optional scaling modes.
+Use a fresh writable anchor directory shared by all ranks and run one
+rank first for each shape:
+
+```bash
+cmake --build build-mgis -j12 --target test_fission_gas_rank_invariance
+anchor=$(mktemp -d)
+for mode in --scale-2d --scale-3d; do
+  for np in 1 2 4 8 16 32; do
+    OMP_NUM_THREADS=1 OMP_PROC_BIND=false mpirun -np "$np" --map-by core \
+      --bind-to core --report-bindings \
+      build-mgis/tests/test_fission_gas_rank_invariance "$anchor" "$mode"
+  done
+done
+```
+
+Three order parameters plus gas and vacancy concentrations use the
+rank-invariance test's parameters and global-index initial conditions.
+Active-axis spacing is `2π/32`, `dt=0.01`. `SECONDS_PER_STEP` reports
+world size and the median of five four-step windows (maximum rank time
+per window divided by four). Checkpoint I/O and comparisons are untimed.
+Three launches per case, reversing order in round two, with verified
+bindings. Peak RSS includes verification: distributed runs allocate a
+second solver to load the serial checkpoint, unlike the one-rank writer.
+
+| Grid | Ranks | ms/step | Mcells/s | Speedup | Efficiency | Peak MiB/rank |
+|---|---:|---:|---:|---:|---:|---:|
+| 256² | 1 | 25.384 | 2.58 | 1.00× | 100% | 56.5 |
+| 256² | 2 | 17.888 | 3.66 | 1.42× | 71% | 60.5 |
+| 256² | 4 | 9.832 | 6.67 | 2.58× | 65% | 41.5 |
+| 256² | 8 | 6.611 | 9.91 | 3.84× | 48% | 33.5 |
+| 256² | 16 | 4.521 | 14.50 | 5.62× | 35% | 30.5 |
+| 256² | 32 | 4.770 | 13.74 | 5.32× | 17% | 33.5 |
+| 64³ | 1 | 133.008 | 1.97 | 1.00× | 100% | 176 |
+| 64³ | 2 | 105.241 | 2.49 | 1.26× | 63% | 186 |
+| 64³ | 4 | 53.014 | 4.95 | 2.51× | 63% | 105.5 |
+| 64³ | 8 | 30.798 | 8.51 | 4.32× | 54% | 66.5 |
+| 64³ | 16 | 23.310 | 11.25 | 5.71× | 36% | 48 |
+| 64³ | 32 | 15.843 | 16.55 | 8.40× | 26% | 41.5 |
+
+All five final fields matched the serial checkpoints bit for bit in
+all 30 distributed launches. The largest absolute energy discrepancy
+was `5.69e-14` or less on both grids. These shared-host observations
+check decomposition invariance, not physical validation.
+
+Next cover homogenization;
 compare R2C and C2C separately. Record time per step, cells per second,
 efficiency and peak memory. Keep device measurements separate and never
 interpret shared-device MPI results as multi-GPU scaling.
