@@ -6,9 +6,6 @@ The [examples](../examples/README.md) contain runnable inputs. The
 [implementation guide](IMPLEMENTATION.md) and [contributor notes](../AGENTS.md)
 cover extending and testing the code.
 
-The [engineering consolidation plan](ENGINEERING_PLAN.md) tracks the
-repository audit, open findings and criteria for closing them.
-
 ## Current scope and evidence
 
 | Area | Current scope | Evidence and remaining limits |
