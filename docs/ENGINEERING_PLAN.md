@@ -780,5 +780,50 @@ includes the untimed post-loop Host verification solver loaded from
 **Qualification boundary.** These are single-GPU (`np=1`) measurements
 on an entry-level 31 W T400 (`sm_75`) inside a shared host. No
 multi-GPU scaling was measured on this single-GPU machine; shared-device
-MPI runs are never interpreted as multi-GPU scaling. Next: Wave 5
-architecture review.
+MPI runs are never interpreted as multi-GPU scaling.
+
+## Wave 5 architecture review
+
+Reviewed all five target areas against private duplication, ownership
+clarity, and strict boundary preservation. Extracted only where
+duplicated behavior or ownership ambiguity was demonstrated; **zero
+public headers** under `include/alouette/` were modified.
+
+| Area | Files reviewed | Disposition | Summary |
+|---|---|---|---|
+| Shared HDF5 helpers | `src/core/Hdf5Support.h`, `src/io/Checkpoint.cxx`, `src/io/xdmf.cxx`, `src/materials/MgisLawStateIo.cxx`, `src/problems/PostProcessing.cxx` | Extracted | Added `isContiguousSlab3d`, `selectSlab3d`, `makeNoFillDatasetCreatePlist`, and `collectiveRenameTempFile` to `Hdf5Support.h`; migrated all four callers and the remaining DXPL sites in `Checkpoint.cxx` (3) and `xdmf.cxx` (1) to `makeDataTransferPlist`. Preserved exact error prefixes and atomic rank-0 rename semantics (adding exception safety in `saveFieldStateH5`). |
+| Integrator workspaces | `src/time/DeviceStep.h`, `src/time/StabilizedSemiImplicit.cxx`, `src/time/AdamsBashforthMoulton.cxx` | Extracted | Moved the ABM corrector spectral source cache from the global static mutex map and thread-local pointers into `StepOpsBase::abm_source_cache` for RAII lifetime (automatically released before Kokkos teardown). Kept `StepOpsRegistryState` intact so `StabilizedSemiImplicit.h` stays unchanged. |
+| CLI parsing | `src/cli/PeriodicRunner.h/.cxx`, `src/cli/main.cxx`, `src/cli/fission_gas_run.cxx`, `src/cli/sim_run.cxx` | Extracted | Added `PeriodicCliOptions` and `tryParsePeriodicFlag` covering the nine shared periodic flags (`--steps`, `--dt`, `--out`, `--snapshot-every`, `--restart`, `--checkpoint`, `--checkpoint-every`, `--format`, `--fft`). Preserved strict defaults, usage output, and command-specific flags. |
+| Resolver passes | `src/equations/EquationResolver.cxx` | No change | Already cleanly partitioned by resolution pass with shared helpers (`resolveScalarRef`, `appendToGroup`, `bindScalarExpr`, `bindGrandPotential`); extraction would add indirection without reducing duplication. |
+| FFT plans | `src/fft/FieldFft.cxx`, `src/fft/FieldFftHostPlan.cxx`, `src/fft/HeffteBackend.cxx`, `src/homogenization/CellFft.h/.cxx` | No change | Single polymorphic `FieldFft` implementation, thin `CellFft` wrapper, shared `PencilBoxes`, and required NVCC `--host-only` isolation on `FieldFftHostPlan.cxx` / `HeffteBackend.cxx`. |
+
+**CLI restart-permission matrix (preserved unchanged):**
+
+| Command | `--restart` | Override flags |
+|---|---|---|
+| `phase_field_run` (`src/cli/main.cxx`) | Supported (whole-state checkpoint) | `--restart-allow-timestep-change`, `--restart-allow-unverified-integration` (rejected without `--restart`) |
+| `fission_gas_run` (`src/cli/fission_gas_run.cxx`) | Supported (strict whole-state checkpoint) | None |
+| `alouette run` (`src/cli/sim_run.cxx`) | Supported (`equationProblemIdentity` for single assembled problem or `loadFieldStateH5`) | None |
+
+**Boundary & regression verification:**
+- `git diff include/` is empty; `git ls-files '*.cpp' '*.hpp'` is empty;
+  zero `pybind11` includes outside `src/python/`; zero
+  `HeffteBackend.h` includes in `src/python/`; GPU vendor headers stay
+  confined to `src/core/DeviceRuntime.cxx`, `src/fft/BatchedR2C.cxx`,
+  and `src/fft/FieldFft.cxx`; zero module-DAG include violations across
+  `include/alouette/` and `src/`.
+- `build-mgis` (CPU+MGIS Release): full rebuild passed; **26/26** serial
+  (31.87 s, including `fission_gas.codegen_baseline`, `eq.cli`,
+  `wave4.run_cli`, `cli.contract`) and **22/22** MPI (22.94 s,
+  including `phase3.abm_checkpoint_mpi`, `eq.problem_restart_mpi`,
+  `wave3.problems_coupling_mpi`).
+- `build-gpu` (CUDA Release, `sm_75`): rebuilt affected targets;
+  **31/31** passed (73.67 s, including `gpu.abm*`, `gpu.fission_io*`,
+  `gpu.restart*`, `eq.problem_restart_device*`, `eq.cli`,
+  `fission_gas.cli`, `wave3.problems_coupling*`, and checkpoint tests)
+  with **0** `Kokkos::Cuda::initialize WARNING` lines.
+- `./scripts/check_docs.sh`: `PASS: doxygen is warning-clean (1.9.1)`.
+
+Next: Wave 6 qualification (evidence matrix across clean builds,
+installation / `sloth_field.cxx`, Python, and separate Host /
+Host+MGIS / CUDA suites).

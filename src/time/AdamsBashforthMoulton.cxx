@@ -23,23 +23,16 @@
 
 namespace alouette {
 
-namespace detail {
-/// \cond INTERNAL
-void beginAbmSourceCache(const StabilizedSemiImplicit* solver, double t);
-void endAbmSourceCache() noexcept;
-/// \endcond
-}  // namespace detail
-
 namespace {
 
 struct SourceCacheGuard {
-  bool active = false;
-  SourceCacheGuard(bool enable, const StabilizedSemiImplicit* solver, double t)
-      : active(enable) {
-    if (active) detail::beginAbmSourceCache(solver, t);
+  detail::StepOpsBase* ops = nullptr;
+  SourceCacheGuard(bool enable, detail::StepOpsBase* step_ops, double t)
+      : ops(enable ? step_ops : nullptr) {
+    if (ops != nullptr) ops->beginAbmSourceCache(t);
   }
   ~SourceCacheGuard() {
-    if (active) detail::endAbmSourceCache();
+    if (ops != nullptr) ops->endAbmSourceCache();
   }
   SourceCacheGuard(const SourceCacheGuard&) = delete;
   SourceCacheGuard& operator=(const SourceCacheGuard&) = delete;
@@ -492,7 +485,7 @@ void AdamsBashforthMoulton::applyUpdate(double h, double t) {
   // re-apply the update from u^n with the AM weights. The source is evaluated
   // at the stage END t + h -- NOT at time_ + h, which coincides with it only
   // during the first substep of a step() (audit F06).
-  SourceCacheGuard source_cache(corr_steps_ >= 2 && model_->hasSource(), this, t + h);
+  SourceCacheGuard source_cache(corr_steps_ >= 2 && model_->hasSource(), ops, t + h);
   for (int it = 0; it < corr_steps_; ++it) {
     computeNhat(t + h);
 

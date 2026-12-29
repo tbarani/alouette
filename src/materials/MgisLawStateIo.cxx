@@ -183,9 +183,6 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
   const hsize_t mdims[3] = {static_cast<hsize_t>(nz_),
                             static_cast<hsize_t>(ny_),
                             static_cast<hsize_t>(nx_)};
-  const hsize_t start[3] = {static_cast<hsize_t>(grid.oz0),
-                            static_cast<hsize_t>(grid.oy0),
-                            static_cast<hsize_t>(grid.ox0)};
 
   H5Id fspace;
   H5Id mspace;
@@ -197,9 +194,9 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
     mspace = H5Id(
         requireH5(H5Screate_simple(3, mdims, nullptr), "create memory space"),
         H5Sclose);
-    checkH5(H5Sselect_hyperslab(fspace.get(), H5S_SELECT_SET, start, nullptr,
-                                 mdims, nullptr),
-             "select hyperslab");
+    core::h5::selectSlab3d(fspace.get(), grid.ox0, grid.oy0, grid.oz0,
+                           nx_, ny_, nz_, kH5Prefix, "select empty hyperslab",
+                           "select hyperslab");
     dxpl = makeDataTransferPlist(comm_size, kH5Prefix, "create transfer list",
                                  "enable collective transfer");
   });
@@ -231,32 +228,8 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
 
   core::collectiveGuard(opaque_comm, "MgisLaw::saveState",
                          [&] { file.close(kH5Prefix, "close checkpoint file"); });
-  MPI_Barrier(comm);
-
-  int rank = 0;
-  MPI_Comm_rank(comm, &rank);
-  bool renamed = true;
-  std::string rename_error;
-  try {
-    if (rank == 0) {
-      std::error_code ec;
-      std::filesystem::rename(tmp, path, ec);
-      if (ec) {
-        renamed = false;
-        rename_error = "MgisLaw::saveState: cannot rename " + tmp + " to " +
-                       path + ": " + ec.message();
-      }
-    }
-  } catch (const std::exception& error) {
-    renamed = false;
-    rename_error =
-        std::string("MgisLaw::saveState: rename failed: ") + error.what();
-  }
-  const std::string rename_fail =
-      core::collectiveFailure(renamed, rename_error, opaque_comm);
-  if (!rename_fail.empty()) {
-    throw std::runtime_error(rename_fail);
-  }
+  core::h5::collectiveRenameTempFile(comm, opaque_comm, comm_size, tmp, path,
+                                     "MgisLaw::saveState");
 }
 
 void MgisLaw::loadState(const std::string& path, const SpectralGrid& grid,
@@ -378,9 +351,6 @@ void MgisLaw::loadState(const std::string& path, const SpectralGrid& grid,
   const hsize_t mdims[3] = {static_cast<hsize_t>(nz_),
                             static_cast<hsize_t>(ny_),
                             static_cast<hsize_t>(nx_)};
-  const hsize_t start[3] = {static_cast<hsize_t>(grid.oz0),
-                            static_cast<hsize_t>(grid.oy0),
-                            static_cast<hsize_t>(grid.ox0)};
 
   H5Id mspace;
   H5Id dxpl;
@@ -419,9 +389,9 @@ void MgisLaw::loadState(const std::string& path, const SpectralGrid& grid,
             H5Sclose);
         validateDatasetSpace3d(fspace.get(), dname, grid.Nx, grid.Ny,
                                   grid.Nz);
-        checkH5(H5Sselect_hyperslab(fspace.get(), H5S_SELECT_SET, start,
-                                     nullptr, mdims, nullptr),
-                 "select hyperslab");
+        core::h5::selectSlab3d(fspace.get(), grid.ox0, grid.oy0, grid.oz0,
+                               nx_, ny_, nz_, kH5Prefix,
+                               "select empty hyperslab", "select hyperslab");
       });
       const herr_t read_status =
           H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),

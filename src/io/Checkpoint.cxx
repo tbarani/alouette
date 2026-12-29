@@ -90,16 +90,8 @@ int commSize(MPI_Comm comm) {
 }
 
 bool isContiguousSlab(const OutputGrid& grid, int lnx, int lny, int lnz) {
-  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
-    return true;
-  }
-  if (lnz == 1 && lny == 1) {
-    return true;
-  }
-  if (lnz == 1 && lnx == grid.global_nx) {
-    return true;
-  }
-  return lnx == grid.global_nx && lny == grid.global_ny;
+  return core::h5::isContiguousSlab3d(grid.global_nx, grid.global_ny, lnx, lny,
+                                     lnz);
 }
 
 void checkClose(const char* what, double got, double want) {
@@ -138,19 +130,8 @@ H5Id slabMemorySpace(int lnx, int lny, int lnz) {
 
 void selectSlab(hid_t fspace, const OutputGrid& grid, int lnx, int lny,
                  int lnz) {
-  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
-    check(H5Sselect_none(fspace), "select nothing");
-    return;
-  }
-  const hsize_t start[3] = {static_cast<hsize_t>(grid.local_z0),
-                            static_cast<hsize_t>(grid.local_y0),
-                            static_cast<hsize_t>(grid.local_x0)};
-  const hsize_t count[3] = {static_cast<hsize_t>(lnz),
-                            static_cast<hsize_t>(lny),
-                            static_cast<hsize_t>(lnx)};
-  check(H5Sselect_hyperslab(fspace, H5S_SELECT_SET, start, nullptr, count,
-                            nullptr),
-        "select the slab");
+  core::h5::selectSlab3d(fspace, grid.local_x0, grid.local_y0, grid.local_z0,
+                         lnx, lny, lnz, kH5Prefix);
 }
 
 void validateIntegration(const CheckpointIntegration& data) {
@@ -402,24 +383,11 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
     mspace = slabMemorySpace(lnx, lny, lnz);
     selectSlab(fspace.get(), grid, lnx, lny, lnz);
 
-    dcpl = H5Id(
-        require(H5Pcreate(H5P_DATASET_CREATE),
-                "create a dataset-creation list"),
-        H5Pclose);
-    check(H5Pset_fill_time(dcpl.get(), H5D_FILL_TIME_NEVER),
-          "disable dataset fill-value initialization");
-
-    if (comm_size <= 1) {
-      dxpl = H5Id(H5P_DEFAULT, nullptr);
-    } else {
-      dxpl = H5Id(
-          require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
-          H5Pclose);
-      check(H5Pset_dxpl_mpio(dxpl.get(), all_contiguous
-                                             ? H5FD_MPIO_INDEPENDENT
-                                             : H5FD_MPIO_COLLECTIVE),
-            "configure parallel transfer mode");
-    }
+    dcpl = core::h5::makeNoFillDatasetCreatePlist(kH5Prefix);
+    dxpl = core::h5::makeDataTransferPlist(
+        comm_size, kH5Prefix, "create a transfer list",
+        "configure parallel transfer mode",
+        all_contiguous ? H5FD_MPIO_INDEPENDENT : H5FD_MPIO_COLLECTIVE);
   });
 
   const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
@@ -469,34 +437,8 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
   core::collectiveGuard(opaque_comm, "writeCheckpoint",
                          [&] { file.close(kH5Prefix, "close the checkpoint file"); });
 
-  if (comm_size > 1) {
-    MPI_Barrier(comm);
-  }
-
-  int rank = 0;
-  MPI_Comm_rank(comm, &rank);
-  bool renamed = true;
-  std::string rename_error;
-  try {
-    if (rank == 0) {
-      std::error_code ec;
-      std::filesystem::rename(tmp, path, ec);
-      if (ec) {
-        renamed = false;
-        rename_error = "writeCheckpoint: cannot rename " + tmp + " to " +
-                       path + ": " + ec.message();
-      }
-    }
-  } catch (const std::exception& error) {
-    renamed = false;
-    rename_error =
-        std::string("writeCheckpoint: the rename failed: ") + error.what();
-  }
-  const std::string rename_failure =
-      core::collectiveFailure(renamed, rename_error, opaque_comm);
-  if (!rename_failure.empty()) {
-    throw std::runtime_error(rename_failure);
-  }
+  core::h5::collectiveRenameTempFile(comm, opaque_comm, comm_size, tmp, path,
+                                     "writeCheckpoint");
 }
 
 CheckpointHistoryPayload readAbmHistoryDatasets(
@@ -532,15 +474,9 @@ CheckpointHistoryPayload readAbmHistoryDatasets(
       static_cast<std::size_t>(info.n_fields);
   core::collectiveGuard(opaque_comm, "readCheckpoint ABM history", [&] {
     mspace = slabMemorySpace(lnx, lny, lnz);
-    if (comm_size <= 1) {
-      dxpl = H5Id(H5P_DEFAULT, nullptr);
-    } else {
-      dxpl = H5Id(
-          require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
-          H5Pclose);
-      check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_INDEPENDENT),
-            "enable independent parallel transfer");
-    }
+    dxpl = core::h5::makeDataTransferPlist(
+        comm_size, kH5Prefix, "create a transfer list",
+        "enable independent parallel transfer", H5FD_MPIO_INDEPENDENT);
     payload.real_slots.reserve(total_slots);
     for (int s = 0; s < info.abm_hist_len; ++s) {
       for (int a = 0; a < info.n_fields; ++a) {
@@ -816,15 +752,9 @@ CheckpointInfo readCheckpoint(const std::string& path, const OutputGrid& grid,
   std::vector<std::vector<double>> staging;
   core::collectiveGuard(opaque_comm, "readCheckpoint", [&] {
     mspace = slabMemorySpace(lnx, lny, lnz);
-    if (comm_size <= 1) {
-      dxpl = H5Id(H5P_DEFAULT, nullptr);
-    } else {
-      dxpl = H5Id(
-          require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
-          H5Pclose);
-      check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_INDEPENDENT),
-            "enable independent parallel transfer");
-    }
+    dxpl = core::h5::makeDataTransferPlist(
+        comm_size, kH5Prefix, "create a transfer list",
+        "enable independent parallel transfer", H5FD_MPIO_INDEPENDENT);
     // ---- stage every dataset in buffers WE own, then commit (audit F09) ---
     staging.assign(static_cast<std::size_t>(info.n_fields),
                    std::vector<double>(slab_cells, 0.0));

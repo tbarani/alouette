@@ -122,19 +122,9 @@ H5Id slabMemorySpace(int lnx, int lny, int lnz) {
 }
 
 void selectSlab(hid_t fspace, const CoefficientGrid& g) {
-  if (g.local_nx <= 0 || g.local_ny <= 0 || g.local_nz <= 0) {
-    h5Check(H5Sselect_none(fspace), "select empty hyperslab");
-    return;
-  }
-  const hsize_t start[3] = {static_cast<hsize_t>(g.oz0),
-                            static_cast<hsize_t>(g.oy0),
-                            static_cast<hsize_t>(g.ox0)};
-  const hsize_t count[3] = {static_cast<hsize_t>(g.local_nz),
-                            static_cast<hsize_t>(g.local_ny),
-                            static_cast<hsize_t>(g.local_nx)};
-  h5Check(H5Sselect_hyperslab(fspace, H5S_SELECT_SET, start, nullptr, count,
-                               nullptr),
-           "select hyperslab");
+  core::h5::selectSlab3d(fspace, g.ox0, g.oy0, g.oz0, g.local_nx, g.local_ny,
+                         g.local_nz, kH5Prefix, "select empty hyperslab",
+                         "select hyperslab");
 }
 
 OutputGrid outputGridFromCoeff(const CoefficientGrid& g) {
@@ -411,23 +401,8 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
     fapl.close(kH5Prefix, "close file access list");
   });
 
-  MPI_Barrier(comm);
-  bool rename_ok = true;
-  std::string rename_msg;
-  if (rank == 0) {
-    std::error_code ec;
-    std::filesystem::rename(tmp_path, path, ec);
-    if (ec) {
-      rename_ok = false;
-      rename_msg = "saveFieldStateH5: failed to rename '" + tmp_path +
-                   "' to '" + path + "': " + ec.message();
-    }
-  }
-  const std::string rename_failure =
-      core::collectiveFailure(rename_ok, rename_msg, opaque_comm);
-  if (!rename_failure.empty()) {
-    throw std::runtime_error(rename_failure);
-  }
+  core::h5::collectiveRenameTempFile(comm, opaque_comm, comm_size, tmp_path,
+                                     path, "saveFieldStateH5");
 }
 
 FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
