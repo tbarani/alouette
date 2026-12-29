@@ -263,11 +263,11 @@ struct HostFieldFftImpl final : FieldFft::ImplBase {
 
   HostFieldFftImpl(FftKind kind, const heffte::box3d<int>& real,
                    const heffte::box3d<int>& spectral, void* mpi_comm,
-                   int ranks, int global_nz)
+                   int ranks)
       : distributed_comm(ranks > 1 ? mpi_comm : nullptr) {
     preflight("FieldFft plan", [&] {
       plan.emplace(kind, real.low, real.high, spectral.low, spectral.high,
-                   mpi_comm, global_nz);
+                   mpi_comm);
     });
     preflight("FieldFft scratch allocation", [&] {
       const std::size_t workspace_count = plan->workspaceCount();
@@ -826,8 +826,7 @@ FieldFft::FieldFft(FftKind kind, std::array<int, 3> shape, void* mpi_comm,
   real_shape_ = real.size;
   spectral_shape_ = spectral.size;
   if (execution == ExecutionKind::Host) {
-    impl_ = std::make_unique<HostFieldFftImpl>(kind, real, spectral, mpi_comm,
-                                               ranks, shape[2]);
+    impl_ = std::make_unique<HostFieldFftImpl>(kind, real, spectral, mpi_comm, ranks);
   } else {
 #ifdef ALOUETTE_HAVE_GPU
     impl_ = std::make_unique<DeviceFieldFftImpl>(kind, real, spectral, mpi_comm, comm, ranks,

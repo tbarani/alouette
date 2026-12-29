@@ -305,7 +305,7 @@ HostHefftePlan::HostHefftePlan(FftKind kind, const std::array<int, 3>& real_low,
                                const std::array<int, 3>& real_high,
                                const std::array<int, 3>& spectral_low,
                                const std::array<int, 3>& spectral_high,
-                               void* mpi_comm, [[maybe_unused]] int global_nz)
+                               void* mpi_comm)
     : impl_(std::make_unique<Impl>()) {
   const MPI_Comm comm = core::toMpiComm(mpi_comm);
 #if defined(ALOUETTE_HOST_FFT_POCKETFFT) && !defined(Heffte_ENABLE_FFTW)
@@ -344,9 +344,8 @@ HostHefftePlan::HostHefftePlan(FftKind kind, const std::array<int, 3>& real_low,
   const heffte::box3d<int> spectral_box(spectral_low, spectral_high, order);
   auto opts = heffte::default_options<Impl::Backend>();
 #if defined(ALOUETTE_HOST_FFT_POCKETFFT) && !defined(Heffte_ENABLE_FFTW)
-  // The distributed 2D executor can transform strided y lines directly,
-  // avoiding a local transpose. A 3D pencil can also be one plane deep.
-  if (kind == FftKind::R2C && global_nz == 1) {
+  // Transform strided y and z lines directly instead of transposing locally.
+  if (kind == FftKind::R2C) {
     opts.use_reorder = false;
   }
 #endif

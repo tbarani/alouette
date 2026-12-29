@@ -34,13 +34,11 @@ class HostHefftePlan {
    * \param spectral_low  Inclusive global low corner of the spectral outbox.
    * \param spectral_high Inclusive global high corner of the spectral outbox.
    * \param mpi_comm      Opaque `MPI_Comm` pointer.
-   * \param global_nz     Agreed global depth, not the local pencil depth.
    */
   HostHefftePlan(FftKind kind, const std::array<int, 3>& real_low,
                  const std::array<int, 3>& real_high,
                  const std::array<int, 3>& spectral_low,
-                 const std::array<int, 3>& spectral_high, void* mpi_comm,
-                 int global_nz);
+                 const std::array<int, 3>& spectral_high, void* mpi_comm);
 
   /// \brief Destroy the host heFFTe plan, locking FFTW if active.
   ~HostHefftePlan() noexcept;

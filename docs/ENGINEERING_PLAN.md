@@ -376,8 +376,30 @@ All timing ranges overlapped on this shared host. These observations
 cover the complete energy diagnostic, not the reduction in isolation
 or the cost of field totals alone.
 
-Repeat on reserved cores before attributing the 128³ two-rank slowdown.
-Keep 3D plan changes separate from the 2D results. Next cover AC,
+#### Wave 4: distributed 3D Host R2C plans
+
+On `f0e7a41`, a temporary worker rotated five options for five rounds
+on 128³, one thread per core-bound rank. The serial median was 179.86
+ms/step. Two ranks took 169.56 ms by default (1.06×), 170.32 with slabs,
+164.07 with pipelined point-to-point and 140.62 with reorder disabled
+(1.28×). The earlier slowdown did not repeat; its cause remains open.
+The other comparisons alternated default and strided launch order for
+four rounds. Each launch used the five two-step windows described above.
+
+| Grid | Ranks | Default ms/step | Strided ms/step | Reduction | Paired wins |
+|---|---:|---:|---:|---:|---:|
+| 128³ | 2 | 169.56 | 140.62 | 17.1% | 5/5 |
+| 128³ | 4 | 98.02 | 85.05 | 13.2% | 4/4 |
+| 256³ | 2 | 1761.65 | 1502.01 | 14.7% | 4/4 |
+| 256³ | 4 | 988.79 | 841.07 | 14.9% | 4/4 |
+
+Extended the existing Host PocketFFT R2C strided plan to 3D and removed
+the now-unused global depth argument. Serial, C2C, FFTW and device plans
+are unchanged. With the rebuilt worker, energies at 2/4/8/32 ranks on
+both cubes agreed with the extended-sum serial references within `1.17e-10`.
+These shared-host timings do not qualify other shapes or placements.
+
+Next cover AC,
 multiphase and homogenization;
 compare R2C and C2C separately. Record time per step, cells per second,
 efficiency and peak memory. Keep device measurements separate and never
