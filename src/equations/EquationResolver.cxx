@@ -259,8 +259,8 @@ struct EquationResolveState {
   const Equation& raw_eq;
   ResolvedField& rf;
   ResolvedEquation req{};
-  std::vector<detail::ReactionGroupPackPod> target_groups;
-  std::vector<DensityGroupInfo> target_group_infos;
+  std::vector<detail::ReactionGroupPackPod> target_groups{};
+  std::vector<DensityGroupInfo> target_group_infos{};
   bool has_reaction{false};
   bool has_bulk_deriv{false};
   bool has_gp_composition{false};
