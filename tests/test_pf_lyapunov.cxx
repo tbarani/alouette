@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 #include "gold.h"
 
@@ -56,6 +57,19 @@ RunResult runAndTrack(alouette::StabilizedSemiImplicit& solver, int steps) {
  */
 static int chCase() {
   alouette::generated::FreeEnergy_double_well_ch model;
+  if constexpr (std::numeric_limits<long double>::digits >
+                std::numeric_limits<double>::digits) {
+    // Uniform phi has zero gradient. On a unit square the energy is
+    // (0.1² - 1)² / 4; repeated double addition loses about 1.5e-13.
+    constexpr int edge = 256;
+    alouette::SpectralGrid2D unit(edge, edge, 1.0, 1.0);
+    alouette::StabilizedSemiImplicit uniform(unit, model, 1e-3);
+    auto& field = uniform.field(0);
+    for (int j = 0; j < edge; ++j)
+      for (int i = 0; i < edge; ++i) field.host(i, j) = 0.1;
+    if (gold::checkAbs("ch_lyap.uniform", uniform.lyapunov(), 0.245025, 1e-14))
+      return 1;
+  }
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, 1e-3);
   auto& phi = solver.field(0);

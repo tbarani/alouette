@@ -343,6 +343,39 @@ was `4.106e-7` on one rank and `4.039e-9` on 32 ranks. This is not a
 change to solver precision or tolerances. The extra checks are not part
 of the timed worker.
 
+#### Wave 4: Host diagnostic accumulation
+
+After the baseline, changed the Host local finite sum used for bulk energy
+and field totals to `long double`. This helps where it has more mantissa
+bits than `double`. Device sums, MPI reductions, gradient sums and time
+stepping retain their original precision. A uniform CH field on a unit
+square checks the analytic energy 0.245025 on extended-precision hosts.
+
+Repeating the volume workers at 1, 4 and 32 ranks gave a maximum absolute
+energy difference from serial of `1.17e-10` or less on both grids. The
+strict 256² gate passed (1.57× at two ranks, 2.88× at four). Its timed
+windows exclude the final energy evaluation. Relinking the new uniform
+test against `07d97d0`'s `DeviceStep.cxx` reproduced a `1.45e-13` error,
+above the `1e-14` bound; the extended sum passed.
+
+Timed `lyapunov()` separately on a fixed field after one CH step and one
+warm-up evaluation. A temporary M2 worker checked each call against the
+warm-up result. Six paired launches per configuration alternated old/new
+order, one thread per core-bound rank. Entries are median ms per call
+across launches, each using the median of five slowest-rank windows
+(40 calls for 256², two for 128³).
+
+| Grid | Ranks | Double | Extended | Change |
+|---|---:|---:|---:|---:|
+| 256² | 1 | 2.302 | 2.298 | −0.2% |
+| 256² | 4 | 0.665 | 0.671 | +0.8% |
+| 128³ | 1 | 122.814 | 122.429 | −0.3% |
+| 128³ | 4 | 45.953 | 46.806 | +1.9% |
+
+All timing ranges overlapped on this shared host. These observations
+cover the complete energy diagnostic, not the reduction in isolation
+or the cost of field totals alone.
+
 Repeat on reserved cores before attributing the 128³ two-rank slowdown.
 Keep 3D plan changes separate from the 2D results. Next cover AC,
 multiphase and homogenization;

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <type_traits>
 
 namespace alouette::detail {
 namespace {
@@ -162,18 +163,21 @@ template <class Exec>
 std::pair<double, bool> sumFiniteImpl(const Exec& exec, ConstRealView<Exec> view,
                                         std::size_t count) {
   if (count == 0) return {0.0, true};
-  double total = 0.0;
+  // Large Host volumes accumulate millions of nearly equal bulk densities.
+  // Round once per rank where extended precision is available.
+  using accumulator = std::conditional_t<is_device_exec_v<Exec>, double, long double>;
+  accumulator total = 0.0;
   int bad = 0;
   Kokkos::parallel_reduce("alouette_step_real_diagnostics", RangePolicy<Exec>(exec, 0, count),
-                          KOKKOS_LAMBDA(std::size_t i, double& sum, int& invalid) {
+                          KOKKOS_LAMBDA(std::size_t i, accumulator& sum, int& invalid) {
     const auto value = view(i);
     if (Kokkos::isfinite(value)) {
       sum += value;
     } else {
       invalid = 1;
     }
-  }, Kokkos::Sum<double>(total), Kokkos::Max<int>(bad));
-  return {total, !(bad > 0)};
+  }, Kokkos::Sum<accumulator>(total), Kokkos::Max<int>(bad));
+  return {static_cast<double>(total), !(bad > 0)};
 }
 
 template <class Exec>
