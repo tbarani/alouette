@@ -8,6 +8,7 @@
  *        mean-stress evidence (`C*`) to the documented rel <= 1e-12 x scale.
  * \author Tommaso Barani
  */
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -978,12 +979,14 @@ int runAnchor(const std::filesystem::path& dir, int rank, int np) {
  * \param volume   Select the 3D z-split (`64^3`) rather than the 2D y-split
  *                 (`256^2`).
  * \param fft_kind Transform backend kind (`FftKind::R2C` or `FftKind::C2C`).
+ * \param device   Run single-GPU device execution (`ExecutionKind::Device`).
  * \param rank     World rank.
  * \param np       World size.
  * \return Zero if every repeated solve converges and matches the exact
  *         continuum stiffness within tolerance.
  */
-int scaleLaminate(bool volume, alouette::FftKind fft_kind, int rank, int np) {
+int scaleLaminate(bool volume, alouette::FftKind fft_kind, bool device,
+                  int rank, int np) {
   constexpr std::array<double, 4> kLayerMu{1.0, 2.0, 5.0, 10.0};
   constexpr std::array<double, 4> kLayerLambda{1.5, 2.0, 7.5, 12.0};
   constexpr double kTolerance = 1e-10;
@@ -992,6 +995,23 @@ int scaleLaminate(bool volume, alouette::FftKind fft_kind, int rank, int np) {
   constexpr double kMeanStrainCheckTol = 1e-10;
   constexpr int kMaxIterations = 2000;
   constexpr int kSamples = 5;
+
+  if (device) {
+    if (!alouette::deviceExecutionCompiled()) {
+      if (rank == 0) {
+        std::fprintf(stderr, "FAIL: --device requested on a build without GPU support\n");
+      }
+      return 1;
+    }
+    if (np != 1) {
+      if (rank == 0) {
+        std::fprintf(stderr,
+                     "FAIL: --device scaling mode is single-GPU (np=1) only; got np=%d\n",
+                     np);
+      }
+      return 1;
+    }
+  }
 
   double sum_inv = 0.0;
   double sum_lam_inv = 0.0;
@@ -1038,12 +1058,29 @@ int scaleLaminate(bool volume, alouette::FftKind fft_kind, int rank, int np) {
     }
   }
 
+  std::unique_ptr<alouette::Field<double>> lambda_device;
+  std::unique_ptr<alouette::Field<double>> mu_device;
+  if (device) {
+    lambda_device = std::make_unique<alouette::Field<double>>(
+        "laminate_lambda_device", edge, volume ? edge : slab, volume ? slab : 1,
+        alouette::FieldResidency::Device);
+    mu_device = std::make_unique<alouette::Field<double>>(
+        "laminate_mu_device", edge, volume ? edge : slab, volume ? slab : 1,
+        alouette::FieldResidency::Device);
+    lambda_device->copyFrom(lambda);
+    mu_device->copyFrom(mu);
+  }
+  const alouette::Field<double>& lambda_in = device ? *lambda_device : lambda;
+  const alouette::Field<double>& mu_in = device ? *mu_device : mu;
+  const alouette::ExecutionKind exec =
+      device ? alouette::ExecutionKind::Device : alouette::ExecutionKind::Host;
+
   alouette::homogenization::mechanics::MechanicsCell cell(
-      grid, alouette::Runtime::mpiComm(), lambda, mu,
+      grid, alouette::Runtime::mpiComm(), lambda_in, mu_in,
       alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1,
       alouette::homogenization::mechanics::kAutoMidpoint,
       alouette::homogenization::mechanics::kAutoMidpoint,
-      /*use_anderson=*/true, fft_kind);
+      /*use_anderson=*/true, fft_kind, exec);
 
   const std::array<int, 3> expected_low{0, volume ? 0 : rank * slab,
                                         volume ? rank * slab : 0};
@@ -1061,36 +1098,57 @@ int scaleLaminate(bool volume, alouette::FftKind fft_kind, int rank, int np) {
   load[static_cast<std::size_t>(axis)] = 1.0;
   const char* kind_label = (fft_kind == alouette::FftKind::R2C) ? "r2c" : "c2c";
 
-  for (int sample = 0; sample < kSamples; ++sample) {
-    cell.setAppliedStrain(load);
-    // Deterministic zero-mean global-index perturbation (exact zero mean along
-    // x on every (j, k) line) so non-zero k_x modes are exercised and R2C vs
-    // C2C differ genuinely across all active axes.
-    const double inv_edge = m5ref::kTwoPi / static_cast<double>(edge);
-    for (int a = 0; a < alouette::homogenization::mechanics::kSymComponents;
-         ++a) {
-      alouette::Field<double>& eps = cell.strain(a);
-      const double phase = static_cast<double>(a) * m5ref::kNoisePhaseStep;
-      for (int k = 0; k < eps.extent(2); ++k) {
-        const int gk = volume ? (rank * slab + k) : 0;
-        const double ck =
-            volume ? std::cos(inv_edge * static_cast<double>(gk)) : 1.0;
-        for (int j = 0; j < eps.extent(1); ++j) {
-          const int gj = volume ? j : (rank * slab + j);
-          const double cjk =
-              std::cos(inv_edge * static_cast<double>(gj)) * ck;
-          for (int i = 0; i < eps.extent(0); ++i) {
-            eps.host(i, j, k) +=
-                m5ref::kNoiseAmplitude *
-                std::sin(inv_edge * static_cast<double>(i) + phase) * cjk;
-          }
+  // Prebuild deterministic zero-mean global-index perturbation (exact zero mean
+  // along x on every (j, k) line) so non-zero k_x modes are exercised and R2C
+  // vs C2C differ genuinely across all active axes.
+  std::vector<alouette::Field<double>> init_eps;
+  init_eps.reserve(alouette::homogenization::mechanics::kSymComponents);
+  const double inv_edge = m5ref::kTwoPi / static_cast<double>(edge);
+  for (int a = 0; a < alouette::homogenization::mechanics::kSymComponents;
+       ++a) {
+    alouette::Field<double> eps("laminate_init_" + std::to_string(a), edge,
+                                volume ? edge : slab, volume ? slab : 1);
+    const double base = load[static_cast<std::size_t>(a)];
+    const double phase = static_cast<double>(a) * m5ref::kNoisePhaseStep;
+    for (int k = 0; k < eps.extent(2); ++k) {
+      const int gk = volume ? (rank * slab + k) : 0;
+      const double ck =
+          volume ? std::cos(inv_edge * static_cast<double>(gk)) : 1.0;
+      for (int j = 0; j < eps.extent(1); ++j) {
+        const int gj = volume ? j : (rank * slab + j);
+        const double cjk =
+            std::cos(inv_edge * static_cast<double>(gj)) * ck;
+        for (int i = 0; i < eps.extent(0); ++i) {
+          eps.host(i, j, k) =
+              base + m5ref::kNoiseAmplitude *
+                         std::sin(inv_edge * static_cast<double>(i) + phase) *
+                         cjk;
         }
       }
     }
+    init_eps.push_back(std::move(eps));
+  }
+
+  for (int sample = 0; sample < kSamples; ++sample) {
+    cell.setAppliedStrain(load);
+    for (int a = 0; a < alouette::homogenization::mechanics::kSymComponents;
+         ++a) {
+      cell.strain(a).copyFrom(init_eps[static_cast<std::size_t>(a)]);
+    }
+    const alouette::FieldTransfers transfers_before = alouette::fieldTransfers();
     MPI_Barrier(MPI_COMM_WORLD);
     const double start = MPI_Wtime();
     const bool converged = cell.solve(kMaxIterations, kTolerance);
     const double elapsed = MPI_Wtime() - start;
+    const alouette::FieldTransfers transfers_after = alouette::fieldTransfers();
+    if (device &&
+        (transfers_after.host_to_device_calls != transfers_before.host_to_device_calls ||
+         transfers_after.device_to_host_calls != transfers_before.device_to_host_calls)) {
+      if (rank == 0) {
+        std::fprintf(stderr, "FAIL: unexpected H2D/D2H Field transfer during timed device solve\n");
+      }
+      return 1;
+    }
     double slowest = 0.0;
     MPI_Reduce(&elapsed, &slowest, 1, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
 
@@ -1156,6 +1214,11 @@ int scaleLaminate(bool volume, alouette::FftKind fft_kind, int rank, int np) {
       return 1;
     }
   }
+  if (device && rank == 0) {
+    const alouette::FieldStorageBytes mem = alouette::fieldStorageBytes();
+    std::printf("DEVICE_MEM field_dev=%zu field_host=%zu field_stage=%zu\n",
+                mem.device, mem.host, mem.staging);
+  }
   return 0;
 }
 
@@ -1180,33 +1243,31 @@ int run(int argc, char** argv) {
                     std::strcmp(argv[1], "--scale-3d") == 0)) {
     const bool volume = (std::strcmp(argv[1], "--scale-3d") == 0);
     alouette::FftKind fft_kind = alouette::FftKind::R2C;
-    if (argc == 3) {
-      if (std::strcmp(argv[2], "r2c") == 0) {
+    bool device = false;
+    bool seen_kind = false;
+    for (int idx = 2; idx < argc; ++idx) {
+      if (std::strcmp(argv[idx], "--device") == 0 && !device) {
+        device = true;
+      } else if (!seen_kind && std::strcmp(argv[idx], "r2c") == 0) {
         fft_kind = alouette::FftKind::R2C;
-      } else if (std::strcmp(argv[2], "c2c") == 0) {
+        seen_kind = true;
+      } else if (!seen_kind && std::strcmp(argv[idx], "c2c") == 0) {
         fft_kind = alouette::FftKind::C2C;
+        seen_kind = true;
       } else {
         if (rank == 0) {
           std::fprintf(stderr,
-                       "FAIL: unknown FFT kind '%s' (expected 'r2c' or "
-                       "'c2c')\n",
-                       argv[2]);
+                       "usage: test_m5_rank --scale-2d|--scale-3d [r2c|c2c] [--device]\n");
         }
         return 1;
       }
-    } else if (argc > 3) {
-      if (rank == 0) {
-        std::fprintf(stderr,
-                     "usage: test_m5_rank --scale-2d|--scale-3d [r2c|c2c]\n");
-      }
-      return 1;
     }
-    return scaleLaminate(volume, fft_kind, rank, np);
+    return scaleLaminate(volume, fft_kind, device, rank, np);
   }
 
   const char* usage =
       "usage: test_m5_rank <out_dir> [--anchor]\n"
-      "       test_m5_rank --scale-2d|--scale-3d [r2c|c2c]\n"
+      "       test_m5_rank --scale-2d|--scale-3d [r2c|c2c] [--device]\n"
       "  <out_dir>   directory shared by the np=1 anchor and the mpirun "
       "entries\n"
       "  --anchor    np=1 only: write strain_<load>_<comp>.bin and "

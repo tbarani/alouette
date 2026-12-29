@@ -7,6 +7,7 @@
  *        BIT-IDENTICAL across np, `lambda*` to the documented rel <= 1e-12.
  * \author Tommaso Barani
  */
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -831,15 +832,31 @@ int runAnchor(const std::filesystem::path& dir, int rank, int np) {
 /**
  * \brief Time a normal load across four equal layers with known series conductivity.
  * \param volume Select the 3D z split rather than the 2D y split.
+ * \param device Run single-GPU device execution (`ExecutionKind::Device`).
  * \param rank World rank.
  * \param np World size.
  * \return Zero if every repeated solve converges to the harmonic mean.
  */
-int scaleLaminate(bool volume, int rank, int np) {
+int scaleLaminate(bool volume, bool device, int rank, int np) {
   constexpr std::array conductivity{1.0, 4.0, 10.0, 100.0};
   constexpr double expected = 4.0 / (1.0 + 0.25 + 0.1 + 0.01);
   constexpr double tolerance = 1e-10;
   constexpr int max_iterations = 2000;
+  if (device) {
+    if (!alouette::deviceExecutionCompiled()) {
+      if (rank == 0) {
+        std::fprintf(stderr, "FAIL: --device requested on a build without GPU support\n");
+      }
+      return 1;
+    }
+    if (np != 1) {
+      if (rank == 0) {
+        std::fprintf(stderr, "FAIL: --device scaling mode is single-GPU (np=1) only; got np=%d\n",
+                     np);
+      }
+      return 1;
+    }
+  }
   const int edge = volume ? 64 : 256;
   if (edge % np != 0) {
     if (rank == 0) std::fprintf(stderr, "rank count must divide %d\n", edge);
@@ -858,16 +875,40 @@ int scaleLaminate(bool volume, int rank, int np) {
       for (int i = 0; i < edge; ++i) lambda.host(i, j, k) = value;
     }
   }
+  std::unique_ptr<alouette::Field<double>> lambda_device;
+  if (device) {
+    lambda_device = std::make_unique<alouette::Field<double>>(
+        "laminate_device", edge, volume ? edge : slab, volume ? slab : 1,
+        alouette::FieldResidency::Device);
+    lambda_device->copyFrom(lambda);
+  }
+  const alouette::Field<double>& lambda_in = device ? *lambda_device : lambda;
+  const alouette::ExecutionKind exec =
+      device ? alouette::ExecutionKind::Device : alouette::ExecutionKind::Host;
   alouette::homogenization::thermal::ThermalCell cell(
-      grid, alouette::Runtime::mpiComm(), lambda);
+      grid, alouette::Runtime::mpiComm(), lambda_in,
+      alouette::homogenization::thermal::GreenOperatorKind::WillotFD,
+      alouette::homogenization::thermal::FaceRule::HarmonicMean,
+      std::numeric_limits<double>::quiet_NaN(), true,
+      alouette::FftKind::R2C, exec);
   std::array<double, 3> load{};
   load[axis] = 1.0;
   for (int sample = 0; sample < 5; ++sample) {
     cell.setAppliedGradient(load);
+    const alouette::FieldTransfers transfers_before = alouette::fieldTransfers();
     MPI_Barrier(MPI_COMM_WORLD);
     const double start = MPI_Wtime();
     const bool converged = cell.solve(max_iterations, tolerance);
     const double elapsed = MPI_Wtime() - start;
+    const alouette::FieldTransfers transfers_after = alouette::fieldTransfers();
+    if (device &&
+        (transfers_after.host_to_device_calls != transfers_before.host_to_device_calls ||
+         transfers_after.device_to_host_calls != transfers_before.device_to_host_calls)) {
+      if (rank == 0) {
+        std::fprintf(stderr, "FAIL: unexpected H2D/D2H Field transfer during timed device solve\n");
+      }
+      return 1;
+    }
     double slowest = 0.0;
     MPI_Reduce(&elapsed, &slowest, 1, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
     const double result = cell.effective(axis, axis);
@@ -876,6 +917,11 @@ int scaleLaminate(bool volume, int rank, int np) {
                   cell.iterations(), cell.residual(), result);
     if (!converged || !std::isfinite(result) || std::abs(result - expected) > 1e-8 * expected)
       return 1;
+  }
+  if (device && rank == 0) {
+    const alouette::FieldStorageBytes mem = alouette::fieldStorageBytes();
+    std::printf("DEVICE_MEM field_dev=%zu field_host=%zu field_stage=%zu\n",
+                mem.device, mem.host, mem.staging);
   }
   return 0;
 }
@@ -893,14 +939,22 @@ int run(int argc, char** argv) {
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
-  if (argc == 2 && std::strcmp(argv[1], "--scale-2d") == 0)
-    return scaleLaminate(false, rank, np);
-  if (argc == 2 && std::strcmp(argv[1], "--scale-3d") == 0)
-    return scaleLaminate(true, rank, np);
+  if (argc >= 2 && (std::strcmp(argv[1], "--scale-2d") == 0 ||
+                    std::strcmp(argv[1], "--scale-3d") == 0)) {
+    const bool volume = std::strcmp(argv[1], "--scale-3d") == 0;
+    const bool device = (argc == 3 && std::strcmp(argv[2], "--device") == 0);
+    if (argc > 3 || (argc == 3 && !device)) {
+      if (rank == 0) {
+        std::fprintf(stderr, "usage: test_m4_rank_invariance --scale-2d|--scale-3d [--device]\n");
+      }
+      return 1;
+    }
+    return scaleLaminate(volume, device, rank, np);
+  }
 
   const char* usage =
       "usage: test_m4_rank_invariance <out_dir> [--anchor]\n"
-      "       test_m4_rank_invariance --scale-2d|--scale-3d\n"
+      "       test_m4_rank_invariance --scale-2d|--scale-3d [--device]\n"
       "  <out_dir>   directory shared by the np=1 anchor and the mpirun "
       "entries\n"
       "  --anchor    np=1 only: write eps0.bin, eps1.bin, lambda_star.txt\n";

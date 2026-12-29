@@ -7,6 +7,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/Collective.h"
+#include "alouette/core/Execution.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/models/FissionGas.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
@@ -83,15 +84,25 @@ void initIc(alouette::StabilizedSemiImplicit& solver) {
   const int x0 = solver.localX0();
   const int y0 = solver.localY0();
   const int z0 = solver.localZ0();
+  const bool device = solver.execution() == alouette::ExecutionKind::Device;
   for (int a = 0; a < kFields; ++a) {
     alouette::Field<double>& f = solver.field(a);
     const int nx = f.extent(0);
     const int ny = f.extent(1);
     const int nz = f.extent(2);
-    for (int k = 0; k < nz; ++k)
-      for (int j = 0; j < ny; ++j)
-        for (int i = 0; i < nx; ++i)
-          f.host(i, j, k) = initialValue(a, x0 + i, y0 + j, z0 + k, solver.grid());
+    if (device) {
+      alouette::Field<double> staged("fg_ic", nx, ny, nz);
+      for (int k = 0; k < nz; ++k)
+        for (int j = 0; j < ny; ++j)
+          for (int i = 0; i < nx; ++i)
+            staged.host(i, j, k) = initialValue(a, x0 + i, y0 + j, z0 + k, solver.grid());
+      f.copyFrom(staged);
+    } else {
+      for (int k = 0; k < nz; ++k)
+        for (int j = 0; j < ny; ++j)
+          for (int i = 0; i < nx; ++i)
+            f.host(i, j, k) = initialValue(a, x0 + i, y0 + j, z0 + k, solver.grid());
+    }
   }
 }
 
@@ -110,19 +121,30 @@ int main(int argc, char** argv) {
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &size);
 
-    const std::string mode = argc == 3 ? argv[2] : "";
+    const std::string mode = argc >= 3 ? argv[2] : "";
     const bool planar = mode == "--scale-2d";
     const bool volume = mode == "--scale-3d";
     const bool scaling = planar || volume;
-    if (argc < 2 || argc > 3 || (argc == 3 && !scaling && mode != "--anchor")) {
+    const bool device = (argc == 4 && scaling && std::strcmp(argv[3], "--device") == 0);
+    if (argc < 2 || argc > 4 ||
+        (argc == 3 && !scaling && mode != "--anchor") ||
+        (argc == 4 && !device)) {
       std::fprintf(stderr,
-                   "usage: test_fission_gas_rank_invariance <dir> [--anchor|--scale-2d|--scale-3d]\n");
+                   "usage: test_fission_gas_rank_invariance <dir> [--anchor|--scale-2d [--device]|--scale-3d [--device]]\n");
       alouette::Runtime::finalize();
       return 2;
     }
+    if (device) {
+      if (!alouette::deviceExecutionCompiled()) {
+        throw std::runtime_error("--device requested on a build without GPU support");
+      }
+      if (size != 1) {
+        throw std::runtime_error("--device scaling mode is single-GPU (np=1) only");
+      }
+    }
     std::filesystem::path dir(argv[1]);
     if (scaling) dir /= planar ? "scale-2d" : "scale-3d";
-    const bool anchor = scaling ? size == 1 : mode == "--anchor";
+    const bool anchor = device ? false : (scaling ? size == 1 : mode == "--anchor");
 
     const alouette::FissionGas model(pinnedParameters());
     const int edge = planar ? 256 : 64;
@@ -140,6 +162,7 @@ int main(int argc, char** argv) {
       constexpr int windows = 5;
       static_assert(kSteps % windows == 0);
       constexpr int steps = kSteps / windows;
+      const alouette::FieldTransfers transfers_before = alouette::fieldTransfers();
       std::array<double, windows> samples{};
       for (double& sample : samples) {
         MPI_Barrier(MPI_COMM_WORLD);
@@ -148,13 +171,76 @@ int main(int argc, char** argv) {
         const double elapsed = MPI_Wtime() - start;
         MPI_Reduce(&elapsed, &sample, 1, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
       }
+      const alouette::FieldTransfers transfers_after = alouette::fieldTransfers();
+      if (device &&
+          (transfers_after.host_to_device_calls != transfers_before.host_to_device_calls ||
+           transfers_after.device_to_host_calls != transfers_before.device_to_host_calls)) {
+        throw std::runtime_error(
+            "unexpected H2D/D2H Field transfer during timed device loop");
+      }
       if (rank == 0) {
         std::sort(samples.begin(), samples.end());
         std::printf("SECONDS_PER_STEP %d %.9f\n", size, samples[windows / 2] / steps);
       }
     };
 
-    if (anchor) {
+    if (device) {
+      if (!std::filesystem::exists(dir / "anchor.h5") ||
+          !std::filesystem::exists(dir / "anchor.txt")) {
+        throw std::runtime_error("device mode requires pre-existing Host anchor.h5 and anchor.txt in " +
+                                 dir.string());
+      }
+      alouette::StabilizedSemiImplicit evolved(grid, model, kDt, nullptr,
+                                               alouette::FftKind::R2C,
+                                               alouette::ExecutionKind::Device);
+      evolve(evolved);
+      const alouette::FieldStorageBytes mem = alouette::fieldStorageBytes();
+      const alouette::SolverWorkload wl = evolved.workloadReport();
+      std::printf("DEVICE_MEM field_dev=%zu field_host=%zu field_stage=%zu fft_ws=%zu\n",
+                  mem.device, mem.host, mem.staging, wl.cuda_fft_workspace_bytes);
+
+      alouette::StabilizedSemiImplicit from_anchor(grid, model, kDt);
+      from_anchor.loadCheckpoint((dir / "anchor.h5").string());
+
+      double max_field_err = 0.0;
+      for (int a = 0; a < kFields; ++a) {
+        const auto& dev_f = evolved.field(a);
+        const auto& host_f = from_anchor.field(a);
+        alouette::Field<double> staged("fg_readback", dev_f.extent(0),
+                                       dev_f.extent(1), dev_f.extent(2));
+        staged.copyFrom(dev_f);
+        for (std::size_t idx = 0; idx < staged.size(); ++idx) {
+          const double ref = host_f.hostData()[idx];
+          const double scale = std::max(1.0, std::abs(ref));
+          const double err = std::abs(staged.hostData()[idx] - ref) / scale;
+          if (!std::isfinite(err)) {
+            throw std::runtime_error("nonfinite field difference on field " + std::to_string(a));
+          }
+          max_field_err = std::max(max_field_err, err);
+        }
+      }
+      if (max_field_err >= 1e-10) {
+        throw std::runtime_error("device field error exceeds 1e-10: " +
+                                 std::to_string(max_field_err));
+      }
+
+      std::ifstream txt(dir / "anchor.txt");
+      std::string label, token;
+      if (!(txt >> label >> token) || label != "F")
+        throw std::runtime_error("malformed anchor.txt");
+      char* end = nullptr;
+      const double anchor_f = std::strtod(token.c_str(), &end);
+      if (end == token.c_str() || *end != '\0' || !std::isfinite(anchor_f))
+        throw std::runtime_error("invalid anchor energy");
+      const double f = evolved.lyapunov();
+      const double scale = std::max(std::abs(anchor_f), 1e-280);
+      const double lyapunov_rel_err = std::abs(f - anchor_f) / scale;
+      if (!std::isfinite(f) || lyapunov_rel_err >= 1e-11) {
+        throw std::runtime_error("device lyapunov differs from Host anchor beyond 1e-11 relative");
+      }
+      std::printf("DEVICE_VS_HOST max_field_err=%.3e lyapunov_rel_err=%.3e\n",
+                  max_field_err, lyapunov_rel_err);
+    } else if (anchor) {
       if (size != 1) {
         throw std::runtime_error("the anchor is written at np = 1 only");
       }

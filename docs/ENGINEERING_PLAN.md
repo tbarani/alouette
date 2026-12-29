@@ -681,7 +681,104 @@ at `np=1,4`). Verification after rebuilding affected targets:
   all 5 `m2.r2c_{np_invariance,three_d}_*` Host tests passed (5/5).
 
 These remain shared-host observations, not reserved-node qualification.
-Next, collect separate single-GPU CUDA measurements (T400). Record time
-per step, cells per second, efficiency and peak memory. Keep device
-measurements separate and never interpret shared-device MPI results as
-multi-GPU scaling.
+
+#### Wave 4: single-GPU CUDA baseline (NVIDIA T400 4GB)
+
+Added opt-in single-GPU (`np=1`) `--device` modes to
+`tests/test_m2_strong_scale.cxx`,
+`tests/test_fission_gas_rank_invariance.cxx`,
+`tests/test_m4_rank_invariance.cxx` and `tests/test_m5_rank.cxx`
+(backend-free public headers only; each refuses `np != 1`, checks zero
+`H2D`/`D2H` `Field` transfers during the timed region, and prints
+`DEVICE_MEM` accounting).
+
+**Hardware & toolchain:** single `NVIDIA T400 4GB` (`sm_75`,
+`4096 MiB` GDDR6, `31.32 W` power limit, driver `580.178.04`) on a
+shared dual-socket Xeon Gold 6226R host. Built with `build-gpu`
+(Release, `nvcc_wrapper` / CUDA `12.9.1`, Kokkos `4.7.04`
+`cuda_arch=75` via `DT_RPATH`, heFFTe with cuFFT, isolated
+`alouette-gpu` Spack view). Verified `RPATH` lists the `sm_75` Kokkos
+prefix ahead of view `lib/` on all four executables, and observed **0**
+`Kokkos::Cuda::initialize WARNING` lines across all launches.
+
+```bash
+PATH=<alouette-gpu-view>/bin:$PATH
+OMP_NUM_THREADS=1 OMP_PROC_BIND=false mpirun -np 1 --map-by core \
+  --bind-to core /usr/bin/time -f "RSS_KB %M" \
+  build-gpu/tests/test_m2_strong_scale worker 256x256 --device
+OMP_NUM_THREADS=1 OMP_PROC_BIND=false mpirun -np 1 --map-by core \
+  --bind-to core /usr/bin/time -f "RSS_KB %M" \
+  build-gpu/tests/test_fission_gas_rank_invariance <anchor_dir> --scale-2d --device
+OMP_NUM_THREADS=1 OMP_PROC_BIND=false mpirun -np 1 --map-by core \
+  --bind-to core /usr/bin/time -f "RSS_KB %M" \
+  build-gpu/tests/test_m4_rank_invariance --scale-2d --device
+OMP_NUM_THREADS=1 OMP_PROC_BIND=false mpirun -np 1 --map-by core \
+  --bind-to core /usr/bin/time -f "RSS_KB %M" \
+  build-gpu/tests/test_m5_rank --scale-2d r2c --device
+```
+
+Each configuration ran **three clean timed launches** (without GPU
+polling) plus one separate untimed pass polling
+`nvidia-smi --query-compute-apps=pid,used_gpu_memory` every ~20 ms to
+record peak process GPU VRAM (all 15 cases captured 9–190 samples).
+Every timed window passed the zero-`H2D`/`D2H` `Field` transfer gate
+with `field_stage = 0`. Fresh `build-mgis` Host `np=1` references were
+also captured in a separate CPU-view shell for CH, AC and FissionGas
+anchors.
+
+**Phase-field models (single GPU, `np = 1`, R2C):** `Mcells/s` counts
+grid cells per second (`Ncells / (s_per_step * 1e6)`). `Field Dev` and
+`cuFFT ws` come from `fieldStorageBytes()` and `workloadReport()`;
+`Peak VRAM` is from the separate `nvidia-smi` pass; `Host RSS` is the
+median GNU time high-water mark. Ratios vs Host `np=1` (fresh / plan
+table) and `np=32` (plan table) are cross-architecture single-GPU
+references, **not** multi-GPU scaling.
+
+| Model / grid | ms/step med (min–max) | Mcells/s | Field Dev / cuFFT ws (MiB) | Peak VRAM (MiB) | Host RSS (MiB) | Max err vs Host | vs Host 1r fresh (plan) | vs Host 32r plan |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| CH `256²` | 1.320 (1.320–1.708) | 49.64 | 7.0 / 1.5 | 56 | 141.2 | `0` abs / `0` rel | 2.11× (2.42×) | — |
+| CH `512²` | 5.806 (5.782–5.808) | 45.15 | 28.1 / 6.0 | 106 | 144.3 | `4.55e-13` abs / `1.11e-16` rel | 2.30× (2.78×) | — |
+| CH `1024²` | 24.879 (24.877–24.880) | 42.15 | 112.1 / 24.0 | 202 | 148.3 | `0` abs / `0` rel | 3.03× (3.55×) | — |
+| CH `128³` | 51.787 (51.785–51.795) | 40.50 | 226.2 / 48.5 | 358 | 164.8 | `1.16e-10` abs / `2.22e-16` rel | 3.38× (4.26×) | 0.51× |
+| CH `256³` | 377.583 (377.553–377.670) | 44.43 | 1801.0 / 386.0 | 2272 | 394.1 | `1.16e-10` abs / `2.22e-16` rel | 5.31× (6.55×) | 1.02× |
+| AC `256²` | 5.030 (5.029–5.031) | 13.03 | 19.1 / 5.5 | 82 | 142.6 | `1.82e-12` abs / `1.47e-16` rel | 2.09× (2.12×) | 0.37× |
+| AC `128³` | 190.691 (190.672–190.697) | 11.00 | 613.2 / 177.5 | 922 | 164.9 | `1.63e-9` abs / `1.03e-15` rel | 4.50× (4.56×) | 0.53× |
+| FissionGas `256²` | 15.767 (15.764–15.832) | 4.16 | 31.6 / 6.5 | 108 | 185.8 | `6.66e-16` fld / `0` E rel | 1.51× (1.61×) | 0.30× |
+| FissionGas `64³` | 102.523 (102.520–102.543) | 2.56 | 141.5 / 26.4 | 372 | 317.1 | `7.77e-16` fld / `2.15e-16` E rel | 1.27× (1.30×) | 0.15× |
+
+All 27 phase-field launches passed. `CH 256³` fit comfortably in the
+4 GB T400 (`2272 MiB` peak VRAM) and matched 32 Xeon Gold 6226R cores
+(`377.58` vs `386.08 ms/step`). The `AC 128³` absolute energy
+difference (`1.63e-9`, `1.03e-15` relative) matches the floating-point
+summation spread already recorded on Host; all fields and energies
+agree to `<= 1.03e-15` relative. The `CH 256²` upper bound (`1.708 ms`)
+occurred on one launch, consistent with GPU clock ramp from idle `P8`.
+
+**Homogenization (single GPU, `np = 1`, five solves per launch):**
+`Mcells/s` is per-iteration cell throughput. `cuFFT ws` is not exposed
+by `ThermalCell` / `MechanicsCell` `workloadReport()`, so `Field Dev`
+and `nvidia-smi` `Peak VRAM` are reported. Every M4 solve converged in
+76 (2D) or 78 (3D) iterations (`eta <= 1e-10`); every M5 solve
+converged in exactly 44 iterations.
+
+| Model / grid / FFT | iters | ms/solve med (min–max) | ms/iter | Mcells/s | Field Dev (MiB) | Peak VRAM (MiB) | Host RSS (MiB) | Max rel err (shear) | vs Host 1r plan | vs Host 32r plan |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| M4 `256²` R2C | 76 | 171.629 (171.545–171.798) | 2.258 | 29.02 | 20.5 | 80 | 139.5 | `4.803e-12` | 3.82× | 0.43× |
+| M4 `64³` R2C | 78 | 891.797 (891.591–892.115) | 11.433 | 22.93 | 129.1 | 332 | 159.3 | `4.803e-12` | 5.50× | 0.45× |
+| M5 `256²` R2C | 44 | 322.433 (322.376–322.570) | 7.328 | 8.94 | 56.1 | 132 | 142.2 | `2.261e-11` (`7.67e-27`) | 3.18× | 0.38× |
+| M5 `256²` C2C | 44 | 489.649 (489.564–490.878) | 11.128 | 5.89 | 65.0 | 138 | 145.9 | `2.261e-11` (`1.31e-26`) | 3.16× | 0.33× |
+| M5 `64³` R2C | 44 | 1227.290 (1226.856–1227.333) | 27.893 | 9.40 | 225.1 | 536 | 154.3 | `7.285e-12` (`2.43e-27`) | 3.76× | 0.41× |
+| M5 `64³` C2C | 44 | 1872.668 (1872.569–1872.876) | 42.561 | 6.16 | 260.0 | 550 | 157.9 | `7.285e-12` (`2.08e-28`) | 3.49× | 0.45× |
+
+On T400, M5 `C2C/R2C` is `1.52×` (2D) and `1.53×` (3D), matching Host
+`np=1` (`1.51×` / `1.42×`). Peak VRAM is 1.0–1.05× higher for C2C.
+Note that `Host RSS` for the FissionGas runs (`185.8` / `317.1 MiB`)
+includes the untimed post-loop Host verification solver loaded from
+`anchor.h5`, and the `field_host` residual bytes reported by M4/M5
+(`0.5–16 MiB`) belong to the test driver's Host input/seed buffers.
+
+**Qualification boundary.** These are single-GPU (`np=1`) measurements
+on an entry-level 31 W T400 (`sm_75`) inside a shared host. No
+multi-GPU scaling was measured on this single-GPU machine; shared-device
+MPI runs are never interpreted as multi-GPU scaling. Next: Wave 5
+architecture review.
