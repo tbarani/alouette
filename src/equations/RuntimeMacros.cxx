@@ -318,6 +318,10 @@ void expandForArray(json& arr, const char* arr_name, std::size_t max_items) {
 
 }  // namespace
 
+/**
+ * \brief Expand declarative loop macros in `fields`, `equations`, and `bulkLaws`.
+ * \param doc Parsed equation-system JSON document updated in place.
+ */
 void expandDocumentMacros(json& doc) {
   if (auto it = doc.find("fields"); it != doc.end()) {
     expandForArray(*it, "fields", static_cast<std::size_t>(kMaxEquationFields));

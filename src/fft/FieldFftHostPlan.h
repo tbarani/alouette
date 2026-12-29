@@ -45,8 +45,13 @@ class HostHefftePlan {
 
   HostHefftePlan(const HostHefftePlan&) = delete;
   HostHefftePlan& operator=(const HostHefftePlan&) = delete;
-  HostHefftePlan(HostHefftePlan&&) noexcept;
-  HostHefftePlan& operator=(HostHefftePlan&&) noexcept;
+  /// \brief Move-construct a host heFFTe plan.
+  /// \param other Source plan to move from.
+  HostHefftePlan(HostHefftePlan&& other) noexcept;
+  /// \brief Move-assign a host heFFTe plan.
+  /// \param other Source plan to move from.
+  /// \return Reference to this plan.
+  HostHefftePlan& operator=(HostHefftePlan&& other) noexcept;
 
   /**
    * \brief Required complex workspace element count for this plan.

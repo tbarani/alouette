@@ -612,6 +612,7 @@ double residualNorm2LocalImpl(
 
 }  // namespace
 
+/// \cond INTERNAL
 struct GreenOperator::SymbolTables {
   double compliance[kSymComponents][kSymComponents]{};
 
@@ -689,6 +690,7 @@ struct GreenOperator::SymbolTables {
     }
   }
 };
+/// \endcond
 
 GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
                              int d, GreenOperatorKind kind, double lambda0,

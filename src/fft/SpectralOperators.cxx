@@ -248,6 +248,7 @@ void applyTwoThirds(Complex* data, const std::array<int, 3>& spectral_shape,
 
 }  // namespace
 
+/// \cond INTERNAL
 struct SpectralOperators::Impl {
   explicit Impl(const FieldFft& plan)
       : spectrum("spectral_operators_spectrum", plan.spectralShape()[0],
@@ -260,6 +261,7 @@ struct SpectralOperators::Impl {
   Field<Complex> spectrum;
   Field<Complex> work;
 };
+/// \endcond
 
 SpectralOperators::SpectralOperators(FieldFft& plan, std::array<double, 3> lengths)
     : plan_(&plan), global_shape_(plan.globalShape()), lengths_(lengths) {

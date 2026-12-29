@@ -75,6 +75,12 @@ nlohmann::json solve(bool driven, alouette::ExecutionKind exec) {
 }
 }  // namespace
 
+/**
+ * \brief Run the composable equations example on Host or optional Device mode.
+ * \param argc Argument count.
+ * \param argv Argument vector; optional single argument selects `"device"`.
+ * \return Zero on success.
+ */
 int main(int argc, char** argv) {
   using namespace alouette;
   ExecutionKind exec = ExecutionKind::Host;

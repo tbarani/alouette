@@ -255,6 +255,7 @@ class HomogenizationProblem final : public Problem {
    * pending value is cleared on `beginTrial`, `invalidateTrialEvaluation`,
    * and failed solves; an intentional cadence skip repopulates it from the
    * accepted snapshot so skipped steps keep the accepted results.
+   * \return Pending row-major tensor entries, or the accepted snapshot between trials.
    */
   const std::vector<double>& trialEffectiveTensor() const noexcept;
 

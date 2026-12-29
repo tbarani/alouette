@@ -86,15 +86,15 @@ struct BulkLawPod {
   int field_slots[kMaxEquationFields]{};  ///< Canonical slot indices for arguments.
   DoubleWell double_well{};  ///< Verified `W * phi^2 * (1 - phi)^2` potential.
   UniformMultiPhaseBarrier barrier{};  ///< Compact Moelans barrier (also handles symmetric double well for `n_fields == 1`).
-  GrandPotentialInterpolation gp_interpolation{GrandPotentialInterpolation::Cubic};
+  GrandPotentialInterpolation gp_interpolation{GrandPotentialInterpolation::Cubic};  ///< GP interpolation rule.
   ParabolicPhase gp_phases[kMaxGrandPotentialPhases]{};  ///< Legendre-shifted shared parabolic laws.
-  MoelansCubic gp_cubic{};
-  MoelansQuintic gp_quintic{};
+  MoelansCubic gp_cubic{};  ///< Cubic phase-interpolation evaluator.
+  MoelansQuintic gp_quintic{};  ///< Quintic phase-interpolation evaluator.
   int gp_mu_slot{-1};     ///< Absolute pack slot for shared mu, when declared.
   int gp_sum_slot{-1};    ///< Absolute pack slot for the multi-OP denominator.
   int gp_omega_slot{-1};  ///< Absolute pack slot for weighted phase omega.
-  bool gp_variable_mobility{false};
-  double gp_alpha_mobility{0.0};
+  bool gp_variable_mobility{false};  ///< True when variable endpoint mobilities are used.
+  double gp_alpha_mobility{0.0};     ///< Alpha-phase mobility endpoint.
   double gp_beta_mobility{0.0};  ///< Constant M, or beta endpoint for variable M.
 
   /**
@@ -595,11 +595,11 @@ struct TransportPod {
   bool assign{false};  ///< First addend for this target overwrites its flux.
   double scale{1.0};  ///< Signed inverse time coefficient.
   BoundScalarExprPod coefficient{};  ///< Pointwise scalar flux coefficient.
-  TransportEvalKind eval_kind{TransportEvalKind::ScalarCoefficient};
+  TransportEvalKind eval_kind{TransportEvalKind::ScalarCoefficient};  ///< Flux evaluation mode.
   int bulk_law_idx{-1};  ///< Shared GP law for chain-rule flux addends.
   int mu_slot{-1};       ///< Absolute pack slot for the prepared GP chemical potential.
-  double alpha_mobility{0.0};
-  double beta_mobility{0.0};
+  double alpha_mobility{0.0};  ///< Alpha-phase mobility endpoint.
+  double beta_mobility{0.0};   ///< Beta-phase mobility endpoint.
 };
 
 /**
@@ -656,10 +656,10 @@ static_assert(sizeof(BulkLawPod) <= 2048,
  * \brief Identity metadata for one law-backed derived value.
  */
 struct DerivedLawIdentity {
-  std::string kind;
-  std::string bulk_law_id;
-  std::string bulk_law_version;
-  std::vector<std::string> dependencies;
+  std::string kind;                      ///< Derived law evaluator kind name.
+  std::string bulk_law_id;               ///< Registered bulk law identifier.
+  std::string bulk_law_version;          ///< Bulk law version tag.
+  std::vector<std::string> dependencies; ///< Upstream derived law names.
 };
 
 /**
@@ -693,7 +693,7 @@ struct ResolvedSystemData {
   std::vector<std::string> derived_names;  ///< Names in topological order.
   std::map<std::string, std::pair<std::string, std::map<std::string, double>>>
       derived_identity;  ///< Named source expressions and their constant bindings.
-  std::map<std::string, DerivedLawIdentity> derived_law_identity;
+  std::map<std::string, DerivedLawIdentity> derived_law_identity;  ///< Serialized identities for law-backed derived slots.
   std::vector<BoundScalarExprPod> derived_exprs;  ///< Same order as `derived_names`.
   std::vector<unsigned> derived_masks;  ///< Each slot and all its transitive prerequisites.
   unsigned stage_derived_mask{0};  ///< Derived slots needed by active density groups.

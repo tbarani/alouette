@@ -1278,6 +1278,7 @@ ConstFieldPack prepareDerivedStage(const std::vector<BoundScalarExprPod>& exprs,
   return pack;
 }
 
+/// \cond INTERNAL
 // NVCC cannot nest an extended device lambda inside the generic execution dispatcher.
 struct TransportFluxKernel {
   TransportPod descriptor;
@@ -1309,6 +1310,7 @@ struct TransportFluxKernel {
     }
   }
 };
+/// \endcond
 
 void evalAssembledFlux(const std::vector<TransportPod>& terms,
                        const std::vector<BulkLawPod>& bulk_laws,

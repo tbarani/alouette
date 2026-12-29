@@ -298,6 +298,7 @@ struct default_plan_options<pocketfft_backend> {
 
 namespace alouette::detail {
 
+/// \cond INTERNAL
 struct HostHefftePlan::Impl {
 #if defined(ALOUETTE_HOST_FFT_POCKETFFT) && !defined(Heffte_ENABLE_FFTW)
   using Backend = heffte::pocketfft_backend;
@@ -327,6 +328,7 @@ struct HostHefftePlan::Impl {
     c2c.reset();
   }
 };
+/// \endcond
 
 HostHefftePlan::HostHefftePlan(FftKind kind, const std::array<int, 3>& real_low,
                                const std::array<int, 3>& real_high,

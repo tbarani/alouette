@@ -281,6 +281,10 @@ struct DeviceStorage {
  * \brief Opaque backing store; one logical allocation regardless of residency.
  */
 struct FieldImpl {
+  /**
+   * \brief Construct an opaque field backing store.
+   * \param count_allocation Whether to include this store in live allocation counts.
+   */
   explicit FieldImpl(bool count_allocation = true) noexcept
       : counted(count_allocation) {
     if (counted) countFieldAllocation();
@@ -298,10 +302,10 @@ struct FieldImpl {
   std::shared_ptr<void> owner;   ///< Keeps the typed storage alive.
   std::shared_ptr<const void> lifetime;  ///< Optional borrowed-allocation owner.
   std::string name{};            ///< Semantic or diagnostic field name.
-  std::array<int, 3> offsets{0, 0, 0};
-  std::array<std::ptrdiff_t, 3> strides{1, 0, 0};
-  FieldAccessMode access{FieldAccessMode::ReadWrite};
-  FieldSynchronization synchronization{FieldSynchronization::None};
+  std::array<int, 3> offsets{0, 0, 0};  ///< Global origin indices of the local slab.
+  std::array<std::ptrdiff_t, 3> strides{1, 0, 0};  ///< Element strides along x, y, z.
+  FieldAccessMode access{FieldAccessMode::ReadWrite};  ///< Declared access permission.
+  FieldSynchronization synchronization{FieldSynchronization::None};  ///< Sync policy for bindings.
   bool leased{false};           ///< Exclusive staging lease in progress.
   bool borrowed{false};         ///< True when ptr aliases caller storage.
   bool writable{true};          ///< False for a read-only external binding.
