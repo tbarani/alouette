@@ -29,21 +29,24 @@ constexpr unsigned kDefaultNoiseSeed = 12345u;
 constexpr double kDefaultNoiseAmp = 0.1;
 constexpr double kDefaultTanhWidth = 1.0;
 
-double requireNonnegativeJsonLong(const nlohmann::json& value,
-                                  const std::string& where) {
+long requireNonnegativeJsonLong(const nlohmann::json& value,
+                                const std::string& where) {
   if (!value.is_number_integer() && !value.is_number_unsigned()) {
     throw std::invalid_argument(where + " must be an integer");
+  }
+  if (value.is_number_unsigned()) {
+    const unsigned long long v = value.get<unsigned long long>();
+    if (v > static_cast<unsigned long long>(
+                std::numeric_limits<long>::max())) {
+      throw std::invalid_argument(where + " must be a non-negative integer");
+    }
+    return static_cast<long>(v);
   }
   const long long v = value.get<long long>();
   if (v < 0 || v > std::numeric_limits<long>::max()) {
     throw std::invalid_argument(where + " must be a non-negative integer");
   }
-  return static_cast<double>(v);
-}
-
-long parseNonnegativeJsonLong(const nlohmann::json& value,
-                              const std::string& where) {
-  return static_cast<long>(requireNonnegativeJsonLong(value, where));
+  return static_cast<long>(v);
 }
 
 unsigned requireJsonSeed(const nlohmann::json& value,
@@ -955,8 +958,8 @@ SimRunConfig parseSimRunConfig(nlohmann::json& spec,
       if (opts.cli_steps.has_value()) {
         cfg.steps = *opts.cli_steps;
       } else if (coupling_json.contains("steps")) {
-        cfg.steps = parseNonnegativeJsonLong(coupling_json.at("steps"),
-                                             "coupling.steps");
+        cfg.steps = requireNonnegativeJsonLong(coupling_json.at("steps"),
+                                               "coupling.steps");
       } else {
         throw std::invalid_argument(
             "coupling.steps is required (or pass --steps)");

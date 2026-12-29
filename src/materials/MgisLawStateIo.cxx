@@ -33,6 +33,8 @@ constexpr int kMaxStateComponents = 1024;
 constexpr const char* kH5Prefix = "MgisLaw checkpoint";
 
 using core::h5::H5Id;
+using core::h5::makeDataTransferPlist;
+using core::h5::makeFileAccessPlist;
 
 hid_t requireH5(hid_t id, const std::string& what) {
   return core::h5::require(id, kH5Prefix, what);
@@ -71,6 +73,12 @@ void validateDatasetSpace3d(hid_t fspace, const std::string& name, int nx,
   core::h5::validateDatasetSpace3d(fspace, name, nx, ny, nz, kH5Prefix);
 }
 
+int commSize(MPI_Comm comm) {
+  int size = 1;
+  MPI_Comm_size(comm, &size);
+  return size;
+}
+
 }  // namespace
 
 void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
@@ -94,10 +102,13 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
     }
   });
 
-  H5Id fapl(requireH5(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
-            H5Pclose);
-  checkH5(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
-           "enable parallel file access");
+  const int comm_size = commSize(comm);
+  // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only
+  // after every rank has passed the preflight guard above. For a single rank
+  // we bypass MPI-IO and use the native POSIX file driver.
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size, kH5Prefix,
+                                  "create file access list",
+                                  "enable parallel file access");
 
   const std::string tmp = path + ".tmp";
   H5Id file(H5Fcreate(tmp.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl.get()),
@@ -160,11 +171,8 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
     checkH5(H5Sselect_hyperslab(fspace.get(), H5S_SELECT_SET, start, nullptr,
                                  mdims, nullptr),
              "select hyperslab");
-    dxpl = H5Id(
-        requireH5(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
-        H5Pclose);
-    checkH5(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
-             "enable collective transfer");
+    dxpl = makeDataTransferPlist(comm_size, kH5Prefix, "create transfer list",
+                                 "enable collective transfer");
   });
 
   const std::size_t npoints = static_cast<std::size_t>(nx_) *
@@ -266,10 +274,13 @@ void MgisLaw::loadState(const std::string& path, const SpectralGrid& grid,
     }
   });
 
-  H5Id fapl(requireH5(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
-            H5Pclose);
-  checkH5(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
-           "enable parallel file access");
+  const int comm_size = commSize(comm);
+  // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only
+  // after every rank has passed the preflight guard above. For a single rank
+  // we bypass MPI-IO and use the native POSIX file driver.
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size, kH5Prefix,
+                                  "create file access list",
+                                  "enable parallel file access");
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
   const std::string open_fail = core::collectiveFailure(
@@ -375,11 +386,8 @@ void MgisLaw::loadState(const std::string& path, const SpectralGrid& grid,
     mspace = H5Id(
         requireH5(H5Screate_simple(3, mdims, nullptr), "create memory space"),
         H5Sclose);
-    dxpl = H5Id(
-        requireH5(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
-        H5Pclose);
-    checkH5(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
-             "enable collective transfer");
+    dxpl = makeDataTransferPlist(comm_size, kH5Prefix, "create transfer list",
+                                 "enable collective transfer");
     grad_stage.assign(static_cast<std::size_t>(n_grad),
                       std::vector<double>(npoints, 0.0));
     force_stage.assign(static_cast<std::size_t>(n_force),

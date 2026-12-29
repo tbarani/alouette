@@ -151,27 +151,61 @@ class H5Id {
  * \param comm        MPI communicator handle.
  * \param opaque_comm Opaque communicator pointer for `core::collectiveFailure`.
  * \param comm_size   Number of ranks in `comm`.
+ * \param prefix      Optional diagnostic prefix (without trailing colon); when
+ *                    null the failure messages carry no caller prefix.
+ * \param create_what Operation description for FAPL-creation failures.
+ * \param mpio_what   Operation description for MPI-IO setup failures.
  * \return `H5P_DEFAULT` wrapper for serial runs, or an MPI-IO FAPL otherwise.
  * \throws std::runtime_error Collectively if FAPL creation or MPI-IO setup fails.
  */
-inline H5Id makeFileAccessPlist(MPI_Comm comm, void* opaque_comm, int comm_size) {
+inline H5Id makeFileAccessPlist(MPI_Comm comm, void* opaque_comm, int comm_size,
+                                const char* prefix = nullptr,
+                                const char* create_what =
+                                    "create file-access property list",
+                                const char* mpio_what =
+                                    "enable parallel file access") {
   if (comm_size <= 1) {
     return H5Id(H5P_DEFAULT, nullptr);
   }
+  std::string head = "HDF5 failed to ";
+  if (prefix != nullptr) {
+    head = std::string(prefix) + ": HDF5 failed to ";
+  }
   H5Id fapl(H5Pcreate(H5P_FILE_ACCESS), H5Pclose);
-  const std::string create_failure = core::collectiveFailure(
-      fapl.get() >= 0, "HDF5 failed to create file-access property list",
-      opaque_comm);
+  const std::string create_failure =
+      core::collectiveFailure(fapl.get() >= 0, head + create_what, opaque_comm);
   if (!create_failure.empty()) {
     throw std::runtime_error(create_failure);
   }
   const herr_t rc = H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL);
-  const std::string mpio_failure = core::collectiveFailure(
-      rc >= 0, "HDF5 failed to enable parallel file access", opaque_comm);
+  const std::string mpio_failure =
+      core::collectiveFailure(rc >= 0, head + mpio_what, opaque_comm);
   if (!mpio_failure.empty()) {
     throw std::runtime_error(mpio_failure);
   }
   return fapl;
+}
+
+/**
+ * \brief Create a dataset-transfer property list, enabling MPI-IO transfers
+ *        when `comm_size > 1`.
+ * \param comm_size   Number of ranks in the communicator.
+ * \param prefix      Caller-specific diagnostic prefix (without trailing colon).
+ * \param create_what Operation description for transfer-list creation failures.
+ * \param mode_what   Operation description for MPI-IO mode setup failures.
+ * \param mode        MPI-IO transfer mode set on the list.
+ * \return `H5P_DEFAULT` wrapper for serial runs, or an MPI-IO DXPL otherwise.
+ * \throws std::runtime_error If transfer-list creation or mode setup fails.
+ */
+inline H5Id makeDataTransferPlist(int comm_size, const char* prefix,
+                                  const char* create_what, const char* mode_what,
+                                  H5FD_mpio_xfer_t mode = H5FD_MPIO_COLLECTIVE) {
+  if (comm_size <= 1) {
+    return H5Id(H5P_DEFAULT, nullptr);
+  }
+  H5Id dxpl(require(H5Pcreate(H5P_DATASET_XFER), prefix, create_what), H5Pclose);
+  check(H5Pset_dxpl_mpio(dxpl.get(), mode), prefix, mode_what);
+  return dxpl;
 }
 
 /**
@@ -409,10 +443,12 @@ inline H5Id slabMemorySpace(int lnx, int lny, int lnz, const char* prefix) {
  * \param ny     Expected y extent.
  * \param nz     Expected z extent.
  * \param prefix Caller-specific diagnostic prefix.
+ * \param from_header Whether the expected shape comes from a checkpoint header.
  * \throws std::runtime_error If rank, class, or dimensions do not match.
  */
 inline void validateDatasetSpace3d(hid_t fspace, const std::string& name,
-                                   int nx, int ny, int nz, const char* prefix) {
+                                   int nx, int ny, int nz, const char* prefix,
+                                   bool from_header = false) {
   if (H5Sget_simple_extent_type(fspace) != H5S_SIMPLE ||
       H5Sget_simple_extent_ndims(fspace) != 3) {
     throw std::runtime_error(std::string(prefix) + ": dataset " + name +
@@ -428,8 +464,10 @@ inline void validateDatasetSpace3d(hid_t fspace, const std::string& name,
     throw std::runtime_error(
         std::string(prefix) + ": dataset " + name + " has shape (" +
         std::to_string(dims[0]) + ", " + std::to_string(dims[1]) + ", " +
-        std::to_string(dims[2]) + "), expected (" + std::to_string(nz) + ", " +
-        std::to_string(ny) + ", " + std::to_string(nx) + ")");
+        std::to_string(dims[2]) +
+        (from_header ? ") but the header says (" : "), expected (") +
+        std::to_string(nz) + ", " + std::to_string(ny) + ", " +
+        std::to_string(nx) + (from_header ? ") -- the file is malformed" : ")"));
   }
 }
 

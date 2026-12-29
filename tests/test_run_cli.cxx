@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -422,6 +423,62 @@ void testSpectralPlusHomogenization(const std::string& exe,
           "homogenization k_eff_xx outside phase bounds (1, 4)");
 }
 
+void testCouplingStepBoundaries(const std::string& exe, const fs::path& tmp) {
+  const fs::path cfg = tmp / "coupling_steps.json";
+  const fs::path out_dir = tmp / "coupling_steps_out";
+  nlohmann::json spec = {
+      {"name", "coupling_steps"},
+      {"domain",
+       {{"kind", "periodic"},
+        {"nx", 8},
+        {"ny", 8},
+        {"nz", 1},
+        {"lx", 8.0},
+        {"ly", 8.0}}},
+      {"fields",
+       {{"u0", {{"initialCondition", {{"kind", "uniform"}, {"value", 0.5}}}}}}},
+      {"problems",
+       {{{"kind", "spectral_evolution"},
+         {"name", "ch"},
+         {"model", "spinodal_ch"}}}},
+      {"coupling", {{"scheme", "staggered"}, {"dt", 1e-3}, {"steps", 0}}}};
+
+  const auto expect_exact = [&](long steps) {
+    spec["coupling"]["steps"] = steps;
+    writeText(cfg, spec.dump(2));
+    const auto res = runCli(
+        exe, {"run", cfg.string(), "--dry-run", "--out", out_dir.string()});
+    const std::string expected = std::to_string(steps);
+    require(res.exit_code == 0,
+            "dry-run rejected coupling.steps=" + expected + ": " +
+                res.stderr_text);
+    require(res.stdout_text.find("steps=" + expected) != std::string::npos,
+            "dry-run rounded coupling.steps=" + expected);
+    require(!fs::exists(out_dir),
+            "coupling.steps dry-run created output directory");
+  };
+
+  constexpr long long kBeyondDoubleExact = (1LL << 53) + 1;
+  if constexpr (std::numeric_limits<long>::max() >= kBeyondDoubleExact) {
+    expect_exact(static_cast<long>(kBeyondDoubleExact));
+  }
+  expect_exact(std::numeric_limits<long>::max());
+
+  const unsigned long long overflow =
+      static_cast<unsigned long long>(std::numeric_limits<long>::max()) + 1ULL;
+  spec["coupling"]["steps"] = overflow;
+  writeText(cfg, spec.dump(2));
+  const auto res = runCli(
+      exe, {"run", cfg.string(), "--dry-run", "--out", out_dir.string()});
+  require(res.exit_code == 2,
+          "unsigned coupling.steps overflow expected exit 2, got " +
+              std::to_string(res.exit_code));
+  require(res.stderr_text.find("coupling.steps") != std::string::npos,
+          "unsigned coupling.steps overflow lacked field diagnostic");
+  require(!fs::exists(out_dir),
+          "invalid coupling.steps created output directory");
+}
+
 void testErrorRefusals(const std::string& exe, const fs::path& tmp) {
   // 1. Missing config file -> exit 2.
   const auto missing_res =
@@ -506,6 +563,7 @@ int main(int argc, char** argv) {
     testThermalPhaseField(exe, tmp.path);
     testBoundaryStaggered(exe, tmp.path);
     testSpectralPlusHomogenization(exe, tmp.path);
+    testCouplingStepBoundaries(exe, tmp.path);
     testErrorRefusals(exe, tmp.path);
 
     std::cout << "PASS test_run_cli\n";

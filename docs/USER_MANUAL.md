@@ -58,6 +58,16 @@ target or changing build options. `cmake --build build --target run-ctest`
 runs the two-phase suite; for a focused check use, for example,
 `ctest --test-dir build -R '^bc\.' --output-on-failure`.
 
+`m2.strong_scale` checks the MPI world size and final energy at 1, 2, 4 and
+8 ranks on a fixed 256×256 grid. It reports the median of five 40-step
+windows, using the slowest rank in each window. Timing targets are advisory
+on shared machines. To require 1.3× speedup at two ranks and 1.8× at four
+relative to one rank, run on dedicated cores:
+
+```bash
+ALOUETTE_STRICT_SCALING=1 ctest --test-dir build -R '^m2\.strong_scale$' -V
+```
+
 ## 3. First periodic run: CLI, output, restart
 
 ```bash

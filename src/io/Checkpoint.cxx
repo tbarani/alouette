@@ -128,7 +128,8 @@ constexpr int kMaxFields = 1024;
 // attributes (audit F08).
 void validateFieldDatasetSpace(hid_t fspace, const std::string& name, int nx,
                                int ny, int nz) {
-  core::h5::validateDatasetSpace3d(fspace, name, nx, ny, nz, "readCheckpoint");
+  core::h5::validateDatasetSpace3d(fspace, name, nx, ny, nz, "readCheckpoint",
+                                   /*from_header=*/true);
 }
 
 H5Id slabMemorySpace(int lnx, int lny, int lnz) {

@@ -762,6 +762,20 @@ void testPostProcessingAndCheckpoint(int rank, int size, MPI_Comm comm,
   restored.addField("phi", /*with_history=*/true);
   restored.addField("c", /*with_history=*/true);
 
+  // Only rank zero has a bad path. All ranks must reject it before entering
+  // parallel HDF5, and the same communicator must remain usable for a retry.
+  int rejected = 0;
+  try {
+    (void)alouette::loadFieldStateH5(rank == 0 ? "" : ckpt_path, restored,
+                                    opaque_comm);
+  } catch (const std::invalid_argument& error) {
+    rejected = std::string(error.what()).find("path must not be empty") !=
+               std::string::npos;
+  }
+  int all_rejected = 0;
+  MPI_Allreduce(&rejected, &all_rejected, 1, MPI_INT, MPI_MIN, comm);
+  require(all_rejected == 1, "empty checkpoint path must fail on every rank");
+
   const alouette::FieldStateCheckpointInfo info =
       alouette::loadFieldStateH5(ckpt_path, restored, opaque_comm);
 

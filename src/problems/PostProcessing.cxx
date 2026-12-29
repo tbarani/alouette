@@ -40,9 +40,17 @@ constexpr int kCsvPrecision = 17;
 
 MPI_Comm asComm(void* comm) { return core::toMpiComm(comm); }
 
+int commSize(MPI_Comm comm) {
+  int size = 1;
+  MPI_Comm_size(comm, &size);
+  return size;
+}
+
 constexpr const char* kH5Prefix = "field_state_h5";
 
 using core::h5::H5Id;
+using core::h5::makeDataTransferPlist;
+using core::h5::makeFileAccessPlist;
 
 hid_t h5Require(hid_t id, const std::string& what) {
   return core::h5::require(id, kH5Prefix, what);
@@ -338,10 +346,13 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
 
   ensureParentDir(path, comm, rank);
 
-  H5Id fapl(h5Require(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
-            H5Pclose);
-  h5Check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
-           "enable parallel HDF5");
+  const int comm_size = commSize(comm);
+  // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only
+  // after every rank has passed the checks above. For a single rank we
+  // bypass MPI-IO and use the native POSIX file driver.
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size, kH5Prefix,
+                                  "create file access list",
+                                  "enable parallel HDF5");
 
   const std::string tmp_path = path + ".tmp";
   H5Id file(H5Fcreate(tmp_path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl.get()),
@@ -385,10 +396,8 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
                   H5Sclose);
     mspace = slabMemorySpace(g.local_nx, g.local_ny, g.local_nz);
     selectSlab(fspace.get(), g);
-    dxpl = H5Id(h5Require(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
-                H5Pclose);
-    h5Check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
-             "enable collective transfer");
+    dxpl = makeDataTransferPlist(comm_size, kH5Prefix, "create transfer list",
+                                 "enable collective transfer");
     current_group = H5Id(h5Require(H5Gcreate2(file.get(), "current",
                                                H5P_DEFAULT, H5P_DEFAULT,
                                                H5P_DEFAULT),
@@ -448,14 +457,21 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
   MPI_Comm comm = asComm(mpi_comm);
   void* opaque_comm = core::fromMpiComm(comm);
 
-  if (path.empty()) {
-    throw std::invalid_argument("loadFieldStateH5: path must not be empty");
+  // Coordinate the empty-path refusal across ranks before the collective
+  // FAPL setup below; the public contract requires std::invalid_argument.
+  const std::string empty_path_failure = core::collectiveFailure(
+      !path.empty(), "loadFieldStateH5: path must not be empty", opaque_comm);
+  if (!empty_path_failure.empty()) {
+    throw std::invalid_argument(empty_path_failure);
   }
 
-  H5Id fapl(h5Require(H5Pcreate(H5P_FILE_ACCESS), "create file access list"),
-            H5Pclose);
-  h5Check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
-           "enable parallel HDF5");
+  const int comm_size = commSize(comm);
+  // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so every rank must
+  // reach this call. For a single rank we bypass MPI-IO and use the native
+  // POSIX file driver.
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size, kH5Prefix,
+                                  "create file access list",
+                                  "enable parallel HDF5");
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
   const std::string open_failure = core::collectiveFailure(
@@ -532,10 +548,8 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
       throw std::runtime_error("missing 'previous' group");
     }
     mspace = slabMemorySpace(g.local_nx, g.local_ny, g.local_nz);
-    dxpl = H5Id(h5Require(H5Pcreate(H5P_DATASET_XFER), "create transfer list"),
-                H5Pclose);
-    h5Check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
-             "enable collective transfer");
+    dxpl = makeDataTransferPlist(comm_size, kH5Prefix, "create transfer list",
+                                 "enable collective transfer");
   });
 
   const bool empty = (g.local_nx <= 0 || g.local_ny <= 0 || g.local_nz <= 0);

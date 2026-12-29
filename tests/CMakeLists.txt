@@ -652,7 +652,8 @@ add_executable(test_m2_strong_scale test_m2_strong_scale.cxx)
 target_link_libraries(test_m2_strong_scale PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_m2_strong_scale alouette_core)
 add_test(NAME m2.strong_scale COMMAND test_m2_strong_scale)
-set_tests_properties(m2.strong_scale PROPERTIES TIMEOUT 900 LABELS mpi)
+# Competing CTest jobs on the same cores invalidate the speedup ratios.
+set_tests_properties(m2.strong_scale PROPERTIES TIMEOUT 900 LABELS mpi RUN_SERIAL TRUE)
 
 # --- Post-processing API -----------------------------------------------------
 # The user-facing snapshot API (io/Output.h): labels, output path, multi-array
