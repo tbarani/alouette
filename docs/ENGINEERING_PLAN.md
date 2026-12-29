@@ -1,7 +1,8 @@
 # Engineering consolidation plan
 
 Baseline: `f047303`. Branch: `engineering/consolidation-audit`.
-Wave 1 boundary sampling is complete; Wave 2 has started. This is a work
+Wave 1 boundary sampling is complete; Wave 2 fixes and the first Wave 3
+placement experiment are recorded below. This is a work
 plan, not a qualification statement. Source references below use the baseline.
 
 ## Sequence and acceptance criteria
@@ -129,8 +130,31 @@ problem, not whole-job times. Each window uses the slowest rank
 Check actual bindings and launcher identity before comparing machines.
 Default CTest success is not evidence that the strict targets were met.
 
-Next: alternate single- and two-rank runs on the same socket, then compare
-cross-socket placement. Retain all trials. Extend to 512², 1024² and then
+#### Wave 3 placement control (`b98002a`)
+
+Host+MGIS Release, Xeon Gold 6226R, two sockets, 16 physical cores each,
+not reserved. Run each row in order, reversing order on even trials:
+
+```bash
+OMP_NUM_THREADS=1 OMP_PROC_BIND=false mpirun -np "$np" --map-by "$map" \
+  --bind-to core --report-bindings build-mgis/tests/test_m2_strong_scale worker
+```
+
+| np / map | Verified cores | Trials 1–5 (ms per 40 steps) | Median (ms) | Ratio of medians |
+|---|---|---|---:|---:|
+| 1 / core | 0 | 181.45, 121.22, 121.67, 123.51, 123.38 | 123.38 | 1.00× |
+| 2 / core | 0, 1 | 91.37, 109.46, 108.77, 108.08, 108.37 | 108.37 | 1.14× |
+| 2 / socket | 0, 16 | 122.90, 115.80, 118.90, 100.93, 117.74 | 117.74 | 1.05× |
+| 4 / core | 0–3 | 76.10, 80.39, 57.80, 58.44, 56.71 | 58.44 | 2.11× |
+
+Verified all 20 world sizes and bindings. Final energy spread was below
+`1.2e-11`. Neither two-rank placement reached 1.3× in four of five paired
+trials. The only pass for each was against the slowest single-rank run.
+Cross-socket placement did not resolve the deficit. This does not isolate
+the cause. Next: measure transform, redistribution and local update times
+on cores 0–3 alongside uninstrumented controls.
+
+Extend to 512², 1024² and then
 128³ and 256³ where memory permits, using 1/2/4/8/16/32 physical cores
 where available. Cover CH first, then AC, multiphase and homogenization;
 compare R2C and C2C separately. Record time per step, cells per second,
