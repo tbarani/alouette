@@ -1,0 +1,123 @@
+# Engineering consolidation plan
+
+Baseline: `f047303`. Branch: `engineering/consolidation-audit`.
+Wave 1 boundary sampling is complete; Wave 2 has started. This is a work
+plan, not a qualification statement. Source references below use the baseline.
+
+## Sequence and acceptance criteria
+
+| Wave | Work | Evidence required to finish |
+|---|---|---|
+| 1. Audit | Review the subsystem inventory below without changing solver or test behaviour. Record failure triggers, affected users, source locations and missing checks. | Each area has a reviewed boundary and a disposition: reproduce, fix, measure, defer with reason, or no issue found in the sampled path. |
+| 2. Correctness | Address reproducible rank divergence, unsafe dimensions, ownership errors and partial state updates first. Check split communicators and the installed SLOTH consumer. | Regression fails before each fix and passes afterwards. A rank-local failure must reach all peers without a hang, preserve committed state and allow retry. Run Host sanitizers where supported. |
+| 3. Scaling diagnosis | Reproduce the two-rank deficit on reserved cores. Separate FFT execution, redistribution, reductions, local kernels, allocation and synchronization. Record topology, affinity, build, backend and raw timings. | A repeatable baseline and an attributed time budget for 1, 2 and 4 ranks, with uninstrumented controls. Identify the largest measured cost before changing kernels. |
+| 4. Optimization | Change one measured bottleneck at a time. Compare workspace reuse, data movement or communication changes only where supported by wave 3. | Paired before/after runs on the same inputs and hardware, median and spread, peak memory, numerical invariants and regression checks. Report missed targets; do not lower them. |
+| 5. Architecture | Review shared HDF5 helpers, resolver passes, CLI parsing, FFT plans and integrator workspaces. Extract only where duplicated behaviour or ownership ambiguity is demonstrated. | Private implementation changes preserve public headers, persisted formats, diagnostics where contractual, codegen baselines and installed consumer behaviour. Check layer boundaries and Doxygen. |
+| 6. Qualification | Publish an evidence matrix by model, execution mode and dimension. Separate analytical verification, physical validation, regression and performance. Exercise clean builds, installation, Python and downstream consumers. | Record exact commands, revision, toolchain, hardware, tolerances, results and exclusions. Run applicable Host, Host+MGIS and CUDA suites separately. Mark unavailable platforms untested. |
+
+Use 2D before 3D at every milestone. Keep MPI tests sequential with one
+OpenMP thread per rank. Do not mix Spack views. Use focused tests for each
+change and the [build runbook](../.agents/skills/alouette-build-and-test/SKILL.md)
+for qualification. No new physics or backend expansion is planned here.
+
+## Wave 1 inventory
+
+| Boundary | Review question | State |
+|---|---|---|
+| Core, fields and embedding | `src/core/Field.cxx:80–108,598–610` checks contiguous strides and retains an optional lifetime token. Without one the caller owns the buffer. | No defect seen there. Recheck split communicator lifetime with `tests/installed_consumer/sloth_field.cxx:470–504` after installation. |
+| I/O, problems and materials | MGIS save/load preflight and field-state restore commit. | MPI-01 and MPI-02 fixed locally; investigate IO-01 and HDF5 shutdown diagnostics. |
+| FFT, time and device runtime | Host M2 advances through transform, nonlinear and update phases (`src/time/StabilizedSemiImplicit.cxx:725–739`). | Measure phases alongside existing transform counts (`:1161–1173`); do not infer device costs. |
+| Models, thermal and homogenization | VER-01 plus analytic flux divergence in `tests/test_thermal_flux_conservation.cxx:49–95`. | Keep independent checks separate from decomposition snapshots. |
+| Equations, physics, assembly and codegen | `src/equations/EquationResolver.cxx:1754–1760` assumes portable contributions; device assembly consumes that report (`src/assembly/SpectralAssembly.cxx:1213–1255`). | Cross-check each supported contribution against generated kernels and refusal cases before expanding support. No unsupported case reproduced. |
+| CLI, Python and packaging | Python exposes history reset (`src/python/solver.cxx:865–887`); CLI restart permissions differ by command (`src/cli/main.cxx:279–314`, `src/cli/sim_run.cxx:416–434`). | Preserve strict defaults. Document differences before consolidating parsing; test C++ exports (`src/CMakeLists.txt:375–388`) separately from build-tree Python. |
+
+## Wave 1 findings
+
+### MPI-01: MGIS staging allocation before collective creation
+
+**Reproduced with temporary fault injection; fixed locally.** In
+`src/materials/MgisLawStateIo.cxx:178–199`, slab allocation preceded
+collective dataset creation without a coordinated check. Throwing
+`std::bad_alloc` immediately before slab allocation on rank zero only,
+on the second 2D save, stalled the two-rank run until manual termination
+after 49 s. Moving the checked slab allocation, temporary path, dataset
+names and transfer diagnostics into collective preflight before file
+creation let the injected test pass in 0.42 s. This tests a single failed
+allocation, not sustained memory exhaustion.
+
+The injection was removed. The permanent 2D test uses a rank-zero negative
+offset to refuse an overwrite, reloads the previous plastic strain and
+verifies rank-specific replacement values after retry. Both phase3 tests
+passed on the final Host+MGIS build. Verbose output still reports
+`PropList::~PropList - H5Pclose failed` after PASS (eight per process);
+the adapter contract control did not. Cause and baseline status are open.
+
+### MPI-02: overflow in MGIS slab validation
+
+**Reproduced and fixed locally.** `src/materials/MgisLawStateIo.cxx:97–102,269–274`
+added signed offsets and local lengths. With `INT_MAX` on rank zero only,
+both ranks reached HDF5 instead of rejecting the slab on save and load
+(`mgis.phase3_mpi_np2`, CTest exit 8). Both paths now check the offset
+before subtracting it from the global extent. The 2D regression in
+`tests/test_phase3_mgis.cxx` requires the slab diagnostic on both ranks,
+then reloads and saves on the same communicator. Host+MGIS Release:
+`OMP_NUM_THREADS=1 ctest --test-dir build-mgis -j1 -R '^mgis\.phase3_(mpi_np2|serial)$' --output-on-failure`
+passed 2/2 after rebuilding `test_phase3_mgis`. This does not test MPI-01.
+
+### IO-01: field-state restore after successful reads
+
+**Static risk, device path untested.** `src/problems/PostProcessing.cxx:578–585`
+commits fields sequentially. The device branch allocates a host field during
+each commit (`:292–304`). A later allocation failure could leave earlier
+fields changed. Inject failure on the second field and compare all current
+and history values before and after refusal; distinguish this from corrupt
+input rejected before the first commit.
+
+### VER-01: distinguish analytical checks from stored results
+
+**Coverage sample, not a test run.** The CH dispersion relation
+(`tests/test_ch_spinodal_decomposition.cxx:104–126`) and continuum laminate
+stiffness (`tests/reference/laminate_stiffness.h:24–34`,
+`tests/test_m5_laminate.cxx:712–718`) provide independent comparisons.
+The short- and long-time values in `tests/test_m2_np_invariance.cxx:174–185`
+come from a one-rank run. They check decomposition consistency, not the
+physical accuracy of nonlinear coarsening. Inventory existing nonlinear
+benchmarks before proposing an independent reference, with a stated regime,
+finite-size limits and statistical tolerance. Do not treat recorded-only
+quantities as acceptance tests.
+
+### PERF-01: M2 strong scaling
+
+**Observed, not diagnosed.** Three sequential runs with the existing
+`build-mgis` Release build (Host, Open MPI 4.1.8) all returned CTest status
+8 in strict mode. These runs were not on a reserved node. The world-size
+and energy checks passed; the two-rank speedup missed 1.3× in every run.
+
+| Trial | 1 rank (s) | 2 ranks (s) | 4 ranks (s) | 8 ranks (s) | 2-rank speedup | 4-rank speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 0.1317 | 0.1212 | 0.0837 | 0.0458 | 1.09× | 1.57× |
+| 2 | 0.1362 | 0.1174 | 0.0610 | 0.0471 | 1.16× | 2.23× |
+| 3 | 0.1284 | 0.1154 | 0.0581 | 0.0470 | 1.11× | 2.21× |
+
+Reproduce with the matching CPU Spack view first on `PATH`:
+
+```bash
+OMP_NUM_THREADS=1 ALOUETTE_STRICT_SCALING=1 \
+  ctest --test-dir build-mgis -R '^m2\.strong_scale$' -V
+```
+
+Times are medians of five consecutive 40-step windows on a fixed 256²
+problem, not whole-job times. Each window uses the slowest rank
+(`tests/test_m2_strong_scale.cxx:62–76`). The driver invokes `mpirun` from
+`PATH` with Open MPI binding flags, not the configured CMake launcher
+(`tests/test_m2_strong_scale.cxx:95–104`, `tests/CMakeLists.txt:27–35`).
+Check actual bindings and launcher identity before comparing machines.
+Default CTest success is not evidence that the strict targets were met.
+
+Next: alternate single- and two-rank runs on the same socket, then compare
+cross-socket placement. Retain all trials. Extend to 512², 1024² and then
+128³ and 256³ where memory permits, using 1/2/4/8/16/32 physical cores
+where available. Cover CH first, then AC, multiphase and homogenization;
+compare R2C and C2C separately. Record time per step, cells per second,
+efficiency and peak memory. Keep device measurements separate and never
+interpret shared-device MPI results as multi-GPU scaling.

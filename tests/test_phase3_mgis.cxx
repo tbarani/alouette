@@ -780,6 +780,49 @@ int testMpiDistributed(const BehaviourPaths& paths) {
   }
   int failures = 0;
 
+  // A single bad offset must be refused collectively before file access.
+  // A regular file as parent makes a missed preflight fail without a write.
+  {
+    constexpr int width = 4, rows = 3;
+    MgisLaw slab(width, rows, 1, paths.j2, "J2", MgisHypothesis::Tridimensional,
+                 1.0, {}, 293.15);
+    SpectralGrid grid(width, rows * np, 1, 1.0, 1.0, 1.0, 0, rows * rank, 0);
+    auto invalid = grid;
+    if (rank == 0) invalid.ox0 = std::numeric_limits<int>::max();
+    const std::string path = "/tmp/test_phase3_mgis_2d.h5";
+    slab.saveState(path, grid, Runtime::mpiComm());
+    Field<double> seed("seed", width, rows, 1);
+    std::fill_n(seed.data(), width * rows, 0.02 + rank);
+    slab.setInternalStateVariable("EquivalentPlasticStrain", seed, 0, true);
+    auto negative = grid;
+    if (rank == 0) negative.ox0 = -1;
+    failures += expectRefusal("overwrite refusal", "rank 0:", [&] {
+      slab.saveState(path, negative, Runtime::mpiComm());
+    });
+    const std::string bad_path = path + "/invalid";
+    failures += expectRefusal(
+        "save offset overflow", "local slab does not fit", [&] {
+          slab.saveState(bad_path, invalid, Runtime::mpiComm());
+        });
+    failures += expectRefusal(
+        "load offset overflow", "local slab does not fit", [&] {
+          slab.loadState(bad_path, invalid, Runtime::mpiComm());
+        });
+    slab.loadState(path, grid, Runtime::mpiComm());
+    const auto previous =
+        slab.internalStateVariable("EquivalentPlasticStrain", 0, true);
+    failures += check(previous.host(0, 0) == 0.0, "previous checkpoint intact");
+    slab.setInternalStateVariable("EquivalentPlasticStrain", seed, 0, true);
+    slab.saveState(path, grid, Runtime::mpiComm());
+    MgisLaw retry(width, rows, 1, paths.j2, "J2", MgisHypothesis::Tridimensional,
+                  1.0, {}, 293.15);
+    retry.loadState(path, grid, Runtime::mpiComm());
+    const auto saved =
+        retry.internalStateVariable("EquivalentPlasticStrain", 0, true);
+    failures += check(saved.host(0, 0) == seed.host(0, 0), "retry saved new state");
+    if (rank == 0) std::filesystem::remove(path);
+  }
+
   constexpr int nx = 8, ny = 8, nz = 4;
   alouette::HeffteBackendR2C fft(nx, ny, nz, Runtime::mpiComm());
   const auto low = fft.inboxLow();

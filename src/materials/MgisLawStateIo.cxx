@@ -11,6 +11,7 @@
 #include "../core/MpiComm.h"
 #include "MgisHelpers.h"
 #include "alouette/core/Collective.h"
+#include "alouette/core/Field.h"
 
 #include <hdf5.h>
 #include <mpi.h>
@@ -73,6 +74,11 @@ void validateDatasetSpace3d(hid_t fspace, const std::string& name, int nx,
   core::h5::validateDatasetSpace3d(fspace, name, nx, ny, nz, kH5Prefix);
 }
 
+bool fitsAxis(int offset, int length, int extent) {
+  return offset >= 0 && offset <= extent && length >= 0 &&
+         length <= extent - offset;
+}
+
 int commSize(MPI_Comm comm) {
   int size = 1;
   MPI_Comm_size(comm, &size);
@@ -86,6 +92,22 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
   MPI_Comm comm = core::toMpiComm(mpi_comm);
   void* const opaque_comm = core::fromMpiComm(comm);
 
+  const int n_grad = static_cast<int>(manager_->s0.gradients_stride);
+  const int n_force =
+      static_cast<int>(manager_->s0.thermodynamic_forces_stride);
+  const int n_isv =
+      static_cast<int>(manager_->s0.internal_state_variables_stride);
+  std::string tmp;
+  std::vector<double> slab_buf;
+  struct component {
+    const mgis::real* source;
+    std::size_t stride;
+    std::size_t column;
+    std::string name;
+    std::string create_error;
+    std::string write_error;
+  };
+  std::vector<component> components;
   core::collectiveGuard(opaque_comm, "MgisLaw::saveState preflight", [&] {
     if (path.empty()) {
       throw std::invalid_argument("MgisLaw::saveState: path must not be empty");
@@ -94,12 +116,26 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
       throw std::invalid_argument(
           "MgisLaw::saveState: global grid extents must be positive");
     }
-    if (grid.ox0 < 0 || grid.oy0 < 0 || grid.oz0 < 0 ||
-        grid.ox0 + nx_ > grid.Nx || grid.oy0 + ny_ > grid.Ny ||
-        grid.oz0 + nz_ > grid.Nz) {
+    if (!fitsAxis(grid.ox0, nx_, grid.Nx) || !fitsAxis(grid.oy0, ny_, grid.Ny) ||
+        !fitsAxis(grid.oz0, nz_, grid.Nz)) {
       throw std::invalid_argument(
           "MgisLaw::saveState: local slab does not fit global grid");
     }
+    // Finish local staging before any rank opens the parallel temporary file.
+    tmp = path + ".tmp";
+    slab_buf.resize(fieldElementCount({nx_, ny_, nz_}));
+    const auto append = [&](const char* prefix, const mgis::real* src, int count) {
+      for (int c = 0; c < count; ++c) {
+        const auto name = prefix + std::to_string(c);
+        components.push_back(
+            {src, static_cast<std::size_t>(count), static_cast<std::size_t>(c),
+             name, "MgisLaw::saveState: HDF5 failed to create dataset " + name,
+             "MgisLaw::saveState: HDF5 failed to write dataset " + name});
+      }
+    };
+    append("s0_grad_", manager_->s0.gradients.data(), n_grad);
+    append("s0_force_", manager_->s0.thermodynamic_forces.data(), n_force);
+    append("s0_isv_", manager_->s0.internal_state_variables.data(), n_isv);
   });
 
   const int comm_size = commSize(comm);
@@ -110,7 +146,6 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
                                   "create file access list",
                                   "enable parallel file access");
 
-  const std::string tmp = path + ".tmp";
   H5Id file(H5Fcreate(tmp.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl.get()),
             H5Fclose);
   const std::string create_failure = core::collectiveFailure(
@@ -119,12 +154,6 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
   if (!create_failure.empty()) {
     throw std::runtime_error(create_failure);
   }
-
-  const int n_grad = static_cast<int>(manager_->s0.gradients_stride);
-  const int n_force =
-      static_cast<int>(manager_->s0.thermodynamic_forces_stride);
-  const int n_isv =
-      static_cast<int>(manager_->s0.internal_state_variables_stride);
 
   writeIntAttr(file.get(), "format_version", kStateFormatVersion);
   writeIntAttr(file.get(), "nx", grid.Nx);
@@ -175,53 +204,30 @@ void MgisLaw::saveState(const std::string& path, const SpectralGrid& grid,
                                  "enable collective transfer");
   });
 
-  const std::size_t npoints = static_cast<std::size_t>(nx_) *
-                              static_cast<std::size_t>(ny_) *
-                              static_cast<std::size_t>(nz_);
-  std::vector<double> slab_buf(npoints);
-
-  auto write_component_group = [&](const std::string& prefix, int count,
-                                   const mgis::real* src, int stride) {
-    for (int c = 0; c < count; ++c) {
-      for (std::size_t p = 0; p < npoints; ++p) {
-        slab_buf[p] = static_cast<double>(
-            src[p * static_cast<std::size_t>(stride) +
-                static_cast<std::size_t>(c)]);
-      }
-      const std::string dname = prefix + std::to_string(c);
-      H5Id dset(H5Dcreate2(file.get(), dname.c_str(), H5T_NATIVE_DOUBLE,
-                           fspace.get(), H5P_DEFAULT, H5P_DEFAULT,
-                           H5P_DEFAULT),
-                H5Oclose);
-      const std::string dcreate_fail = core::collectiveFailure(
-          dset.get() >= 0,
-          "MgisLaw::saveState: HDF5 failed to create dataset " + dname,
-          opaque_comm);
-      if (!dcreate_fail.empty()) {
-        throw std::runtime_error(dcreate_fail);
-      }
-      const herr_t write_status =
-          H5Dwrite(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
-                   dxpl.get(), slab_buf.data());
-      core::collectiveGuard(opaque_comm, "MgisLaw::saveState", [&] {
-        dset.close(kH5Prefix, ("close dataset " + dname).c_str());
-      });
-      const std::string write_fail = core::collectiveFailure(
-          write_status >= 0,
-          "MgisLaw::saveState: HDF5 failed to write dataset " + dname,
-          opaque_comm);
-      if (!write_fail.empty()) {
-        throw std::runtime_error(write_fail);
-      }
+  for (const auto& item : components) {
+    for (std::size_t p = 0; p < slab_buf.size(); ++p) {
+      slab_buf[p] = static_cast<double>(item.source[p * item.stride + item.column]);
     }
-  };
-
-  write_component_group("s0_grad_", n_grad, manager_->s0.gradients.data(),
-                        n_grad);
-  write_component_group("s0_force_", n_force,
-                        manager_->s0.thermodynamic_forces.data(), n_force);
-  write_component_group("s0_isv_", n_isv,
-                        manager_->s0.internal_state_variables.data(), n_isv);
+    H5Id dset(H5Dcreate2(file.get(), item.name.c_str(), H5T_NATIVE_DOUBLE,
+                         fspace.get(), H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
+              H5Oclose);
+    const std::string dcreate_fail = core::collectiveFailure(
+        dset.get() >= 0, item.create_error, opaque_comm);
+    if (!dcreate_fail.empty()) {
+      throw std::runtime_error(dcreate_fail);
+    }
+    const herr_t write_status =
+        H5Dwrite(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
+                 dxpl.get(), slab_buf.data());
+    core::collectiveGuard(opaque_comm, "MgisLaw::saveState", [&] {
+      dset.close(kH5Prefix, ("close dataset " + item.name).c_str());
+    });
+    const std::string write_fail = core::collectiveFailure(
+        write_status >= 0, item.write_error, opaque_comm);
+    if (!write_fail.empty()) {
+      throw std::runtime_error(write_fail);
+    }
+  }
 
   core::collectiveGuard(opaque_comm, "MgisLaw::saveState",
                          [&] { file.close(kH5Prefix, "close checkpoint file"); });
@@ -266,9 +272,8 @@ void MgisLaw::loadState(const std::string& path, const SpectralGrid& grid,
       throw std::invalid_argument(
           "MgisLaw::loadState: global grid extents must be positive");
     }
-    if (grid.ox0 < 0 || grid.oy0 < 0 || grid.oz0 < 0 ||
-        grid.ox0 + nx_ > grid.Nx || grid.oy0 + ny_ > grid.Ny ||
-        grid.oz0 + nz_ > grid.Nz) {
+    if (!fitsAxis(grid.ox0, nx_, grid.Nx) || !fitsAxis(grid.oy0, ny_, grid.Ny) ||
+        !fitsAxis(grid.oz0, nz_, grid.Nz)) {
       throw std::invalid_argument(
           "MgisLaw::loadState: local slab does not fit global grid");
     }
