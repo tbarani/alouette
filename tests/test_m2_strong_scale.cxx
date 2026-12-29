@@ -29,13 +29,15 @@ constexpr int kN = 256;
 constexpr double kL = 128.0;
 constexpr double kDt = 0.05;
 constexpr int kSteps = 40;
-constexpr int kSamples = 5;  // 200 steps total; median excludes a cold-start outlier.
+constexpr int kVolumeSteps = 2;
+constexpr int kSamples = 5;
 constexpr double kEnergyTolerance = 1e-9;
 
-double noiseAt(int i, int j) {
+double noiseAt(int i, int j, int k) {
   unsigned int h = 0x9E3779B9u;
   h ^= static_cast<unsigned int>(i) * 0x85EBCA6Bu;
   h ^= static_cast<unsigned int>(j) * 0xC2B2AE35u;
+  h ^= static_cast<unsigned int>(k) * 0x165667B1u;
   h *= 0x27D4EB2Fu;
   h ^= h >> 15;
   return -0.05 + 0.10 * (static_cast<double>(h & 0xFFFFFFu) / 16777216.0);
@@ -44,26 +46,34 @@ double noiseAt(int i, int j) {
 
 /**
  * \brief Timed workload, run under mpirun.
+ * \param volume_edge Cube edge for a 3D diagnostic, or zero for the 2D gate.
  * \return 0 on success, non-zero if any check failed.
  */
-static int worker() {
+static int worker(int volume_edge) {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   alouette::generated::FreeEnergy_double_well_ch model;
-  alouette::SpectralGrid2D grid(kN, kN, kL, kL);
+  const int edge = volume_edge ? volume_edge : kN;
+  const int steps = volume_edge ? kVolumeSteps : kSteps;
+  alouette::SpectralGrid grid(edge, edge, volume_edge ? volume_edge : 1,
+                              kL, kL, volume_edge ? kL : 1.0);
   alouette::StabilizedSemiImplicit s(grid, model, kDt);
   const int x0 = s.localX0();
   const int y0 = s.localY0();
+  const int z0 = s.localZ0();
   const int nx = s.field(0).extent(0);
   const int ny = s.field(0).extent(1);
-  for (int j = 0; j < ny; ++j)
-    for (int i = 0; i < nx; ++i) s.field(0).host(i, j) = noiseAt(x0 + i, y0 + j);
+  const int nz = s.field(0).extent(2);
+  for (int k = 0; k < nz; ++k)
+    for (int j = 0; j < ny; ++j)
+      for (int i = 0; i < nx; ++i)
+        s.field(0).host(i, j, k) = noiseAt(x0 + i, y0 + j, z0 + k);
 
   std::array<double, kSamples> samples{};
   for (double& sample : samples) {
     MPI_Barrier(MPI_COMM_WORLD);
     const double start = MPI_Wtime();
-    for (int n = 0; n < kSteps; ++n) s.step();
+    for (int n = 0; n < steps; ++n) s.step();
     const double elapsed = MPI_Wtime() - start;
     MPI_Reduce(&elapsed, &sample, 1, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
   }
@@ -86,8 +96,17 @@ static int worker() {
  */
 int main(int argc, char** argv) {
   if (argc > 1 && std::strcmp(argv[1], "worker") == 0) {
+    int volume_edge = 0;
+    if (argc == 3 && std::strcmp(argv[2], "128x128x128") == 0) {
+      volume_edge = 128;
+    } else if (argc == 3 && std::strcmp(argv[2], "256x256x256") == 0) {
+      volume_edge = 256;
+    } else if (argc != 2) {
+      std::fprintf(stderr, "usage: %s worker [128x128x128|256x256x256]\n", argv[0]);
+      return 2;
+    }
     alouette::Runtime::init(argc, argv);
-    const int rc = worker();
+    const int rc = worker(volume_edge);
     alouette::Runtime::finalize();
     return rc;
   }

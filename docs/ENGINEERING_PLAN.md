@@ -264,9 +264,88 @@ runs passed with the original thresholds: NP2 1.58/1.47/1.42/1.52/1.43×,
 NP4 2.95/2.49/2.53/2.55/2.58×. These are shared-host observations, not
 reserved-node qualification. The 512² two-rank ratio remains below 1.3×.
 
-Next measure peak memory and repeat on reserved cores. Extend to 1024² and then
-128³ and 256³ where memory permits, using 1/2/4/8/16/32 physical cores
-where available. Cover CH first, then AC, multiphase and homogenization;
+#### Wave 4: peak memory and larger 2D grids (`7f74e12`)
+
+Ran 45 Host+MGIS Release launches (three rounds per configuration, reversing
+launch order in round two). Used the same 40-step timing windows, fixed
+domain, core bindings and one thread per rank. For each `kN`, compared
+the committed plan with a separate build overriding only `use_reorder`
+back to `true`. The one-rank direct path is common to both. All world sizes
+and bindings matched; final energies agreed with the respective one-rank
+reference within `1e-9`.
+
+Times are median ms per 40 steps. Speedup uses the same-grid serial median
+divided by the strided median. Peak RSS is the median of each run's largest
+rank high-water mark (`/usr/bin/time -f %M` per rank, converted to MiB).
+It includes runtime and initialization, not just FFT workspace. Both plans
+had the same median peak RSS at the observed precision.
+
+| Grid | Ranks | Serial ms | Reordered ms | Strided ms (min–max) | Speedup | Peak MiB/rank |
+|---|---:|---:|---:|---:|---:|---:|
+| 256² | 2 | 127.57 | 109.13 | 87.36 (86.61–88.40) | 1.46× | 22.0 |
+| 256² | 4 | 127.57 | 57.09 | 47.58 (40.82–49.19) | 2.68× | 20.5 |
+| 512² | 2 | 646.22 | 615.95 | 499.63 (492.98–683.34) | 1.29× | 36.5 |
+| 512² | 4 | 646.22 | 290.98 | 245.73 (241.46–251.47) | 2.63× | 27.5 |
+| 1024² | 2 | 3531.75 | 3214.53 | 2918.32 (2709.36–3089.69) | 1.21× | 94.0 |
+| 1024² | 4 | 3531.75 | 1916.49 | 1508.23 (1501.83–1658.04) | 2.34× | 56.5 |
+
+Strided won 17/18 pairs; the exception was round three at 512², two ranks.
+At 1024² the median time reduction was 9.2% on two ranks and 21.3% on
+four. The improvement persists, but the two-rank speedup decreases with
+grid size. The strict gate applies to 256², not the larger diagnostics.
+
+#### 3D Host CH baseline (separate from the 2D optimization)
+
+The optional volume worker uses a periodic cube of side 128, `dt=0.05`,
+and noise indexed by all three global coordinates. The original 2D
+driver and acceptance thresholds remain separate. From the CPU Spack view:
+
+```bash
+cmake --build build-mgis -j12 --target test_m2_strong_scale
+for shape in 128x128x128 256x256x256; do
+  for np in 1 2 4 8 16 32; do
+    OMP_NUM_THREADS=1 OMP_PROC_BIND=false mpirun -np "$np" --map-by core \
+      --bind-to core --report-bindings \
+      build-mgis/tests/test_m2_strong_scale worker "$shape"
+  done
+done
+```
+
+`RESULT` gives ranks, median seconds per **two-step window** and final
+energy. Divide by two for time per step. One launch per configuration,
+five windows each, slowest rank per window. Verified bindings on physical
+cores 0 through `np-1`; 32 ranks span both sockets. Peak is the largest
+per-rank RSS from separate GNU time reports as above.
+
+| Grid | Ranks | ms/step | Mcells/s | Speedup | Efficiency | Peak MiB/rank |
+|---|---:|---:|---:|---:|---:|---:|
+| 128³ | 1 | 220.38 | 9.52 | 1.00× | 100% | 260 |
+| 128³ | 2 | 248.19 | 8.45 | 0.89× | 44% | 171.5 |
+| 128³ | 4 | 109.31 | 19.19 | 2.02× | 50% | 95.5 |
+| 128³ | 8 | 84.53 | 24.81 | 2.61× | 33% | 58.5 |
+| 128³ | 16 | 57.32 | 36.59 | 3.85× | 24% | 46 |
+| 128³ | 32 | 26.65 | 78.68 | 8.27× | 26% | 50 |
+| 256³ | 1 | 2471.65 | 6.79 | 1.00× | 100% | 1955 |
+| 256³ | 2 | 2049.09 | 8.19 | 1.21× | 60% | 1243.5 |
+| 256³ | 4 | 1334.32 | 12.57 | 1.85× | 46% | 632 |
+| 256³ | 8 | 873.84 | 19.20 | 2.83× | 35% | 327 |
+| 256³ | 16 | 779.16 | 21.53 | 3.17× | 20% | 181 |
+| 256³ | 32 | 386.08 | 43.46 | 6.40× | 20% | 128.5 |
+
+**Numerical cross-check.** Maximum absolute energy differences from one
+rank were `1.03e-8` and `4.07e-7` respectively, exceeding the 2D gate's
+`1e-9`. In separate diagnostic runs a temporary worker compared every
+local row to the full serial field at its global offset after ten steps.
+Maximum absolute field difference was zero for both grids at every tested
+rank count. Re-summing the same bulk densities in `long double` located
+the discrepancy in bulk summation: at 256³ the double-precision excess
+was `4.106e-7` on one rank and `4.039e-9` on 32 ranks. This is not a
+change to solver precision or tolerances. The extra checks are not part
+of the timed worker.
+
+Repeat on reserved cores before attributing the 128³ two-rank slowdown.
+Keep 3D plan changes separate from the 2D results. Next cover AC,
+multiphase and homogenization;
 compare R2C and C2C separately. Record time per step, cells per second,
 efficiency and peak memory. Keep device measurements separate and never
 interpret shared-device MPI results as multi-GPU scaling.
