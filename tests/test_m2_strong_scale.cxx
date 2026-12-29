@@ -12,6 +12,7 @@
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include "free_energy_double_well_ch.h"
+#include "free_energy_grain_growth.h"
 
 #include <mpi.h>
 
@@ -47,28 +48,47 @@ double noiseAt(int i, int j, int k) {
 /**
  * \brief Timed workload, run under mpirun.
  * \param volume_edge Cube edge for a 3D diagnostic, or zero for the 2D gate.
+ * \param ac Run the two-field Allen-Cahn diagnostic instead of the CH gate.
  * \return 0 on success, non-zero if any check failed.
  */
-static int worker(int volume_edge) {
+static int worker(int volume_edge, bool ac) {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-  alouette::generated::FreeEnergy_double_well_ch model;
+  alouette::generated::FreeEnergy_double_well_ch ch_model;
+  alouette::generated::FreeEnergy_grain_growth ac_model;
+  const alouette::Model& model = ac ? static_cast<const alouette::Model&>(ac_model)
+                                    : ch_model;
   const int edge = volume_edge ? volume_edge : kN;
   const int steps = volume_edge ? kVolumeSteps : kSteps;
   alouette::SpectralGrid grid(edge, edge, volume_edge ? volume_edge : 1,
                               kL, kL, volume_edge ? kL : 1.0);
-  alouette::StabilizedSemiImplicit s(grid, model, kDt);
+  constexpr double ac_dt = 0.01;
+  alouette::StabilizedSemiImplicit s(grid, model, ac ? ac_dt : kDt);
   const int x0 = s.localX0();
   const int y0 = s.localY0();
   const int z0 = s.localZ0();
   const int nx = s.field(0).extent(0);
   const int ny = s.field(0).extent(1);
   const int nz = s.field(0).extent(2);
+  const double width = std::sqrt(8.0 / 3.0);
   for (int k = 0; k < nz; ++k)
     for (int j = 0; j < ny; ++j)
-      for (int i = 0; i < nx; ++i)
-        s.field(0).host(i, j, k) = noiseAt(x0 + i, y0 + j, z0 + k);
+      for (int i = 0; i < nx; ++i) {
+        if (!ac) {
+          s.field(0).host(i, j, k) = noiseAt(x0 + i, y0 + j, z0 + k);
+          continue;
+        }
+        // Same diffuse grain as test_pf_lyapunov, extended to a sphere in 3D.
+        const double x = (x0 + i) * grid.dx - 0.5 * kL;
+        const double y = (y0 + j) * grid.dy - 0.5 * kL;
+        const double z = volume_edge ? (z0 + k) * grid.dz - 0.5 * kL : 0.0;
+        const double r = std::sqrt(x * x + y * y + z * z);
+        const double inside = 0.5 * (1.0 - std::tanh((r - 0.25 * kL) / width));
+        s.field(0).host(i, j, k) = inside;
+        s.field(1).host(i, j, k) = 1.0 - inside;
+      }
 
+  const double initial = ac ? s.lyapunov() : 0.0;
   std::array<double, kSamples> samples{};
   for (double& sample : samples) {
     MPI_Barrier(MPI_COMM_WORLD);
@@ -78,6 +98,11 @@ static int worker(int volume_edge) {
     MPI_Reduce(&elapsed, &sample, 1, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
   }
   const double energy = s.lyapunov();
+  if (ac && (!std::isfinite(initial) || !std::isfinite(energy) || energy >= initial)) {
+    if (rank == 0) std::fprintf(stderr, "AC energy did not decrease: %.17g -> %.17g\n",
+                                initial, energy);
+    return 1;
+  }
   int size = 0;
   MPI_Comm_size(MPI_COMM_WORLD, &size);
   if (rank == 0) {
@@ -95,18 +120,19 @@ static int worker(int volume_edge) {
  * \return 0 on success, non-zero if any check failed.
  */
 int main(int argc, char** argv) {
-  if (argc > 1 && std::strcmp(argv[1], "worker") == 0) {
+  const bool ac = argc > 1 && std::strcmp(argv[1], "worker-ac") == 0;
+  if (ac || (argc > 1 && std::strcmp(argv[1], "worker") == 0)) {
     int volume_edge = 0;
     if (argc == 3 && std::strcmp(argv[2], "128x128x128") == 0) {
       volume_edge = 128;
     } else if (argc == 3 && std::strcmp(argv[2], "256x256x256") == 0) {
       volume_edge = 256;
     } else if (argc != 2) {
-      std::fprintf(stderr, "usage: %s worker [128x128x128|256x256x256]\n", argv[0]);
+      std::fprintf(stderr, "usage: %s worker[-ac] [128x128x128|256x256x256]\n", argv[0]);
       return 2;
     }
     alouette::Runtime::init(argc, argv);
-    const int rc = worker(volume_edge);
+    const int rc = worker(volume_edge, ac);
     alouette::Runtime::finalize();
     return rc;
   }

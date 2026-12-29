@@ -399,8 +399,44 @@ are unchanged. With the rebuilt worker, energies at 2/4/8/32 ranks on
 both cubes agreed with the extended-sum serial references within `1.17e-10`.
 These shared-host timings do not qualify other shapes or placements.
 
-Next cover AC,
-multiphase and homogenization;
+#### Wave 4: two-field Allen–Cahn baseline
+
+Use the volume command above with `worker-ac` instead of `worker` and
+omit the shape for 256². The grain-growth model starts with a centered
+diffuse disk or sphere of radius 32 in a periodic domain of side 128,
+`dt=0.01`. The worker requires finite endpoint energies and a net decrease.
+Energy evaluations are outside the timed windows. This is a diagnostic,
+not a change to the CH scaling gate.
+
+Three Host+MGIS launches per case, reversing rank order in round two.
+Verified world sizes and core bindings. Reported medians use the same
+five timing windows and largest-rank RSS convention as above. Throughput
+counts grid cells, not field values.
+
+| Grid | Ranks | ms/step | Mcells/s | Speedup | Efficiency | Peak MiB/rank |
+|---|---:|---:|---:|---:|---:|---:|
+| 256² | 1 | 10.675 | 6.14 | 1.00× | 100% | 36.5 |
+| 256² | 2 | 7.704 | 8.51 | 1.39× | 69% | 28.5 |
+| 256² | 4 | 3.916 | 16.74 | 2.73× | 68% | 23.5 |
+| 256² | 8 | 2.580 | 25.40 | 4.14× | 52% | 21.5 |
+| 256² | 16 | 1.623 | 40.38 | 6.58× | 41% | 21.5 |
+| 256² | 32 | 1.851 | 35.40 | 5.77× | 18% | 26 |
+| 128³ | 1 | 869.344 | 2.41 | 1.00× | 100% | 647.5 |
+| 128³ | 2 | 641.101 | 3.27 | 1.36× | 68% | 365 |
+| 128³ | 4 | 377.211 | 5.56 | 2.31× | 58% | 192 |
+| 128³ | 8 | 273.129 | 7.68 | 3.18× | 40% | 106.5 |
+| 128³ | 16 | 241.623 | 8.68 | 3.60× | 22% | 70.5 |
+| 128³ | 32 | 101.198 | 20.72 | 8.59× | 27% | 63.5 |
+
+Maximum absolute final energy difference from serial: `1.82e-12` in
+2D and `1.86e-9` in 3D. All distributed 3D results exceeded the `1e-9`
+comparison target (maximum relative difference `1.18e-15`). A separate
+worker checked all 4,194,304 final field values on 128³ by global offset:
+maximum absolute difference was zero at every rank count. Extending the
+Host gradient accumulator alone did not reduce the worst discrepancy;
+that experiment was reverted. The energy discrepancy remains open.
+
+Next cover multiphase and homogenization;
 compare R2C and C2C separately. Record time per step, cells per second,
 efficiency and peak memory. Keep device measurements separate and never
 interpret shared-device MPI results as multi-GPU scaling.
