@@ -41,22 +41,6 @@ namespace alouette {
 namespace detail {
 namespace {
 
-struct AbmSourceCacheEntry {
-  double time = 0.0;
-  bool populated = false;
-  std::vector<Field<std::complex<double>>> hat;
-};
-
-struct AbmSourceCacheState {
-  std::mutex mutex;
-  std::unordered_map<const StabilizedSemiImplicit*, AbmSourceCacheEntry> entries;
-};
-
-AbmSourceCacheState& abmSourceCacheState() {
-  static AbmSourceCacheState state;
-  return state;
-}
-
 struct StepOpsRegistryState {
   std::mutex mutex;
   std::unordered_map<const StabilizedSemiImplicit*, const StepOpsBase*> entries;
@@ -80,40 +64,7 @@ void unregisterStepOps(const StabilizedSemiImplicit* solver) noexcept {
   reg.entries.erase(solver);
 }
 
-thread_local const StabilizedSemiImplicit* tls_source_cache_solver = nullptr;
-thread_local double tls_source_cache_time = 0.0;
-
 }  // namespace
-
-/**
- * \brief Activate per-solver ABM corrector source caching for stage-end time `t`.
- * \param solver Solver instance entering its corrector loop.
- * \param t Stage-end physical time at which the source is cached.
- */
-void beginAbmSourceCache(const StabilizedSemiImplicit* solver, double t) {
-  auto& state = abmSourceCacheState();
-  std::lock_guard<std::mutex> lock(state.mutex);
-  auto& entry = state.entries[solver];
-  entry.time = t;
-  entry.populated = false;
-  tls_source_cache_solver = solver;
-  tls_source_cache_time = t;
-}
-
-/// \brief Deactivate the thread-local ABM corrector source cache scope.
-void endAbmSourceCache() noexcept {
-  tls_source_cache_solver = nullptr;
-}
-
-/**
- * \brief Release any ABM source cache owned by `solver` on destruction.
- * \param solver Solver instance being destroyed.
- */
-void eraseAbmSourceCache(const StabilizedSemiImplicit* solver) noexcept {
-  auto& state = abmSourceCacheState();
-  std::lock_guard<std::mutex> lock(state.mutex);
-  state.entries.erase(solver);
-}
 
 }  // namespace detail
 
@@ -559,7 +510,6 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
 
 StabilizedSemiImplicit::~StabilizedSemiImplicit() {
   detail::unregisterStepOps(this);
-  detail::eraseAbmSourceCache(this);
 }
 
 SolverWorkload StabilizedSemiImplicit::workloadReport() const {
@@ -1043,15 +993,10 @@ void StabilizedSemiImplicit::computeNhat(double t) {
   }
 
   if (model_->hasSource()) {
-    detail::AbmSourceCacheEntry* cache_entry = nullptr;
-    if (detail::tls_source_cache_solver == this &&
-        detail::tls_source_cache_time == t) {
-      auto& state = detail::abmSourceCacheState();
-      std::lock_guard<std::mutex> lock(state.mutex);
-      auto it = state.entries.find(this);
-      if (it != state.entries.end()) {
-        cache_entry = &it->second;
-      }
+    detail::StepOpsBase::AbmSourceCache* cache_entry = nullptr;
+    if (step_ops_->abm_source_cache.active &&
+        step_ops_->abm_source_cache.time == t) {
+      cache_entry = &step_ops_->abm_source_cache;
     }
     const bool use_cached = cache_entry != nullptr && cache_entry->populated;
     if (use_cached) {

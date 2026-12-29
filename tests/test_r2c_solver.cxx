@@ -229,33 +229,33 @@ int runEquivalence() {
 }
 
 // ---- check: m2.r2c_np_invariance_{1,2,4} ----------------------------------
-int runNpInvariance() {
+int runNpInvariance(int nx, int ny,
+                    alouette::FftKind kind = alouette::FftKind::R2C) {
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
   alouette::generated::FreeEnergy_double_well_ch model;
-  alouette::SpectralGrid grid(kTwoDNx, kTwoDNy, kTwoDLx, kTwoDLy);
+  alouette::SpectralGrid grid(nx, ny, kTwoDLx, kTwoDLy);
 
   // Reference FIRST, on its own communicator: one rank, full grid.
-  alouette::StabilizedSemiImplicit ref(grid, model, kDt, selfComm(),
-                                       alouette::FftKind::R2C);
+  alouette::StabilizedSemiImplicit ref(grid, model, kDt, selfComm(), kind);
   fillField(ref, ic2d);
   for (int n = 0; n < kNpSteps; ++n) {
     ref.step();
   }
   const double f_ref = ref.lyapunov();
 
-  // The distributed r2c solver over the world communicator.
-  alouette::StabilizedSemiImplicit dist(grid, model, kDt, nullptr,
-                                        alouette::FftKind::R2C);
+  // The distributed solver over the world communicator.
+  alouette::StabilizedSemiImplicit dist(grid, model, kDt, nullptr, kind);
   fillField(dist, ic2d);
   for (int n = 0; n < kNpSteps; ++n) {
     dist.step();
   }
   const double f_dist = dist.lyapunov();
 
+  const char* kind_label = (kind == alouette::FftKind::R2C) ? "r2c" : "c2c";
   int failures = 0;
   failures += check(rank, "field vs np=1", maxDiffAgainstSerial(dist, ref),
                     0.0, kAcrossNpTol);
@@ -264,7 +264,7 @@ int runNpInvariance() {
   // Cross-backend leg, at np=1 only: both solvers over the SAME (one-rank)
   // world communicator, so their slabs line up and any difference is the
   // transform kind's.
-  if (np == 1) {
+  if (np == 1 && kind == alouette::FftKind::R2C) {
     alouette::StabilizedSemiImplicit c2c(grid, model, kDt, nullptr,
                                          alouette::FftKind::C2C);
     alouette::StabilizedSemiImplicit r2c(grid, model, kDt, nullptr,
@@ -283,43 +283,42 @@ int runNpInvariance() {
   }
 
   if (rank == 0 && failures == 0) {
-    std::printf("PASS: m2.r2c_np_invariance (np=%d reproduces the np=1 r2c "
-                "state)\n",
-                np);
+    std::printf("PASS: m2.r2c_np_invariance (np=%d %dx%d %s reproduces the "
+                "np=1 state)\n",
+                np, nx, ny, kind_label);
   }
   return failures;
 }
 
 // ---- check: m2.r2c_three_d_{1,4} ------------------------------------------
-int runThreeD() {
+int runThreeD(int nx = kThreeNx, int ny = kThreeNy, int nz = kThreeNz,
+              alouette::FftKind kind = alouette::FftKind::R2C) {
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
   alouette::generated::FreeEnergy_double_well_ch model;
-  alouette::SpectralGrid grid(kThreeNx, kThreeNy, kThreeNz, kThreeLx, kThreeLy,
-                              kThreeLz);
+  alouette::SpectralGrid grid(nx, ny, nz, kThreeLx, kThreeLy, kThreeLz);
 
-  alouette::StabilizedSemiImplicit ref(grid, model, kDt, selfComm(),
-                                       alouette::FftKind::R2C);
+  alouette::StabilizedSemiImplicit ref(grid, model, kDt, selfComm(), kind);
   fillField(ref, ic3d);
   for (int n = 0; n < kThreeDSteps; ++n) {
     ref.step();
   }
   const double f_ref = ref.lyapunov();
 
-  alouette::StabilizedSemiImplicit dist(grid, model, kDt, nullptr,
-                                        alouette::FftKind::R2C);
+  alouette::StabilizedSemiImplicit dist(grid, model, kDt, nullptr, kind);
   fillField(dist, ic3d);
   const int local_nx = dist.field(0).extent(0);
   const int local_ny = dist.field(0).extent(1);
   const int local_nz = dist.field(0).extent(2);
+  const char* kind_label = (kind == alouette::FftKind::R2C) ? "r2c" : "c2c";
   if (rank == 0) {
-    std::printf("np=%d  3D local extents = (%d, %d, %d)  offset = (%d, %d, "
-                "%d)\n",
-                np, local_nx, local_ny, local_nz, dist.localX0(),
-                dist.localY0(), dist.localZ0());
+    std::printf("np=%d  3D %dx%dx%d %s local extents = (%d, %d, %d)  "
+                "offset = (%d, %d, %d)\n",
+                np, nx, ny, nz, kind_label, local_nx, local_ny, local_nz,
+                dist.localX0(), dist.localY0(), dist.localZ0());
   }
   for (int n = 0; n < kThreeDSteps; ++n) {
     dist.step();
@@ -331,8 +330,9 @@ int runThreeD() {
                     0.0, kAcrossNpTol);
   failures += check(rank, "3D lyapunov vs np=1", f_dist, f_ref, kLyapunovTol);
   if (rank == 0 && failures == 0) {
-    std::printf("PASS: m2.r2c_three_d (np=%d reproduces the np=1 r2c state)\n",
-                np);
+    std::printf("PASS: m2.r2c_three_d (np=%d %dx%dx%d %s reproduces the np=1 "
+                "state)\n",
+                np, nx, ny, nz, kind_label);
   }
   return failures;
 }
@@ -545,9 +545,15 @@ int main(int argc, char** argv) {
     if (mode == "equivalence") {
       rc = runEquivalence();
     } else if (mode == "np") {
-      rc = runNpInvariance();
+      rc = runNpInvariance(kTwoDNx, kTwoDNy);
+      // Uneven real and spectral pencils exercise strided y transforms
+      // independently of the square, even-sized benchmark configuration.
+      rc += runNpInvariance(65, 47);
+      rc += runNpInvariance(65, 47, alouette::FftKind::C2C);
     } else if (mode == "three_d") {
       rc = runThreeD();
+      // Uneven 3D pencils exercise strided multi-axis C2C executors.
+      rc += runThreeD(33, 25, 19, alouette::FftKind::C2C);
     } else if (mode == "multiaxis") {
       rc = runMultiaxis();
     } else if (mode == "checkpoint") {

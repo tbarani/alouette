@@ -12,6 +12,7 @@
 #include <hdf5.h>
 #include <mpi.h>
 
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 
@@ -433,6 +434,121 @@ inline H5Id slabMemorySpace(int lnx, int lny, int lnz, const char* prefix) {
   return H5Id(require(H5Screate_simple(3, mdims, nullptr), prefix,
                       "create the memory dataspace"),
               H5Sclose);
+}
+
+/**
+ * \brief Report whether a local 3-D slab is contiguous inside global `(nz, ny, nx)` storage.
+ * \param global_nx Global x extent.
+ * \param global_ny Global y extent.
+ * \param lnx       Local x extent.
+ * \param lny       Local y extent.
+ * \param lnz       Local z extent.
+ * \return True when the local slab forms a single contiguous run (or is empty).
+ */
+inline bool isContiguousSlab3d(int global_nx, int global_ny, int lnx, int lny,
+                               int lnz) noexcept {
+  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
+    return true;
+  }
+  if (lnz == 1 && lny == 1) {
+    return true;
+  }
+  if (lnz == 1 && lnx == global_nx) {
+    return true;
+  }
+  return lnx == global_nx && lny == global_ny;
+}
+
+/**
+ * \brief Select a local 3-D hyperslab (or empty selection) in a file dataspace.
+ * \param fspace     Open HDF5 file dataspace handle.
+ * \param ox0        Local slab origin along x.
+ * \param oy0        Local slab origin along y.
+ * \param oz0        Local slab origin along z.
+ * \param lnx        Local x extent.
+ * \param lny        Local y extent.
+ * \param lnz        Local z extent.
+ * \param prefix     Caller-specific diagnostic prefix.
+ * \param empty_what Operation description when selecting an empty slab.
+ * \param slab_what  Operation description when selecting a non-empty slab.
+ * \throws std::runtime_error If selection fails.
+ */
+inline void selectSlab3d(hid_t fspace, int ox0, int oy0, int oz0, int lnx,
+                         int lny, int lnz, const char* prefix,
+                         const char* empty_what = "select nothing",
+                         const char* slab_what = "select the slab") {
+  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
+    check(H5Sselect_none(fspace), prefix, empty_what);
+    return;
+  }
+  const hsize_t start[3] = {static_cast<hsize_t>(oz0),
+                            static_cast<hsize_t>(oy0),
+                            static_cast<hsize_t>(ox0)};
+  const hsize_t count[3] = {static_cast<hsize_t>(lnz),
+                            static_cast<hsize_t>(lny),
+                            static_cast<hsize_t>(lnx)};
+  check(H5Sselect_hyperslab(fspace, H5S_SELECT_SET, start, nullptr, count,
+                            nullptr),
+        prefix, slab_what);
+}
+
+/**
+ * \brief Create a dataset-creation property list with fill-value writes disabled.
+ * \param prefix Caller-specific diagnostic prefix.
+ * \return Owning `H5Id` wrapping the created dataset-creation property list.
+ * \throws std::runtime_error If list creation or fill-time configuration fails.
+ */
+inline H5Id makeNoFillDatasetCreatePlist(const char* prefix) {
+  H5Id dcpl(require(H5Pcreate(H5P_DATASET_CREATE), prefix,
+                    "create a dataset-creation list"),
+            H5Pclose);
+  check(H5Pset_fill_time(dcpl.get(), H5D_FILL_TIME_NEVER), prefix,
+        "disable dataset fill-value initialization");
+  return dcpl;
+}
+
+/**
+ * \brief Synchronize ranks, rename a closed sibling temporary file on rank 0,
+ *        and coordinate any failure across the communicator.
+ * \param comm        MPI communicator handle.
+ * \param opaque_comm Opaque communicator pointer for `core::collectiveFailure`.
+ * \param comm_size   Number of ranks in `comm`.
+ * \param tmp_path    Closed temporary file path.
+ * \param final_path  Destination file path.
+ * \param caller      Caller name prefix for error messages.
+ * \throws std::runtime_error Collectively if renaming fails on rank 0.
+ */
+inline void collectiveRenameTempFile(MPI_Comm comm, void* opaque_comm,
+                                     int comm_size,
+                                     const std::string& tmp_path,
+                                     const std::string& final_path,
+                                     const char* caller) {
+  if (comm_size > 1) {
+    MPI_Barrier(comm);
+  }
+  int rank = 0;
+  MPI_Comm_rank(comm, &rank);
+  bool renamed = true;
+  std::string rename_error;
+  try {
+    if (rank == 0) {
+      std::error_code ec;
+      std::filesystem::rename(tmp_path, final_path, ec);
+      if (ec) {
+        renamed = false;
+        rename_error = std::string(caller) + ": cannot rename " + tmp_path +
+                       " to " + final_path + ": " + ec.message();
+      }
+    }
+  } catch (const std::exception& error) {
+    renamed = false;
+    rename_error = std::string(caller) + ": rename failed: " + error.what();
+  }
+  const std::string rename_failure =
+      core::collectiveFailure(renamed, rename_error, opaque_comm);
+  if (!rename_failure.empty()) {
+    throw std::runtime_error(rename_failure);
+  }
 }
 
 /**

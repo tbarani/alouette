@@ -21,6 +21,32 @@
 
 namespace alouette::cli {
 
+/** \brief Common CLI options shared by periodic phase-field driver subcommands. */
+struct PeriodicCliOptions {
+  long steps = 100;               ///< Number of time steps to execute.
+  double dt = 1e-3;               ///< Time step size.
+  std::string out_dir = "out";    ///< Output directory for snapshots and manifests.
+  long snap_every = 0;            ///< Snapshot cadence in steps (0 disables periodic frames).
+  std::string restart_path;       ///< Optional checkpoint path to restart from.
+  std::string checkpoint_path;    ///< Optional checkpoint path to write.
+  long checkpoint_every = 0;      ///< Checkpoint cadence (0 writes once after the loop).
+  std::string format_name = "ascii";  ///< Output format token passed to `parseOutputFormat`.
+  std::string fft_name = "r2c";   ///< FFT representation token passed to `parseFftKind`.
+};
+
+/** \brief Parse shared periodic driver flags (`--steps`, `--dt`, `--out`,
+ *         `--snapshot-every`, `--restart`, `--checkpoint`,
+ *         `--checkpoint-every`, `--format`, `--fft`) at `argv[index]`.
+ * \param argc Argument count.
+ * \param argv Argument vector.
+ * \param index Current option index, advanced past consumed value tokens on match.
+ * \param opts Periodic CLI options updated on match.
+ * \return True if `argv[index]` matched a shared periodic flag; false otherwise.
+ * \throws std::invalid_argument On missing or invalid option values.
+ */
+bool tryParsePeriodicFlag(int argc, char** argv, int& index,
+                          PeriodicCliOptions& opts);
+
 /** \brief Options governing the shared periodic time-stepping loop. */
 struct PeriodicLoopOptions {
   long steps = 0;               ///< Number of time steps to execute.

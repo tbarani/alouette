@@ -23,14 +23,14 @@ namespace alouette::cli::detail {
 
 /// Collection of constructed problems and metadata returned by `buildRunProblems`.
 struct BuiltProblems {
-  std::vector<std::unique_ptr<alouette::Problem>> owned_problems;
-  std::vector<std::string> problem_summaries;
-  nlohmann::json problem_manifest = nlohmann::json::array();
-  bool has_deferred_jit{false};
+  std::vector<std::unique_ptr<alouette::Problem>> owned_problems;  ///< Owned problem instances.
+  std::vector<std::string> problem_summaries;  ///< Human-readable per-problem summaries.
+  nlohmann::json problem_manifest = nlohmann::json::array();  ///< Manifest JSON entries.
+  bool has_deferred_jit{false};  ///< True when a dry run deferred JIT compilation.
   std::vector<std::pair<alouette::SpectralEvolutionProblem*, std::string>>
-      spectral_problems;
-  std::vector<alouette::Problem*> assembled_boundary_problems;
-  std::vector<alouette::ResolvedSystem> assembled_resolved;
+      spectral_problems;  ///< Non-owning pointers and labels for spectral problems.
+  std::vector<alouette::Problem*> assembled_boundary_problems;  ///< Assembled FV boundary problems.
+  std::vector<alouette::ResolvedSystem> assembled_resolved;  ///< Resolved equation systems.
 };
 
 /**

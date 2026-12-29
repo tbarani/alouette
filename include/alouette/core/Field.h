@@ -66,16 +66,16 @@ enum class FieldSynchronization {
  * though the type-erased pointer is accepted as `const void*`.
  */
 struct FieldBinding {
-  std::string name{};
-  const void* data{nullptr};
-  std::array<int, 3> extents{0, 0, 0};
-  std::array<int, 3> offsets{0, 0, 0};
-  std::array<std::ptrdiff_t, 3> strides{1, 0, 0};
-  FieldScalarType scalar_type{FieldScalarType::Float64};
-  FieldResidency residency{FieldResidency::Host};
-  FieldAccessMode access{FieldAccessMode::ReadOnly};
-  FieldSynchronization synchronization{FieldSynchronization::None};
-  std::shared_ptr<const void> lifetime{};
+  std::string name{};                           ///< Semantic field name.
+  const void* data{nullptr};                    ///< Pointer to first logical element.
+  std::array<int, 3> extents{0, 0, 0};          ///< Local extents along x, y, z.
+  std::array<int, 3> offsets{0, 0, 0};          ///< Global indices of first local element.
+  std::array<std::ptrdiff_t, 3> strides{1, 0, 0};  ///< Element strides along x, y, z.
+  FieldScalarType scalar_type{FieldScalarType::Float64};  ///< Element scalar type.
+  FieldResidency residency{FieldResidency::Host};  ///< Memory residency of `data`.
+  FieldAccessMode access{FieldAccessMode::ReadOnly};  ///< Caller-declared access permission.
+  FieldSynchronization synchronization{FieldSynchronization::None};  ///< Explicit sync mode.
+  std::shared_ptr<const void> lifetime{};       ///< Optional shared ownership token.
 
   /**
    * \brief Describe a contiguous Host buffer with x-fastest element order.

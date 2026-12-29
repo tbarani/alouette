@@ -14,7 +14,16 @@ if ! command -v doxygen >/dev/null 2>&1; then
   exit 77
 fi
 
-warnings="$(doxygen Doxyfile 2>&1 | grep -i 'warning' || true)"
+mkdir -p build/doxygen
+
+output=""
+if ! output="$(doxygen Doxyfile 2>&1)"; then
+  echo "FAIL: Doxygen exited with an error:"
+  echo "$output" | head -40
+  exit 1
+fi
+
+warnings="$(printf '%s\n' "$output" | grep -i 'warning' || true)"
 
 if [ -n "$warnings" ]; then
   echo "FAIL: Doxygen reported warnings:"

@@ -277,15 +277,7 @@ int fissionGasRunMain(int argc, char** argv) {
   return runCliDriver("fission_gas_run", usageStderr, [&](CliRuntime& runtime) -> int {
     runtime.startMpi(argc, argv);
     std::string params_json;
-    std::string out_dir = "out";
-    long steps = 100;
-    double dt = 1e-3;
-    long snap_every = 0;
-    std::string restart_path;
-    std::string checkpoint_path;
-    long checkpoint_every = 0;
-    std::string fft_name = "r2c";
-    std::string format_name = "ascii";
+    PeriodicCliOptions periodic;
     ExecutionOptions exec_opts;
 
     for (int k = 1; k < argc; ++k) {
@@ -297,30 +289,23 @@ int fissionGasRunMain(int argc, char** argv) {
         // already the command
       } else if (arg == "--params") {
         params_json = next("--params");
-      } else if (arg == "--steps") {
-        steps = nonnegativeLong(next("--steps"), "--steps");
-      } else if (arg == "--dt") {
-        dt = positiveDouble(next("--dt"), "--dt");
-      } else if (arg == "--out") {
-        out_dir = next("--out");
-      } else if (arg == "--snapshot-every") {
-        snap_every = nonnegativeLong(next("--snapshot-every"), "--snapshot-every");
-      } else if (arg == "--restart") {
-        restart_path = next("--restart");
-      } else if (arg == "--checkpoint") {
-        checkpoint_path = next("--checkpoint");
-      } else if (arg == "--checkpoint-every") {
-        checkpoint_every = nonnegativeLong(next("--checkpoint-every"), "--checkpoint-every");
-      } else if (arg == "--format") {
-        format_name = next("--format");
-      } else if (arg == "--fft") {
-        fft_name = next("--fft");
+      } else if (tryParsePeriodicFlag(argc, argv, k, periodic)) {
+        // handled by PeriodicCliOptions
       } else if (tryParseExecutionFlag(argc, argv, k, exec_opts)) {
         // handled by ExecutionOptions
       } else {
         throw std::invalid_argument("unknown argument '" + arg + "'");
       }
     }
+    const std::string& out_dir = periodic.out_dir;
+    const long steps = periodic.steps;
+    const double dt = periodic.dt;
+    const long snap_every = periodic.snap_every;
+    const std::string& restart_path = periodic.restart_path;
+    const std::string& checkpoint_path = periodic.checkpoint_path;
+    const long checkpoint_every = periodic.checkpoint_every;
+    const std::string& fft_name = periodic.fft_name;
+    const std::string& format_name = periodic.format_name;
     if (params_json.empty()) {
       throw std::invalid_argument("missing required --params <json>");
     }

@@ -31,48 +31,48 @@ namespace alouette::cli::detail {
 
 /// Parsed command-line options for `alouette run`.
 struct SimRunCliOptions {
-  std::string config_path;
-  std::vector<std::string> set_overrides;
-  std::optional<long> cli_steps;
-  std::optional<double> cli_dt;
-  std::optional<std::string> cli_out;
-  std::optional<std::string> cli_restart;
-  bool allow_jit{false};
-  bool dry_run{false};
-  ExecutionOptions exec_opts;
+  std::string config_path;                ///< Path to the simulation JSON config.
+  std::vector<std::string> set_overrides; ///< Raw `--set key=value` override strings.
+  std::optional<long> cli_steps;          ///< Optional `--steps` override.
+  std::optional<double> cli_dt;           ///< Optional `--dt` override.
+  std::optional<std::string> cli_out;     ///< Optional `--out` directory override.
+  std::optional<std::string> cli_restart; ///< Optional `--restart` checkpoint path.
+  bool allow_jit{false};                  ///< Permit JIT plugin compilation when true.
+  bool dry_run{false};                    ///< Validate and summarize without running steps.
+  ExecutionOptions exec_opts;             ///< Parsed execution and transport flags.
 };
 
 /// Parsed output schedule for VTI, checkpoint, and CSV writers.
 struct OutputPlan {
-  bool has_vti{false};
-  int vti_every{1};
-  bool vti_initial{false};
-  std::vector<std::string> vti_fields;
-  bool has_checkpoint{false};
-  std::string ckpt_path;
-  int ckpt_every{1};
-  bool has_csv{false};
-  std::string csv_path;
-  int csv_every{1};
-  std::vector<std::string> csv_fields;
+  bool has_vti{false};                 ///< True when VTI output is enabled.
+  int vti_every{1};                    ///< VTI write cadence in steps.
+  bool vti_initial{false};             ///< True to write an initial frame before stepping.
+  std::vector<std::string> vti_fields; ///< Field names written to VTI frames.
+  bool has_checkpoint{false};          ///< True when HDF5 checkpointing is enabled.
+  std::string ckpt_path;               ///< Destination checkpoint file path.
+  int ckpt_every{1};                   ///< Checkpoint cadence in steps.
+  bool has_csv{false};                 ///< True when CSV time-series output is enabled.
+  std::string csv_path;                ///< Destination CSV file path.
+  int csv_every{1};                    ///< CSV append cadence in steps.
+  std::vector<std::string> csv_fields; ///< Field names summarized in CSV output.
 };
 
 /// Validated top-level configuration for an `alouette run` invocation.
 struct SimRunConfig {
-  std::string run_name{"simulation"};
-  alouette::Parameters run_params;
-  std::string domain_kind;
-  std::optional<alouette::SpectralGrid> spectral_grid;
-  std::optional<alouette::core::BoundaryGrid> boundary_grid;
-  alouette::FftKind periodic_fft{alouette::FftKind::R2C};
-  std::string coupling_scheme{"staggered"};
-  double dt{0.0};
-  long steps{0};
-  int picard_max_iters{10};
-  double picard_rtol{1e-6};
-  std::string out_dir{"out"};
-  std::string out_label;
-  OutputPlan output_plan;
+  std::string run_name{"simulation"};  ///< Simulation label for logs and manifests.
+  alouette::Parameters run_params;     ///< Run-level scalar parameters.
+  std::string domain_kind;             ///< Domain kind (`periodic` or `boundary_2d`).
+  std::optional<alouette::SpectralGrid> spectral_grid;  ///< Periodic spectral grid when applicable.
+  std::optional<alouette::core::BoundaryGrid> boundary_grid;  ///< 2D FV grid when applicable.
+  alouette::FftKind periodic_fft{alouette::FftKind::R2C};  ///< Periodic FFT representation.
+  std::string coupling_scheme{"staggered"};  ///< Problem coupling scheme name.
+  double dt{0.0};                      ///< Outer time step size.
+  long steps{0};                       ///< Total number of outer steps.
+  int picard_max_iters{10};            ///< Maximum Picard coupling iterations per step.
+  double picard_rtol{1e-6};            ///< Relative Picard convergence tolerance.
+  std::string out_dir{"out"};          ///< Output root directory.
+  std::string out_label;               ///< Output file series label.
+  OutputPlan output_plan;              ///< Validated writer schedules.
 };
 
 /**

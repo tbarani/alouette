@@ -6,12 +6,16 @@
  *        `fission_gas.rank_invariance_{1,2,4}`.
  * \author Tommaso Barani
  */
+#include "alouette/core/Collective.h"
+#include "alouette/core/Execution.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/models/FissionGas.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include <mpi.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -56,10 +60,10 @@ alouette::FissionGasParams pinnedParameters() {
 /// The deterministic initial condition, a function of the GLOBAL index
 /// (never of the local one: with a pencil decomposition each rank owns a
 /// different slab, so a local-index formula would change the run with np).
-double initialValue(int field, int i, int j, int k) {
-  const double x = kTwoPi * static_cast<double>(i) / static_cast<double>(kNx);
-  const double y = kTwoPi * static_cast<double>(j) / static_cast<double>(kNy);
-  const double z = kTwoPi * static_cast<double>(k) / static_cast<double>(kNz);
+double initialValue(int field, int i, int j, int k, const alouette::SpectralGrid& grid) {
+  const double x = kTwoPi * i / grid.Nx;
+  const double y = kTwoPi * j / grid.Ny;
+  const double z = kTwoPi * k / grid.Nz;
   switch (field) {
     case 0:
       return 0.30 + 0.10 * std::cos(x) * std::sin(y) + 0.03 * std::cos(z);
@@ -80,15 +84,25 @@ void initIc(alouette::StabilizedSemiImplicit& solver) {
   const int x0 = solver.localX0();
   const int y0 = solver.localY0();
   const int z0 = solver.localZ0();
+  const bool device = solver.execution() == alouette::ExecutionKind::Device;
   for (int a = 0; a < kFields; ++a) {
     alouette::Field<double>& f = solver.field(a);
     const int nx = f.extent(0);
     const int ny = f.extent(1);
     const int nz = f.extent(2);
-    for (int k = 0; k < nz; ++k)
-      for (int j = 0; j < ny; ++j)
-        for (int i = 0; i < nx; ++i)
-          f.host(i, j, k) = initialValue(a, x0 + i, y0 + j, z0 + k);
+    if (device) {
+      alouette::Field<double> staged("fg_ic", nx, ny, nz);
+      for (int k = 0; k < nz; ++k)
+        for (int j = 0; j < ny; ++j)
+          for (int i = 0; i < nx; ++i)
+            staged.host(i, j, k) = initialValue(a, x0 + i, y0 + j, z0 + k, solver.grid());
+      f.copyFrom(staged);
+    } else {
+      for (int k = 0; k < nz; ++k)
+        for (int j = 0; j < ny; ++j)
+          for (int i = 0; i < nx; ++i)
+            f.host(i, j, k) = initialValue(a, x0 + i, y0 + j, z0 + k, solver.grid());
+    }
   }
 }
 
@@ -96,9 +110,8 @@ void initIc(alouette::StabilizedSemiImplicit& solver) {
 
 /**
  * \brief The rank-invariance check entry point.
- * \param argc Argument count: `<dir>` and optionally `--anchor`.
- * \param argv `argv[1]` is the anchor directory, `argv[2]` optionally
- *             `--anchor`.
+ * \param argc Argument count including the program name.
+ * \param argv Anchor directory and optional anchor or scaling mode.
  * \return 0 when every check passed; 1 on the first failure; 2 on usage.
  */
 int main(int argc, char** argv) {
@@ -108,29 +121,136 @@ int main(int argc, char** argv) {
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &size);
 
-    if (argc < 2) {
+    const std::string mode = argc >= 3 ? argv[2] : "";
+    const bool planar = mode == "--scale-2d";
+    const bool volume = mode == "--scale-3d";
+    const bool scaling = planar || volume;
+    const bool device = (argc == 4 && scaling && std::strcmp(argv[3], "--device") == 0);
+    if (argc < 2 || argc > 4 ||
+        (argc == 3 && !scaling && mode != "--anchor") ||
+        (argc == 4 && !device)) {
       std::fprintf(stderr,
-                   "usage: test_fission_gas_rank_invariance <dir> [--anchor]\n");
+                   "usage: test_fission_gas_rank_invariance <dir> [--anchor|--scale-2d [--device]|--scale-3d [--device]]\n");
       alouette::Runtime::finalize();
       return 2;
     }
-    const std::filesystem::path dir(argv[1]);
-    const bool anchor = argc >= 3 && std::string(argv[2]) == "--anchor";
+    if (device) {
+      if (!alouette::deviceExecutionCompiled()) {
+        throw std::runtime_error("--device requested on a build without GPU support");
+      }
+      if (size != 1) {
+        throw std::runtime_error("--device scaling mode is single-GPU (np=1) only");
+      }
+    }
+    std::filesystem::path dir(argv[1]);
+    if (scaling) dir /= planar ? "scale-2d" : "scale-3d";
+    const bool anchor = device ? false : (scaling ? size == 1 : mode == "--anchor");
 
     const alouette::FissionGas model(pinnedParameters());
-    const alouette::SpectralGrid grid(kNx, kNy, kNz, kTwoPi, kTwoPi, kTwoPi);
+    const int edge = planar ? 256 : 64;
+    const double length = kTwoPi * edge / kNx;
+    const auto grid = scaling
+        ? alouette::SpectralGrid(edge, edge, planar ? 1 : edge, length, length,
+                                 planar ? 1.0 : length)
+        : alouette::SpectralGrid(kNx, kNy, kNz, kTwoPi, kTwoPi, kTwoPi);
+    const auto evolve = [&](alouette::StabilizedSemiImplicit& solver) {
+      initIc(solver);
+      if (!scaling) {
+        for (int s = 0; s < kSteps; ++s) solver.step();
+        return;
+      }
+      constexpr int windows = 5;
+      static_assert(kSteps % windows == 0);
+      constexpr int steps = kSteps / windows;
+      const alouette::FieldTransfers transfers_before = alouette::fieldTransfers();
+      std::array<double, windows> samples{};
+      for (double& sample : samples) {
+        MPI_Barrier(MPI_COMM_WORLD);
+        const double start = MPI_Wtime();
+        for (int s = 0; s < steps; ++s) solver.step();
+        const double elapsed = MPI_Wtime() - start;
+        MPI_Reduce(&elapsed, &sample, 1, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
+      }
+      const alouette::FieldTransfers transfers_after = alouette::fieldTransfers();
+      if (device &&
+          (transfers_after.host_to_device_calls != transfers_before.host_to_device_calls ||
+           transfers_after.device_to_host_calls != transfers_before.device_to_host_calls)) {
+        throw std::runtime_error(
+            "unexpected H2D/D2H Field transfer during timed device loop");
+      }
+      if (rank == 0) {
+        std::sort(samples.begin(), samples.end());
+        std::printf("SECONDS_PER_STEP %d %.9f\n", size, samples[windows / 2] / steps);
+      }
+    };
 
-    if (anchor) {
+    if (device) {
+      if (!std::filesystem::exists(dir / "anchor.h5") ||
+          !std::filesystem::exists(dir / "anchor.txt")) {
+        throw std::runtime_error("device mode requires pre-existing Host anchor.h5 and anchor.txt in " +
+                                 dir.string());
+      }
+      alouette::StabilizedSemiImplicit evolved(grid, model, kDt, nullptr,
+                                               alouette::FftKind::R2C,
+                                               alouette::ExecutionKind::Device);
+      evolve(evolved);
+      const alouette::FieldStorageBytes mem = alouette::fieldStorageBytes();
+      const alouette::SolverWorkload wl = evolved.workloadReport();
+      std::printf("DEVICE_MEM field_dev=%zu field_host=%zu field_stage=%zu fft_ws=%zu\n",
+                  mem.device, mem.host, mem.staging, wl.cuda_fft_workspace_bytes);
+
+      alouette::StabilizedSemiImplicit from_anchor(grid, model, kDt);
+      from_anchor.loadCheckpoint((dir / "anchor.h5").string());
+
+      double max_field_err = 0.0;
+      for (int a = 0; a < kFields; ++a) {
+        const auto& dev_f = evolved.field(a);
+        const auto& host_f = from_anchor.field(a);
+        alouette::Field<double> staged("fg_readback", dev_f.extent(0),
+                                       dev_f.extent(1), dev_f.extent(2));
+        staged.copyFrom(dev_f);
+        for (std::size_t idx = 0; idx < staged.size(); ++idx) {
+          const double ref = host_f.hostData()[idx];
+          const double scale = std::max(1.0, std::abs(ref));
+          const double err = std::abs(staged.hostData()[idx] - ref) / scale;
+          if (!std::isfinite(err)) {
+            throw std::runtime_error("nonfinite field difference on field " + std::to_string(a));
+          }
+          max_field_err = std::max(max_field_err, err);
+        }
+      }
+      if (max_field_err >= 1e-10) {
+        throw std::runtime_error("device field error exceeds 1e-10: " +
+                                 std::to_string(max_field_err));
+      }
+
+      std::ifstream txt(dir / "anchor.txt");
+      std::string label, token;
+      if (!(txt >> label >> token) || label != "F")
+        throw std::runtime_error("malformed anchor.txt");
+      char* end = nullptr;
+      const double anchor_f = std::strtod(token.c_str(), &end);
+      if (end == token.c_str() || *end != '\0' || !std::isfinite(anchor_f))
+        throw std::runtime_error("invalid anchor energy");
+      const double f = evolved.lyapunov();
+      const double scale = std::max(std::abs(anchor_f), 1e-280);
+      const double lyapunov_rel_err = std::abs(f - anchor_f) / scale;
+      if (!std::isfinite(f) || lyapunov_rel_err >= 1e-11) {
+        throw std::runtime_error("device lyapunov differs from Host anchor beyond 1e-11 relative");
+      }
+      std::printf("DEVICE_VS_HOST max_field_err=%.3e lyapunov_rel_err=%.3e\n",
+                  max_field_err, lyapunov_rel_err);
+    } else if (anchor) {
       if (size != 1) {
         throw std::runtime_error("the anchor is written at np = 1 only");
       }
       std::filesystem::create_directories(dir);
       alouette::StabilizedSemiImplicit solver(grid, model, kDt);
-      initIc(solver);
-      for (int s = 0; s < kSteps; ++s) solver.step();
+      evolve(solver);
       solver.saveCheckpoint((dir / "anchor.h5").string());
       std::ofstream txt(dir / "anchor.txt");
       const double f = solver.lyapunov();
+      if (!std::isfinite(f)) throw std::runtime_error("nonfinite anchor energy");
       txt << "F " << std::hexfloat << f << std::endl;
       for (int a = 0; a < kFields; ++a) {
         double total = 0.0;
@@ -140,7 +260,7 @@ int main(int argc, char** argv) {
             for (int i = 0; i < field.extent(0); ++i)
               total += field.host(i, j, k);
         const double mean =
-            total / static_cast<double>(kNx * kNy * kNz);
+            total / static_cast<double>(grid.Nx * grid.Ny * grid.Nz);
         txt << "mean " << a << " " << std::hexfloat << mean << std::endl;
       }
       if (!txt) throw std::runtime_error("cannot write anchor.txt");
@@ -152,45 +272,38 @@ int main(int argc, char** argv) {
       // is the gather, and the two solvers share this rank's decomposition,
       // so their local slabs compare with a memcmp.
       alouette::StabilizedSemiImplicit evolved(grid, model, kDt);
-      initIc(evolved);
-      for (int s = 0; s < kSteps; ++s) evolved.step();
+      evolve(evolved);
 
       alouette::StabilizedSemiImplicit from_anchor(grid, model, kDt);
       from_anchor.loadCheckpoint((dir / "anchor.h5").string());
 
-      // At np = 4 the z-split must give one plane per rank: a decomposition
-      // that instead split y would silently not test the one-plane case.
-      if (size == 4) {
-        const int lz = evolved.field(0).extent(2);
-        if (lz != 1) {
-          throw std::runtime_error(
-              "at np=4 the local z extent must be 1 (one-plane slab), got " +
-              std::to_string(lz));
+      double anchor_f = 0.0;
+      alouette::core::collectiveGuard(evolved.mpiComm(), "rank invariance", [&] {
+        // The pinned regression must exercise one plane per rank, not a y split.
+        if (!scaling && size == 4 && evolved.field(0).extent(2) != 1) {
+          throw std::runtime_error("at np=4 the local z extent must be 1 (one-plane slab)");
         }
-      }
 
-      for (int a = 0; a < kFields; ++a) {
-        const alouette::Field<double>& fa = evolved.field(a);
-        const alouette::Field<double>& fb = from_anchor.field(a);
-        const std::size_t bytes = static_cast<std::size_t>(fa.extent(0)) *
-                                  static_cast<std::size_t>(fa.extent(1)) *
-                                  static_cast<std::size_t>(fa.extent(2)) *
-                                  sizeof(double);
-        if (std::memcmp(fa.hostData(), fb.hostData(), bytes) != 0) {
-          throw std::runtime_error("field " + std::to_string(a) +
-                                   " differs from the np=1 anchor (np=" +
-                                   std::to_string(size) + ")");
+        for (int a = 0; a < kFields; ++a) {
+          const auto& fa = evolved.field(a);
+          const auto& fb = from_anchor.field(a);
+          if (std::memcmp(fa.hostData(), fb.hostData(), fa.size() * sizeof(double)) != 0) {
+            throw std::runtime_error("field " + std::to_string(a) +
+                                     " differs from the np=1 anchor (np=" +
+                                     std::to_string(size) + ")");
+          }
         }
-      }
 
-      // The one non-bit comparison: lyapunov() is an MPI_Allreduce whose
-      // summation order changes with np.
-      std::ifstream txt(dir / "anchor.txt");
-      std::string label, token;
-      txt >> label >> token;
-      if (label != "F") throw std::runtime_error("malformed anchor.txt");
-      // strtod parses C99 hexfloats; stream extraction of %a is not portable.
-      const double anchor_f = std::strtod(token.c_str(), nullptr);
+        std::ifstream txt(dir / "anchor.txt");
+        std::string label, token;
+        if (!(txt >> label >> token) || label != "F")
+          throw std::runtime_error("malformed anchor.txt");
+        // strtod parses C99 hexfloats; stream extraction of %a is not portable.
+        char* end = nullptr;
+        anchor_f = std::strtod(token.c_str(), &end);
+        if (end == token.c_str() || *end != '\0' || !std::isfinite(anchor_f))
+          throw std::runtime_error("invalid anchor energy");
+      });
       const double f = evolved.lyapunov();
       const double scale = std::max(std::abs(anchor_f), 1e-280);
       if (!std::isfinite(f) || std::abs(f - anchor_f) > 1e-12 * scale) {

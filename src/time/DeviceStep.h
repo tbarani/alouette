@@ -45,6 +45,29 @@ class StepOpsBase {
   int slot_group_count[kMaxEquationFields]{};   ///< Number of groups per canonical slot.
   mutable std::size_t executed_forwards{0};   ///< Instrumented forward FFT calls.
   mutable std::size_t executed_inverses{0};   ///< Instrumented inverse FFT calls.
+
+  /// Per-solver ABM corrector spectral source cache owned with `StepOpsBase`.
+  struct AbmSourceCache {
+    bool active{false};         ///< True while inside an ABM corrector loop.
+    double time{0.0};           ///< Stage-end time for the active cache.
+    bool populated{false};      ///< True after the first corrector pass fills `hat`.
+    std::vector<Spectrum> hat;  ///< Cached spectral source fields in solver residency.
+  };
+
+  AbmSourceCache abm_source_cache;  ///< RAII source cache freed before Kokkos teardown.
+
+  /**
+   * \brief Activate the ABM corrector spectral source cache for stage-end time `t`.
+   * \param t Stage-end physical time at which the source is evaluated and cached.
+   */
+  void beginAbmSourceCache(double t) noexcept {
+    abm_source_cache.active = true;
+    abm_source_cache.time = t;
+    abm_source_cache.populated = false;
+  }
+
+  /// \brief Deactivate the ABM corrector spectral source cache scope.
+  void endAbmSourceCache() noexcept { abm_source_cache.active = false; }
   Real k2;                                    ///< Local squared wavenumbers, also used for symbols.
   Real kx;                                    ///< Local signed x wavenumbers for spectral derivatives.
   Real ky;                                    ///< Local signed y wavenumbers for spectral derivatives.

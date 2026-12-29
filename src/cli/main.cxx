@@ -271,17 +271,9 @@ int phaseFieldRunMain(int argc, char** argv) {
     runtime.startMpi(argc, argv);
     std::string command;
     std::string model_json;
-    std::string out_dir = "out";
-    long steps = 100;
-    double dt = 1e-3;
-    long snap_every = 0;
+    alouette::cli::PeriodicCliOptions periodic;
     unsigned seed = 12345u;
-    std::string restart_path;
     alouette::CheckpointRestartOptions restart_options;
-    std::string checkpoint_path;
-    long checkpoint_every = 0;
-    std::string fft_name = "r2c";
-    std::string format_name = "ascii";
     alouette::cli::ExecutionOptions exec_opts;
     bool snapshot_bulk_energy = false;
     bool report = false;
@@ -296,30 +288,14 @@ int phaseFieldRunMain(int argc, char** argv) {
         command = arg;
       } else if (arg == "--model") {
         model_json = next("--model");
-      } else if (arg == "--steps") {
-        steps = alouette::cli::nonnegativeLong(next("--steps"), "--steps");
-      } else if (arg == "--dt") {
-        dt = alouette::cli::positiveDouble(next("--dt"), "--dt");
-      } else if (arg == "--out") {
-        out_dir = next("--out");
-      } else if (arg == "--snapshot-every") {
-        snap_every = alouette::cli::nonnegativeLong(next("--snapshot-every"), "--snapshot-every");
+      } else if (alouette::cli::tryParsePeriodicFlag(argc, argv, k, periodic)) {
+        // handled by PeriodicCliOptions
       } else if (arg == "--seed") {
         seed = alouette::cli::unsignedSeed(next("--seed"), "--seed");
-      } else if (arg == "--restart") {
-        restart_path = next("--restart");
       } else if (arg == "--restart-allow-timestep-change") {
         restart_options.allow_timestep_change = true;
       } else if (arg == "--restart-allow-unverified-integration") {
         restart_options.allow_unverified_integration = true;
-      } else if (arg == "--checkpoint") {
-        checkpoint_path = next("--checkpoint");
-      } else if (arg == "--checkpoint-every") {
-        checkpoint_every = alouette::cli::nonnegativeLong(next("--checkpoint-every"), "--checkpoint-every");
-      } else if (arg == "--format") {
-        format_name = next("--format");
-      } else if (arg == "--fft") {
-        fft_name = next("--fft");
       } else if (alouette::cli::tryParseExecutionFlag(argc, argv, k, exec_opts)) {
         // handled by ExecutionOptions
       } else if (arg == "--snapshot-bulk-energy") {
@@ -332,6 +308,15 @@ int phaseFieldRunMain(int argc, char** argv) {
         throw std::invalid_argument("unknown argument '" + arg + "'");
       }
     }
+    const std::string& out_dir = periodic.out_dir;
+    const long steps = periodic.steps;
+    const double dt = periodic.dt;
+    const long snap_every = periodic.snap_every;
+    const std::string& restart_path = periodic.restart_path;
+    const std::string& checkpoint_path = periodic.checkpoint_path;
+    const long checkpoint_every = periodic.checkpoint_every;
+    const std::string& fft_name = periodic.fft_name;
+    const std::string& format_name = periodic.format_name;
 
     if (command != "phase_field_run" || model_json.empty()) {
       throw std::invalid_argument("missing required --model <json>");

@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #include "PeriodicRunner.h"
+#include "Arguments.h"
 #include "../core/MpiComm.h"
 #include "../core/StrictJson.h"
 #include "alouette/core/Collective.h"
@@ -32,6 +33,52 @@ void* resolveOpaqueComm(void* explicit_comm, void* fallback_comm = nullptr) {
 }
 
 }  // namespace
+
+bool tryParsePeriodicFlag(int argc, char** argv, int& index,
+                          PeriodicCliOptions& opts) {
+  const std::string arg = argv[index];
+  auto next = [&](const char* name) -> std::string {
+    return nextValue(argc, argv, index, name);
+  };
+  if (arg == "--steps") {
+    opts.steps = nonnegativeLong(next("--steps"), "--steps");
+    return true;
+  }
+  if (arg == "--dt") {
+    opts.dt = positiveDouble(next("--dt"), "--dt");
+    return true;
+  }
+  if (arg == "--out") {
+    opts.out_dir = next("--out");
+    return true;
+  }
+  if (arg == "--snapshot-every") {
+    opts.snap_every = nonnegativeLong(next("--snapshot-every"), "--snapshot-every");
+    return true;
+  }
+  if (arg == "--restart") {
+    opts.restart_path = next("--restart");
+    return true;
+  }
+  if (arg == "--checkpoint") {
+    opts.checkpoint_path = next("--checkpoint");
+    return true;
+  }
+  if (arg == "--checkpoint-every") {
+    opts.checkpoint_every =
+        nonnegativeLong(next("--checkpoint-every"), "--checkpoint-every");
+    return true;
+  }
+  if (arg == "--format") {
+    opts.format_name = next("--format");
+    return true;
+  }
+  if (arg == "--fft") {
+    opts.fft_name = next("--fft");
+    return true;
+  }
+  return false;
+}
 
 alouette::FftKind parseFftKind(const std::string& value) {
   if (value == "r2c") {

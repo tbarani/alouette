@@ -55,7 +55,7 @@ struct ResolvedBulkEnergy {
   double scale{0.0};  ///< Resolved non-negative scale / barrier height.
   double interaction{0.0};  ///< Resolved off-diagonal interaction parameter.
   std::vector<GrandPotentialPhase> gp_phases{};  ///< Ordered GP phase specifications.
-  GrandPotentialInterpolation gp_interpolation{GrandPotentialInterpolation::Cubic};
+  GrandPotentialInterpolation gp_interpolation{GrandPotentialInterpolation::Cubic};  ///< GP interpolation rule.
   double gp_mu_eq{0.0};  ///< Common GP chemical-potential shift.
 };
 
@@ -104,7 +104,7 @@ enum class DerivedLawKind {
 struct DerivedLawDecl {
   std::string name;  ///< Unique derived identifier.
   std::string bulk_law_id;  ///< Registered law supplying the evaluator.
-  DerivedLawKind kind{DerivedLawKind::GrandPotentialChemicalPotential};
+  DerivedLawKind kind{DerivedLawKind::GrandPotentialChemicalPotential};  ///< Evaluator family.
   std::vector<std::string> dependencies{};  ///< Earlier law-backed slots read by this evaluator.
 };
 
