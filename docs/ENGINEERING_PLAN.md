@@ -1,8 +1,8 @@
 # Engineering consolidation plan
 
 Baseline: `f047303`. Branch: `engineering/consolidation-audit`.
-Wave 1 boundary sampling is complete; Wave 2 fixes and the first Wave 3
-placement experiment are recorded below. This is a work
+Wave 1 boundary sampling is complete; Wave 2 fixes, Wave 3 measurements
+and the first Wave 4 optimization are recorded below. This is a work
 plan, not a qualification statement. Source references below use the baseline.
 
 ## Sequence and acceptance criteria
@@ -154,7 +154,117 @@ Cross-socket placement did not resolve the deficit. This does not isolate
 the cause. Next: measure transform, redistribution and local update times
 on cores 0–3 alongside uninstrumented controls.
 
-Extend to 512², 1024² and then
+#### Wave 3 phase timing (`fe225c4`)
+
+An isolated profiling worker used the Release compile and link commands
+with temporary copies of `StabilizedSemiImplicit.cxx` and the M2 driver.
+`PMPI_Wtime` bracketed `forwardUnchecked`, `inverseUnchecked` and
+`applyUpdate`; MPI wrappers timed collectives and point-to-point calls
+inside each 40-step window. No extra synchronization was added to the
+timed region. Five pairs per rank count alternated control/probe order
+on the same cores as above (`--map-by core`). All 30 rank counts and
+bindings matched; final energy spread was below `1.2e-11`.
+
+Times in ms. For each launch select the slowest rank in the median
+window; report the median launch and its own breakdown, not a sum of
+independently selected phase maxima.
+
+| Ranks | Control | Probe | MPI inside FFT | FFT excluding MPI | Update | Remaining step |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 130.108 | 127.972 | 0.000 | 49.661 | 2.788 | 75.523 |
+| 2 | 109.901 | 110.003 | 10.658 | 56.815 | 1.236 | 41.294 |
+| 4 | 57.305 | 57.680 | 8.317 | 27.260 | 0.579 | 21.524 |
+
+Every window on every rank had 80 forward and 80 inverse transforms.
+At 2 and 4 ranks the only observed wrapped MPI calls inside the step
+were 320 `MPI_Alltoallv` calls per window, all inside transforms. Their
+time includes waiting for peers. Probe and control medians differed by
+less than 2%; this is not a bound on timing error.
+
+The two-rank transform path **outside MPI** took more time per rank than
+the single-rank path, despite half the local data. That interval includes
+local FFTs, packing, unpacking and backend overhead; it is not pure FFT
+arithmetic. The remaining step includes nonlinear work and validation.
+Next isolate local transform shapes and packing before proposing a change.
+Repeat on reserved cores before treating this as qualification evidence.
+
+#### Wave 3 local transforms and redistribution (`fe225c4`)
+
+Repeated five alternating control/probe pairs for each grid and rank count,
+holding the domain length at 128 and changing only `kN` for the larger
+worker. The timing probe bracketed PocketFFT calls in
+`src/fft/FieldFftHostPlan.cxx` and the complex-double heFFTe all-to-all-v
+reshape on this Linux build. The intervals before and after `MPI_Alltoallv`
+include packing and unpacking respectively, **not** just copies. Other FFT
+is the balance of the transform interval. Same median-window selection as
+above; all columns in ms per 40 steps, rounded independently.
+
+| Grid | Ranks | Control | Probe | PocketFFT | Before MPI | MPI | After MPI | Other FFT | Outside FFT |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 256² | 1 | 127.04 | 124.96 | 45.64 | 0 | 0 | 0 | 1.23 | 78.09 |
+| 256² | 2 | 109.82 | 109.57 | 26.05 | 8.42 | 10.77 | 11.06 | 12.13 | 41.15 |
+| 256² | 4 | 57.36 | 57.52 | 12.70 | 4.03 | 8.24 | 5.33 | 5.00 | 22.22 |
+| 512² | 1 | 674.04 | 653.32 | 272.58 | 0 | 0 | 0 | 8.42 | 372.32 |
+| 512² | 2 | 619.49 | 642.47 | 132.87 | 46.50 | 52.86 | 66.29 | 119.84 | 224.10 |
+| 512² | 4 | 272.90 | 283.12 | 62.63 | 18.98 | 38.57 | 30.03 | 27.46 | 105.45 |
+
+Verified bindings, world sizes and within-grid energy spreads below
+`5.3e-11` across 60 launches. Probe/control medians differed by less than
+4%. Each rank-window had 80 R2C, 160 C2C and 80 C2R PocketFFT calls.
+Distributed windows had 320 reshapes and 320 matching all-to-all-v calls.
+At two ranks the real batches were 128 and 256 lines respectively; complex
+batches split 65/64 and 129/128, all unit stride.
+
+**Local arithmetic scales; redistribution costs offset the savings.**
+The two-rank controls achieved 1.16× and 1.09×. At 256² the two-rank
+reshape alone took 30.25 ms, exceeding the 19.59 ms saved in PocketFFT.
+At 512² the reshape took 165.65 ms versus 139.71 ms saved. The larger
+grid also shows a substantial unexplained transform balance.
+
+Five additional two-rank probes per grid timed the protective input copies
+at `src/fft/FieldFft.cxx:326,369`. In the median launches they accounted
+for 2.08 of 12.56 ms and 28.02 of 123.88 ms of other FFT time respectively.
+Keep those safeguards, especially for the known 1D input clobber. Next
+separate local reorders and backend copies from the remaining balance,
+then compare supported reshape plans against the same controls. These
+isolated probes did not change production code or establish a speedup.
+
+#### Wave 4: strided distributed 2D transforms
+
+Three additional default-plan probes per grid timed heFFTe's local
+complex transpose at two ranks. The median launches spent 8.58 of 11.27 ms
+(256²) and 86.05 of 121.04 ms (512²) of the remaining FFT balance in
+160 local transposes per 40 steps. These probes are separate from the
+unmodified timing comparisons below.
+
+On `fe225c4`, isolated workers changed only the heFFTe plan options.
+Six rounds on cores 0–3 rotated the six two-rank 256² choices. Median
+times in ms: default 109.26, fixed all-to-all 110.16, point-to-point
+107.80, pipelined 106.55, slab 108.40, **strided 87.83**. For 512² and
+the four-rank comparisons, alternate default/strided order. All 84
+launches matched requested bindings and world sizes and stayed within
+`1e-9` of their grid's single-rank final energy.
+
+| Grid | Ranks | Default median (ms) | Strided median (ms) | Paired wins | Strided speedup vs 1 rank |
+|---|---:|---:|---:|---:|---:|
+| 256² | 2 | 109.26 | 87.83 | 6/6 | 1.44× |
+| 256² | 4 | 57.79 | 48.21 | 6/6 | 2.62× |
+| 512² | 2 | 625.82 | 511.66 | 6/6 | 1.25× |
+| 512² | 4 | 282.75 | 236.94 | 6/6 | 2.69× |
+
+`FieldFftHostPlan.cxx` now disables reorder only for distributed 2D Host
+PocketFFT R2C. Use the agreed global depth, never local pencil depth.
+Serial direct transforms, input protection, 3D, C2C, FFTW and device
+plans are unchanged. The solver invariance test now includes 65×47.
+
+Host+MGIS: 13 focused FFT/solver checks and three 3D controls passed.
+The CUDA build also passed three Host solver invariance checks; these
+do not test device FFT performance. Five consecutive strict 256² CTest
+runs passed with the original thresholds: NP2 1.58/1.47/1.42/1.52/1.43×,
+NP4 2.95/2.49/2.53/2.55/2.58×. These are shared-host observations, not
+reserved-node qualification. The 512² two-rank ratio remains below 1.3×.
+
+Next measure peak memory and repeat on reserved cores. Extend to 1024² and then
 128³ and 256³ where memory permits, using 1/2/4/8/16/32 physical cores
 where available. Cover CH first, then AC, multiphase and homogenization;
 compare R2C and C2C separately. Record time per step, cells per second,

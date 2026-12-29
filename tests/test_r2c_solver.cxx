@@ -229,14 +229,14 @@ int runEquivalence() {
 }
 
 // ---- check: m2.r2c_np_invariance_{1,2,4} ----------------------------------
-int runNpInvariance() {
+int runNpInvariance(int nx, int ny) {
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
   alouette::generated::FreeEnergy_double_well_ch model;
-  alouette::SpectralGrid grid(kTwoDNx, kTwoDNy, kTwoDLx, kTwoDLy);
+  alouette::SpectralGrid grid(nx, ny, kTwoDLx, kTwoDLy);
 
   // Reference FIRST, on its own communicator: one rank, full grid.
   alouette::StabilizedSemiImplicit ref(grid, model, kDt, selfComm(),
@@ -545,7 +545,10 @@ int main(int argc, char** argv) {
     if (mode == "equivalence") {
       rc = runEquivalence();
     } else if (mode == "np") {
-      rc = runNpInvariance();
+      rc = runNpInvariance(kTwoDNx, kTwoDNy);
+      // Uneven real and spectral pencils exercise strided y transforms
+      // independently of the square, even-sized benchmark configuration.
+      rc += runNpInvariance(65, 47);
     } else if (mode == "three_d") {
       rc = runThreeD();
     } else if (mode == "multiaxis") {

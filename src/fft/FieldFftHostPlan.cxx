@@ -305,7 +305,7 @@ HostHefftePlan::HostHefftePlan(FftKind kind, const std::array<int, 3>& real_low,
                                const std::array<int, 3>& real_high,
                                const std::array<int, 3>& spectral_low,
                                const std::array<int, 3>& spectral_high,
-                               void* mpi_comm)
+                               void* mpi_comm, [[maybe_unused]] int global_nz)
     : impl_(std::make_unique<Impl>()) {
   const MPI_Comm comm = core::toMpiComm(mpi_comm);
 #if defined(ALOUETTE_HOST_FFT_POCKETFFT) && !defined(Heffte_ENABLE_FFTW)
@@ -342,7 +342,14 @@ HostHefftePlan::HostHefftePlan(FftKind kind, const std::array<int, 3>& real_low,
   const std::array<int, 3> order{0, 1, 2};
   const heffte::box3d<int> real_box(real_low, real_high, order);
   const heffte::box3d<int> spectral_box(spectral_low, spectral_high, order);
-  const auto opts = heffte::default_options<Impl::Backend>();
+  auto opts = heffte::default_options<Impl::Backend>();
+#if defined(ALOUETTE_HOST_FFT_POCKETFFT) && !defined(Heffte_ENABLE_FFTW)
+  // The distributed 2D executor can transform strided y lines directly,
+  // avoiding a local transpose. A 3D pencil can also be one plane deep.
+  if (kind == FftKind::R2C && global_nz == 1) {
+    opts.use_reorder = false;
+  }
+#endif
 #if defined(Heffte_ENABLE_FFTW)
   std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
 #endif
