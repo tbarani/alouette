@@ -42,27 +42,18 @@ struct is_enabled<pocketfft_backend> : std::true_type {};
 
 namespace {
 
-template <typename Scalar>
-void execPocketfftC2c(int size, int num_ffts, int stride, int dist, int blocks,
-                      int block_stride, bool is_forward,
-                      std::complex<Scalar> data[]) {
-  if (size <= 1 || num_ffts <= 0 || blocks <= 0) {
-    return;
+template <typename index>
+std::size_t axisOfDim(box3d<index> const& box, int dim) {
+  if (dim == box.order[0]) {
+    return 2;
   }
-  const pocketfft::shape_t shape{static_cast<std::size_t>(num_ffts),
-                                 static_cast<std::size_t>(size)};
-  const pocketfft::stride_t strides{
-      static_cast<std::ptrdiff_t>(dist) *
-          static_cast<std::ptrdiff_t>(sizeof(std::complex<Scalar>)),
-      static_cast<std::ptrdiff_t>(stride) *
-          static_cast<std::ptrdiff_t>(sizeof(std::complex<Scalar>))};
-  const pocketfft::shape_t axes{1};
-  for (int i = 0; i < blocks; ++i) {
-    std::complex<Scalar>* ptr = data + static_cast<std::size_t>(i) *
-                                           static_cast<std::size_t>(block_stride);
-    pocketfft::c2c(shape, strides, strides, axes, is_forward, ptr, ptr,
-                   static_cast<Scalar>(1), 1);
+  if (dim == box.order[1]) {
+    return 1;
   }
+  if (dim == box.order[2]) {
+    return 0;
+  }
+  throw std::invalid_argument("pocketfft_c2c_executor: invalid dimension");
 }
 
 template <typename Scalar>
@@ -127,7 +118,7 @@ void execPocketfftC2r(int size, int num_ffts, int stride, int rdist, int cdist,
 
 }  // namespace
 
-/// 1D batched complex-to-complex heFFTe executor backed by PocketFFT.
+/// 1D/2D/3D batched complex-to-complex heFFTe executor backed by PocketFFT.
 class pocketfft_c2c_executor final : public executor_base {
  public:
   using executor_base::backward;
@@ -135,40 +126,49 @@ class pocketfft_c2c_executor final : public executor_base {
   using executor_base::forward;
 
   template <typename index>
-  pocketfft_c2c_executor(void*, box3d<index> const box, int dimension)
-      : size_(box.size[dimension]),
-        num_ffts_(fft1d_get_howmany(box, dimension)),
-        stride_(fft1d_get_stride(box, dimension)),
-        dist_((dimension == box.order[0]) ? size_ : 1),
-        blocks_((dimension == box.order[1]) ? box.osize(2) : 1),
-        block_stride_(box.osize(0) * box.osize(1)),
-        total_size_(box.count()) {}
-
-  template <typename index>
-  pocketfft_c2c_executor(void*, box3d<index> const, int, int) {
-    throw std::runtime_error("2D executors are not implemented for pocketfft_backend");
+  pocketfft_c2c_executor(void*, box3d<index> const box, int dimension) {
+    initLayout(box);
+    if (box.size[dimension] > 1) {
+      axes_.push_back(axisOfDim(box, dimension));
+    }
   }
 
   template <typename index>
-  pocketfft_c2c_executor(void*, box3d<index> const) {
-    throw std::runtime_error("3D executors are not implemented for pocketfft_backend");
+  pocketfft_c2c_executor(void*, box3d<index> const box, int dim0, int dim1) {
+    if (dim0 == dim1) {
+      throw std::invalid_argument(
+          "pocketfft_c2c_executor: duplicate dimensions");
+    }
+    initLayout(box);
+    if (box.size[dim0] > 1) {
+      axes_.push_back(axisOfDim(box, dim0));
+    }
+    if (box.size[dim1] > 1) {
+      axes_.push_back(axisOfDim(box, dim1));
+    }
+  }
+
+  template <typename index>
+  pocketfft_c2c_executor(void*, box3d<index> const box) {
+    initLayout(box);
+    for (std::size_t ax : {std::size_t{2}, std::size_t{1}, std::size_t{0}}) {
+      if (shape_[ax] > 1) {
+        axes_.push_back(ax);
+      }
+    }
   }
 
   void forward(std::complex<float> data[], std::complex<float>*) const override {
-    execPocketfftC2c<float>(size_, num_ffts_, stride_, dist_, blocks_,
-                            block_stride_, true, data);
+    exec<float>(true, data);
   }
   void backward(std::complex<float> data[], std::complex<float>*) const override {
-    execPocketfftC2c<float>(size_, num_ffts_, stride_, dist_, blocks_,
-                            block_stride_, false, data);
+    exec<float>(false, data);
   }
   void forward(std::complex<double> data[], std::complex<double>*) const override {
-    execPocketfftC2c<double>(size_, num_ffts_, stride_, dist_, blocks_,
-                             block_stride_, true, data);
+    exec<double>(true, data);
   }
   void backward(std::complex<double> data[], std::complex<double>*) const override {
-    execPocketfftC2c<double>(size_, num_ffts_, stride_, dist_, blocks_,
-                             block_stride_, false, data);
+    exec<double>(false, data);
   }
   void forward(float const indata[], std::complex<float> outdata[],
                std::complex<float>* workspace) const override {
@@ -203,7 +203,34 @@ class pocketfft_c2c_executor final : public executor_base {
   size_t workspace_size() const override { return 0; }
 
  private:
-  int size_, num_ffts_, stride_, dist_, blocks_, block_stride_, total_size_;
+  template <typename index>
+  void initLayout(box3d<index> const& box) {
+    shape_ = {static_cast<std::size_t>(box.osize(2)),
+              static_cast<std::size_t>(box.osize(1)),
+              static_cast<std::size_t>(box.osize(0))};
+    elem_strides_ = {static_cast<std::ptrdiff_t>(box.osize(0)) *
+                         static_cast<std::ptrdiff_t>(box.osize(1)),
+                     static_cast<std::ptrdiff_t>(box.osize(0)), 1};
+    total_size_ = box.count();
+  }
+
+  template <typename Scalar>
+  void exec(bool is_forward, std::complex<Scalar> data[]) const {
+    if (axes_.empty() || total_size_ <= 0) {
+      return;
+    }
+    const auto sc = static_cast<std::ptrdiff_t>(sizeof(std::complex<Scalar>));
+    const pocketfft::stride_t strides{elem_strides_[0] * sc,
+                                      elem_strides_[1] * sc,
+                                      elem_strides_[2] * sc};
+    pocketfft::c2c(shape_, strides, strides, axes_, is_forward, data, data,
+                   static_cast<Scalar>(1), 1);
+  }
+
+  pocketfft::shape_t shape_;
+  pocketfft::stride_t elem_strides_;
+  pocketfft::shape_t axes_;
+  int total_size_{0};
 };
 
 /// 1D batched real-to-complex heFFTe executor backed by PocketFFT.
@@ -345,9 +372,7 @@ HostHefftePlan::HostHefftePlan(FftKind kind, const std::array<int, 3>& real_low,
   auto opts = heffte::default_options<Impl::Backend>();
 #if defined(ALOUETTE_HOST_FFT_POCKETFFT) && !defined(Heffte_ENABLE_FFTW)
   // Transform strided y and z lines directly instead of transposing locally.
-  if (kind == FftKind::R2C) {
-    opts.use_reorder = false;
-  }
+  opts.use_reorder = false;
 #endif
 #if defined(Heffte_ENABLE_FFTW)
   std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());

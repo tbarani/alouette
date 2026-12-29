@@ -617,8 +617,71 @@ high-rank (16–32 core) efficiencies reflect shared-host contention and
 are not reserved-node qualification. This measures one normal column of
 linear elasticity on Host only, not MGIS/plasticity or device execution.
 
-Next, evaluate strided distributed Host C2C (with paired probes on low
-rank counts or reserved cores) if C2C performance matters, and collect
-separate single-GPU CUDA measurements. Record time per step, cells per
-second, efficiency and peak memory. Keep device measurements separate
-and never interpret shared-device MPI results as multi-GPU scaling.
+#### Wave 4: strided distributed Host C2C plans
+
+Disabling `opts.use_reorder` for distributed Host PocketFFT C2C
+initially threw `2D executors are not implemented for pocketfft_backend`
+because heFFTe's `fft3d` planner requests a 2D local executor on slabs
+when `use_reorder` is false. Implemented native 1D/2D/3D multi-axis
+execution in `pocketfft_c2c_executor` (`src/fft/FieldFftHostPlan.cxx`)
+by mapping `box.order` directly to PocketFFT axes with zero local
+transposes, then enabled `opts.use_reorder = false` for both R2C and
+C2C on Host PocketFFT. Serial direct PocketFFT, FFTW, `HeffteBackend.cxx`,
+and device plans are unchanged.
+
+Paired alternating comparison against the saved baseline binary
+(`/tmp/test_m5_rank_c2c_reordered`, same static build flags), four
+rounds per configuration reversing launch order on even rounds, five
+solves per launch on physical cores `0..np-1` (verified bindings,
+44 iterations every solve, identical max relative errors `2.262e-11` in
+2D and `7.285e-12` in 3D):
+
+| Grid | Ranks | Reordered ms (min–max) | Strided ms (min–max) | Reduction | Paired wins | Peak MiB/rank (reo / str) |
+|---|---:|---:|---:|---:|---:|---:|
+| 256² | 2 | 1159.51 (1150.98–1166.38) | 1009.94 (1007.41–1024.10) | 12.9% | 4/4 | 52.5 / 52.5 |
+| 256² | 4 | 601.03 (591.43–604.02) | 517.76 (512.42–526.81) | 13.9% | 4/4 | 35 / 35 |
+| 64³ | 2 | 5131.26 (5103.69–5259.20) | 4606.76 (4586.44–4694.86) | 10.2% | 4/4 | 157.5 / 157 |
+| 64³ | 4 | 2920.87 (2904.73–2939.55) | 2672.56 (2650.24–2711.90) | 8.5% | 4/4 | 88 / 88 |
+
+Note: in one 64³ `np=2` strided round, concurrent stderr interleaved two
+`RSS_KB` lines (`RSS_KB RSS160768`); the uncorrupted sibling rounds all
+reported 157–157.5 MiB.
+
+Re-ran the 1–32 rank M5 C2C sweep with the strided executor using the
+exact command above (one Host+MGIS launch per configuration, five solves
+each, verified core bindings, 44 iterations every solve, worst relative
+errors `2.262e-11` in 2D and `7.354e-12` in 3D, worst shears
+`1.735e-26` and `3.029e-27`). `C2C/R2C` compares against the R2C
+medians recorded above.
+
+| Grid | Ranks | ms/solve | ms/iter | Mcells/s | Speedup | Efficiency | Peak MiB/rank | vs old C2C | C2C/R2C (was) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 256² | 1 | 1545.07 | 35.12 | 1.87 | 1.00× | 100% | 83.5 | −0.8% | 1.51× (1.52×) |
+| 256² | 2 | 1019.80 | 23.18 | 2.83 | 1.52× | 76% | 52.5 | −12.7% | 1.61× (1.84×) |
+| 256² | 4 | 515.49 | 11.72 | 5.59 | 3.00× | 75% | 35.5 | −12.2% | 1.57× (1.79×) |
+| 256² | 8 | 337.95 | 7.68 | 8.53 | 4.57× | 57% | 27.5 | −12.3% | 1.46× (1.67×) |
+| 256² | 16 | 268.64 | 6.11 | 10.73 | 5.75× | 36% | 25 | −8.7% | 1.65× (1.81×) |
+| 256² | 32 | 163.90 | 3.73 | 17.59 | 9.43× | 29% | 27.5 | −12.8% | 1.32× (1.52×) |
+| 64³ | 1 | 6531.71 | 148.45 | 1.77 | 1.00× | 100% | 284.5 | +1.5% | 1.42× (1.40×) |
+| 64³ | 2 | 4706.86 | 106.97 | 2.45 | 1.39× | 69% | 157.5 | −8.8% | 1.57× (1.72×) |
+| 64³ | 4 | 2722.96 | 61.89 | 4.24 | 2.40× | 60% | 88 | −6.2% | 1.69× (1.80×) |
+| 64³ | 8 | 1559.43 | 35.44 | 7.40 | 4.19× | 52% | 54.5 | −2.9% | 1.52× (1.57×) |
+| 64³ | 16 | 1285.71 | 29.22 | 8.97 | 5.08× | 32% | 41 | −0.5% | 1.45× (1.46×) |
+| 64³ | 32 | 834.41 | 18.96 | 13.82 | 7.83× | 24% | 38 | −3.1% | 1.65× (1.70×) |
+
+Added uneven-grid distributed C2C invariance checks to
+`tests/test_r2c_solver.cxx` (`65×47` 2D at `np=1,2,4` and `33×25×19` 3D
+at `np=1,4`). Verification after rebuilding affected targets:
+- Host+MGIS (`build-mgis`): **48/48** serial (including
+  `t.monotone_schedule`, `m4.three_d`, `m5.three_d`) and **36/36** MPI
+  (`fft.r2c_ceiling_2d_np40` rerun standalone with
+  `OMPI_MCA_rmaps_base_oversubscribe=1` on this 32-core host).
+- CUDA build Host checks (`build-gpu`, isolated `alouette-gpu` view):
+  `FieldFftHostPlan.cxx` compiled cleanly under `nvcc_wrapper`, and
+  all 5 `m2.r2c_{np_invariance,three_d}_*` Host tests passed (5/5).
+
+These remain shared-host observations, not reserved-node qualification.
+Next, collect separate single-GPU CUDA measurements (T400). Record time
+per step, cells per second, efficiency and peak memory. Keep device
+measurements separate and never interpret shared-device MPI results as
+multi-GPU scaling.
