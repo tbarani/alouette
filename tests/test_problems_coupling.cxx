@@ -776,6 +776,28 @@ void testPostProcessingAndCheckpoint(int rank, int size, MPI_Comm comm,
   MPI_Allreduce(&rejected, &all_rejected, 1, MPI_INT, MPI_MIN, comm);
   require(all_rejected == 1, "empty checkpoint path must fail on every rank");
 
+  // The last history target is read-only on one rank. No earlier field may
+  // change, even on ranks where every destination is writable.
+  auto& last = restored.previous("c");
+  auto writable = std::move(last);
+  auto binding = writable.binding();
+  if (rank == 0) binding.access = alouette::FieldAccessMode::ReadOnly;
+  last = alouette::Field<double>::borrow(binding);
+  auto& first = restored.current("phi");
+  std::fill_n(first.data(), first.size(), -17.0);
+  rejected = 0;
+  try {
+    (void)alouette::loadFieldStateH5(ckpt_path, restored, opaque_comm);
+  } catch (const std::exception& error) {
+    rejected = std::string(error.what()).find("read-only") != std::string::npos;
+  }
+  const int intact =
+      rejected && std::all_of(first.data(), first.data() + first.size(),
+                              [](double x) { return x == -17.0; });
+  MPI_Allreduce(&intact, &all_rejected, 1, MPI_INT, MPI_MIN, comm);
+  require(all_rejected == 1, "read-only restore must fail without partial updates");
+  last = std::move(writable);
+
   const alouette::FieldStateCheckpointInfo info =
       alouette::loadFieldStateH5(ckpt_path, restored, opaque_comm);
 
@@ -793,6 +815,38 @@ void testPostProcessingAndCheckpoint(int rank, int size, MPI_Comm comm,
           "checkpoint current c must round-trip bit-identically");
   require(fieldsBitEqual(restored.previous("c"), state.previous("c")),
           "checkpoint previous c must round-trip bit-identically");
+
+#ifdef ALOUETTE_HAVE_GPU
+  const auto& g = state.geometry();
+  alouette::FieldState device(grid, alouette::ExecutionKind::Device, g.local_nx,
+                              g.local_ny, g.local_nz, g.ox0, g.oy0, g.oz0);
+  device.addField("phi", true);
+  device.addField("c", true);
+  auto scratch = state.current("phi");
+  std::fill_n(scratch.data(), scratch.size(), -17.0);
+  device.current("phi").copyFrom(scratch);
+  device.previous("c").copyFrom(scratch);
+  {
+    const auto lease = device.previous("c").readHost();
+    rejected = 0;
+    try {
+      (void)alouette::loadFieldStateH5(ckpt_path, device, opaque_comm);
+    } catch (const std::exception& error) {
+      rejected = std::string(error.what()).find("lease") != std::string::npos;
+    }
+    auto actual = scratch;
+    actual.copyFrom(device.current("phi"));
+    require(rejected && fieldsBitEqual(actual, scratch),
+            "active device lease must prevent partial restore");
+  }
+  (void)alouette::loadFieldStateH5(ckpt_path, device, opaque_comm);
+  for (const auto& name : state.fieldNames()) {
+    scratch.copyFrom(device.current(name));
+    require(fieldsBitEqual(scratch, state.current(name)), "device current retry");
+    scratch.copyFrom(device.previous(name));
+    require(fieldsBitEqual(scratch, state.previous(name)), "device history retry");
+  }
+#endif
 
   MPI_Barrier(comm);
   if (rank == 0) {

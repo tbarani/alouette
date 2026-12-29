@@ -244,7 +244,7 @@ void writeH5FieldDataset(hid_t group, const std::string& dset_name,
 void readH5FieldDataset(hid_t group, const std::string& dset_name,
                            const std::string& full_label,
                            const CoefficientGrid& g, hid_t mspace, hid_t dxpl,
-                           bool empty, std::vector<double>& buffer,
+                            bool empty, Field<double>& buffer,
                            void* opaque_comm) {
   H5Id dset;
   H5Id fspace;
@@ -260,12 +260,6 @@ void readH5FieldDataset(hid_t group, const std::string& dset_name,
     selectSlab(fspace.get(), g);
   });
 
-  const std::size_t n_local =
-      empty ? 0
-            : static_cast<std::size_t>(g.local_nx) *
-                  static_cast<std::size_t>(g.local_ny) *
-                  static_cast<std::size_t>(g.local_nz);
-  buffer.assign(n_local, 0.0);
   double dummy = 0.0;
   void* buf = empty ? static_cast<void*>(&dummy)
                     : static_cast<void*>(buffer.data());
@@ -287,21 +281,6 @@ void readH5FieldDataset(hid_t group, const std::string& dset_name,
   if (!read_failure.empty()) {
     throw std::runtime_error(read_failure);
   }
-}
-
-void commitBufferToField(const std::vector<double>& buffer,
-                            Field<double>& field) {
-  if (field.size() == 0) {
-    return;
-  }
-  if (field.residency() == FieldResidency::Host) {
-    std::copy(buffer.begin(), buffer.end(), field.data());
-    return;
-  }
-  const auto [nx, ny, nz] = field.shape3();
-  Field<double> host_tmp("h5_stage", nx, ny, nz, FieldResidency::Host);
-  std::copy(buffer.begin(), buffer.end(), host_tmp.data());
-  field.copyFrom(host_tmp);
 }
 
 }  // namespace
@@ -553,17 +532,46 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
   });
 
   const bool empty = (g.local_nx <= 0 || g.local_ny <= 0 || g.local_nz <= 0);
-  std::vector<std::vector<double>> current_bufs(info.field_names.size());
-  for (std::size_t i = 0; i < info.field_names.size(); ++i) {
-    readH5FieldDataset(current_group.get(), info.field_names[i],
-                          "current/" + info.field_names[i], g, mspace.get(),
-                          dxpl.get(), empty, current_bufs[i], opaque_comm);
-  }
-  std::vector<std::vector<double>> previous_bufs(info.history_fields.size());
-  for (std::size_t i = 0; i < info.history_fields.size(); ++i) {
-    readH5FieldDataset(previous_group.get(), info.history_fields[i],
-                          "previous/" + info.history_fields[i], g, mspace.get(),
-                          dxpl.get(), empty, previous_bufs[i], opaque_comm);
+  // Allocate all host staging before collective reads. The same fields can
+  // upload directly to device destinations without a second host allocation.
+  struct staged_field {
+    hid_t group;
+    const std::string& name;
+    std::string label;
+    Field<double>& target;
+    Field<double> buffer;
+  };
+  std::vector<staged_field> staged;
+  core::collectiveGuard(opaque_comm, "loadFieldStateH5", [&] {
+    staged.reserve(info.field_names.size() + info.history_fields.size());
+    const auto stage = [&](hid_t group, const std::string& name,
+                           const char* prefix, Field<double>& target) {
+      const auto label = prefix + name;
+      if (!target.writable()) {
+        throw std::invalid_argument("read-only checkpoint target " + label);
+      }
+      // Refuse an active lease before any destination is overwritten. This
+      // also preserves pending host edits on the device if a later read fails.
+      if (target.residency() != FieldResidency::Host) {
+        target.releaseHostStaging();
+      }
+      Field<double> buffer("h5_stage", g.local_nx, g.local_ny, g.local_nz,
+                           FieldResidency::Host);
+      if (target.shape3() != buffer.shape3()) {
+        throw std::invalid_argument("checkpoint target shape mismatch " + label);
+      }
+      staged.push_back({group, name, label, target, std::move(buffer)});
+    };
+    for (const auto& name : info.field_names) {
+      stage(current_group.get(), name, "current/", state.current(name));
+    }
+    for (const auto& name : info.history_fields) {
+      stage(previous_group.get(), name, "previous/", state.previous(name));
+    }
+  });
+  for (auto& field : staged) {
+    readH5FieldDataset(field.group, field.name, field.label, g, mspace.get(),
+                       dxpl.get(), empty, field.buffer, opaque_comm);
   }
 
   core::collectiveGuard(opaque_comm, "loadFieldStateH5", [&] {
@@ -575,13 +583,9 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
     fapl.close(kH5Prefix, "close file access list");
   });
 
-  // Transactional commit: only reached once every rank validated and read all datasets.
-  for (std::size_t i = 0; i < info.field_names.size(); ++i) {
-    commitBufferToField(current_bufs[i], state.current(info.field_names[i]));
-  }
-  for (std::size_t i = 0; i < info.history_fields.size(); ++i) {
-    commitBufferToField(previous_bufs[i],
-                           state.previous(info.history_fields[i]));
+  // All ranks have validated the destinations, read the datasets and closed HDF5.
+  for (auto& field : staged) {
+    field.target.copyFrom(field.buffer);
   }
 
   return info;

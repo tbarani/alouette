@@ -25,7 +25,7 @@ for qualification. No new physics or backend expansion is planned here.
 | Boundary | Review question | State |
 |---|---|---|
 | Core, fields and embedding | `src/core/Field.cxx:80–108,598–610` checks contiguous strides and retains an optional lifetime token. Without one the caller owns the buffer. | No defect seen there. Recheck split communicator lifetime with `tests/installed_consumer/sloth_field.cxx:470–504` after installation. |
-| I/O, problems and materials | MGIS save/load preflight and field-state restore commit. | MPI-01 and MPI-02 fixed locally; investigate IO-01 and HDF5 shutdown diagnostics. |
+| I/O, problems and materials | MGIS save/load preflight and field-state restore commit. | MPI-01, MPI-02 and IO-01 addressed; retest HDF5 shutdown with aligned dependencies. |
 | FFT, time and device runtime | Host M2 advances through transform, nonlinear and update phases (`src/time/StabilizedSemiImplicit.cxx:725–739`). | Measure phases alongside existing transform counts (`:1161–1173`); do not infer device costs. |
 | Models, thermal and homogenization | VER-01 plus analytic flux divergence in `tests/test_thermal_flux_conservation.cxx:49–95`. | Keep independent checks separate from decomposition snapshots. |
 | Equations, physics, assembly and codegen | `src/equations/EquationResolver.cxx:1754–1760` assumes portable contributions; device assembly consumes that report (`src/assembly/SpectralAssembly.cxx:1213–1255`). | Cross-check each supported contribution against generated kernels and refusal cases before expanding support. No unsupported case reproduced. |
@@ -50,7 +50,12 @@ offset to refuse an overwrite, reloads the previous plastic strain and
 verifies rank-specific replacement values after retry. Both phase3 tests
 passed on the final Host+MGIS build. Verbose output still reports
 `PropList::~PropList - H5Pclose failed` after PASS (eight per process);
-the adapter contract control did not. Cause and baseline status are open.
+the adapter contract control did not. Running `test_phase3_mgis` without
+arguments (usage exit 2, no checkpoint I/O) also produced eight warnings.
+`readelf -d` shows MGIS directly needs system serial HDF5 C and C++;
+`LD_DEBUG=bindings` shows `libhdf5_serial_cpp.so.103` resolving `H5Pclose`
+to Spack's parallel `libhdf5.so.310`. Retest with aligned dependencies
+before qualifying this stack; do not suppress HDF5 diagnostics.
 
 ### MPI-02: overflow in MGIS slab validation
 
@@ -66,12 +71,22 @@ passed 2/2 after rebuilding `test_phase3_mgis`. This does not test MPI-01.
 
 ### IO-01: field-state restore after successful reads
 
-**Static risk, device path untested.** `src/problems/PostProcessing.cxx:578–585`
-commits fields sequentially. The device branch allocates a host field during
-each commit (`:292–304`). A later allocation failure could leave earlier
-fields changed. Inject failure on the second field and compare all current
-and history values before and after refusal; distinguish this from corrupt
-input rejected before the first commit.
+**Host partial update reproduced and fixed locally.** On `38ae1da`, a
+read-only final history destination on rank zero caused that rank to throw
+while its peer returned success. Both had changed the first current field
+from the sentinel −17 to 0.2. The serial case also partially updated.
+`loadFieldStateH5` now checks writability and shapes and allocates all Host
+fields collectively before dataset reads. Commit uses those same fields
+as sources for `copyFrom`, removing the extra per-device-field Host
+allocation formerly at `src/problems/PostProcessing.cxx:292–304`.
+The serial and two-rank `wave3.problems_coupling` regressions failed before
+the fix and passed afterward, including retry; both `eq.problem_restart`
+cases passed. A second regression on an NVIDIA T400 reproduced partial
+restore with an active read lease on the final device history field.
+Preflight now releases cached staging and rejects active leases before
+commit. Both CUDA coupling cases (serial and two ranks sharing one GPU)
+passed, including bitwise comparison of all current and history fields on
+retry. Rollback after a hardware transfer failure is not established.
 
 ### VER-01: distinguish analytical checks from stored results
 
