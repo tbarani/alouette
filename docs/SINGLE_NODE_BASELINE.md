@@ -108,6 +108,24 @@ workload, hardware and placement first; automated comparison is still open.
 
 ## Issue register
 
+* **CK-01 — misleading ABM restart diagnostic.** On `fdf42d1`,
+  `ctest --test-dir build -j1 -V -R '^test_checkpoint$'` reported a
+  `1.430e-04` relative signature deviation. `workerAbm` requests
+  `allow_history_reset=true`, which deliberately starts from AB1 even
+  with saved history (`src/io/Checkpoint.cxx:219–235`). The test now
+  requires both saved history and a reported reset, and labels the
+  measurement accordingly. This is not a strict restart error.
+  `phase3.abm_checkpoint_serial` and `phase3.abm_checkpoint_mpi` exercise
+  strict continuation separately. No solver or gold value changed.
+* **CK-02 — replacement failure coverage.** The writer creates a sibling
+  temporary before replacing the destination (`src/io/Checkpoint.cxx:333–343,436–437`).
+  Successful overwrite and malformed restore tests alone do not prove that
+  a failed replacement preserves the previous checkpoint. With the sibling
+  blocked by a directory, `checkpoint.integration` and `checkpoint.integration_np2`
+  passed: every rank reported the expected creation error and a fresh solver
+  recovered the original time and field bytes. This probes creation failure, not a crash
+  during a write or a failure of the final rename.
+
 * **REC-01 — fixed for the two Host controls.** Both initial
   recorder invocations exited 1 despite CTest reporting 1/1 passed.
   The recorder treated negative-control diagnostics such as `NaN conductivity`

@@ -241,9 +241,11 @@ in C++. A checkpoint records scheme and filter. Python
 `loadCheckpoint` returns stored integration settings and flags for any
 permitted change. `allow_timestep_change`, `allow_history_reset`, and
 `allow_unverified_integration` are separate permissions; none bypasses
-physics, scheme, or filter verification. ABM restart resets omitted history,
-so identical primary fields at the restart boundary do not establish an
-identical ABM continuation. Checkpoints verify compiled physics, scheme,
+physics, scheme, or filter verification. For ABM, leave `allow_history_reset`
+false to restore compatible saved history. Setting it true starts from AB1
+even when history is available. Missing history or a change in timestep or
+substeps requires this reset; a timestep or substep change also requires
+`allow_timestep_change`. Checkpoints verify compiled physics, scheme,
 filter, and grid before mutating state.
 
 The output-resume arguments and ABM controls above are the Track C C1 slice.

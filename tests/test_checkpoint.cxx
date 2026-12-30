@@ -731,13 +731,8 @@ int workerMalformed(const std::string& mode, const std::string& path) {
   return rc_all;
 }
 
-// Scenario: ABM restart fidelity. The extrapolation history is deliberately NOT
-// part of the checkpoint (see AdamsBashforthMoulton::loadCheckpoint -- Nhat =
-// P_a*FFT(n_a) with P_a = -M k^2 is not invertible, so it cannot be recovered
-// from a stored state). A restarted order>1 ABM run therefore re-initialises the
-// multistep scheme and is close to, but NOT bit-identical to, the uninterrupted
-// run. This mode MEASURES the deviation and records it, so the limitation has a
-// number attached instead of a hand-wave.
+// Measure an explicit AB1 restart despite available multistep history.
+// test_phase3_abm_checkpoint covers strict continuation with saved history.
 int workerAbm(const std::string& path) {
   constexpr int kOrder = 2;
   auto run = [&](bool split) {
@@ -764,7 +759,10 @@ int workerAbm(const std::string& path) {
     auto s = make();
     alouette::CheckpointRestartOptions options;
     options.allow_history_reset = true;
-    s->loadCheckpoint(path, options);
+    const auto info = s->loadCheckpoint(path, options);
+    if (info.abm_hist_len <= 0 || !info.history_reset) {
+      throw std::runtime_error("expected explicit reset of saved ABM history");
+    }
     for (int n = 0; n < kSteps - kHalf; ++n) s->step();
     return measure(*s);
   };
@@ -772,7 +770,8 @@ int workerAbm(const std::string& path) {
   const Sig b = run(true);
   const double diff = sigDiff(a, b);
   if (rank0() == 0) {
-    std::printf("  abm order=%d: uninterrupted l2=%.17g restart l2=%.17g "
+    std::printf("  abm order=%d explicit history reset: "
+                "uninterrupted l2=%.17g restart l2=%.17g "
                 "deviation=%.3e\n", kOrder, a.l2, b.l2, diff);
     gold::record("checkpoint.abm_restart_deviation", diff);
   }
@@ -859,8 +858,7 @@ int main(int argc, char** argv) {
   ok &= run(1, "badattr_lx_inf", "ckpt_bad_lx.h5", false);
   ok &= run(1, "badattr_time_nan", "ckpt_bad_time.h5", false);
   ok &= run(1, "badmissing", "ckpt_bad_missing.h5", false);
-  // ABM restart fidelity: a measurement, not a check (the deviation is expected
-  // to be non-zero because the multistep history is not checkpointed).
+  // Verify the explicit reset policy; the resulting deviation is diagnostic.
   ok &= run(1, "abm", "ckpt_abm.h5", false);
 
   if (ok) {
