@@ -107,6 +107,64 @@ workload, hardware and placement first; automated comparison is still open.
   execution mode. The manifest and Python solver report `host` or `device`
   (`src/cli/sim_run.cxx:280–282`, `src/python/solver.cxx:742–746`).
 
+## P0.2 Host sanitizer check
+
+At `9a9429f`, a separate GCC 11.4 Debug build passed 14 single-process,
+8 two-rank and 1 four-rank split-communicator tests **with the Open MPI
+leak suppressions below**. No unsuppressed ASan or UBSan findings occurred
+in these reruns. This covers the selected C++ paths, not Python, CUDA,
+MGIS or the full suite. No project-wide suppressions were installed.
+
+**SAN-01 — isolated runtime leaks.** Unsuppressed `field.residency` failed
+(CTest exit 8): 10,202 bytes in 35 allocations. An executable containing
+only `MPI_Init` and `MPI_Finalize` reproduced the same totals (exit 1).
+Two ranks reported 14,782 and 14,733 bytes separately. With full unwinding,
+the three stack filters below gave identical suppressed counts and bytes
+for the MPI-only controls and the corresponding MPI-using tests at one,
+two and four ranks. A separate 73-byte `malloc` deliberately leaked in
+`main` between initialization and finalization was still detected (exit 1).
+These filters can hide other leaks on matching stacks. Recheck the control
+before using them on a different runtime; do not disable leak detection.
+
+Reproduce in a fresh shell with `view` set to the Host Spack view and `d`
+to a fresh evidence directory. Keep the first unsuppressed failure log.
+
+```bash
+export PATH="$view/bin:$PATH" OMP_NUM_THREADS=1 OMP_PROC_BIND=false
+b=out/san-host
+cmake -S . -B "$b" -DCMAKE_PREFIX_PATH="$view" -DCMAKE_BUILD_TYPE=Debug \
+  -DALOUETTE_BUILD_PYTHON=OFF -DALOUETTE_WITH_GPU=OFF -DALOUETTE_ALLOW_FFTW=OFF \
+  -DCMAKE_CXX_FLAGS_DEBUG='-g1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' \
+  -DCMAKE_EXE_LINKER_FLAGS=-no-pie
+cmake --build "$b" -j18 --target test_gpu_field_storage test_field_contract \
+  test_voxel_read test_fft_roundtrip test_checkpoint_integration test_equation_problem \
+  test_problems_coupling test_collective_validation sloth_field sloth_fft \
+  test_cli_arguments test_io_resume
+ctest --test-dir "$b" -j1 -V --no-tests=error -R '^field\.residency$' >"$d/first.log" 2>&1
+export ASAN_OPTIONS=fast_unwind_on_malloc=0
+printf '%s\n' '#include <mpi.h>' \
+  'int main(int argc,char** argv){MPI_Init(&argc,&argv);return MPI_Finalize();}' |
+  mpicc -x c -g -fsanitize=address,undefined -no-pie -o "$d/mpi-only" -
+"$d/mpi-only" >"$d/mpi-only.log" 2>&1
+mpiexec -np 2 "$d/mpi-only" >"$d/mpi2-only.log" 2>&1
+```
+
+Only after matching the runtime stacks, run the controls and selected tests:
+
+```bash
+printf '%s\n' leak:ompi_mpi_init leak:ompi_mpi_finalize \
+  leak:event_process_active_single_queue >"$d/openmpi.supp"
+export LSAN_OPTIONS="suppressions=$d/openmpi.supp"
+"$d/mpi-only"
+mpiexec -np 2 "$d/mpi-only"
+mpiexec -np 4 "$d/mpi-only"
+ctest --test-dir "$b" -j1 --no-tests=error -V -R \
+  '^(field\.(residency|access_contract)|cli\.arguments|voxel\.read_(ascii|binary)|fft\.roundtrip|checkpoint\.integration|eq\.trial_retry|embedding\.(field|fft)|wave3\.problems_coupling|runtime\.collective_validation_1|io\.resume_(pvd|xdmf)_1)$'
+ctest --test-dir "$b" -j1 --no-tests=error -V -R \
+  '^(checkpoint\.integration_np2|eq\.trial_retry_mpi|embedding\.(field|fft)_mpi|wave3\.problems_coupling_mpi|runtime\.collective_validation|io\.resume_(pvd|xdmf)_2)$'
+ctest --test-dir "$b" -j1 --no-tests=error -V -R '^embedding\.field_split_mpi$'
+```
+
 ## Issue register
 
 * **FIELD-01 — fixed: inconsistent checkpoint source shape.** On `8a31304`

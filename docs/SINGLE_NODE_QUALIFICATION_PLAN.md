@@ -122,7 +122,7 @@ readability. Separate confirmed failures from hypotheses.
       Coordinate local failures with `core::collectiveFailure` or a guard around
       **local work only**. Do not wrap an already collective initialization.
       Keep unchecked calls limited to demonstrably prevalidated buffers.
-- [ ] Run a separate Host debug build with AddressSanitizer and UndefinedBehaviorSanitizer
+- [x] Run a separate Host debug build with AddressSanitizer and UndefinedBehaviorSanitizer
       where supported. Start with field ownership, parsing, FFT, checkpoint and
       trial tests, then a small MPI subset. Isolate third-party runtime findings
       with minimal reproducers; document narrow suppressions. Never time
