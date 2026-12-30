@@ -219,6 +219,35 @@ Clean builds ran sequentially on Host (`out/p03-host`, GCC 11.4.0) and CUDA
     **18/18** sequential tests passed (`-j1`, 14 `gpu`-labelled, 4 `mpi`-labelled)
     with **0** `Kokkos::Cuda::initialize WARNING` lines.
 
+## P1 numerical verification summary
+
+Completed on branch `docs/single-node-qualification-plan` from `7aff7d1`; see
+the [P1 verification catalogue](P1_VERIFICATION_CATALOGUE.md) and
+[p1_refinement_tables.json](p1_refinement_tables.json) for full specifications
+and measured tables:
+
+* **Baseline verification (`out/p03-host`, `OMP_NUM_THREADS=1`):** **75/75**
+  serial and **43/43** sequential MPI existing P1 family tests passed.
+* **P1.1 accuracy & energy policies (`test_p1_accuracy_protocol.cxx`):**
+  `p1.accuracy_protocol` (`np=1`) and `p1.accuracy_protocol_mpi` (`np=2`) passed
+  **12/12** cases each: non-finite pre-check, MMS CH (`p=0.9972`, floor
+  `2.48e-11`), MMS AC SSI/ABM (`p=0.9881`/`0.9974`), `L=0` ABM(3,3,1)
+  (`p=3.0000`), spectral decay 2D R2C/C2C (to floor `~2–3e-12`) and 3D R2C
+  (`133.8×`), coupled GP MMS (`p=0.9993`, floor `3.74e-11`), 2D FV mixed-BC
+  (`p=2.0017`, normalized flux balance `≤1.16e-13`), thermal/elastic laminate
+  contrast sweeps (`≤4.45e-12`), and all 4 energy policy regimes (including
+  `EnergyPolicy::None` refusal).
+* **P1.2 long runs, cross-rank, Host↔Device & refusals
+  (`test_p1_restart_protocol.cxx`):** `p1.restart_protocol` passed 18+18 split
+  runs (`np=1,2`, `L∞≤4.02e-16`, mass drift `≤9.99e-16`, 9/9 unique PVD
+  frames), 9/9 cross-rank Host restarts (`1→2`, `2→1`, `2→4` for direct SSI,
+  ABM(3,3,1), `FieldState` SSI), `FieldState` ABM explicit refusal, and 5/5
+  late/rank-local transactional refusals (including live ABM history). On the
+  T400 (`out/p03-cuda`, 0 warnings, 0 Kokkos warnings), **4/4** CUDA restart
+  checks passed including all 6 Host↔Device directions (`L∞≤3.33e-16`).
+* **Remaining open items carried forward:** FV-01/FV-02 CUDA CLI parity checks
+  remain deferred to P3.
+
 ## Issue register
 
 * **MGIS-01 — verified committed state and retry after rank-local refusal.**

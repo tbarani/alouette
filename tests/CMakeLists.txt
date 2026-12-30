@@ -2937,6 +2937,37 @@ add_test(NAME wave4.run_cli COMMAND test_run_cli)
 set_tests_properties(wave4.run_cli PROPERTIES
   TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 
+# --- P1 numerical verification protocol (docs/SINGLE_NODE_QUALIFICATION_PLAN.md) ---
+alouetteAddPfTarget(test_p1_accuracy_protocol)
+add_test(NAME p1.accuracy_protocol COMMAND test_p1_accuracy_protocol)
+set_tests_properties(p1.accuracy_protocol PROPERTIES
+  TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p1.accuracy_protocol_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p1_accuracy_protocol>)
+  set_tests_properties(p1.accuracy_protocol_mpi PROPERTIES
+    TIMEOUT 300 LABELS mpi ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+alouetteAddPfTarget(test_p1_restart_protocol)
+target_link_libraries(test_p1_restart_protocol PRIVATE HDF5::HDF5)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p1.restart_protocol
+    COMMAND $<TARGET_FILE:test_p1_restart_protocol>
+            --launcher ${MPIEXEC_EXECUTABLE})
+  set_tests_properties(p1.restart_protocol PROPERTIES
+    TIMEOUT 300 LABELS mpi RUN_SERIAL TRUE
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME gpu.p1_restart_host_device
+    COMMAND $<TARGET_FILE:test_p1_restart_protocol>
+            worker host_device ${CMAKE_CURRENT_BINARY_DIR}/p1_hd_scratch)
+  set_tests_properties(gpu.p1_restart_host_device PROPERTIES
+    TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 # Note: benchmark.1a_run and benchmark.2a_run receive LABELS nightly in
 # benchmarks/CMakeLists.txt (processed after tests/).
 foreach(_nightly_test IN ITEMS

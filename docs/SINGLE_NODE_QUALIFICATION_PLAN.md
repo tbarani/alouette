@@ -161,42 +161,44 @@ a material model.
 
 ### P1.1 Accuracy protocol
 
-- [ ] Use at least three successively refined resolutions. For temporal order,
+- [x] Use at least three successively refined resolutions. For temporal order,
       hold final physical time fixed, halve `dt` and double the step count.
       Check the spatial error floor independently. For spatial refinement,
       reduce temporal error first and preserve the physical domain and data.
-- [ ] Report global volume-weighted L2 and maximum errors, not an average of
+- [x] Report global volume-weighted L2 and maximum errors, not an average of
       rank-local norms. Compute `p = log(E_coarse/E_fine) / log(2)` for
       factor-two refinement in the asymptotic range. For smooth spectral cases
       report decay to the numerical floor rather than imposing a polynomial
       slope. Do not infer an order from zero or roundoff-dominated errors.
-- [ ] Pin case-specific bounds from the analytical solution, method order or
+- [x] Pin case-specific bounds from the analytical solution, method order or
       a separately converged reference before checking candidates. Reject any
       non-finite value before max/sum reductions. Use an absolute floor near
       zero and document the relative scale. Include a deliberately perturbed
       input to show the check actually fails.
-- [ ] Require energy decrease only for the applicable dissipation law and
+- [x] Require energy decrease only for the applicable dissipation law and
       step regime. For driven systems audit the budget including source work.
       For diagnostic-only energy check finiteness and reference agreement.
       Check that models without an energy law refuse energy queries.
 
 ### P1.2 Long runs and restart
 
-- [ ] Pick one conserved, one non-conserved and one coupled case. Compare a
+- [x] Pick one conserved, one non-conserved and one coupled case. Compare a
       continuous run against splits at startup, established history and a
       later step. Compare fields, time, step index, history, invariants and
       output cadence at the split and final state. Log drift over the run.
-- [ ] Test Host checkpoint changes `1 → 2`, `2 → 1` and `2 → 4` where legal,
+- [x] Test Host checkpoint changes `1 → 2`, `2 → 1` and `2 → 4` where legal,
       then Host ↔ Device on a small supported case. Test direct SSI and ABM
       history separately from `FieldState` SSI. Exact `FieldState` ABM
       continuation must remain an explicit refusal until implemented.
-- [ ] For unsupported or corrupted combinations, snapshot all destination
+- [x] For unsupported or corrupted combinations, snapshot all destination
       fields and history before the call and compare after rejection. Include
       one rank-local refusal and a late failure after earlier datasets read.
 
-**Exit:** each qualified family has a passing positive control, an effective
-negative control and a documented error budget. Differences between equivalent
-implementations alone are not an independent physical reference.
+**Exit:** completed — see [P1 verification catalogue](P1_VERIFICATION_CATALOGUE.md)
+and [p1_refinement_tables.json](p1_refinement_tables.json). Each qualified family
+has a passing positive control, an effective negative control and a documented
+error budget. Differences between equivalent implementations alone are not an
+independent physical reference.
 
 ## 5. P2 — Host scaling and memory
 
