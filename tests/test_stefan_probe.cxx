@@ -132,6 +132,8 @@ double tTarget(double x, double tau, const Kinetics& k, bool kin) {
 /// shipped model.
 class SplitModel : public alouette::ThermalPhaseField {
  public:
+  using alouette::Model::explicitRhs;
+
   /**
    * \brief Construct with the usual parameters.
    * \param q Model parameters.

@@ -360,7 +360,6 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   });
   step_ops_->distributed = ranks > 1;
   step_ops_->has_energy = (assembled == nullptr) ? true : assembled->hasEnergy();
-  detail::registerStepOps(this, step_ops_.get());
   if (assembled != nullptr) {
     const auto& rdata = detail::resolvedData(assembled->resolvedSystem());
     step_ops_->use_grouped_density = true;
@@ -368,9 +367,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     step_ops_->bulk_laws = rdata.bulk_laws;
     for (const auto& law : rdata.bulk_laws) {
       if (law.kind == BulkEnergyKind::GrandPotentialParabolic) {
-        int ranks = 1;
-        MPI_Comm_size(core::toMpiComm(mpi_comm_), &ranks);
-        step_ops_->distributed_gp = ranks > 1;
+        step_ops_->distributed_gp = step_ops_->distributed;
         break;
       }
     }
@@ -517,6 +514,9 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     }
   }
   });
+  // A throwing model hook or field allocation skips the solver destructor.
+  // Publish the non-owning counter entry only after construction succeeds.
+  detail::registerStepOps(this, step_ops_.get());
 }
 
 StabilizedSemiImplicit::~StabilizedSemiImplicit() {

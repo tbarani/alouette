@@ -40,6 +40,8 @@ constexpr int kAcSteps = 300;
 
 class StabilizationOverride final : public alouette::Model {
  public:
+  using alouette::Model::explicitRhs;
+
   StabilizationOverride(const alouette::Model& base, std::vector<double> S)
       : base_(base), S_(std::move(S)) {}
 

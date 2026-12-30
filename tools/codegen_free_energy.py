@@ -1074,7 +1074,8 @@ def renderGrandPotential(name, cname, fields, nc, ncon, gp, params,
             " * (audit F02). See the .cxx for the derivation and the history.\n")
     else:
         needs_grad_decl = ""
-        rhs3_decl = ""
+        # Keep Model's derivative-aware forwarding overload visible.
+        rhs3_decl = "  using Model::explicitRhs;\n"
         flux_decl = ""
         nonlinear_def = (
             f"void {cname}::nonlinearSymbol(int field, const SpectralGrid2D& grid,\n"
@@ -1851,6 +1852,7 @@ class {cname} final : public Model {{
   void linearSymbol(int field, const SpectralGrid2D& grid,
                      Field<std::complex<double>>& L) const override;
 
+  using Model::explicitRhs;
   void explicitRhs(const ConstFields& u, const Fields& N) const override;
 
   void nonlinearSymbol(int field, const SpectralGrid2D& grid,

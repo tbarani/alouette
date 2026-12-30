@@ -130,15 +130,15 @@ readability. Separate confirmed failures from hypotheses.
 
 ### P0.3 Maintainability with a purpose
 
-- [ ] Capture clean-build warnings by compiler and owner. Investigate NVCC
+- [x] Capture clean-build warnings by compiler and owner. Investigate NVCC
       overloaded virtual warnings in generated models against the full `Model`
       interface. Fix the generator if needed, not generated files. Verify Host
       and CUDA dispatch and inspect the resulting baseline changes.
-- [ ] Review `src/equations/EquationResolver.cxx` and
+- [x] Review `src/equations/EquationResolver.cxx` and
       `src/time/StabilizedSemiImplicit.cxx` for duplicated validation, unclear
       ownership and functions doing both planning and execution. Split only
       where tests can pin a responsibility; do not refactor by line count.
-- [ ] Keep public interfaces, persisted keys and layer boundaries stable.
+- [x] Keep public interfaces, persisted keys and layer boundaries stable.
       Separate mechanical moves from numerical changes. Require unchanged
       equation plans, refusal behavior and reference results for a pure refactor.
 

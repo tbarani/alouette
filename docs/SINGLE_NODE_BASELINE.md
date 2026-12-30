@@ -165,6 +165,60 @@ ctest --test-dir "$b" -j1 --no-tests=error -V -R \
 ctest --test-dir "$b" -j1 --no-tests=error -V -R '^embedding\.field_split_mpi$'
 ```
 
+## P0.3 warning and maintainability audit
+
+Clean builds ran sequentially on Host (`out/p03-host`, GCC 11.4.0) and CUDA
+(`out/p03-cuda`, `nvcc_wrapper` + CUDA 12.9.1) with matching Spack views and
+`OMP_NUM_THREADS=1`:
+
+* **Host clean build (`out/p03-host`):** **0 warnings** (`cmake --build out/p03-host --clean-first -j24`).
+* **CUDA clean build (`out/p03-cuda`):** **0 `#611-D` partial-override warnings**
+  (down from 224 prior to the generator and subclass fixes: 214 from generated
+  headers and 10 from hand-written `Model` subclasses). Of the **32** remaining
+  warnings, none are in `src/` library code:
+  * **9** host `g++` `[-Wattributes]` warnings via `include/alouette/core/Runtime.tpp`
+    (anonymous-namespace lambda captured inside `Runtime::forEach3d` in examples/tests).
+  * **22** `nvcc` `#177-D` unused-variable/function warnings across two examples
+    (`12_thermal_cell`, `13_mechanics_cell`) and ten test files.
+  * **1** `nvcc` `#20208-D` notice (`'long double' is treated as 'double' in device code`).
+* **Codegen baseline audit (`tests/reference/codegen_baseline.txt`):** with Host
+  view Python (`SymPy 1.14.0`), diffing `HEAD` vs. working-tree outputs across
+  all `free_energies/*.json` and `tests/free_energies/*.json` confirmed **0**
+  `.cxx` changes, `free_energy_gp_varmob.h` byte-identical, and **15** `.h` files
+  adding only `using Model::explicitRhs;`. Updated `tests/reference/codegen_baseline.txt`
+  accordingly; both `./scripts/check_codegen_baseline.sh` (16 declarations) and
+  `./scripts/check_fission_gas_baseline.sh` reported `PASS`.
+* **Dispatch fix and regression:** `tools/codegen_free_energy.py` and
+  `tools/codegen_physics.py` now emit `using Model::explicitRhs;` /
+  `using alouette::Model::explicitRhs;` when a generated subclass overrides only
+  the 2-arg overload; five hand-written subclasses (`examples/05_custom_model/custom_model.cxx`,
+  `tests/test_abm.cxx`, `tests/test_lyapunov_negative_control.cxx`,
+  `tests/test_stefan_probe.cxx`, `tests/test_thermal_flux_conservation.cxx`) add
+  the same `using` declaration. `tests/test_codegen_double_well.cxx` now checks
+  that calling the 3-arg `explicitRhs` overload directly on `FreeEnergy_double_well_ch`
+  forwards to and matches the 2-arg overload. `tests/test_track_b_regressions.cxx`
+  moves `#ifdef ALOUETTE_HAVE_GPU` above `require(...)` to silence a Host
+  unused-function warning.
+* **Maintainability review (no line-count refactoring):**
+  * `src/equations/EquationResolver.cxx` is already organized into seven ordered
+    pure-planning passes (`validateFieldsAndParameters` →
+    `resolveEnergyPolicyAndFinalize`) over `ResolverContext`; no structural split
+    was warranted.
+  * `src/time/StabilizedSemiImplicit.cxx` had two small defects fixed without
+    changing the stage driver: `detail::registerStepOps(this, step_ops_.get())`
+    moved to the end of the constructor so a throwing hook or buffer allocation
+    cannot leave a dangling pointer in `stepOpsRegistry()`, and the redundant
+    shadowed `MPI_Comm_size` call for `step_ops_->distributed_gp` was replaced
+    with `step_ops_->distributed_gp = step_ops_->distributed;`.
+* **Verification (exact counts, `OMP_NUM_THREADS=1`):**
+  * Host (`out/p03-host`): **40/40** unique serial tests (across two selections:
+    26 and 17 with 3 overlaps) and **12/12** sequential MPI tests passed, plus
+    `./out/p03-host/examples/custom_model` (mean `phi` drift `9.99e-16`).
+  * CUDA (`out/p03-cuda`, single T400): `readelf -d out/p03-cuda/src/alouette`
+    confirmed `DT_RPATH` places `kokkos-4.7.04-42hosrl` ahead of the view `lib/`;
+    **18/18** sequential tests passed (`-j1`, 14 `gpu`-labelled, 4 `mpi`-labelled)
+    with **0** `Kokkos::Cuda::initialize WARNING` lines.
+
 ## Issue register
 
 * **MGIS-01 — verified committed state and retry after rank-local refusal.**

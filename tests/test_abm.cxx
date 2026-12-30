@@ -139,6 +139,8 @@ double forcing(double t, bool constant) {
  */
 class UniformForcingModel : public alouette::Model {
  public:
+  using alouette::Model::explicitRhs;
+
   /**
    * \brief Construct the model.
    * \param constant True to force with f == 1, false for the cubic.
