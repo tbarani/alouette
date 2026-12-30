@@ -70,10 +70,9 @@ void unregisterStepOps(const StabilizedSemiImplicit* solver) noexcept {
 
 namespace {
 
-void validateStepArgs(void* mpi_comm, bool distributed_cuda,
-                        const detail::StepOpsBase& step_ops,
-                        const std::vector<Field<double>>& u, double h,
-                        double t) {
+void validateStepArgs(void* mpi_comm, const detail::StepOpsBase& step_ops,
+                      const std::vector<Field<double>>& u,
+                      const std::vector<FieldCapabilities>& caps, double h, double t) {
   auto check = [&] {
     if (!(h > 0.0) || !std::isfinite(h)) {
       throw std::invalid_argument(
@@ -83,10 +82,21 @@ void validateStepArgs(void* mpi_comm, bool distributed_cuda,
       throw std::invalid_argument(
           "StabilizedSemiImplicit::advance: t must be finite");
     }
-    for (const auto& f : u) step_ops.checkRestartField(f);
+    // field() exposes mutable handles. Check every slot before even the
+    // first unchecked transform, including the final inverse destination.
+    for (std::size_t a = 0; a < u.size(); ++a) {
+      const auto& f = u[a];
+      if (f.shape3() != step_ops.fft.realShape()) {
+        throw std::invalid_argument("step field shape mismatch with FFT plan");
+      }
+      if (!caps[a].frozen && !f.writable()) {
+        throw std::invalid_argument("read-only evolving step field");
+      }
+      step_ops.checkRestartField(f);
+    }
   };
-  if (distributed_cuda) {
-    core::collectiveGuard(mpi_comm, "CUDA step preflight", check);
+  if (step_ops.distributed) {
+    core::collectiveGuard(mpi_comm, "step preflight", check);
   } else {
     check();
   }
@@ -348,6 +358,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   cudaGuard("CUDA spectral metadata allocation", [&] {
     step_ops_ = detail::makeStepOps(exec, grid_, std::move(hooks), kind, std::move(plan));
   });
+  step_ops_->distributed = ranks > 1;
   step_ops_->has_energy = (assembled == nullptr) ? true : assembled->hasEnergy();
   detail::registerStepOps(this, step_ops_.get());
   if (assembled != nullptr) {
@@ -645,8 +656,8 @@ void StabilizedSemiImplicit::step() {
     // unhoisted so byte-stable MONO-1 schedules (FftKind::C2C under
     // ALOUETTE_MONOTONE_STRICT=1) preserve exact FNV1a roundoff, while still
     // hoisting step-argument validation out of the substep loop.
-    validateStepArgs(mpi_comm_, distributed_cuda_, *step_ops_, u_, h,
-                       time_ + static_cast<double>(nsub - 1) * h);
+    validateStepArgs(mpi_comm_, *step_ops_, u_, caps_, h,
+                     time_ + static_cast<double>(nsub - 1) * h);
     if (fftKind() == FftKind::R2C) {
       forwardState();
       for (int s = 0; s < nsub; ++s) {
@@ -679,7 +690,7 @@ void StabilizedSemiImplicit::advance(double h, double t) {
   // the manufactured source, so one bad call silently corrupts every field.
   // The clock is NOT touched here: advance is the low-level stage primitive,
   // step() is the clock-advancing one.
-  validateStepArgs(mpi_comm_, distributed_cuda_, *step_ops_, u_, h, t);
+  validateStepArgs(mpi_comm_, *step_ops_, u_, caps_, h, t);
   forwardState();
   computeNhat(t);
   // t is the stage START. applyUpdate also receives it so a corrector can

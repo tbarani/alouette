@@ -381,8 +381,10 @@ constexpr int kFirstProjectedIteration = 1;
 constexpr int kTagFirstSlice = 102;
 
 template <class Exec>
-void checkFieldsImpl(const std::vector<Field<double>>& fields, int count) {
+void checkFieldsImpl(const detail::CellFft& fft,
+                     const std::vector<Field<double>>& fields, int count) {
   for (int a = 0; a < count; ++a) {
+    fft.checkIterate(fields[static_cast<std::size_t>(a)], "gradient", a);
     detail::FieldAccess::check<Exec>(fields[static_cast<std::size_t>(a)]);
   }
 }
@@ -1148,7 +1150,7 @@ void ThermalCell::setAppliedGradient(const std::array<double, 3>& E) {
 
   core::collectiveGuard(mpi_comm_, "ThermalCell::setAppliedGradient", [&] {
     detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
-      checkFieldsImpl<typename decltype(tag)::type>(eps_, d_);
+      checkFieldsImpl<typename decltype(tag)::type>(*fft_, eps_, d_);
     });
   });
 
@@ -1196,7 +1198,7 @@ void ThermalCell::setMacroGradient(const std::array<double, 3>& E,
   if (reset_iterate) {
     core::collectiveGuard(mpi_comm_, "ThermalCell::setMacroGradient", [&] {
       detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
-        checkFieldsImpl<typename decltype(tag)::type>(eps_, d_);
+        checkFieldsImpl<typename decltype(tag)::type>(*fft_, eps_, d_);
       });
     });
     for (int a = 0; a < d_; ++a) {
@@ -1392,7 +1394,7 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
 
   core::collectiveGuard(mpi_comm_, "ThermalCell::solve", [&] {
     detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
-      checkFieldsImpl<typename decltype(tag)::type>(eps_, d_);
+      checkFieldsImpl<typename decltype(tag)::type>(*fft_, eps_, d_);
     });
   });
   // The iterate is writable through gradient(int): a caller that perturbed it

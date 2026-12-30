@@ -23,6 +23,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -286,6 +287,43 @@ void testCoordinatedPrePlanRefusals(MPI_Comm comm, int rank, int np) {
 }
 
 /**
+ * \brief Refuse a rank-local replacement before any batched transform.
+ * \param comm Solver communicator.
+ * \param rank Local rank.
+ * \param np Communicator size.
+ */
+void testStepRefusal(MPI_Comm comm, int rank, int np) {
+  const auto model = alouette::generated::makeModel("grain_growth");
+  alouette::SpectralGrid grid(16, 16, kTwoPi, kTwoPi);
+  void* opaque = reinterpret_cast<void*>(comm);  // MPI_Comm handle as void*
+  alouette::StabilizedSemiImplicit solver(grid, *model, 0.01, opaque);
+  auto& last = solver.field(solver.nFields() - 1);
+  alouette::Field<double> wrong("wrong_shape", 1, static_cast<int>(last.size()));
+  const auto check = [&](alouette::Field<double>& replacement, const char* reason) {
+    const double before = solver.time();
+    if (rank == 0) std::swap(last, replacement);
+    int refused = 0;
+    try {
+      solver.step();
+    } catch (const std::exception& error) {
+      refused = std::string(error.what()).find(reason) != std::string::npos;
+    }
+    if (rank == 0) std::swap(last, replacement);
+    int count = 0;
+    MPI_Allreduce(&refused, &count, 1, MPI_INT, MPI_SUM, comm);
+    require(count == np && solver.time() == before, "rank-local step refusal");
+    solver.step();
+    require(solver.time() == before + solver.dt(), "step retry failed");
+  };
+  check(wrong, "step field shape mismatch");
+  solver.setSubsteps(2);
+  auto binding = last.binding();
+  binding.access = alouette::FieldAccessMode::ReadOnly;
+  auto read_only = alouette::Field<double>::borrow(binding);
+  check(read_only, "read-only evolving step field");
+}
+
+/**
  * \brief Verify rank 0 can run an independent MPI_COMM_SELF solve without hanging peers.
  * \param comm World communicator.
  * \param rank Caller rank.
@@ -335,6 +373,7 @@ int main(int argc, char** argv) {
   try {
     testDistributed2D(world);
     testCoordinatedPrePlanRefusals(world, rank, np);
+    testStepRefusal(world, rank, np);
     testDisjointSelfIsolation(world, rank);
     testDistributed3D(world);
     if (rank == 0) {

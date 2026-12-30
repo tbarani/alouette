@@ -167,6 +167,28 @@ ctest --test-dir "$b" -j1 --no-tests=error -V -R '^embedding\.field_split_mpi$'
 
 ## Issue register
 
+* **FFT-01 — rank-local field replacement before a batch transform.**
+  On `c1acb1a` with the new shape regression, `mpiexec --timeout 12 -np 2
+  build/tests/test_equation_collective` timed out (exit 110). Rank zero
+  replaced the last grain-growth field with a slab of equal size but
+  different shape. The Host step validated accessibility locally, so a
+  peer could enter an FFT while rank zero refused the slab. The new
+  `validateStepArgs` in `src/time/StabilizedSemiImplicit.cxx` checks all
+  slots against the local FFT plan and requires writable evolving fields
+  before the first transform. Frozen inputs may remain read-only.
+  Distributed Host stepping now pays one extra validation reduction per
+  outer step or direct `advance` call, not per field or internal substep.
+  The unchecked FFT API still requires prevalidated inputs. The same
+  two-rank command now exits 0: both ranks reject the malformed field and
+  a read-only evolving field, preserve the clock and retry successfully.
+  `CellFft::checkIterate` also checks mutable strain and gradient slots in
+  the cells' existing collective guards. `runtime.collective_validation`
+  cases 11a/b reported the same 65 × 32 × 1 versus 64 × 32 × 1 mismatch
+  on both ranks. The focused run passed 9 single-process and 9 MPI Host
+  checks, plus 5 two-dimensional and 5 three-dimensional CUDA checks
+  (`gpu.step_assembly_*` and `gpu.homogenization_{thermal,mechanics}_*`).
+  CUDA MPI checks shared one T400.
+
 * **CK-03 — fixed: inconsistent MPI checkpoint metadata.** At `5226b06`
   with the new regression, two ranks supplied different finite times and
   still produced `disputed.h5`. `saveFieldStateH5` now checks agreement on

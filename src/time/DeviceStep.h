@@ -30,6 +30,7 @@ class StepOpsBase {
   std::optional<DeviceThermodynamics> model;  ///< Device hooks on Device; empty on Host.
   mutable FieldFft fft;                       ///< Periodic FFT, also used by const diagnostics.
   const bool hermitian;                       ///< True for the half spectrum along x.
+  bool distributed{false};                    ///< Step preflight must coordinate across ranks.
   bool has_energy{true};                      ///< False when model declares EnergyPolicy::None.
   bool use_grouped_density{false};            ///< True for assembled grouped-density execution.
   std::vector<ReactionGroupPackPod> density_groups;  ///< Lowered density groups in canonical order.

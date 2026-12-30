@@ -10,6 +10,8 @@
 #include "alouette/fft/FieldFft.h"
 
 #include <span>
+#include <stdexcept>
+#include <string>
 
 namespace alouette::detail {
 
@@ -37,6 +39,36 @@ class CellFft {
   int halfAxis() const { return fft_.halfAxis(); }
   /// \return Required residency of both transform operands.
   FieldResidency residency() const noexcept { return fft_.residency(); }
+
+  /**
+   * \brief Preflight a mutable iterate component against this rank's real slab.
+   *
+   * Call inside the cell's collective guard before using an unchecked FFT.
+   *
+   * \param field     The component field.
+   * \param kind      What the component is ("strain", "gradient").
+   * \param component The component index, named on failure only.
+   * \throws std::invalid_argument On a shape mismatch or a read-only field.
+   */
+  void checkIterate(const Field<double>& field, const char* kind,
+                    int component) const {
+    const std::array<int, 3> shape = field.shape3();
+    const std::array<int, 3> slab = realShape();
+    if (shape != slab) {
+      throw std::invalid_argument(
+          std::string(kind) + " component " + std::to_string(component) +
+          " has local shape (" + std::to_string(shape[0]) + ", " +
+          std::to_string(shape[1]) + ", " + std::to_string(shape[2]) +
+          ") but this rank's backend slab is (" + std::to_string(slab[0]) +
+          ", " + std::to_string(slab[1]) + ", " + std::to_string(slab[2]) +
+          ")");
+    }
+    if (!field.writable()) {
+      throw std::invalid_argument(
+          std::string(kind) + " component " + std::to_string(component) +
+          " is read-only but the iterate must be writable");
+    }
+  }
 
   /// \brief Apply the unnormalized forward transform.
   /// \param in Real slab; preserved.

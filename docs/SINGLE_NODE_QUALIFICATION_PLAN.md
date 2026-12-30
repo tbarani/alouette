@@ -118,7 +118,7 @@ readability. Separate confirmed failures from hypotheses.
       `eq.trial_retry_mpi`, `checkpoint.integration_np2`, `wave3.problems_coupling_mpi`,
       `embedding.rve_mpi` and `mgis.collective_failure_*`. Add targeted cases
       where existing tests do not distinguish the failure.
-- [ ] Audit local preconditions before collective HDF5, MPI and FFT calls.
+- [x] Audit local preconditions before collective HDF5, MPI and FFT calls.
       Coordinate local failures with `core::collectiveFailure` or a guard around
       **local work only**. Do not wrap an already collective initialization.
       Keep unchecked calls limited to demonstrably prevalidated buffers.
