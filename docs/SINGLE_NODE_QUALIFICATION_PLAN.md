@@ -1,8 +1,10 @@
 # Single-node engineering and qualification plan
 
-**Status:** proposed work, not a qualification report. **Starting point:**
+**Status:** in progress, not a qualification report. **Starting point:**
 `495ca25` on `main`, after the performance and consolidation reviews. Checkboxes
 describe evidence to collect, not features presumed broken or missing.
+
+Work started: [P0 inventory, Host reference and issue register](SINGLE_NODE_BASELINE.md).
 
 **Goal:** a user can install Alouette, choose a supported configuration,
 reproduce a numerical result, restart it, and understand the cost and limits
@@ -88,14 +90,14 @@ readability. Separate confirmed failures from hypotheses.
 
 ### P0.1 Inventory and baseline
 
-- [ ] Record revision, local modifications, CMake options, active dependencies,
+- [x] Record revision, local modifications, CMake options, active dependencies,
       build type, test inventory by label and available resources. Keep Host,
       CUDA and MGIS inventories separate. Compare test selection with intended
       capabilities; a CPU build cannot exercise Device code.
-- [ ] Trace representative operations from C++/CLI/Python to the core:
+- [x] Trace representative operations from C++/CLI/Python to the core:
       configure, resolve, initialize, advance, output, restore, finalize.
       Record which layer owns buffers, collectives and diagnostics.
-- [ ] Reconcile the capability tables in [the documentation index](README.md)
+- [x] Reconcile the capability tables in [the documentation index](README.md)
       and [user manual](USER_MANUAL.md) with the actual entry points. In
       particular, distinguish `SteadyConductionProblem`'s Device path from the
       Host-only `boundary_evolution` equation lowering. Check input aliases

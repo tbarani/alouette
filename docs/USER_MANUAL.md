@@ -524,10 +524,13 @@ The published capability table (source of truth:
 | 3D / periodic domain | refused | `BoundaryGrid` is strictly 2D non-periodic Cartesian |
 | Finite-element / SLOTH FE routing | out-of-scope | Alouette is not an FE solver; SLOTH must not route FE problems through this 2D FV backend |
 
-**Transfer boundary and scope.** `FVOperator2D` and PCG operate directly on
-Host slabs; requesting `device` execution or passing a Device-resident
-`FieldState` is refused without silent staging. `SteadyConductionProblem`
-remains completely distinct from `BoundaryEvolutionProblem`. Alouette is
+**Transfer boundary and scope.** For `boundary_evolution` with
+`model.equationSystem`, `FVOperator2D` and PCG operate on Host slabs.
+This route rejects `device` execution and Device-resident fields. Direct
+`boundary_evolution` without equation lowering also computes on Host, but
+can copy fields through Host buffers. That is not a Device solve.
+`steady_conduction` (`SteadyConductionProblem`) has a separate Device solver
+in GPU builds, with Host staging for inputs and results. Alouette is
 **not** a finite-element solver, and SLOTH must **not** route finite-element
 problems through this 2D FV backend.
 
@@ -602,6 +605,8 @@ current test suite (CPU-only: `eq.host_{2d,3d}_qualification`; GPU builds:
 | Spectral runtime operators (`self_diffusion`, `biharmonic`, `reaction`, `scaled_laplacian`, `bulk_derivative`, `scaled_laplacian_bulk_derivative`, `transport`, `derived` expressions & laws, `allen_cahn`, `cahn_hilliard`, `double_well_zero_one`, `symmetric_double_well`, `multi_phase_barrier`) | Host + Device (portable Kokkos) | Resident warmed steps |
 | Spectral C++/Python recipes (`thermalPhaseField`, constant/variable/multi-OP `grandPotential`) | Host + Device (portable Kokkos) | Warmed steps are resident. Assembled C++ models can evaluate `derivedField` on Device. Python stages the input fields on Host and returns an owned NumPy array. |
 | 2D mixed-boundary FV lowering (`lowerBoundaryFv` / `assembleBoundaryFv`, `boundary_evolution`) | Host-only | Device execution and Device-resident `FieldState` are refused without silent staging |
+| Direct `boundary_evolution` without equation lowering | Host computation | Can stage fields through Host buffers |
+| `steady_conduction` (`SteadyConductionProblem`) | Host or Device | Device solve uses Host staging; not an end-to-end Device-resident path |
 | Legacy arbitrary Host callbacks and MFront/MGIS (`materials/`) | Host-only | Explicit exemption; MGIS requires `ALOUETTE_WITH_MGIS=ON` |
 
 **FFT kind, integrator & checkpoint matrix**

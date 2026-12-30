@@ -1,0 +1,135 @@
+# Single-node baseline: first Host checks
+
+This is the opening inventory for the [qualification plan](SINGLE_NODE_QUALIFICATION_PLAN.md),
+not a release verdict. At `d7265f6` only documentation differed from `495ca25`.
+The working tree also had a local `.gitignore` edit, two untracked P4R build
+trees and untracked logs and setup notes. No solver changes were made.
+
+## P0.1 inventory
+
+Existing Release trees, Python enabled, direct PocketFFT, FFTW disabled.
+`ALOUETTE_WITH_GPU` is on only in `build-gpu`; `ALOUETTE_WITH_MGIS`
+is on only in `build-mgis`.
+Counts come from `ctest --test-dir <tree> --show-only=json-v1` with the
+matching Spack view first on `PATH`. Labels overlap; counts are not passes.
+
+| Tree | Spack view | Total | mpi | gpu | smoke | nightly |
+|---|---|---:|---:|---:|---:|---:|
+| `build` | alouette | 317 | 122 | 0 | 19 | 8 |
+| `build-gpu` | alouette-gpu | 411 | 165 | 113 | 19 | 8 |
+| `build-mgis` | alouette | 331 | 127 | 0 | 19 | 11 |
+
+All entries had a command. All commands explicitly invoking `mpiexec` had
+the `mpi` label. Only the CUDA tree registered GPU-labelled cases; only
+the MGIS tree registered the six `mgis.collective_failure_*` cases.
+Both optional CLI binaries predated source edits. Rebuild before relying on
+either tree for candidate results. No CUDA runtime result is claimed.
+
+`CMakeCache.txt`, resolved launcher/interpreter links and `ldd` on each CLI
+identified GCC 11.4.0 on Host, `nvcc_wrapper` with CUDA 12.9.1 on GPU,
+Open MPI 4.1.8 (`mpiexec` → `orterun`), Python 3.14.5, HDF5 1.14.6,
+heFFTe 2.4.1 and Kokkos 4.7.04. Host and GPU use different installations;
+GPU Kokkos resolves to `42hosrl`, not the default view library. The MGIS
+cache selects MGIS `master` (`fdrjmx7`) and TFEL `master` (`bmgt7s5`).
+
+Resource snapshot: two Xeon Gold 6226R sockets, two NUMA nodes, 16 cores per socket, SMT2,
+CPUs 0–63 allowed, 244 GiB available of 251 GiB RAM. T400: 3458 MiB
+free of 4096 MiB, driver 580.178.04. Recheck before sizing runs.
+
+## Host evidence
+
+With the Host view first and `OMP_NUM_THREADS=1`, run each selection
+separately. All three tests exited 0 on the existing Host build.
+To refresh just these targets before repeating the checks:
+
+```bash
+cmake --build build -j8 --target test_boundary_conduction test_collective_validation
+ctest --test-dir build -j1 -V -R '^bc\.conduction_operator$' --no-tests=error
+ctest --test-dir build -j1 --timeout 90 --no-tests=error -R '^runtime\.collective_validation_1$' --output-on-failure
+ctest --test-dir build -j1 -V -R '^runtime\.collective_validation$' --no-tests=error
+```
+
+* `tests/test_boundary_conduction.cxx:221–266`: the 7 × 13 × 1 zero-source
+  case has insulated sides and a linear temperature profile from 2025 to
+  1995. Relative maximum error normalized by 30 was 0 (limit `1e-11`).
+  Outward heat per unit depth was +22.0909090909 W/m at the top and
+  −22.0909090909 W/m at the bottom, matching `2.7 × 30 × 3 / 11`.
+  The initial profile needed zero PCG iterations; this is not evidence of
+  iterative convergence on a heterogeneous medium.
+* `tests/test_collective_validation.cxx`, cases 1–2: on two 64 × 32 × 1
+  slabs the positive control counted 2304 band cells globally. Injecting
+  NaN at `(1,1,0)` on rank 0 made **both** ranks catch `invalid_argument`
+  identifying rank 0 and the non-finite value. Passing means the expected
+  refusal occurred, not that the invalid input was accepted.
+
+To capture new evidence, run from the repository root in the Host environment:
+
+```bash
+# In a fresh shell, derive the configured Host view from its MPI launcher.
+launcher=$(grep '^MPIEXEC_EXECUTABLE:FILEPATH=' build/CMakeCache.txt | cut -d= -f2-)
+test -x "$launcher" || exit 1
+export PATH="$(dirname "$launcher"):$PATH"
+export OMP_NUM_THREADS=1
+python3 scripts/record_qualification.py --build build --case bc.conduction_operator --ranks 1 --grid 7 13 1
+python3 scripts/record_qualification.py --build build --case runtime.collective_validation --ranks 2 --grid 64 64 1
+```
+
+Each invocation creates a separate ignored directory under `out/qualification/`.
+Inspect `summary.json` for the verdict, `evidence.json` for launch details
+and `ctest.log` for the numerical and rank diagnostics. Ranks and grids are
+caller annotations, not launch overrides. The grids identify the subcases
+above; each executable runs additional checks. This first recorder only
+checks CTest results. It does not measure solver time, verify a binary's
+revision or replace the resolved dependency inventory above.
+Do not compare runs just because their case names match. Check build,
+workload, hardware and placement first; automated comparison is still open.
+
+## Lifecycle and ownership (source trace)
+
+* `src/cli/sim_run.cxx:318–475`: `alouette run` starts MPI, parses the
+  configuration, starts the runtime and builds fields and problems. On
+  restart it loads solver history or field state **before** normal coupling
+  initialization. The driver advances coupling, writes requested outputs
+  and records reports in the manifest. `src/cli/Arguments.cxx:141–158`
+  finalizes the runtime and only finalizes MPI when owned.
+* C++ `FieldState` owns named fields and their residency. Problems borrow
+  the communicator, maintain scratch and publish `SolveReport` metrics
+  (`include/alouette/problems/Problem.h:31–35,153–164`). Coupling dispatches
+  initialization and solves (`src/problems/Coupling.cxx:220–252,300–344`);
+  problem implementations must coordinate local errors before internal
+  collectives. A guard around a solve cannot rescue a stranded peer.
+* Python `session()` brackets runtime use (`python/alouette/__init__.py:31–56`).
+  `src/python/solver.cxx:693–863` binds construction, step/advance,
+  snapshot/gather and checkpoint save/load to the C++ solver.
+  `src/python/module.cxx:193–211` rejects finalization with live objects.
+* `cuda` is an input alias (`src/cli/Arguments.cxx:85–98`), not a third
+  execution mode. The manifest and Python solver report `host` or `device`
+  (`src/cli/sim_run.cxx:280–282`, `src/python/solver.cxx:742–746`).
+
+## Issue register
+
+* **REC-01 — fixed for the two Host controls.** Both initial
+  recorder invocations exited 1 despite CTest reporting 1/1 passed.
+  The recorder treated negative-control diagnostics such as `NaN conductivity`
+  as computed metrics. After excluding recognized diagnostic text, both
+  commands exited 0 with the same numerical and rank results. All 12 tests
+  in `python3 tests/test_record_qualification.py` passed, including rejection
+  of non-finite metrics. The original logs remain separate from the reruns.
+
+* **FV-01 — documentation corrected.** The index described all mixed
+  boundary solves as Host-only. Compare `steady_conduction` dispatch in
+  `src/cli/SimRunProblems.cxx:642–643` with the Device branch in
+  `src/problems/SteadyConductionProblem.cxx:460–562`. The index and manual
+  now distinguish staged Device solves from Host-only equation lowering.
+  Open verification: compare a positive Device solve against the Host
+  profile above on a rebuilt CUDA tree.
+* **FV-02 — runtime behavior to verify.** Request `device` for direct
+  `boundary_evolution`, then repeat with `model.equationSystem`. Only the
+  latter has the explicit CLI refusal (`src/cli/SimRunProblems.cxx:462–472,580–581`).
+  Direct evolution copies through Host scratch (`src/problems/BoundaryEvolutionProblem.cxx:215,310,398`).
+  A Device request alone therefore does not establish Device computation.
+  Host `ctest --test-dir build -j1 --no-tests=error -R '^eq\.boundary_subset$'`
+  passed the explicit Device-request refusal after rebuilding
+  `test_equation_boundary_fv`. The Device-field check is GPU-conditional
+  (`tests/test_equation_boundary_fv.cxx:1268–1281`); verify both CLI paths
+  on CUDA before deciding whether a new refusal is needed.
