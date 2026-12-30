@@ -46,10 +46,6 @@ hid_t require(hid_t id, const std::string& what) {
   return core::h5::require(id, kH5Prefix, what);
 }
 
-void check(herr_t status, const std::string& what) {
-  core::h5::check(status, kH5Prefix, what);
-}
-
 int commSize(MPI_Comm comm) {
   int size = 1;
   MPI_Comm_size(comm, &size);
@@ -348,7 +344,7 @@ void writeHdf5Snapshot(const std::string& path, const OutputGrid& grid,
                   comm);
   }
 
-  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size);
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size, kH5Prefix);
 
   const std::string tmp = path + ".tmp";
   H5Id file(H5Fcreate(tmp.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl.get()),

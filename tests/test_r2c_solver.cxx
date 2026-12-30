@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -127,6 +128,12 @@ double globalMax(double local) {
   return g;
 }
 
+// Neither std::max nor MPI_MAX reliably propagates a NaN discrepancy.
+double absoluteError(double a, double b) {
+  const double error = std::abs(a - b);
+  return std::isfinite(error) ? error : std::numeric_limits<double>::infinity();
+}
+
 // Max |a - b| when both solvers have the SAME decomposition (same comm and
 // grid), i.e. their local slabs line up index for index.
 double maxDiffSameLayout(const alouette::StabilizedSemiImplicit& a,
@@ -140,7 +147,7 @@ double maxDiffSameLayout(const alouette::StabilizedSemiImplicit& a,
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        local = std::max(local, std::abs(fa.host(i, j, k) - fb.host(i, j, k)));
+        local = std::max(local, absoluteError(fa.host(i, j, k), fb.host(i, j, k)));
       }
     }
   }
@@ -166,7 +173,7 @@ double maxDiffAgainstSerial(
       for (int i = 0; i < nx; ++i) {
         local = std::max(
             local,
-            std::abs(fd.host(i, j, k) - fr.host(x0 + i, y0 + j, z0 + k)));
+            absoluteError(fd.host(i, j, k), fr.host(x0 + i, y0 + j, z0 + k)));
       }
     }
   }
@@ -552,7 +559,8 @@ int main(int argc, char** argv) {
       rc += runNpInvariance(65, 47, alouette::FftKind::C2C);
     } else if (mode == "three_d") {
       rc = runThreeD();
-      // Uneven 3D pencils exercise strided multi-axis C2C executors.
+      // Exercise both transform kinds on uneven 3D pencils.
+      rc += runThreeD(33, 25, 19);
       rc += runThreeD(33, 25, 19, alouette::FftKind::C2C);
     } else if (mode == "multiaxis") {
       rc = runMultiaxis();

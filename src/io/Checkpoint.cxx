@@ -55,10 +55,6 @@ hid_t require(hid_t id, const std::string& what) {
   return core::h5::require(id, kH5Prefix, what);
 }
 
-void check(herr_t status, const std::string& what) {
-  core::h5::check(status, kH5Prefix, what);
-}
-
 void writeDoubleAttr(hid_t loc, const char* name, double value) {
   core::h5::writeDoubleAttr(loc, name, value, kH5Prefix);
 }
@@ -332,7 +328,7 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
   // every rank has passed the preflight guard above. For a single rank we
   // bypass MPI-IO and use the native POSIX file driver.
-  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size);
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size, kH5Prefix);
 
   // A09 (the 2026-11-09 audit): never truncate the destination in place. The
   // previous recovery point survives an interrupted save because the new file
@@ -448,7 +444,7 @@ CheckpointHistoryPayload readAbmHistoryDatasets(
   void* const opaque_comm = core::fromMpiComm(comm);
   const int comm_size = commSize(comm);
 
-  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size);
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size, kH5Prefix);
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
   const std::string open_failure = core::collectiveFailure(
@@ -603,7 +599,7 @@ CheckpointInfo readCheckpoint(const std::string& path, const OutputGrid& grid,
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
   // every rank has passed the preflight guard above. For a single rank we
   // bypass MPI-IO and use the native POSIX file driver.
-  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size);
+  H5Id fapl = makeFileAccessPlist(comm, opaque_comm, comm_size, kH5Prefix);
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
   const std::string open_failure = core::collectiveFailure(

@@ -153,7 +153,11 @@ static int worker(int edge, bool volume, bool ac, bool device) {
     return 1;
   }
   const double energy = s.lyapunov();
-  if (ac && (!std::isfinite(initial) || !std::isfinite(energy) || energy >= initial)) {
+  if (!std::isfinite(energy)) {
+    if (rank == 0) std::fprintf(stderr, "FAIL: non-finite final energy\n");
+    return 1;
+  }
+  if (ac && (!std::isfinite(initial) || energy >= initial)) {
     if (rank == 0) std::fprintf(stderr, "AC energy did not decrease: %.17g -> %.17g\n",
                                 initial, energy);
     return 1;
@@ -179,23 +183,32 @@ static int worker(int edge, bool volume, bool ac, bool device) {
  * \return 0 on success, non-zero if any check failed.
  */
 int main(int argc, char** argv) {
+  const auto usage = [&] {
+    std::fprintf(stderr,
+                 "usage: %s [worker[-ac] [256x256|512x512|1024x1024|128x128x128|256x256x256] [--device]]\n",
+                 argv[0]);
+    return 2;
+  };
   const bool ac = argc > 1 && std::strcmp(argv[1], "worker-ac") == 0;
   if (ac || (argc > 1 && std::strcmp(argv[1], "worker") == 0)) {
     int edge = kN;
     bool volume = false;
     bool device = false;
+    bool grid_set = false;
     for (int idx = 2; idx < argc; ++idx) {
       if (std::strcmp(argv[idx], "--device") == 0) {
+        if (device) return usage();
         device = true;
-      } else if (std::strcmp(argv[idx], "256x256") == 0) {
+        continue;
+      }
+      if (grid_set) return usage();
+      grid_set = true;
+      if (std::strcmp(argv[idx], "256x256") == 0) {
         edge = 256;
-        volume = false;
       } else if (std::strcmp(argv[idx], "512x512") == 0) {
         edge = 512;
-        volume = false;
       } else if (std::strcmp(argv[idx], "1024x1024") == 0) {
         edge = 1024;
-        volume = false;
       } else if (std::strcmp(argv[idx], "128x128x128") == 0) {
         edge = 128;
         volume = true;
@@ -203,10 +216,7 @@ int main(int argc, char** argv) {
         edge = 256;
         volume = true;
       } else {
-        std::fprintf(stderr,
-                     "usage: %s worker[-ac] [256x256|512x512|1024x1024|128x128x128|256x256x256] [--device]\n",
-                     argv[0]);
-        return 2;
+        return usage();
       }
     }
     alouette::Runtime::init(argc, argv);
@@ -216,6 +226,7 @@ int main(int argc, char** argv) {
   }
 
   // Driver: not an MPI program; it launches workers.
+  if (argc != 1) return usage();
   const std::string self = argv[0];
   const std::vector<int> ranks{1, 2, 4, 8};
   std::vector<double> times;

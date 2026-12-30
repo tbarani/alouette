@@ -56,10 +56,6 @@ hid_t h5Require(hid_t id, const std::string& what) {
   return core::h5::require(id, kH5Prefix, what);
 }
 
-void h5Check(herr_t status, const std::string& what) {
-  core::h5::check(status, kH5Prefix, what);
-}
-
 void writeIntAttr(hid_t loc, const char* name, int value) {
   core::h5::writeIntAttr(loc, name, value, kH5Prefix);
 }
