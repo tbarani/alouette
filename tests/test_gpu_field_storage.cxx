@@ -210,6 +210,32 @@ void checkStaging(int nz) {
   require(Field<double>::totalAllocations() == count, "staging allocated a logical Field");
 }
 
+void checkLeaseLifetime(int nz) {
+  Field<double> field("lease", 7, 5, nz, FieldResidency::Device);
+  auto edit = field.overwriteHost();
+  edit.values().front() = 42.0;
+  auto moved = std::move(field);
+  refuses<std::logic_error>([&] { (void)moved.readHost(); });
+  refuses<std::logic_error>([&] { moved.releaseHostStaging(); });
+  edit.commit();
+
+  // A read keeps the old allocation alive after its last handle is replaced.
+  auto read = moved.readHost();
+  moved = Field<double>("replacement", 7, 5, nz, FieldResidency::Device);
+  require(read.values().front() == 42.0, "replacement invalidated active read");
+  {
+    auto detached = moved.overwriteHost();
+    detached.values().front() = -7.0;
+    moved = Field<double>("next", 7, 5, nz, FieldResidency::Device);
+    auto current = moved.overwriteHost();
+    current.values().front() = 3.0;
+    current.commit();
+    detached.commit();
+  }
+  require(moved.readHost().values().front() == 3.0,
+          "detached edit published into replacement storage");
+}
+
 void checkShape(int nz) {
   Field<double> input("host", 7, 5, nz);
   Field<double> output("host_output", 7, 5, nz);
@@ -325,10 +351,12 @@ void checkStorage() {
   }
   checkShape(1);
   checkStaging(1);
+  checkLeaseLifetime(1);
   checkDeviceOps(1);
   checkComplex(1);
   checkShape(3);
   checkStaging(3);
+  checkLeaseLifetime(3);
   checkDeviceOps(3);
   checkComplex(3);
   {

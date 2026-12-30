@@ -852,6 +852,27 @@ void testPostProcessingAndCheckpoint(int rank, int size, MPI_Comm comm,
   device.current("phi").copyFrom(scratch);
   device.previous("c").copyFrom(scratch);
   {
+    // Only rank zero leases a checkpoint source. Peers must stop before
+    // collective dataset creation, and the original file must remain usable.
+    const auto attempt_save = [&] {
+      try {
+        alouette::saveFieldStateH5(ckpt_path, device, kTime, kDt, metrics,
+                                   opaque_comm);
+      } catch (const std::runtime_error& error) {
+        return std::string(error.what()).find("lease") != std::string::npos;
+      }
+      return false;
+    };
+    if (rank == 0) {
+      const auto lease = device.previous("c").readHost();
+      rejected = attempt_save();
+    } else {
+      rejected = attempt_save();
+    }
+    MPI_Allreduce(&rejected, &all_rejected, 1, MPI_INT, MPI_MIN, comm);
+    require(all_rejected == 1, "leased checkpoint source must fail on every rank");
+  }
+  {
     const auto lease = device.previous("c").readHost();
     rejected = 0;
     try {

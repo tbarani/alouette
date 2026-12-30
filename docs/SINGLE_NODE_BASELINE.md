@@ -23,7 +23,8 @@ All entries had a command. All commands explicitly invoking `mpiexec` had
 the `mpi` label. Only the CUDA tree registered GPU-labelled cases; only
 the MGIS tree registered the six `mgis.collective_failure_*` cases.
 Both optional CLI binaries predated source edits. Rebuild before relying on
-either tree for candidate results. No CUDA runtime result is claimed.
+either tree for candidate results. The later FIELD-02 checks below used
+rebuilt test targets, not the original CUDA CLI.
 
 `CMakeCache.txt`, resolved launcher/interpreter links and `ldd` on each CLI
 identified GCC 11.4.0 on Host, `nvcc_wrapper` with CUDA 12.9.1 on GPU,
@@ -119,12 +120,23 @@ workload, hardware and placement first; automated comparison is still open.
   -R '^wave3\.problems_coupling(_mpi)?$'` failed both cases before the fix
   and passed both after it, including `current/phi` and `previous/c`
   refusal without a destination or temporary file.
-* **FIELD-02 — open Device lease semantics.** `Field::operator=(Field&&)`
-  in `src/core/Field.cxx` is `noexcept` and replaces the handle. An active
-  `HostEdit` retains the old allocation, so a later commit may update that
-  allocation rather than the replacement. Verify on CUDA and decide whether
-  leases follow storage or restrict assignment before changing the contract.
-  Host tests cannot establish this behavior.
+* **FIELD-02 — verified on one T400.** A staging lease follows the allocation,
+  not the handle. `checkLeaseLifetime` in `tests/test_gpu_field_storage.cxx`
+  verifies in 2D and 3D that moving an edited field preserves exclusivity,
+  replacing a handle leaves a read valid and a detached commit cannot change
+  the replacement. Commit before replacing the last handle to retain access
+  to the edits. No change to move semantics was needed.
+  `tests/test_problems_coupling.cxx` also leases a history source on rank
+  zero only. All ranks refused the save and the original checkpoint still
+  restored bit-for-bit. Two ranks shared one GPU; this was not a scaling run.
+  Rebuild `test_gpu_field_storage`, `test_field_contract` and
+  `test_problems_coupling` in each matching environment. The following
+  selection passed 4/4 in `build` and 4/4 in `build-gpu`:
+
+  ```bash
+  OMP_NUM_THREADS=1 OMP_PROC_BIND=false ctest --test-dir "$tree" -j1 --no-tests=error \
+    -R '^(field\.(residency|access_contract)|wave3\.problems_coupling(_mpi)?)$' -V
+  ```
 
 * **CK-01 — misleading ABM restart diagnostic.** On `fdf42d1`,
   `ctest --test-dir build -j1 -V -R '^test_checkpoint$'` reported a
