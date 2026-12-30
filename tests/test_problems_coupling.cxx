@@ -776,6 +776,31 @@ void testPostProcessingAndCheckpoint(int rank, int size, MPI_Comm comm,
   MPI_Allreduce(&rejected, &all_rejected, 1, MPI_INT, MPI_MIN, comm);
   require(all_rejected == 1, "empty checkpoint path must fail on every rank");
 
+  // Keep the element count unchanged so even an unchecked writer cannot
+  // overread. Only rank zero has the wrong shape.
+  const auto check_shape = [&](alouette::Field<double>& slot, const std::string& label) {
+    const auto shape = slot.shape3();
+    alouette::Field<double> replacement("reshaped", 1, shape[0] * shape[1]);
+    if (rank == 0) std::swap(slot, replacement);
+    const auto invalid_path = out_dir + "/invalid_shape.h5";
+    rejected = 0;
+    try {
+      alouette::saveFieldStateH5(invalid_path, restored, kTime, kDt, metrics,
+                                 opaque_comm);
+    } catch (const std::runtime_error& error) {
+      rejected = std::string(error.what()).find("shape mismatch " + label) !=
+                 std::string::npos;
+    }
+    if (rank == 0) std::swap(slot, replacement);
+    MPI_Allreduce(&rejected, &all_rejected, 1, MPI_INT, MPI_MIN, comm);
+    require(all_rejected == 1, "reshaped field must fail on every rank");
+    require(!std::filesystem::exists(invalid_path) &&
+                !std::filesystem::exists(invalid_path + ".tmp"),
+            "shape refusal must precede checkpoint creation");
+  };
+  check_shape(restored.previous("c"), "previous/c");
+  check_shape(restored.current("phi"), "current/phi");
+
   // The last history target is read-only on one rank. No earlier field may
   // change, even on ranks where every destination is writable.
   auto& last = restored.previous("c");

@@ -183,7 +183,8 @@ void writeH5FieldDataset(hid_t group, const std::string& dset_name,
   std::unique_ptr<Field<double>> staged;
   const double* data_ptr = nullptr;
   const double dummy = 0.0;
-  if (!empty) {
+  core::collectiveGuard(opaque_comm, "field_state_h5 staging", [&] {
+    if (empty) return;
     if (field.residency() == FieldResidency::Host) {
       data_ptr = field.data();
     } else {
@@ -193,7 +194,7 @@ void writeH5FieldDataset(hid_t group, const std::string& dset_name,
       staged->copyFrom(field);
       data_ptr = staged->data();
     }
-  }
+  });
 
   H5Id dset(H5Dcreate2(group, dset_name.c_str(), H5T_NATIVE_DOUBLE, fspace,
                        H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
@@ -305,6 +306,18 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
     if (g.ox0 < 0 || g.oy0 < 0 || g.oz0 < 0 || g.ox0 + g.local_nx > g.nx ||
         g.oy0 + g.local_ny > g.ny || g.oz0 + g.local_nz > g.nz) {
       throw std::invalid_argument("local slab does not fit global grid");
+    }
+    // The HDF5 memory dataspace follows the grid, not a replacement Field's
+    // allocation. Reject reshaped or moved-out slots before opening the file.
+    for (const auto& name : names) {
+      if (state.current(name).shape3() != state.localShape()) {
+        throw std::invalid_argument("checkpoint source shape mismatch current/" + name);
+      }
+    }
+    for (const auto& name : history_names) {
+      if (state.previous(name).shape3() != state.localShape()) {
+        throw std::invalid_argument("checkpoint source shape mismatch previous/" + name);
+      }
     }
     metrics_json = metrics.toJsonString();
   });

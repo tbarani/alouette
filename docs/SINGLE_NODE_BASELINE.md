@@ -108,6 +108,24 @@ workload, hardware and placement first; automated comparison is still open.
 
 ## Issue register
 
+* **FIELD-01 — fixed: inconsistent checkpoint source shape.** On `8a31304`
+  with the new regression, replacing `previous/c` on rank zero with a
+  differently shaped field of equal size produced a file on both one and
+  two ranks. The writer used the grid's memory dataspace, so a smaller
+  allocation could also have been overread. `saveFieldStateH5` in
+  `src/problems/PostProcessing.cxx` now checks current and history shapes
+  collectively before file creation and coordinates local staging errors
+  before dataset creation. `ctest --test-dir build -j1 --no-tests=error
+  -R '^wave3\.problems_coupling(_mpi)?$'` failed both cases before the fix
+  and passed both after it, including `current/phi` and `previous/c`
+  refusal without a destination or temporary file.
+* **FIELD-02 — open Device lease semantics.** `Field::operator=(Field&&)`
+  in `src/core/Field.cxx` is `noexcept` and replaces the handle. An active
+  `HostEdit` retains the old allocation, so a later commit may update that
+  allocation rather than the replacement. Verify on CUDA and decide whether
+  leases follow storage or restrict assignment before changing the contract.
+  Host tests cannot establish this behavior.
+
 * **CK-01 — misleading ABM restart diagnostic.** On `fdf42d1`,
   `ctest --test-dir build -j1 -V -R '^test_checkpoint$'` reported a
   `1.430e-04` relative signature deviation. `workerAbm` requests

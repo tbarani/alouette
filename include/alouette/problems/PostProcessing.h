@@ -53,7 +53,8 @@ struct FieldStateCheckpointInfo {
  * \param mpi_comm Opaque MPI communicator (`void*`), or `nullptr` for `MPI_COMM_WORLD`.
  * \throws std::invalid_argument If `path` is empty, `state` has no fields,
  *         or `t`/`dt`/geometry are invalid.
- * \throws std::runtime_error Collectively on directory, HDF5, close, or rename failure.
+ * \throws std::runtime_error Collectively on a field shape mismatch, staging,
+ *         directory, HDF5, close, or rename failure.
  */
 void saveFieldStateH5(const std::string& path, const FieldState& state,
                          double t, double dt, const Parameters& metrics = {},
