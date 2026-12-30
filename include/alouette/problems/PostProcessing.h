@@ -43,7 +43,8 @@ struct FieldStateCheckpointInfo {
  * under groups `current/<name>` and `previous/<name>`, written atomically via
  * `path + ".tmp"`. Device-resident fields are staged to Host automatically.
  *
- * COLLECTIVE: every rank of `mpi_comm` must call this function.
+ * COLLECTIVE: ranks must agree on path, global geometry, ordered field and
+ * history names, time, step size and metrics. Local slabs may differ.
  *
  * \param path     Destination HDF5 file path.
  * \param state    Field state to persist.
@@ -51,8 +52,9 @@ struct FieldStateCheckpointInfo {
  * \param dt       Current time-step size (must be finite).
  * \param metrics  Optional metrics serialized into the `metrics_json` attribute.
  * \param mpi_comm Opaque MPI communicator (`void*`), or `nullptr` for `MPI_COMM_WORLD`.
- * \throws std::invalid_argument If `path` is empty, `state` has no fields,
- *         or `t`/`dt`/geometry are invalid.
+ * \throws std::invalid_argument If ranks disagree on shared metadata or path.
+ * \throws std::runtime_error On collective preflight failure (empty path or
+ *         state, invalid time, step size or geometry).
  * \throws std::runtime_error Collectively on a field shape mismatch, staging,
  *         directory, HDF5, close, or rename failure.
  */
@@ -68,13 +70,13 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
  * staged into temporary buffers and copied into `state` (supporting Host and
  * Device residency) only after every rank completes the read cleanly.
  *
- * COLLECTIVE: every rank of `mpi_comm` must call this function.
+ * COLLECTIVE: every rank of `mpi_comm` must supply the same path.
  *
  * \param path     Source HDF5 file path.
  * \param state    Target field state whose layout must match the file.
  * \param mpi_comm Opaque MPI communicator (`void*`), or `nullptr` for `MPI_COMM_WORLD`.
  * \return Recovered checkpoint metadata and saved metrics.
- * \throws std::invalid_argument If `path` is empty.
+ * \throws std::invalid_argument If `path` is empty or differs between ranks.
  * \throws std::runtime_error Collectively on missing/malformed file, schema or
  *         layout mismatch, or HDF5 read failure (leaving `state` unchanged).
  */

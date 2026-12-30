@@ -801,6 +801,38 @@ void testPostProcessingAndCheckpoint(int rank, int size, MPI_Comm comm,
   check_shape(restored.previous("c"), "previous/c");
   check_shape(restored.current("phi"), "current/phi");
 
+  if (size > 1) {
+    const auto disputed = out_dir + "/disputed.h5";
+    const auto require_mismatch = [&](const auto& operation) {
+      int refused = 0;
+      try {
+        operation();
+      } catch (const std::invalid_argument& error) {
+        refused = std::string(error.what()).find("mismatch with rank 0") !=
+                  std::string::npos;
+      }
+      MPI_Allreduce(&refused, &all_rejected, 1, MPI_INT, MPI_MIN, comm);
+      require(all_rejected == 1, "checkpoint disagreement must fail on all ranks");
+    };
+    require_mismatch([&] {
+      alouette::saveFieldStateH5(disputed, state, rank == 0 ? kTime : kTime + kDt,
+                                 kDt, metrics, opaque_comm);
+    });
+    auto inconsistent = makeLocalState(grid, opaque_comm);
+    inconsistent.addField("phi", rank == 0);
+    require_mismatch([&] {
+      alouette::saveFieldStateH5(disputed, inconsistent, kTime, kDt, metrics,
+                                 opaque_comm);
+    });
+    require(!std::filesystem::exists(disputed) &&
+                !std::filesystem::exists(disputed + ".tmp"),
+            "metadata refusal must precede checkpoint creation");
+    require_mismatch([&] {
+      (void)alouette::loadFieldStateH5(rank == 0 ? ckpt_path : disputed, restored,
+                                       opaque_comm);
+    });
+  }
+
   // The last history target is read-only on one rank. No earlier field may
   // change, even on ranks where every destination is writable.
   auto& last = restored.previous("c");

@@ -281,16 +281,18 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
   MPI_Comm_rank(comm, &rank);
 
   const CoefficientGrid& g = state.geometry();
-  const auto names = state.fieldNames();
+  const int comm_size = commSize(comm);
+  std::vector<std::string> names;
   std::vector<std::string> history_names;
-  for (const auto& name : names) {
-    if (state.hasHistory(name)) {
-      history_names.push_back(name);
-    }
-  }
-
+  Parameters metadata;
   std::string metrics_json;
+  std::string names_json;
+  std::string history_json;
   core::collectiveGuard(opaque_comm, "saveFieldStateH5", [&] {
+    names = state.fieldNames();
+    for (const auto& name : names) {
+      if (state.hasHistory(name)) history_names.push_back(name);
+    }
     if (path.empty()) {
       throw std::invalid_argument("path must not be empty");
     }
@@ -320,11 +322,27 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
       }
     }
     metrics_json = metrics.toJsonString();
+    names_json = nlohmann::json(names).dump();
+    history_json = nlohmann::json(history_names).dump();
+    // The path, attributes and dataset sequence are shared by all ranks.
+    // Only the slab offsets, local extents and field values may differ.
+    if (comm_size > 1) {
+      metadata.set("path", path);
+      metadata.set("fields", names_json);
+      metadata.set("history", history_json);
+      metadata.set("metrics", metrics_json);
+      metadata.set("nx", g.nx);
+      metadata.set("ny", g.ny);
+      metadata.set("nz", g.nz);
+      metadata.set("lengths", std::vector<double>{g.lx, g.ly, g.lz});
+      metadata.set("time", t);
+      metadata.set("dt", dt);
+    }
   });
+  if (comm_size > 1) metadata.verifyRankAgreement(opaque_comm);
 
   ensureParentDir(path, comm, rank);
 
-  const int comm_size = commSize(comm);
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only
   // after every rank has passed the checks above. For a single rank we
   // bypass MPI-IO and use the native POSIX file driver.
@@ -354,10 +372,8 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
     writeDoubleAttr(file.get(), "time", t);
     writeDoubleAttr(file.get(), "dt", dt);
     writeStringAttr(file.get(), "metrics_json", metrics_json);
-    writeStringAttr(file.get(), "field_names_json",
-                      nlohmann::json(names).dump());
-    writeStringAttr(file.get(), "history_fields_json",
-                      nlohmann::json(history_names).dump());
+    writeStringAttr(file.get(), "field_names_json", names_json);
+    writeStringAttr(file.get(), "history_fields_json", history_json);
   });
 
   const hsize_t dims[3] = {static_cast<hsize_t>(g.nz),
@@ -429,6 +445,12 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
   }
 
   const int comm_size = commSize(comm);
+  if (comm_size > 1) {
+    Parameters source;
+    core::collectiveGuard(opaque_comm, "loadFieldStateH5",
+                          [&] { source.set("path", path); });
+    source.verifyRankAgreement(opaque_comm);
+  }
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so every rank must
   // reach this call. For a single rank we bypass MPI-IO and use the native
   // POSIX file driver.

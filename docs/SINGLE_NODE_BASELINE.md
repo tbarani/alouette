@@ -167,6 +167,18 @@ ctest --test-dir "$b" -j1 --no-tests=error -V -R '^embedding\.field_split_mpi$'
 
 ## Issue register
 
+* **CK-03 — fixed: inconsistent MPI checkpoint metadata.** At `5226b06`
+  with the new regression, two ranks supplied different finite times and
+  still produced `disputed.h5`. `saveFieldStateH5` now checks agreement on
+  the path, global geometry, time, step size, metrics and ordered dataset
+  lists before file creation. `loadFieldStateH5` checks the source path
+  before opening it. Local slabs remain rank-specific. Reproduce with
+  `ctest --test-dir build -j1 --no-tests=error -R '^wave3\.problems_coupling_mpi$'`.
+  The regression now rejects conflicting times, history membership and
+  input paths on every rank, then restores the original file. Both the
+  serial and MPI coupling tests passed on Host, CUDA and the scoped
+  sanitizer configuration above.
+
 * **FIELD-01 — fixed: inconsistent checkpoint source shape.** On `8a31304`
   with the new regression, replacing `previous/c` on rank zero with a
   differently shaped field of equal size produced a file on both one and
