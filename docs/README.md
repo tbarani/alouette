@@ -6,6 +6,9 @@ The [examples](../examples/README.md) contain runnable inputs. The
 [implementation guide](IMPLEMENTATION.md) and [contributor notes](../AGENTS.md)
 cover extending and testing the code.
 
+See the [single-node engineering and qualification plan](SINGLE_NODE_QUALIFICATION_PLAN.md)
+for proposed work, acceptance criteria and deferred hardware targets.
+
 ## Current scope and evidence
 
 | Area | Current scope | Evidence and remaining limits |
