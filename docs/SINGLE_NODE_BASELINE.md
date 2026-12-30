@@ -167,6 +167,27 @@ ctest --test-dir "$b" -j1 --no-tests=error -V -R '^embedding\.field_split_mpi$'
 
 ## Issue register
 
+* **MGIS-01 — verified committed state and retry after rank-local refusal.**
+  Rebuilt the Host MGIS adapter, MFront fixtures and test targets. In
+  `tests/test_mgis_collective_failures.cxx`, rank 1 supplied a non-finite
+  strain to the direct and Newton solvers, first in 2D and then on a
+  nonzero local z plane in 3D. Both ranks caught the same diagnostic.
+  The committed `s0` gradients and stresses matched their snapshots on each
+  rank. Reapplying unit xx strain to the same cell and law reproduced the
+  homogeneous elastic response (`σxx = λ + 2μ = 1.75`). This exercises
+  adapter rejection before integration on the failing rank, not rollback
+  after a failure inside a stateful constitutive integration.
+
+  Host commands with the matching TFEL `bin` and Host Spack view on `PATH`
+  and `OMP_NUM_THREADS=1` (all exited 0; 4, 2 and 5 tests respectively):
+
+  ```bash
+  cmake --build build-mgis -j18 --target test_mgis_collective_failures test_mgis_adapter test_phase3_mgis test_m5_mgis
+  ctest --test-dir build-mgis -j1 --no-tests=error -R '^mgis\.collective_failure_(direct|newton)(_np2)?$' -V
+  ctest --test-dir build-mgis -j1 --no-tests=error -R '^mgis\.collective_failure_(direct|newton)_3d_np2$' -V
+  ctest --test-dir build-mgis -j1 --no-tests=error -R '^(mgis\.(adapter_contract|phase3_serial|phase3_mpi_np2)|m5\.mgis_(elastic|conductivity))$' -V
+  ```
+
 * **FFT-01 — rank-local field replacement before a batch transform.**
   On `c1acb1a` with the new shape regression, `mpiexec --timeout 12 -np 2
   build/tests/test_equation_collective` timed out (exit 110). Rank zero

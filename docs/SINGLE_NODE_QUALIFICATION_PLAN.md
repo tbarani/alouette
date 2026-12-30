@@ -114,7 +114,7 @@ readability. Separate confirmed failures from hypotheses.
 | Time and coupling | Multiple ABM correctors, rejected trial, retry, source time, cache lifetime, failed nonlinear solve | No stale source, history advance or published trial state after rejection |
 | Homogenization | Non-finite or forbidden non-positive properties, zero load, non-convergence, material integration failure on one rank | Correct status on all ranks; committed state unchanged on refused trial |
 
-- [ ] Start with `runtime.collective_validation`, `t.communicator_isolation`,
+- [x] Start with `runtime.collective_validation`, `t.communicator_isolation`,
       `eq.trial_retry_mpi`, `checkpoint.integration_np2`, `wave3.problems_coupling_mpi`,
       `embedding.rve_mpi` and `mgis.collective_failure_*`. Add targeted cases
       where existing tests do not distinguish the failure.

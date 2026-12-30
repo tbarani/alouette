@@ -14,6 +14,7 @@
 
 #include <mpi.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -485,6 +486,13 @@ int runAsymmetricRefusal(const std::string& elasticity_lib, int rank, int np,
                                                          0.0, 0.0, 0.0};
   cell.setAppliedStrain(E);
 
+  // Snapshot committed values, not the manager's non-owning spans. The healthy
+  // rank can already have evaluated trial stresses when its peer refuses.
+  const auto& committed = law.manager().s0;
+  const std::vector<double> gradients(committed.gradients.begin(), committed.gradients.end());
+  const std::vector<double> forces(committed.thermodynamic_forces.begin(),
+                                   committed.thermodynamic_forces.end());
+
   // The asymmetric datum: one voxel of ONE rank's own slab, at a nonzero local
   // z index in 3D. The value is unphysical on purpose: the adapter's
   // finite-strain refusal is the production branch under test, reached before
@@ -569,6 +577,20 @@ int runAsymmetricRefusal(const std::string& elasticity_lib, int rank, int np,
                     tag + ": the diagnostic does not name the guarded cell "
                           "operation",
                     rank);
+
+  failures += check(std::equal(gradients.begin(), gradients.end(),
+                               committed.gradients.begin(), committed.gradients.end()) &&
+                        std::equal(forces.begin(), forces.end(),
+                                   committed.thermodynamic_forces.begin(),
+                                   committed.thermodynamic_forces.end()),
+                    tag + ": refused trial changed committed material state", rank);
+
+  // Retry on the same cell and law, not a freshly constructed fixture.
+  cell.setAppliedStrain(E);
+  const bool retried = newton ? cell.solveNewton(kNewtonMaxIter, kEtaTol)
+                              : cell.solve(kDirectMaxIter, kEtaTol);
+  failures += check(retried, tag + ": clean retry did not converge", rank);
+  failures += checkElasticResponse(cell, E, tag + "_retry", rank);
 
   // The world still works after the refusal: a barrier that completes is the
   // proof no rank was left inside a collective.
