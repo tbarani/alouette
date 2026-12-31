@@ -107,6 +107,12 @@ BoundaryEvolutionProblem::BoundaryEvolutionProblem(std::string name,
       diag_host_("be_diag", grid_.nx(), grid_.localNy(), 1,
                  FieldResidency::Host),
       x_host_("be_x", grid_.nx(), grid_.localNy(), 1, FieldResidency::Host) {
+  if (execution_ != ExecutionKind::Host) {
+    throw std::invalid_argument(
+        "BoundaryEvolutionProblem: direct boundary_evolution: "
+        "2D mixed-boundary FV assembly is Host-only; no qualified resident "
+        "device FV evolution solver exists (staged Host fallback is refused)");
+  }
   if (name_.empty()) {
     throw std::invalid_argument(
         "BoundaryEvolutionProblem: name must not be empty");
@@ -115,7 +121,6 @@ BoundaryEvolutionProblem::BoundaryEvolutionProblem(std::string name,
     throw std::invalid_argument(
         "BoundaryEvolutionProblem: target_field must not be empty");
   }
-  (void)execution_;
 }
 
 void BoundaryEvolutionProblem::setDiffusivity(double constant_D) {

@@ -364,10 +364,36 @@ void testBoundaryStaggered(const std::string& exe, const fs::path& tmp) {
   const auto manifest = readJson(out_dir / "runManifest.json");
   require(manifest.at("status").get<std::string>() == "completed",
           "boundary manifest status != completed");
+  require(manifest.at("execution").get<std::string>() == "host",
+          "boundary manifest execution != host");
   require(manifest.at("problems").size() == 2,
           "boundary manifest expected 2 problems");
   require(manifest.at("final_metrics").contains("heat"),
           "boundary manifest missing steady_conduction metrics");
+
+  for (const char* alias : {"device", "cuda"}) {
+    const fs::path refused_out =
+        tmp / (std::string("boundary_") + alias + "_refused_out");
+    const auto refused =
+        runCli(exe, {"run", cfg.string(), "--out", refused_out.string(),
+                     "--execution", alias, "--dry-run"});
+    const std::string refusal_text =
+        refused.stdout_text + refused.stderr_text;
+    require(refused.exit_code == 2,
+            "direct boundary_evolution --execution " + std::string(alias) +
+                " expected exit 2, got " +
+                std::to_string(refused.exit_code) + ": " + refusal_text);
+    const bool device_unavailable =
+        refusal_text.find("requires ALOUETTE_WITH_GPU=ON") !=
+        std::string::npos;
+    require(device_unavailable ||
+                refusal_text.find("Host-only") != std::string::npos,
+            "direct boundary_evolution --execution " + std::string(alias) +
+                " lacked Host-only refusal: " + refusal_text);
+    require(!fs::exists(refused_out),
+            "direct boundary_evolution --execution " + std::string(alias) +
+                " created output directory");
+  }
 }
 
 void testSpectralPlusHomogenization(const std::string& exe,

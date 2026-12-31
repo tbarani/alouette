@@ -291,10 +291,13 @@ def check_cli(cli, work):
     bad_cfg.write_text(json.dumps(s))
     _run(cli, "run", str(bad_cfg), "--out", str(bad_out), "--dry-run", fail=True)
 
-    # (d) --execution device on boundary_evolution with model.equationSystem
+    # (d) --execution device/cuda on boundary_evolution with model.equationSystem
     bad_cfg.write_text(json.dumps(_constant_spec()))
-    _run(cli, "run", str(bad_cfg), "--out", str(bad_out),
-         "--execution", "device", "--dry-run", fail=True)
+    for alias in ("device", "cuda"):
+        out = _run(cli, "run", str(bad_cfg), "--out", str(bad_out),
+                   "--execution", alias, "--dry-run", fail=True)
+        if "requires ALOUETTE_WITH_GPU=ON" not in out:
+            assert "host-only" in out.lower(), (alias, out)
 
     # (e) --execution host --device-transport aware
     _run(cli, "run", str(bad_cfg), "--out", str(bad_out),

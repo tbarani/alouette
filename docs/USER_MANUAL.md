@@ -529,8 +529,8 @@ The published capability table (source of truth:
 **Transfer boundary and scope.** For `boundary_evolution` with
 `model.equationSystem`, `FVOperator2D` and PCG operate on Host slabs.
 This route rejects `device` execution and Device-resident fields. Direct
-`boundary_evolution` without equation lowering also computes on Host, but
-can copy fields through Host buffers. That is not a Device solve.
+`boundary_evolution` also rejects Device execution (`device` or `cuda`).
+Copying fields through Host buffers does not constitute a Device solve.
 `steady_conduction` (`SteadyConductionProblem`) has a separate Device solver
 in GPU builds, with Host staging for inputs and results. Alouette is
 **not** a finite-element solver, and SLOTH must **not** route finite-element
