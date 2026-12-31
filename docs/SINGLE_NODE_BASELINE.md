@@ -274,6 +274,34 @@ nodes, `OMP_NUM_THREADS=1`, PocketFFT default):
 * **`bench_p4_phase_field`:** `--self-check-memory`, `--host`, `--host --sweep`,
   and `--host --restart-audit` all passed.
 
+## P3 single-GPU (NVIDIA T400) summary
+
+Completed on branch `docs/single-node-qualification-plan` from `71d9127`; see
+the [P3 single-GPU report](P3_SINGLE_GPU_REPORT.md) and
+[p3_single_gpu.json](p3_single_gpu.json) for full tables and reproduction
+commands (T400 `sm_75`, driver `580.178.04`, CUDA `12.9.86`, `kokkos-4.7.04-42hosrl`
+via `DT_RPATH`, zero FFTW linkage, `OMP_NUM_THREADS=1`):
+
+* **CUDA CTest suites:** **65/65** serial GPU (`217.35 s`), **1/1**
+  `eq.boundary_subset` (`0.90 s`), and **49/49** shared-T400 MPI GPU
+  (`190.56 s`, covering `staged` + `aware` transport and coordinated failures)
+  passed with **0** `Kokkos::Cuda::initialize WARNING` lines. All 4 single-rank
+  `--device` scaling workers refused `mpiexec -np 2` (`RC=1`).
+* **Parity & residency (`bench_p3_gpu_audit`):** 10/10 workloads matched
+  independent Host-build anchors (`L∞≤6.66e-16` phase-field, `relEff≤1.73e-11`
+  thermal, `relEff≤1.28e-13` mechanics) with **0** H2D/D2H transfers during all
+  warmed periodic steps and homogenization solves. Python `Solver.field(0)`
+  explicitly refused on Device; `snapshot`/`gather` agreed to `0.0`.
+* **Lifecycle & capacity:** 25 CH + 15 thermal + 15 mechanics cycles returned
+  `fieldStorageBytes() = 0/0/0` after every destroy (`224 → 291 → 224 MiB`
+  VRAM, flat RSS after warmup). Calibrated capacity sweep fit **26/34** grids
+  within `free - 512 MiB` (max: `ch 4096²` / `288³`, `ac(4f) 2560²` / `192³`,
+  `fg(5f) 2048²` / `160³`); remaining 8 stopped cleanly at preflight.
+* **Performance vs P2 Host:** `1.27×–5.41×` faster than Host `np=1` and
+  `0.15×–0.74×` vs best dual-socket Xeon (`ch_256³`: `377.4 ms` vs `279.4 ms`).
+  `bench_p4_phase_field` `--device`, `--device --sweep`, and
+  `--device --restart-audit` all exited `0`.
+
 ## Issue register
 
 * **MGIS-01 — verified committed state and retry after rank-local refusal.**
@@ -386,20 +414,21 @@ nodes, `OMP_NUM_THREADS=1`, PocketFFT default):
   in `python3 tests/test_record_qualification.py` passed, including rejection
   of non-finite metrics. The original logs remain separate from the reruns.
 
-* **FV-01 — documentation corrected.** The index described all mixed
+* **FV-01 — verified on CUDA (T400).** The index described all mixed
   boundary solves as Host-only. Compare `steady_conduction` dispatch in
   `src/cli/SimRunProblems.cxx:642–643` with the Device branch in
   `src/problems/SteadyConductionProblem.cxx:460–562`. The index and manual
   now distinguish staged Device solves from Host-only equation lowering.
-  Open verification: compare a positive Device solve against the Host
-  profile above on a rebuilt CUDA tree.
-* **FV-02 — runtime behavior to verify.** Request `device` for direct
-  `boundary_evolution`, then repeat with `model.equationSystem`. Only the
-  latter has the explicit CLI refusal (`src/cli/SimRunProblems.cxx:462–472,580–581`).
-  Direct evolution copies through Host scratch (`src/problems/BoundaryEvolutionProblem.cxx:215,310,398`).
-  A Device request alone therefore does not establish Device computation.
-  Host `ctest --test-dir build -j1 --no-tests=error -R '^eq\.boundary_subset$'`
-  passed the explicit Device-request refusal after rebuilding
-  `test_equation_boundary_fv`. The Device-field check is GPU-conditional
-  (`tests/test_equation_boundary_fv.cxx:1268–1281`); verify both CLI paths
-  on CUDA before deciding whether a new refusal is needed.
+  P3 verified both linear (`7×13×1`, `L∞ rel = 1.12e-16`, `it = 1/1`,
+  `balance_err = -4.36e-12`) and heterogeneous (`32×32×1`, variable `k(x,y)`
+  and source `S(x)`, `L∞ rel = 1.43e-16`, `it = 23/23`,
+  `balance_err = -4.90e-13`) Device solves against Host CLI outputs.
+* **FV-02 — verified on CUDA (T400); direct CLI gap confirmed.** P3 ran both
+  `boundary_evolution` forms with `--execution device`:
+  * `model.equationSystem`: explicitly refused (`exit_code = 2`,
+    `"2D mixed-boundary FV assembly is Host-only; no qualified resident device FV evolution solver exists (staged Host fallback is refused)"`).
+  * direct `boundary_evolution`: silently completed (`exit_code = 0`,
+    `manifest.execution = "device"`) even though
+    `src/problems/BoundaryEvolutionProblem.cxx:310,398` runs through Host
+    scratch (`copyFrom`). Tracked for bounded follow-up review (P5) without
+    modifying `src/` in P3.

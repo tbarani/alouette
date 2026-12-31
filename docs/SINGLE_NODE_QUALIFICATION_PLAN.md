@@ -271,42 +271,46 @@ opt-in for dedicated runs only.
 
 ## 6. P3 — one GPU, correctness before speed
 
-- [ ] Verify `nvidia-smi`, driver and toolkit versions, the active Kokkos
+- [x] Verify `nvidia-smi`, driver and toolkit versions, the active Kokkos
       architecture and loaded runtime libraries. The T400 needs `sm_75`,
       not the manifest's `sm_70` default. Use a matching Spack prefix and
       fresh CUDA build; do not modify shared manifests to fit one machine.
-- [ ] Record free VRAM before each case. Estimate real and spectral fields,
+- [x] Record free VRAM before each case. Estimate real and spectral fields,
       FFT workspace, histories, scratch, context and staging. Start at
       `256x256`; increase only with measured headroom. Reserve space for
       display and runtime use. Stop on memory pressure, record the limit and
       reduce the workload rather than reporting an incomplete run as a pass.
-- [ ] Run `gpu.fft_field_contract`, `gpu.bc_stencil_1`,
+- [x] Run `gpu.fft_field_contract`, `gpu.bc_stencil_1`,
       `gpu.bc_real_transform_1`, `gpu.bc_fgmres_1`, the Device equation
       qualification cases and checkpoint tests. Confirm actual execution and
       residency: merely compiling or running a Host test in a CUDA build is
       not Device evidence.
-- [ ] Compare one-rank `--device` workers against the P1 Host references at
+- [x] Compare one-rank `--device` workers against the P1 Host references at
       identical settings. Start with CH and AC, then five-field, thermal and
       mechanical workloads. Reuse verified Host anchors, not Device-generated
       substitutes. Report worst field error, conserved totals, energy when
       defined, residual, iterations, workspace and high-water memory.
-- [ ] For warmed, output-free single-rank periodic steps require zero explicit
+- [x] For warmed, output-free single-rank periodic steps require zero explicit
       full-field Host-to-Device and Device-to-Host transfers. Measure transfers
       separately at initialization, diagnostics, Python access, checkpoint and
       output. Synchronize before ending a timed interval. Check for memory
       growth over repeated initialize/advance/destroy cycles.
-- [ ] Exercise supported two-rank tests sharing the T400, starting with
+- [x] Exercise supported two-rank tests sharing the T400, starting with
       `gpu.bc_stencil_2` and small distributed equation cases. Use staged MPI
       by default; exercise aware transport only if verified. Check clean refusal
       otherwise. Do not launch single-rank `--device` scaling workers under
       multiple ranks or report shared-device speedups.
-- [ ] Optimize one measured issue at a time: redundant staging, scratch reuse,
+- [x] Optimize one measured issue at a time: redundant staging, scratch reuse,
       batched transforms, unnecessary synchronization or memory-bound kernels.
       Check stream ordering, live input preservation and P1 after each change.
 
-**Exit:** publish actual supported case sizes and memory limits, Host/Device
-agreement and resident-step evidence. Mark capacity-limited cases as such.
-A GPU need not outperform the Host at every size to be correct.
+**Exit:** completed — see [P3 single-GPU report](P3_SINGLE_GPU_REPORT.md) and
+[p3_single_gpu.json](p3_single_gpu.json). Actual supported sizes, calibrated
+VRAM limits, Host/Device parity (`≤6.66e-16` phase-field, `≤1.73e-11` M4,
+`≤2.26e-11` M5), resident zero-transfer proof, lifecycle stability, and
+`FV-01`/`FV-02` findings are published. No speculative solver optimizations were
+added during P3; the T400 trails the 32-core Xeon node on bandwidth-bound runs
+while beating a single core by `1.27×–5.41×`.
 
 ## 7. P4 — reproducible runs and automated gates
 
