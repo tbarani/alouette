@@ -2982,6 +2982,22 @@ if(ALOUETTE_WITH_GPU)
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
+# --- P4 reproducible recording, comparison, and gate runner tests ---
+if(ALOUETTE_CODEGEN_PYTHON)
+  add_test(NAME p4.record_qualification
+    COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_record_qualification.py)
+  add_test(NAME p4.compare_qualification
+    COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_compare_qualification.py)
+  add_test(NAME p4.run_gates
+    COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_run_gates.py)
+  set_tests_properties(
+    p4.record_qualification p4.compare_qualification p4.run_gates PROPERTIES
+    TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 # Note: benchmark.1a_run and benchmark.2a_run receive LABELS nightly in
 # benchmarks/CMakeLists.txt (processed after tests/).
 foreach(_nightly_test IN ITEMS

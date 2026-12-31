@@ -191,7 +191,8 @@ class RecordQualificationTest(unittest.TestCase):
         self.assertTrue(summary["errors"])
         self.assertTrue((directory / "stdout.log").exists())
         self.assertTrue((directory / "stderr.log").exists())
-        self.assertTrue((directory / "ctest.log").exists())
+        combined_log = evidence.get("logs", {}).get("combined", "ctest.log")
+        self.assertTrue((directory / combined_log).exists())
         return summary, evidence
 
     def testSuccessIsExactAndEachRunIsFreshAndIgnored(self):
@@ -352,6 +353,188 @@ class RecordQualificationTest(unittest.TestCase):
         self.assertTrue(evidence["timedOut"])
         self.assertIsNone(evidence["exitStatus"])
         self.assertTrue((directory / "summary.json").exists())
+
+    def testDeviceExecutionRefusesHostCacheBeforeCtest(self):
+        marker = self.root / "ctest-invoked-device"
+        self.env["FAKE_CTEST_MARKER"] = str(marker)
+        result = self.runCli(
+            "--build", self.build,
+            "--case", "gpu.case",
+            "--ranks", "1",
+            "--execution", "device",
+        )
+        summary, evidence = self.assertFailedRecord(result, "ALOUETTE_WITH_GPU")
+        self.assertFalse(marker.exists())
+        self.assertIsNone(summary["execution"])
+        self.assertTrue(evidence["checks"]["cacheRefused"])
+        self.assertFalse(evidence["checks"]["ctestAttempted"])
+
+    def _installFakeAlouette(self):
+        script = r'''#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+
+mode = os.environ.get("FAKE_ALOUETTE_MODE", "pass")
+args = sys.argv[1:]
+out_dir = Path(args[args.index("--out") + 1])
+cfg_path = Path(args[args.index("--config") + 1])
+exec_mode = args[args.index("--execution") + 1]
+cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+out_dir.mkdir(parents=True, exist_ok=True)
+if mode == "refusal":
+    print("intentional solver refusal: invalid config", file=sys.stderr)
+    sys.exit(2)
+if mode == "timeout":
+    time.sleep(30)
+    sys.exit(0)
+if mode == "missing_manifest":
+    print("completed without writing manifest")
+    sys.exit(0)
+if mode == "stdout_nan":
+    print("energy = nan")
+final_metrics = {"energy": 1.25, "mass": 0.5}
+if mode == "manifest_nan":
+    final_metrics = {"energy": float("nan"), "mass": 0.5}
+manifest_exec = ("device" if exec_mode == "host" else "host") if mode == "exec_mismatch" else exec_mode
+manifest = {
+    "schemaVersion": 1,
+    "command": "run",
+    "name": cfg.get("name", "fake"),
+    "status": "completed",
+    "execution": manifest_exec,
+    "domain": cfg["domain"],
+    "coupling": {"completed_steps": cfg["coupling"]["steps"]},
+    "final_time": 0.2,
+    "final_metrics": final_metrics,
+}
+text = json.dumps(manifest)
+(out_dir / "runManifest.json").write_text(text + "\n", encoding="utf-8")
+print("alouette run: status=completed")
+'''
+        bin_dir = self.build / "src"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        fake_bin = bin_dir / "alouette"
+        fake_bin.write_text(script, encoding="utf-8")
+        fake_bin.chmod(0o755)
+        cfg_path = self.root / "cfg.json"
+        cfg_path.write_text(json.dumps({
+            "name": "fake_ch",
+            "domain": {"kind": "periodic", "nx": 16, "ny": 16, "nz": 1, "lx": 4.0, "ly": 4.0},
+            "fields": {"u0": {"initialCondition": {"kind": "uniform", "value": 0.1}}},
+            "problems": [{"kind": "spectral_evolution", "name": "ch", "model": "spinodal_ch"}],
+            "coupling": {"scheme": "staggered", "dt": 0.01, "steps": 5},
+        }), encoding="utf-8")
+        return cfg_path
+
+    def _runMode(self, cfg_path, mode="pass", extra=()):
+        env = self.env.copy()
+        env["FAKE_ALOUETTE_MODE"] = mode
+        return subprocess.run(
+            [
+                sys.executable, str(self.script),
+                "--mode", "run",
+                "--build", str(self.build),
+                "--case", "fake.ch",
+                "--config", str(cfg_path),
+                "--ranks", "1",
+                *map(str, extra),
+            ],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+
+    def testRunModeSuccessWithRepeatsAndSanitizedSummary(self):
+        cfg_path = self._installFakeAlouette()
+        summary_out = self.root / "out" / "sanitized_summary.json"
+        self.env["API_TOKEN"] = "super-secret-token"
+        self.env["AWS_SECRET_ACCESS_KEY"] = "super-secret-aws"
+        result = self._runMode(
+            cfg_path,
+            mode="pass",
+            extra=("--repeats", "2", "--fft-kind", "r2c", "--summary-out", str(summary_out)),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        directory, summary, evidence = self.readRecord(result)
+        self.assertEqual(summary["status"], "pass")
+        self.assertEqual(summary["execution"], "host")
+        self.assertEqual(summary["fftKind"], "r2c")
+        self.assertEqual(summary["grid"], [16, 16, 1])
+        self.assertEqual(summary["steps"], 5)
+        self.assertEqual(len(summary["samplesSeconds"]), 2)
+        self.assertTrue(all(t >= 0.0 for t in summary["samplesSeconds"]))
+        self.assertEqual(summary["metrics"]["finalMetrics"]["energy"], 1.25)
+        self.assertTrue(summary["caseIdentity"]["inputDigest"])
+        if evidence["checks"]["timeBinaryAvailable"]:
+            self.assertIsInstance(summary["peakBytes"], int)
+            self.assertGreater(summary["peakBytes"], 0)
+        else:
+            self.assertIsNone(summary["peakBytes"])
+        san_text = summary_out.read_text(encoding="utf-8")
+        self.assertNotIn("/home/", san_text)
+        self.assertNotIn("super-secret-token", san_text)
+        self.assertNotIn("super-secret-aws", san_text)
+        ev_text = (directory / "evidence.json").read_text(encoding="utf-8")
+        self.assertNotIn("super-secret-token", ev_text)
+        self.assertNotIn("super-secret-aws", ev_text)
+
+    def testRunModeFailureControls(self):
+        cfg_path = self._installFakeAlouette()
+        cases = (
+            ("refusal", "exited with status 2"),
+            ("missing_manifest", "did not produce runManifest.json"),
+            ("manifest_nan", "non-finite"),
+            ("stdout_nan", "non-finite"),
+            ("exec_mismatch", "manifest execution"),
+        )
+        for mode, expected in cases:
+            with self.subTest(mode=mode):
+                result = self._runMode(cfg_path, mode=mode)
+                self.assertFailedRecord(result, expected)
+                self.clearEvidence()
+
+    def testRunModeRealSubprocessTimeoutIsNotAPass(self):
+        cfg_path = self._installFakeAlouette()
+        module = self.recorder
+        args = module.parseArgs([
+            "--mode", "run",
+            "--build", str(self.build),
+            "--case", "fake.ch",
+            "--config", str(cfg_path),
+            "--ranks", "1",
+        ])
+        env = self.env.copy()
+        env["FAKE_ALOUETTE_MODE"] = "timeout"
+        started = time.monotonic()
+        with mock.patch.dict(os.environ, env, clear=True):
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = module.record(args, timeout=0.05)
+        self.assertEqual(rc, 1)
+        self.assertLess(time.monotonic() - started, 5.0)
+        _, summary, evidence = self.readRecord(subprocess.CompletedProcess([], rc, "", ""))
+        self.assertEqual(summary["status"], "fail")
+        self.assertIn("timeout", summary["reason"])
+        self.assertTrue(evidence["timedOut"])
+
+    def testRunModeRejectsInvalidCli(self):
+        result = self.runCli(
+            "--mode", "ctest",
+            "--build", self.build,
+            "--case", "host.case",
+            "--ranks", "1",
+            "--config", self.root / "cfg.json",
+        )
+        self.assertEqual(result.returncode, 2)
+        result2 = self.runCli(
+            "--mode", "run",
+            "--build", self.build,
+            "--case", "host.case",
+            "--ranks", "1",
+        )
+        self.assertEqual(result2.returncode, 2)
 
 
 if __name__ == "__main__":
