@@ -650,11 +650,19 @@ def summarizeVerifyRuns(verify_runs: list[dict[str, Any]]) -> list[dict[str, Any
             "vram_before_free_mib": vram_runs[0]["before_free_mib"],
         }
         first = samples[0]
+        metrics = (("worst_linf", "rel_energy_diff", "rel_mass0_diff",
+                    "mass0_drift_dev", "rel_mass_extra_diff")
+                   if first["type"] == "pf_audit"
+                   else ("worst_linf", "rel_eff_diff", "residual"))
+        parity = {key: [sample[key] for sample in samples] for key in metrics}
+        worst = {key: max(map(abs, values)) for key, values in parity.items()}
         if first["type"] == "pf_audit":
             step_ms_samples = [s["step_ms"] for s in samples]
             summary_rows.append(
                 {
                     **first,
+                    **worst,
+                    "parity_samples": parity,
                     **measured_vram,
                     "step_ms_samples": step_ms_samples,
                     "step_ms_median": statistics.median(step_ms_samples),
@@ -670,6 +678,8 @@ def summarizeVerifyRuns(verify_runs: list[dict[str, Any]]) -> list[dict[str, Any
             summary_rows.append(
                 {
                     **first,
+                    **worst,
+                    "parity_samples": parity,
                     **measured_vram,
                     "warmed_solve_ms_samples": solve_ms_samples,
                     "warmed_solve_ms_median": statistics.median(solve_ms_samples),
@@ -898,6 +908,7 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
                 "step_ms_median": step_ms,
                 "mcells_per_s": (cells / 1e6) / (step_ms / 1000.0),
                 "energy": launches[0]["energy"],
+                "energy_samples": [r["energy"] for r in launches],
                 "field_dev": launches[0].get("field_dev"),
                 "field_host": launches[0].get("field_host"),
                 "field_stage": launches[0].get("field_stage"),
@@ -926,8 +937,8 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
         # Extract SECONDS_PER_STEP, DEVICE_MEM, and DEVICE_VS_HOST parity lines.
         parsed_secs: list[float] = []
         parsed_mem: dict[str, int] = {}
-        max_field_err = None
-        lyapunov_rel_err = None
+        field_errors = []
+        energy_errors = []
         for l in launches:
             for line in l["stdout"].splitlines():
                 if line.startswith("DEVICE_MEM "):
@@ -942,9 +953,11 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
                     for tok in line.split()[1:]:
                         k, v = tok.split("=")
                         if k == "max_field_err":
-                            max_field_err = float(v)
+                            field_errors.append(float(v))
                         elif k == "lyapunov_rel_err":
-                            lyapunov_rel_err = float(v)
+                            energy_errors.append(float(v))
+        if len(field_errors) != len(launches) or len(energy_errors) != len(launches):
+            raise RuntimeError(f"{cid}: missing five-field parity evidence")
         results["fg"][cid] = {
             "status": "ok",
             "launches": len(launches),
@@ -952,8 +965,8 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
             "mem": parsed_mem,
             "sec_per_step_samples": parsed_secs,
             "sec_per_step_median": statistics.median(parsed_secs) if parsed_secs else None,
-            "max_field_err": max_field_err,
-            "lyapunov_rel_err": lyapunov_rel_err,
+            "max_field_err": max(field_errors),
+            "lyapunov_rel_err": max(energy_errors),
             "stdout_sample": launches[0]["stdout"][-1200:],
             "vram_peak_mib": max(v["peak_used_mib"] for v in vrams),
             "vram_before_free_mib": vrams[0]["before_free_mib"],
@@ -982,6 +995,7 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
             "iterations": last["iterations"],
             "residual": last["residual"],
             "effective": last["effective"],
+            "effective_samples": [s["effective"] for r in runs for s in r["samples"]],
             "field_dev": runs[0].get("field_dev"),
             "field_host": runs[0].get("field_host"),
             "field_stage": runs[0].get("field_stage"),
@@ -1018,8 +1032,8 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
             "iterations": last["iterations"],
             "residual": last["residual"],
             "c_normal": last["c_normal"],
-            "max_rel_err": last["max_rel_err"],
-            "max_shear_abs": last["max_shear_abs"],
+            "max_rel_err": max(s["max_rel_err"] for r in runs for s in r["samples"]),
+            "max_shear_abs": max(s["max_shear_abs"] for r in runs for s in r["samples"]),
             "field_dev": runs[0].get("field_dev"),
             "field_host": runs[0].get("field_host"),
             "field_stage": runs[0].get("field_stage"),
@@ -1046,6 +1060,7 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
             "stderr_tail": sanitizeText(res.stderr.strip()[-400:]),
         }
 
+    validateWorkers(results)
     writeJson(out / "gpu_workers.json", results)
     print("GPU workers complete.")
 
@@ -1204,11 +1219,12 @@ def validateWorkers(workers: Any) -> None:
             if not isinstance(status, str):
                 problems.append(f"{where}: missing string status")
                 continue
-            if family == "p4":
-                if not _isFiniteNumber(entry.get("exit_code")) or not isinstance(entry.get("exit_code"), int):
-                    problems.append(f"{where}: missing integer exit_code")
-                continue
             if status != "ok":
+                problems.append(f"{where}: required worker did not pass ({status})")
+                continue
+            if family == "p4":
+                if type(entry.get("exit_code")) is not int or entry["exit_code"] != 0:
+                    problems.append(f"{where}: expected successful exit")
                 continue
             if entry.get("launches") != LAUNCHES_PER_WORKER:
                 problems.append(
@@ -1224,10 +1240,13 @@ def validateWorkers(workers: Any) -> None:
                 problems.append(f"{where}: grid must be 3 integers")
             sample_key = {"m2": "sec_samples", "fg": "sec_per_step_samples", "m4": "sec_samples", "m5": "sec_samples"}[family]
             samples = entry.get(sample_key)
-            if not (isinstance(samples, list) and samples and all(_isFiniteNumber(s) for s in samples)):
-                problems.append(f"{where}: {sample_key} must be a non-empty array of finite numbers")
-            if family == "m2" and isinstance(samples, list) and len(samples) != LAUNCHES_PER_WORKER:
-                problems.append(f"{where}: sec_samples must hold exactly {LAUNCHES_PER_WORKER} per-launch values")
+            # Laminate workers retain four warmed solves per launch.
+            count = LAUNCHES_PER_WORKER * (4 if family in ("m4", "m5") else 1)
+            if not (isinstance(samples, list) and len(samples) == count
+                    and all(_isFiniteNumber(s) and s > 0 for s in samples)):
+                problems.append(f"{where}: expected {count} positive {sample_key} samples")
+            if family == "m2" and len(entry.get("energy_samples", [])) != LAUNCHES_PER_WORKER:
+                problems.append(f"{where}: missing launch energies")
     if problems:
         raise RuntimeError("gpu_workers.json validation failed: " + "; ".join(problems))
 
@@ -1336,6 +1355,13 @@ def validateAudit(audit: Any) -> list[str]:
             problems.append(f"verify_summary[{index}]: malformed row")
             continue
         ids.append(row["id"])
+        parity = row.get("parity_samples", {})
+        if "worst_linf" not in parity:
+            problems.append(f"{row['id']}: missing parity samples")
+        for key, values in parity.items():
+            if (len(values) != LAUNCHES_PER_WORKER or not all(map(_isFiniteNumber, values))
+                    or row.get(key) != max(map(abs, values))):
+                problems.append(f"{row['id']}: inconsistent parity samples for {key}")
         samples = row.get("step_ms_samples")
         if samples is None:
             samples = row.get("warmed_solve_ms_samples")
@@ -1589,9 +1615,20 @@ def stageMerge(args: argparse.Namespace) -> None:
     expected = [(m, dim, list(grid)) for m, dims in capacityGrids().items()
                 for dim, grids in dims.items() for grid in grids]
     actual = [(row["model"], row["dim"], row["grid"]) for row in capacity.get("rows", [])]
-    if actual != expected or any(row["status"] not in
-            {"ok", "capacity_limited_preflight", "skipped_after_limit"} for row in capacity["rows"]):
-        raise RuntimeError("incomplete or failed GPU capacity sweep")
+    if actual != expected:
+        raise RuntimeError("incomplete GPU capacity sweep")
+    limited = set()
+    for row in capacity["rows"]:
+        series = (row["model"], row["dim"])
+        if series in limited:
+            if row["status"] != "skipped_after_limit":
+                raise RuntimeError(f"{series}: expected skip after capacity limit")
+        elif row["status"] == "capacity_limited_preflight":
+            if not row["preflight"]["est_total_mib"] > row["budget_mib"]:
+                raise RuntimeError(f"{series}: unjustified capacity limit")
+            limited.add(series)
+        elif row["status"] != "ok" or row.get("exit_code") != 0:
+            raise RuntimeError(f"{series}: failed capacity probe")
     workers.pop("candidate")
     workers.pop("anchorRecord")
     validateWorkers(workers)
@@ -1615,24 +1652,6 @@ def stageMerge(args: argparse.Namespace) -> None:
         w["step_ms_median"] = step_ms
         w["mcells_per_s"] = (cells / 1e6) / (step_ms / 1000.0)
 
-    # Normalize FG parsed lines from already-saved stdout_sample when needed.
-    for cid, w in workers.get("fg", {}).items():
-        if w.get("status") != "ok":
-            continue
-        if w.get("sec_per_step_median") is None and "stdout_sample" in w:
-            for line in w["stdout_sample"].splitlines():
-                if line.startswith("SECONDS_PER_STEP "):
-                    parts = line.split()
-                    if len(parts) >= 3:
-                        w["sec_per_step_median"] = float(parts[2])
-                elif line.startswith("DEVICE_VS_HOST "):
-                    for tok in line.split()[1:]:
-                        k, v = tok.split("=")
-                        if k == "max_field_err":
-                            w["max_field_err"] = float(v)
-                        elif k == "lyapunov_rel_err":
-                            w["lyapunov_rel_err"] = float(v)
-
     p2_path = REPO_ROOT / "docs" / "p2_host_scaling.json"
     host_vs_gpu: list[dict[str, Any]] = []
     p2_rev = None
@@ -1652,8 +1671,11 @@ def stageMerge(args: argparse.Namespace) -> None:
             np1_ms = np1["secPerStep"] * 1000.0
             best_ms = best["secPerStep"] * 1000.0
             h_e = np1.get("finalEnergy")
-            d_e = w.get("energy")
-            rel_e = abs(d_e - h_e) / max(abs(h_e), 1e-30) if (h_e is not None and d_e is not None) else None
+            if m2_lookup[cid]["grid"] != w["grid"] or m2_lookup[cid]["stepsPerWindow"] != w["steps_per_sample"]:
+                raise RuntimeError(f"{cid}: incompatible Host and Device workloads")
+            rel_e = max(abs(e - h_e) / max(abs(h_e), 1.0) for e in w["energy_samples"])
+            if not rel_e <= 1e-12:
+                raise RuntimeError(f"{cid}: M2 energy mismatch against Host anchor: {rel_e}")
             host_vs_gpu.append({
                 "id": cid,
                 "family": "phase_field_m2",
@@ -1700,8 +1722,9 @@ def stageMerge(args: argparse.Namespace) -> None:
             np1_ms = np1["medianSec"] * 1000.0
             best_ms = best["medianSec"] * 1000.0
             h_eff = np1.get("conductivity")
-            d_eff = w.get("effective")
-            rel_eff = abs(d_eff - h_eff) / max(abs(h_eff), 1e-30) if (h_eff is not None and d_eff is not None) else None
+            rel_eff = max(abs(v - h_eff) / max(abs(h_eff), 1e-30) for v in w["effective_samples"])
+            if not rel_eff <= 1e-9:
+                raise RuntimeError(f"{cid}: conductivity mismatch against Host anchor: {rel_eff}")
             host_vs_gpu.append({
                 "id": cid,
                 "family": "thermal_m4",
@@ -1743,10 +1766,18 @@ def stageMerge(args: argparse.Namespace) -> None:
                 "vram_peak_mib": w.get("vram_peak_mib"),
             })
 
+    # Three AC size probes are GPU-only; P2 scales AC at 256² only.
+    gpu_only = {"ac_512x512", "ac_1024x1024", "ac_128x128x128"}
+    expected_ids = {cid for family, ids in EXPECTED_WORKER_INVENTORY.items()
+                    if family != "p4" for cid in ids} - gpu_only
+    if not p2_rev or {row["id"] for row in host_vs_gpu} != expected_ids:
+        raise RuntimeError("missing P2 revision or incomplete Host vs GPU comparison")
     generated_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     worst_errors = computeWorstErrors(audit, workers, host_vs_gpu, audit.get("fv_compare"))
     provenance = {
         **gitProvenance(),
+        "benchmark_candidate": candidate,
+        "recorder_sha256": sha256File(Path(__file__)),
         "generated_utc": generated_utc,
         "p2_host_reference": {
             "file": "docs/p2_host_scaling.json",
@@ -1776,6 +1807,7 @@ def stageMerge(args: argparse.Namespace) -> None:
             },
             "validation": {
                 "worker_inventory": "exact",
+                "gpu_only_without_host_series": sorted(gpu_only),
                 "launches_per_ok_worker": LAUNCHES_PER_WORKER,
                 "audit_workload_count": len(EXPECTED_AUDIT_WORKLOAD_IDS),
                 "fv_device_expectations": dict(FV_DEVICE_EXPECTATION),
