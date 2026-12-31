@@ -36,6 +36,48 @@
 #include <string>
 #include <vector>
 
+#ifdef ALOUETTE_PROFILE_HDF5
+#include <hdf5.h>
+
+// Single-threaded probe. Accumulate local HDF5 call durations, not differences
+// between independently reduced maxima. No extra collectives in timed windows.
+namespace {
+double open_seconds{}, close_seconds{}, data_seconds{};
+}
+extern "C" {
+decltype(H5Fopen) __real_H5Fopen;
+decltype(H5Fclose) __real_H5Fclose;
+decltype(H5Dwrite) __real_H5Dwrite;
+decltype(H5Dread) __real_H5Dread;
+hid_t __wrap_H5Fopen(const char* path, unsigned flags, hid_t access) {
+  const double start = MPI_Wtime();
+  const auto result = __real_H5Fopen(path, flags, access);
+  open_seconds += MPI_Wtime() - start;
+  return result;
+}
+herr_t __wrap_H5Fclose(hid_t file) {
+  const double start = MPI_Wtime();
+  const auto result = __real_H5Fclose(file);
+  close_seconds += MPI_Wtime() - start;
+  return result;
+}
+herr_t __wrap_H5Dwrite(hid_t ds, hid_t type, hid_t mem, hid_t file, hid_t xfer,
+                       const void* data) {
+  const double start = MPI_Wtime();
+  const auto result = __real_H5Dwrite(ds, type, mem, file, xfer, data);
+  data_seconds += MPI_Wtime() - start;
+  return result;
+}
+herr_t __wrap_H5Dread(hid_t ds, hid_t type, hid_t mem, hid_t file, hid_t xfer,
+                      void* data) {
+  const double start = MPI_Wtime();
+  const auto result = __real_H5Dread(ds, type, mem, file, xfer, data);
+  data_seconds += MPI_Wtime() - start;
+  return result;
+}
+}
+#endif
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -453,6 +495,13 @@ int runIoWrite(const std::string& path, int nx, int ny, int nz, MPI_Comm comm) {
   const double t0 = MPI_Wtime();
   solver.saveCheckpoint(path);
   const double elapsed = maxSeconds(MPI_Wtime() - t0, comm);
+#ifdef ALOUETTE_PROFILE_HDF5
+  const double write_time = maxSeconds(data_seconds, comm);
+  const double close_time = maxSeconds(close_seconds, comm);
+  if (rank == 0) {
+    std::printf("H5_WRITE data=%.12g close=%.12g\n", write_time, close_time);
+  }
+#endif
 
   if (rank == 0) {
     const std::uint64_t file_bytes = fs::file_size(path);
@@ -504,6 +553,36 @@ int runIoRead(const std::string& path, int nx, int ny, int nz, MPI_Comm comm) {
   const double t0 = MPI_Wtime();
   solver.loadCheckpoint(path);
   const double elapsed = maxSeconds(MPI_Wtime() - t0, comm);
+#ifdef ALOUETTE_PROFILE_HDF5
+  const double open_time = maxSeconds(open_seconds, comm);
+  const double read_time = maxSeconds(data_seconds, comm);
+  if (rank == 0) {
+    std::printf("H5_READ open=%.12g data=%.12g\n", open_time, read_time);
+  }
+#endif
+
+  // Regenerate the same global initial condition on the reader layout.
+  // A scalar checksum alone misses permutations of fields and grid points.
+  alouette::StabilizedSemiImplicit reference(grid, model, 0.01, opaque,
+                                            alouette::FftKind::R2C,
+                                            alouette::ExecutionKind::Host);
+  initProfileIc(reference, "ac");
+  reference.step();
+  reference.step();
+  double local_error = 0.0;
+  for (int a = 0; a < solver.nFields(); ++a) {
+    const auto& actual = solver.field(a);
+    const auto& expected = reference.field(a);
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+      const double delta = std::abs(actual.hostData()[i] - expected.hostData()[i]);
+      local_error = std::max(local_error, std::isfinite(delta) ? delta : 1.0);
+    }
+  }
+  double field_error = 0.0;
+  MPI_Allreduce(&local_error, &field_error, 1, MPI_DOUBLE, MPI_MAX, comm);
+  if (field_error > 1e-12) {
+    throw std::runtime_error("checkpoint field differs from reader evolution");
+  }
 
   const double energy = solver.lyapunov();
   const double sumsq = globalSumSquares(solver, comm);
@@ -525,7 +604,8 @@ int runIoRead(const std::string& path, int nx, int ny, int nz, MPI_Comm comm) {
         std::abs(energy - ref_e) / std::max(1.0, std::abs(ref_e));
     const double rel_s =
         std::abs(sumsq - ref_s) / std::max(1.0, std::abs(ref_s));
-    if (std::abs(t_ckpt - ref_t) > 1e-15 || rel_e > 1e-12 || rel_s > 1e-12) {
+    if (!std::isfinite(t_ckpt) || !std::isfinite(rel_e) || !std::isfinite(rel_s) ||
+        std::abs(t_ckpt - ref_t) > 1e-15 || rel_e > 1e-12 || rel_s > 1e-12) {
       throw std::runtime_error("checkpoint readback mismatch");
     }
     const double bw_mib_s =
@@ -535,9 +615,9 @@ int runIoRead(const std::string& path, int nx, int ny, int nz, MPI_Comm comm) {
     std::printf(
         "IO_READ writer_np=%d reader_np=%d grid=%dx%dx%d payload=%llu "
         "file_bytes=%llu seconds=%.9f bw_mib_s=%.3f rel_e=%.3e rel_s=%.3e "
-        "verified=1\n",
+        "verified=1 field_linf=%.12g\n",
         writer_np, size, nx, ny, nz, payload, file_bytes, elapsed, bw_mib_s,
-        rel_e, rel_s);
+        rel_e, rel_s, field_error);
   }
   return 0;
 }

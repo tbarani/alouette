@@ -2644,6 +2644,14 @@ target_link_libraries(bench_p0_baseline PRIVATE alouette_core)
 
 # P2: Host phase-breakdown, FFT-vs-physics, memory, and HDF5 I/O probe (not in ctest).
 alouetteAddPfTarget(bench_p2_host_profile)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ALOUETTE_WITH_GPU AND NOT BUILD_SHARED_LIBS)
+  # Instrument only this executable, never the solver or installed libraries.
+  target_link_libraries(bench_p2_host_profile PRIVATE HDF5::HDF5)
+  target_compile_definitions(bench_p2_host_profile PRIVATE ALOUETTE_PROFILE_HDF5)
+  target_link_options(bench_p2_host_profile PRIVATE
+    LINKER:--wrap=H5Fopen LINKER:--wrap=H5Fclose
+    LINKER:--wrap=H5Dwrite LINKER:--wrap=H5Dread)
+endif()
 
 # P3: single-GPU parity, transfer accounting, capacity, and lifecycle probe (not in ctest).
 alouetteAddPfTarget(bench_p3_gpu_audit)
