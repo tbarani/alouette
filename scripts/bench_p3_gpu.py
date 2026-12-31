@@ -6,15 +6,17 @@
 Run Host and CUDA stages in separate shells so Spack MPI environments never mix:
   1. Host shell:  python3 scripts/bench_p3_gpu.py --stage host-anchors --out out/qualification/p3-run1
   2. CUDA shell:  python3 scripts/bench_p3_gpu.py --stage gpu-audit    --out out/qualification/p3-run1
-  3. CUDA shell:  python3 scripts/bench_p3_gpu.py --stage gpu-workers  --out out/qualification/p3-run1
-  4. CUDA shell:  python3 scripts/bench_p3_gpu.py --stage gpu-capacity --out out/qualification/p3-run1
-  5. Any shell:   python3 scripts/bench_p3_gpu.py --stage merge        --out out/qualification/p3-run1 --json-out docs/p3_single_gpu.json
+  3. CUDA shell:  python3 scripts/bench_p3_gpu.py --stage gpu-py-probe --out out/qualification/p3-run1
+  4. CUDA shell:  python3 scripts/bench_p3_gpu.py --stage gpu-workers  --out out/qualification/p3-run1
+  5. CUDA shell:  python3 scripts/bench_p3_gpu.py --stage gpu-capacity --out out/qualification/p3-run1
+  6. Any shell:   python3 scripts/bench_p3_gpu.py --stage merge        --out out/qualification/p3-run1 --json-out docs/p3_single_gpu.json
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import math
 import os
@@ -34,6 +36,49 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HEADROOM_MIB = 512.0
+
+# Exact P3 workload inventory (mirrors tests/bench_p3_gpu_audit.cxx pfWorkloads()/
+# homWorkloads() and the stageGpuWorkers case tables below).
+EXPECTED_AUDIT_WORKLOAD_IDS = (
+    # Launch and record all 2D workloads before 3D, preserving inventory order
+    # within each dimension.
+    "ch_256x256", "ch_512x512", "ac_256x256", "fg_128x128",
+    "thermal_128x128", "mechanics_128x128",
+    "ch_128x128x128", "fg_64x64x64",
+    "thermal_64x64x64", "mechanics_64x64x64",
+)
+EXPECTED_WORKER_INVENTORY = {
+    "m2": (
+        "ch_256x256", "ac_256x256", "ch_512x512", "ac_512x512",
+        "ch_1024x1024", "ac_1024x1024", "ch_128x128x128", "ac_128x128x128",
+        "ch_256x256x256",
+    ),
+    "fg": ("fg_256x256", "fg_64x64x64"),
+    "m4": ("m4_256x256", "m4_64x64x64"),
+    "m5": ("m5_256x256_r2c", "m5_256x256_c2c", "m5_64x64x64_r2c", "m5_64x64x64_c2c"),
+    "p4": ("default", "sweep", "restart_audit"),
+}
+LAUNCHES_PER_WORKER = 3
+FV_CASES = ("fv01_linear", "fv01_hetero", "fv02_direct", "fv02_eqsys")
+# Device expectations: conduction (FV-01) is supported on Device; both
+# boundary_evolution variants (FV-02 direct and equationSystem) must refuse.
+FV_DEVICE_EXPECTATION = {
+    "fv01_linear": "supported",
+    "fv01_hetero": "supported",
+    "fv02_direct": "refused",
+    "fv02_eqsys": "refused",
+}
+REQUIRED_STAGE_FILES = (
+    "host_anchors.json",
+    "gpu_audit.json",
+    "gpu_workers.json",
+    "gpu_capacity.json",
+    "ctest_inventory.json",
+)
+VRAM_SAMPLING_NOTE = (
+    "nvidia-smi device-wide polling shared across all GPU clients "
+    "(e.g. display/desktop); values are not process-attributed"
+)
 
 
 def sanitizeText(value: str) -> str:
@@ -122,6 +167,10 @@ class VramMonitor:
             "min_free_mib": min_free,
             "peak_delta_mib": max(0.0, peak_used - before["memory_used_mib"]),
             "samples": float(len(self.samples_used_mib)),
+            "scope": "device_wide_shared",
+            "process_attributed": False,
+            "interval_s": self.interval_s,
+            "note": VRAM_SAMPLING_NOTE,
         }
 
 
@@ -172,13 +221,22 @@ def runCmd(
 
 def writeJson(path: Path, data: Any) -> None:
     """Write formatted JSON creating parent directories as needed."""
+    if path.name in REQUIRED_STAGE_FILES:
+        data = {**data, "candidate": gitProvenance()["repo_head"]}
+        if path.name != "host_anchors.json":
+            data["anchorRecord"] = sha256File(path.parent / "host_anchors.json")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def _rejectJsonConstant(token: str) -> None:
+    """Reject NaN/Infinity literals: stage JSON must hold finite values only."""
+    raise ValueError(f"non-finite JSON constant {token!r} is not allowed")
 
 
 def readJson(path: Path) -> Any:
-    """Read JSON from disk."""
-    return json.loads(path.read_text(encoding="utf-8"))
+    """Read JSON from disk, rejecting NaN/Infinity constants."""
+    return json.loads(path.read_text(encoding="utf-8"), parse_constant=_rejectJsonConstant)
 
 
 def parseVtiArray(vti_path: Path, array_name: str = "T") -> list[float]:
@@ -211,16 +269,122 @@ def latestVti(out_dir: Path) -> Path:
     return vtis[-1]
 
 
+FV_FIXTURES: dict[str, Any] = {
+    "fv01_linear": {
+        "name": "fv01_linear",
+        "domain": {"kind": "boundary_2d", "nx": 7, "ny": 13, "lx": 3.0, "ly": 11.0},
+        "fields": {"T": {"initialCondition": {"kind": "expr", "formula": "2025.0 - 30.0 * y / 11.0"}}},
+        "problems": [
+            {
+                "kind": "steady_conduction",
+                "name": "heat",
+                "field": "T",
+                "conductivity": 2.7,
+                "source": 0.0,
+                "bcs": {"x": "insulated", "y": [2025.0, 1995.0]},
+                "solver_params": {"max_iter": 2000, "rtol": 1e-12, "atol": 1e-14},
+            }
+        ],
+        "coupling": {"scheme": "staggered", "dt": 1.0, "steps": 1},
+        "outputs": {"dir": "OUT_DIR_PLACEHOLDER", "vti": {"every": 1, "initial": False}},
+    },
+    "fv01_hetero": {
+        "name": "fv01_hetero",
+        "domain": {"kind": "boundary_2d", "nx": 32, "ny": 32, "lx": 2.0, "ly": 1.5},
+        "fields": {"T": {"initialCondition": {"kind": "uniform", "value": 350.0}}},
+        "problems": [
+            {
+                "kind": "steady_conduction",
+                "name": "heat",
+                "field": "T",
+                "conductivity": {"expr": "1.0 + 0.8 * x / 2.0 + 0.4 * cos(3.141592653589793 * y / 1.5)"},
+                "source": {"expr": "10.0 * sin(3.141592653589793 * x / 2.0)"},
+                "bcs": {"x": "insulated", "y": [300.0, 400.0]},
+                "solver_params": {"max_iter": 2000, "rtol": 1e-11, "atol": 1e-13},
+            }
+        ],
+        "coupling": {"scheme": "staggered", "dt": 1.0, "steps": 1},
+        "outputs": {"dir": "OUT_DIR_PLACEHOLDER", "vti": {"every": 1, "initial": False}},
+    },
+    "fv02_direct": {
+        "name": "fv02_direct",
+        "domain": {"kind": "boundary_2d", "nx": 16, "ny": 16, "lx": 1.0, "ly": 1.0},
+        "fields": {"c": {"initialCondition": {"kind": "uniform", "value": 0.5}}},
+        "problems": [
+            {
+                "kind": "boundary_evolution",
+                "name": "diffusion",
+                "field": "c",
+                "diffusivity": 0.1,
+                "mass_scale": 1,
+                "bcs": {"x": [0, 1], "y": "insulated"},
+                "solver_params": {"max_iter": 1000, "rtol": 1e-12, "atol": 1e-14},
+            }
+        ],
+        "coupling": {"scheme": "staggered", "dt": 0.05, "steps": 3},
+        "outputs": {"dir": "OUT_DIR_PLACEHOLDER", "vti": {"every": 3, "initial": False}},
+    },
+    "fv02_eqsys": {
+        "name": "fv02_eqsys",
+        "domain": {"kind": "boundary_2d", "nx": 16, "ny": 16, "lx": 1.0, "ly": 1.0},
+        "fields": {"u": {"history": True, "initialCondition": {"kind": "uniform", "value": 0.5}}},
+        "problems": [
+            {
+                "kind": "boundary_evolution",
+                "name": "bv_eqsys",
+                "model": {
+                    "equationSystem": {
+                        "version": 1,
+                        "name": "const_diff",
+                        "fields": [{"name": "u", "role": "evolved", "layout": "nonconserved"}],
+                        "equations": [
+                            {
+                                "target": "u",
+                                "timeCoefficient": 1.0,
+                                "rhs": [{"kind": "self_diffusion", "coefficient": 0.1}],
+                            }
+                        ],
+                    }
+                },
+                "bcs": {"x": [0.0, 1.0], "y": "insulated"},
+                "solver_params": {"max_iter": 1000, "rtol": 1e-12, "atol": 1e-14},
+            }
+        ],
+        "coupling": {"scheme": "staggered", "dt": 0.05, "steps": 3},
+        "outputs": {"dir": "OUT_DIR_PLACEHOLDER", "vti": {"every": 3, "initial": False}},
+    },
+}
+
+
+def ensureFvFixtures(cfg_dir: Path) -> list[str]:
+    """Write any missing FV config fixtures; return the names generated."""
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    generated = []
+    for name, spec in FV_FIXTURES.items():
+        fixture = cfg_dir / f"{name}.json"
+        if not fixture.exists():
+            fixture.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
+            generated.append(name)
+    return generated
+
+
 def runFvCases(cli: Path, out_root: Path, execution: str) -> dict[str, Any]:
     """Run FV-01 and FV-02 JSON configs with the given CLI and execution mode."""
     cfg_dir = out_root / "fv_configs"
+    generated = ensureFvFixtures(cfg_dir)
+    if generated:
+        print(f"Generated missing FV fixtures in {cfg_dir}: {', '.join(generated)}")
     dest_root = out_root / f"fv_{execution}"
     if dest_root.exists():
         shutil.rmtree(dest_root)
     dest_root.mkdir(parents=True, exist_ok=True)
     results: dict[str, Any] = {}
-    for case in ("fv01_linear", "fv01_hetero", "fv02_direct", "fv02_eqsys"):
+    for case in FV_CASES:
         spec_text = (cfg_dir / f"{case}.json").read_text(encoding="utf-8")
+        try:
+            json.loads(spec_text)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"malformed FV fixture {cfg_dir / f'{case}.json'}: {exc}") from exc
         case_out = dest_root / case
         case_cfg = dest_root / f"{case}.json"
         case_cfg.write_text(
@@ -415,6 +579,107 @@ def stageGpuPyProbe(args: argparse.Namespace) -> None:
         raise RuntimeError("Python Device probe failed or did not refuse field(0) on Device")
 
 
+def runVerifyDeviceWorkloads(
+    audit_bin: Path, anchor_dir: Path, scratch_dir: Path
+) -> list[dict[str, Any]]:
+    """Run three VRAM-sampled launches per workload and enforce returned ids."""
+    verify_runs = []
+    for wid in EXPECTED_AUDIT_WORKLOAD_IDS:
+        for run_idx in range(LAUNCHES_PER_WORKER):
+            res, vram = runCmd(
+                [
+                    str(audit_bin),
+                    "--verify-device",
+                    str(anchor_dir),
+                    str(scratch_dir),
+                    wid,
+                ],
+                sample_vram=True,
+            )
+            rows = parseJsonLines(res.stdout)
+            row_ids = [row.get("id") if isinstance(row, dict) else None for row in rows]
+            if row_ids != [wid]:
+                raise RuntimeError(
+                    f"--verify-device workload {wid!r} launch {run_idx} "
+                    f"returned ids {row_ids}, expected exactly {[wid]}"
+                )
+            if vram is None:
+                raise RuntimeError(
+                    f"--verify-device workload {wid!r} launch {run_idx} captured no VRAM evidence"
+                )
+            verify_runs.append({"id": wid, "run": run_idx, "vram": vram, "rows": rows})
+    return verify_runs
+
+
+def summarizeVerifyRuns(verify_runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Aggregate three launches per id in inventory order with measured VRAM."""
+    by_id: dict[str, list[dict[str, Any]]] = {
+        wid: [] for wid in EXPECTED_AUDIT_WORKLOAD_IDS
+    }
+    for run in verify_runs:
+        wid = run.get("id")
+        if wid not in by_id:
+            raise RuntimeError(f"unexpected verify workload id {wid!r}")
+        by_id[wid].append(run)
+
+    summary_rows = []
+    for wid in EXPECTED_AUDIT_WORKLOAD_IDS:
+        runs = by_id[wid]
+        launch_ids = [run.get("run") for run in runs]
+        if launch_ids != list(range(LAUNCHES_PER_WORKER)):
+            raise RuntimeError(
+                f"verify workload {wid!r} expected launches "
+                f"{list(range(LAUNCHES_PER_WORKER))}, got {launch_ids}"
+            )
+        samples = []
+        for run in runs:
+            rows = run.get("rows")
+            if (
+                not isinstance(rows, list)
+                or len(rows) != 1
+                or not isinstance(rows[0], dict)
+                or rows[0].get("id") != wid
+            ):
+                raise RuntimeError(f"verify workload {wid!r} has malformed launch rows")
+            samples.append(rows[0])
+        vram_runs = [run["vram"] for run in runs]
+        measured_vram = {
+            "vram_runs": vram_runs,
+            "vram_peak_mib": max(v["peak_used_mib"] for v in vram_runs),
+            "vram_min_free_mib": min(v["min_free_mib"] for v in vram_runs),
+            "vram_before_free_mib": vram_runs[0]["before_free_mib"],
+        }
+        first = samples[0]
+        if first["type"] == "pf_audit":
+            step_ms_samples = [s["step_ms"] for s in samples]
+            summary_rows.append(
+                {
+                    **first,
+                    **measured_vram,
+                    "step_ms_samples": step_ms_samples,
+                    "step_ms_median": statistics.median(step_ms_samples),
+                    "step_ms_min": min(step_ms_samples),
+                    "step_ms_max": max(step_ms_samples),
+                    "mcells_per_s_median": statistics.median(
+                        [s["mcells_per_s"] for s in samples]
+                    ),
+                }
+            )
+        else:
+            solve_ms_samples = [s["phases"]["warmed_solve"]["ms"] for s in samples]
+            summary_rows.append(
+                {
+                    **first,
+                    **measured_vram,
+                    "warmed_solve_ms_samples": solve_ms_samples,
+                    "warmed_solve_ms_median": statistics.median(solve_ms_samples),
+                    "warmed_solve_ms_min": min(solve_ms_samples),
+                    "warmed_solve_ms_max": max(solve_ms_samples),
+                }
+            )
+    return summary_rows
+
+
 def stageGpuAudit(args: argparse.Namespace) -> None:
     """CUDA-only stage: parity/transfer audit, Python probe, lifecycle check, FV-01/FV-02."""
     out = Path(args.out).resolve()
@@ -424,46 +689,8 @@ def stageGpuAudit(args: argparse.Namespace) -> None:
     scratch_dir = out / "audit_scratch"
     scratch_dir.mkdir(parents=True, exist_ok=True)
 
-    verify_runs = []
-    for run_idx in range(3):
-        res, vram = runCmd(
-            [str(audit_bin), "--verify-device", str(anchor_dir), str(scratch_dir)],
-            sample_vram=True,
-        )
-        rows = parseJsonLines(res.stdout)
-        verify_runs.append({"run": run_idx, "vram": vram, "rows": rows})
-
-    # Aggregate 3 launches per workload id.
-    by_id: dict[str, list[dict[str, Any]]] = {}
-    for run in verify_runs:
-        for row in run["rows"]:
-            by_id.setdefault(row["id"], []).append(row)
-    summary_rows = []
-    for wid, samples in by_id.items():
-        first = samples[0]
-        if first["type"] == "pf_audit":
-            step_ms_samples = [s["step_ms"] for s in samples]
-            summary_rows.append(
-                {
-                    **first,
-                    "step_ms_samples": step_ms_samples,
-                    "step_ms_median": statistics.median(step_ms_samples),
-                    "step_ms_min": min(step_ms_samples),
-                    "step_ms_max": max(step_ms_samples),
-                    "mcells_per_s_median": statistics.median([s["mcells_per_s"] for s in samples]),
-                }
-            )
-        else:
-            solve_ms_samples = [s["phases"]["warmed_solve"]["ms"] for s in samples]
-            summary_rows.append(
-                {
-                    **first,
-                    "warmed_solve_ms_samples": solve_ms_samples,
-                    "warmed_solve_ms_median": statistics.median(solve_ms_samples),
-                    "warmed_solve_ms_min": min(solve_ms_samples),
-                    "warmed_solve_ms_max": max(solve_ms_samples),
-                }
-            )
+    verify_runs = runVerifyDeviceWorkloads(audit_bin, anchor_dir, scratch_dir)
+    summary_rows = summarizeVerifyRuns(verify_runs)
 
     # Lifecycle check with external VRAM sampling.
     lc_before = queryGpu()
@@ -491,20 +718,31 @@ def stageGpuAudit(args: argparse.Namespace) -> None:
         if h["exit_code"] == 0 and d["exit_code"] == 0 and h.get("vti_rel") and d.get("vti_rel"):
             hv = parseVtiArray(out / h["vti_rel"], "T")
             dv = parseVtiArray(out / d["vti_rel"], "T")
+            if not hv or len(hv) != len(dv) or not all(map(math.isfinite, hv + dv)):
+                raise RuntimeError(f"{case}: invalid Host/Device temperature arrays")
             max_abs = max(abs(a - b) for a, b in zip(hv, dv))
             scale = max(max(abs(a) for a in hv), 1.0)
             comp["linf_abs"] = max_abs
             comp["linf_rel"] = max_abs / scale
             comp["host_metrics"] = h.get("final_metrics", {}).get("heat")
             comp["device_metrics"] = d.get("final_metrics", {}).get("heat")
+        if not 0 <= comp.get("linf_rel", math.inf) <= 1e-10:
+            raise RuntimeError(f"{case}: missing or mismatched Host/Device temperatures")
         fv_compare[case] = comp
+
+    problems = fvExpectationProblems(fv_host, fv_device) + validatePythonProbe(py_probe)
+    if problems:
+        raise RuntimeError("; ".join(problems))
 
     writeJson(
         out / "gpu_audit.json",
         {
             "gpu_at_start": lc_before,
             "verify_summary": summary_rows,
-            "verify_vram_runs": [r["vram"] for r in verify_runs],
+            "verify_vram_runs": [
+                {"id": r["id"], "run": r["run"], "vram": r["vram"]}
+                for r in verify_runs
+            ],
             "lifecycle": {
                 "before": lc_before,
                 "after": lc_after,
@@ -517,6 +755,12 @@ def stageGpuAudit(args: argparse.Namespace) -> None:
         },
     )
     print(f"GPU audit complete: {len(summary_rows)} workloads, {len(lifecycle_rows)} lifecycle samples, python={py_probe['status']}.")
+    problems = validatePythonProbe(py_probe) + fvExpectationProblems(fv_host, fv_device)
+    if problems:
+        raise RuntimeError(
+            "gpu-audit expectation violations (evidence retained in gpu_audit.json): "
+            + "; ".join(problems)
+        )
 
 
 def parseM2Output(stdout: str) -> dict[str, Any]:
@@ -634,6 +878,7 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
         if failed_reason is not None:
             results["m2"][cid] = {
                 "status": "capacity_limited_runtime" if "memory" in failed_reason.lower() or "alloc" in failed_reason.lower() else "failed",
+                "launches": len(launches),
                 "reason": failed_reason,
                 "preflight": est,
                 "vram_runs": vrams,
@@ -644,6 +889,7 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
             step_ms = (statistics.median(secs) / steps) * 1000.0
             results["m2"][cid] = {
                 "status": "ok",
+                "launches": len(launches),
                 "grid": [nx, ny, nz],
                 "steps_per_sample": steps,
                 "preflight": est,
@@ -701,6 +947,7 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
                             lyapunov_rel_err = float(v)
         results["fg"][cid] = {
             "status": "ok",
+            "launches": len(launches),
             "grid": [nx, ny, nz],
             "mem": parsed_mem,
             "sec_per_step_samples": parsed_secs,
@@ -728,6 +975,7 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
         last = runs[0]["samples"][-1]
         results["m4"][cid] = {
             "status": "ok",
+            "launches": len(runs),
             "grid": [nx, ny, nz],
             "sec_samples": all_secs,
             "sec_median": statistics.median(all_secs),
@@ -762,6 +1010,7 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
         last = runs[0]["samples"][-1]
         results["m5"][cid] = {
             "status": "ok",
+            "launches": len(runs),
             "grid": [nx, ny, nz],
             "fft_kind": kind,
             "sec_samples": all_secs,
@@ -788,6 +1037,8 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
         res, vram = runCmd([str(p4_bin), *extra], check=False, sample_vram=True, timeout=600)
         (out / f"p4_device_{key}.log").write_text(res.stdout + "\n" + res.stderr, encoding="utf-8")
         results["p4"][key] = {
+            "status": "ok" if res.returncode == 0 else "failed",
+            "launches": 1,
             "exit_code": res.returncode,
             "vram": vram,
             "lines": len(res.stdout.splitlines()),
@@ -799,13 +1050,9 @@ def stageGpuWorkers(args: argparse.Namespace) -> None:
     print("GPU workers complete.")
 
 
-def stageGpuCapacity(args: argparse.Namespace) -> None:
-    """CUDA-only stage: map actual T400 capacity limits cleanly per model."""
-    out = Path(args.out).resolve()
-    cuda_build = Path(args.cuda_build).resolve()
-    audit_bin = cuda_build / "tests" / "bench_p3_gpu_audit"
-
-    progressions = {
+def capacityGrids():
+    """Return the common execution and merge inventory."""
+    return {
         "ch": {
             "2d": [
                 (256, 256, 1), (512, 512, 1), (1024, 1024, 1),
@@ -838,8 +1085,12 @@ def stageGpuCapacity(args: argparse.Namespace) -> None:
         },
     }
 
+def stageGpuCapacity(args: argparse.Namespace) -> None:
+    """CUDA-only stage: map actual T400 capacity limits cleanly per model."""
+    out = Path(args.out).resolve()
+    audit_bin = Path(args.cuda_build).resolve() / "tests" / "bench_p3_gpu_audit"
     rows = []
-    for model_key, dims in progressions.items():
+    for model_key, dims in capacityGrids().items():
         for dim_name, grids in dims.items():
             stopped = False
             stop_reason = None
@@ -902,20 +1153,453 @@ def stageGpuCapacity(args: argparse.Namespace) -> None:
 
 def bestHostRow(rows: list[dict[str, Any]], key: str = "medianSec") -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Return (np=1 row, fastest row) from a P2 Host scaling rows list."""
+
     np1 = next((r for r in rows if r.get("np") == 1), None)
     best = min(rows, key=lambda r: r[key]) if rows else None
     return np1, best
 
 
+def _isFiniteNumber(value: Any) -> bool:
+    """Return True for finite ints/floats (bools excluded)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _finiteWalk(obj: Any, path: str) -> None:
+    """Raise on any non-finite float anywhere in a JSON-like object."""
+    if isinstance(obj, bool):
+        return
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise RuntimeError(f"non-finite float at {path}: {obj!r}")
+    elif isinstance(obj, list):
+        for index, value in enumerate(obj):
+            _finiteWalk(value, f"{path}[{index}]")
+    elif isinstance(obj, dict):
+        for key, value in obj.items():
+            _finiteWalk(value, f"{path}.{key}")
+
+
+def validateWorkers(workers: Any) -> None:
+    """Reject malformed worker JSON; enforce exact inventory and launch counts."""
+    if not isinstance(workers, dict):
+        raise RuntimeError("gpu_workers.json: top level must be an object")
+    if set(workers) != set(EXPECTED_WORKER_INVENTORY):
+        raise RuntimeError(
+            f"gpu_workers.json: families {sorted(workers)} != expected {sorted(EXPECTED_WORKER_INVENTORY)}"
+        )
+    problems = []
+    for family, expected_ids in EXPECTED_WORKER_INVENTORY.items():
+        cases = workers[family]
+        if not isinstance(cases, dict):
+            problems.append(f"{family}: not an object")
+            continue
+        if set(cases) != set(expected_ids):
+            problems.append(f"{family}: ids {sorted(cases)} != expected {sorted(expected_ids)}")
+        for cid, entry in cases.items():
+            where = f"{family}.{cid}"
+            if not isinstance(entry, dict):
+                problems.append(f"{where}: entry is not an object")
+                continue
+            status = entry.get("status")
+            if not isinstance(status, str):
+                problems.append(f"{where}: missing string status")
+                continue
+            if family == "p4":
+                if not _isFiniteNumber(entry.get("exit_code")) or not isinstance(entry.get("exit_code"), int):
+                    problems.append(f"{where}: missing integer exit_code")
+                continue
+            if status != "ok":
+                continue
+            if entry.get("launches") != LAUNCHES_PER_WORKER:
+                problems.append(
+                    f"{where}: ok entry has launches={entry.get('launches')!r}, "
+                    f"expected {LAUNCHES_PER_WORKER}"
+                )
+            grid = entry.get("grid")
+            if not (
+                isinstance(grid, list)
+                and len(grid) == 3
+                and all(isinstance(g, int) and not isinstance(g, bool) for g in grid)
+            ):
+                problems.append(f"{where}: grid must be 3 integers")
+            sample_key = {"m2": "sec_samples", "fg": "sec_per_step_samples", "m4": "sec_samples", "m5": "sec_samples"}[family]
+            samples = entry.get(sample_key)
+            if not (isinstance(samples, list) and samples and all(_isFiniteNumber(s) for s in samples)):
+                problems.append(f"{where}: {sample_key} must be a non-empty array of finite numbers")
+            if family == "m2" and isinstance(samples, list) and len(samples) != LAUNCHES_PER_WORKER:
+                problems.append(f"{where}: sec_samples must hold exactly {LAUNCHES_PER_WORKER} per-launch values")
+    if problems:
+        raise RuntimeError("gpu_workers.json validation failed: " + "; ".join(problems))
+
+
+def validatePythonProbe(probe: Any) -> list[str]:
+    """Return problems with the Python Device probe success/refusal contract."""
+    if not isinstance(probe, dict):
+        return ["python_probe: not an object"]
+    if probe.get("status") != "ok":
+        return [f"python_probe: status={probe.get('status')!r}, expected 'ok'"]
+    problems = []
+    if probe.get("execution") != "device":
+        problems.append(f"python_probe: execution={probe.get('execution')!r}, expected 'device'")
+    if probe.get("field_refused") is not True:
+        problems.append("python_probe: field(0) was not refused on Device")
+    for key in ("init_ms", "upload_ms", "warmed_step_ms", "snapshot_ms", "gather_ms"):
+        if not _isFiniteNumber(probe.get(key)):
+            problems.append(f"python_probe: {key} is not a finite number")
+    return problems
+
+
+def fvExpectationProblems(fv_host: Any, fv_device: Any) -> list[str]:
+    """Enforce Host success and Device support/refusal expectations per FV case."""
+    problems = []
+    for case in FV_CASES:
+        host = fv_host.get(case) if isinstance(fv_host, dict) else None
+        device = fv_device.get(case) if isinstance(fv_device, dict) else None
+        if not isinstance(host, dict) or not isinstance(device, dict):
+            problems.append(f"{case}: missing Host or Device entry")
+            continue
+        if (host.get("exit_code") != 0 or host.get("manifest_execution") != "host"
+                or host.get("manifest_status") != "completed"):
+            problems.append(f"{case}: Host baseline failed (exit={host.get('exit_code')!r})")
+        expected = FV_DEVICE_EXPECTATION[case]
+        exit_code = device.get("exit_code")
+        status = device.get("manifest_status")
+        execution = device.get("manifest_execution")
+        if expected == "supported":
+            if not (exit_code == 0 and status == "completed" and execution == "device"):
+                problems.append(
+                    f"{case}: Device conduction must complete as device "
+                    f"(exit={exit_code!r}, status={status!r}, execution={execution!r})"
+                )
+        else:
+            refused = exit_code == 2 and "host-only" in (
+                device.get("stderr_tail", "") + device.get("stdout_tail", "")
+            ).lower()
+            if not refused:
+                problems.append(
+                    f"{case}: Device boundary_evolution must refuse explicitly "
+                    f"(exit={exit_code!r}, status={status!r}, execution={execution!r})"
+                )
+    return problems
+
+
+def vramProblems(vram: Any, where: str) -> list[str]:
+    """Validate finite, honestly labeled shared-device VRAM evidence."""
+    if not isinstance(vram, dict):
+        return [f"{where}: VRAM summary is not an object"]
+    problems = []
+    for key in (
+        "before_used_mib",
+        "before_free_mib",
+        "peak_used_mib",
+        "min_free_mib",
+        "peak_delta_mib",
+        "samples",
+        "interval_s",
+    ):
+        if not _isFiniteNumber(vram.get(key)):
+            problems.append(f"{where}: {key} is not a finite number")
+    if (
+        vram.get("scope") != "device_wide_shared"
+        or vram.get("process_attributed") is not False
+    ):
+        problems.append(
+            f"{where}: VRAM must be labeled device_wide_shared and not process-attributed"
+        )
+    return problems
+
+
+def validateAudit(audit: Any) -> list[str]:
+    """Validate audit structure, ordered ids, launch samples, and per-case VRAM."""
+    if not isinstance(audit, dict):
+        raise RuntimeError("gpu_audit.json: top level must be an object")
+    problems = []
+    for key in (
+        "gpu_at_start",
+        "verify_summary",
+        "verify_vram_runs",
+        "lifecycle",
+        "python_probe",
+        "fv_device",
+        "fv_compare",
+    ):
+        if key not in audit:
+            problems.append(f"gpu_audit.json: missing key {key!r}")
+    if problems:
+        return problems
+    rows = audit["verify_summary"]
+    if not isinstance(rows, list):
+        return ["gpu_audit.json: verify_summary is not an array"]
+    ids = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            problems.append(f"verify_summary[{index}]: malformed row")
+            continue
+        ids.append(row["id"])
+        samples = row.get("step_ms_samples")
+        if samples is None:
+            samples = row.get("warmed_solve_ms_samples")
+        if not (
+            isinstance(samples, list)
+            and len(samples) == LAUNCHES_PER_WORKER
+            and all(_isFiniteNumber(s) for s in samples)
+        ):
+            problems.append(
+                f"verify_summary {row['id']}: expected {LAUNCHES_PER_WORKER} finite launch samples"
+            )
+        vram_runs = row.get("vram_runs")
+        if not isinstance(vram_runs, list) or len(vram_runs) != LAUNCHES_PER_WORKER:
+            problems.append(
+                f"verify_summary {row['id']}: expected {LAUNCHES_PER_WORKER} per-launch VRAM summaries"
+            )
+        else:
+            for run_idx, vram in enumerate(vram_runs):
+                problems.extend(
+                    vramProblems(vram, f"verify_summary {row['id']} vram_runs[{run_idx}]")
+                )
+        for key in ("vram_peak_mib", "vram_min_free_mib", "vram_before_free_mib"):
+            if not _isFiniteNumber(row.get(key)):
+                problems.append(f"verify_summary {row['id']}: {key} is not finite")
+    if tuple(ids) != EXPECTED_AUDIT_WORKLOAD_IDS:
+        problems.append(
+            f"verify_summary ids/order {ids} != expected {list(EXPECTED_AUDIT_WORKLOAD_IDS)}"
+        )
+
+    expected_launches = [
+        (wid, run_idx)
+        for wid in EXPECTED_AUDIT_WORKLOAD_IDS
+        for run_idx in range(LAUNCHES_PER_WORKER)
+    ]
+    raw_runs = audit["verify_vram_runs"]
+    if not isinstance(raw_runs, list):
+        problems.append("gpu_audit.json: verify_vram_runs is not an array")
+    else:
+        actual_launches = []
+        for index, entry in enumerate(raw_runs):
+            if not isinstance(entry, dict):
+                problems.append(f"verify_vram_runs[{index}]: malformed entry")
+                continue
+            wid = entry.get("id")
+            run_idx = entry.get("run")
+            if (
+                not isinstance(wid, str)
+                or not isinstance(run_idx, int)
+                or isinstance(run_idx, bool)
+            ):
+                problems.append(f"verify_vram_runs[{index}]: invalid id/run")
+                continue
+            actual_launches.append((wid, run_idx))
+            problems.extend(
+                vramProblems(entry.get("vram"), f"verify_vram_runs[{index}].vram")
+            )
+        if actual_launches != expected_launches:
+            problems.append(
+                "verify_vram_runs id/run order does not match the expected "
+                "per-workload 2D-before-3D launches"
+            )
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            expected_vram = [
+                entry.get("vram")
+                for entry in raw_runs
+                if isinstance(entry, dict) and entry.get("id") == row.get("id")
+            ]
+            if row.get("vram_runs") != expected_vram:
+                problems.append(
+                    f"verify_summary {row.get('id')}: vram_runs do not match raw per-launch evidence"
+                )
+    problems.extend(validatePythonProbe(audit["python_probe"]))
+    return problems
+
+
+def parseCtestLog(path: Path) -> dict[str, Any]:
+    """Extract pass/fail totals and wall time from a CTest output log."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    entry: dict[str, Any] = {"log": path.name}
+    summary = re.search(r"(\d+)% tests passed, (\d+) tests failed out of (\d+)", text)
+    if summary:
+        total = int(summary.group(3))
+        failed = int(summary.group(2))
+        entry["passed"] = total - failed
+        entry["failed"] = failed
+        entry["total"] = total
+        names = re.findall(r"Test\s+#\d+:\s+(\S+)\s+\.+\s+Passed\b", text)
+        entry["passed_names"] = sorted(names)
+        entry["all_passed"] = failed == 0 and total > 0 and len(set(names)) == total
+    else:
+        entry["all_passed"] = None
+        entry["note"] = "no CTest summary line found in log"
+    wall = re.search(r"Total Test time \(real\) =\s*([0-9.]+) sec", text)
+    if wall:
+        entry["total_time_sec"] = float(wall.group(1))
+    return entry
+
+
+def loadCtestEvidence(out: Path) -> dict[str, Any]:
+    """Retain the CTest inventory and any ctest_*.log run results."""
+    inventory = readJson(out / "ctest_inventory.json")
+    tests = inventory.get("tests") if isinstance(inventory, dict) else None
+    if not isinstance(tests, list):
+        raise RuntimeError("ctest_inventory.json: missing 'tests' array")
+    label_counts: dict[str, int] = {}
+    names = []
+    for index, test in enumerate(tests):
+        if not isinstance(test, dict) or not isinstance(test.get("name"), str):
+            raise RuntimeError(f"ctest_inventory.json: malformed test entry at index {index}")
+        names.append(test["name"])
+        properties = test.get("properties")
+        if isinstance(properties, list):
+            for prop in properties:
+                if isinstance(prop, dict) and prop.get("name") == "LABELS":
+                    values = prop.get("value")
+                    if isinstance(values, list):
+                        for label in values:
+                            key = str(label)
+                            label_counts[key] = label_counts.get(key, 0) + 1
+    runs = [parseCtestLog(log) for log in sorted(out.glob("ctest_*.log"))]
+    all_passed = None
+    expected = {"eq.boundary_subset"}
+    for test in tests:
+        for prop in test.get("properties", []):
+            if prop.get("name") == "LABELS" and "gpu" in prop.get("value", []):
+                expected.add(test["name"])
+    passed = {name for run in runs for name in run.get("passed_names", [])}
+    all_passed = bool(runs) and all(run.get("all_passed") is True for run in runs)
+    if not all_passed or len(expected) < 2 or not expected <= passed:
+        raise RuntimeError(f"failed, skipped or missing CUDA CTests: {sorted(expected - passed)}")
+    return {
+        "inventory": {
+            "file": "ctest_inventory.json",
+            "total_tests": len(names),
+            "label_counts": dict(sorted(label_counts.items())),
+            "test_names": sorted(names),
+        },
+        "runs": runs,
+        "runs_all_passed": all_passed,
+    }
+
+
+def gitProvenance() -> dict[str, Any]:
+    """Capture repo HEAD/dirty state for merge provenance (honest nulls on failure)."""
+
+    def git(*argv: str) -> str | None:
+        try:
+            res = subprocess.run(
+                ["git", *argv], capture_output=True, text=True, cwd=REPO_ROOT, timeout=30
+            )
+        except Exception:
+            return None
+        return res.stdout.strip() if res.returncode == 0 else None
+
+    head = git("rev-parse", "--short", "HEAD")
+    status = git("status", "--porcelain")
+    return {
+        "script": "scripts/bench_p3_gpu.py",
+        "repo_head": head,
+        "repo_dirty": (status != "") if status is not None else None,
+    }
+
+
+def sha256File(path: Path) -> str:
+    """Return the SHA-256 of a stage file for provenance."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def computeWorstErrors(
+    audit: dict[str, Any],
+    workers: dict[str, Any],
+    host_vs_gpu: list[dict[str, Any]],
+    fv_compare: Any,
+) -> dict[str, Any]:
+    """Reduce all parity errors to per-family worst (maximum) values."""
+    worst: dict[str, float] = {}
+
+    def consider(key: str, value: Any) -> None:
+        if _isFiniteNumber(value):
+            if key not in worst or float(value) > worst[key]:
+                worst[key] = float(value)
+
+    for row in audit.get("verify_summary", []):
+        if isinstance(row, dict):
+            consider("audit_worst_linf", row.get("worst_linf"))
+            consider("audit_worst_rel_energy_diff", row.get("rel_energy_diff"))
+            consider("audit_worst_rel_eff_diff", row.get("rel_eff_diff"))
+            consider("audit_worst_rel_mass0_diff", row.get("rel_mass0_diff"))
+    for entry in workers.get("fg", {}).values():
+        if isinstance(entry, dict) and entry.get("status") == "ok":
+            consider("fg_worst_max_field_err", entry.get("max_field_err"))
+            consider("fg_worst_lyapunov_rel_err", entry.get("lyapunov_rel_err"))
+    for entry in workers.get("m5", {}).values():
+        if isinstance(entry, dict) and entry.get("status") == "ok":
+            consider("m5_worst_max_rel_err", entry.get("max_rel_err"))
+    for row in host_vs_gpu:
+        family = row.get("family")
+        if family == "phase_field_m2":
+            consider("m2_worst_rel_energy_diff", row.get("rel_energy_diff"))
+        elif family == "fission_gas":
+            consider("fg_worst_max_field_err_vs_host", row.get("max_field_err"))
+            consider("fg_worst_lyapunov_rel_err_vs_host", row.get("rel_energy_diff"))
+        elif family == "thermal_m4":
+            consider("m4_worst_rel_effective_diff", row.get("rel_effective_diff"))
+        elif family == "mechanics_m5":
+            consider("m5_worst_max_rel_err_vs_host", row.get("max_rel_err"))
+    if isinstance(fv_compare, dict):
+        for comp in fv_compare.values():
+            if isinstance(comp, dict):
+                consider("fv_worst_linf_rel", comp.get("linf_rel"))
+                consider("fv_worst_linf_abs", comp.get("linf_abs"))
+    return worst
+
+
+
 def stageMerge(args: argparse.Namespace) -> None:
-    """Merge raw P3 JSONs and P2 Host references into a path-free tracked JSON."""
+    """Merge raw P3 JSONs and P2 Host references into a path-free tracked JSON.
+
+    Rejects missing stages, malformed stage JSON, inventory/launch-count
+    violations, non-finite values, and Python/FV expectation violations.
+    """
     out = Path(args.out).resolve()
     json_out = Path(args.json_out).resolve()
 
+    missing = [name for name in REQUIRED_STAGE_FILES if not (out / name).is_file()]
+    if missing:
+        raise RuntimeError(f"merge refused: missing stage files in {out}: {', '.join(missing)}")
+
     env_audit = (out / "env_audit.txt").read_text(encoding="utf-8") if (out / "env_audit.txt").exists() else ""
+    host_anchors = readJson(out / "host_anchors.json")
     audit = readJson(out / "gpu_audit.json")
     workers = readJson(out / "gpu_workers.json")
     capacity = readJson(out / "gpu_capacity.json")
+
+    for name, obj in (
+        ("host_anchors", host_anchors),
+        ("gpu_audit", audit),
+        ("gpu_workers", workers),
+        ("gpu_capacity", capacity),
+    ):
+        if not isinstance(obj, dict):
+            raise RuntimeError(f"{name}.json: top level must be an object")
+        _finiteWalk(obj, name)
+    candidate = host_anchors.get("candidate")
+    digest = sha256File(out / "host_anchors.json")
+    for stage in (audit, workers, capacity):
+        if not candidate or stage.get("candidate") != candidate or stage.get("anchorRecord") != digest:
+            raise RuntimeError("stage revision or Host anchor record mismatch")
+    expected = [(m, dim, list(grid)) for m, dims in capacityGrids().items()
+                for dim, grids in dims.items() for grid in grids]
+    actual = [(row["model"], row["dim"], row["grid"]) for row in capacity.get("rows", [])]
+    if actual != expected or any(row["status"] not in
+            {"ok", "capacity_limited_preflight", "skipped_after_limit"} for row in capacity["rows"]):
+        raise RuntimeError("incomplete or failed GPU capacity sweep")
+    workers.pop("candidate")
+    workers.pop("anchorRecord")
+    validateWorkers(workers)
+    problems = validateAudit(audit)
+    problems += fvExpectationProblems(host_anchors.get("fv_host"), audit.get("fv_device"))
+    if problems:
+        raise RuntimeError("merge refused: " + "; ".join(problems))
+    ctest = loadCtestEvidence(out)
 
     # Normalize M2 step_ms_median / mcells_per_s using test_m2_strong_scale.cxx
     # constants (kSteps = 40 in 2D, kVolumeSteps = 2 in 3D) without re-running.
@@ -952,9 +1636,11 @@ def stageMerge(args: argparse.Namespace) -> None:
     p2_path = REPO_ROOT / "docs" / "p2_host_scaling.json"
     host_vs_gpu: list[dict[str, Any]] = []
     p2_rev = None
+    p2_meta: dict[str, Any] = {}
     if p2_path.exists():
         p2 = readJson(p2_path)
-        p2_rev = p2.get("meta", {}).get("gitCommit") or p2.get("meta", {}).get("git_commit")
+        p2_meta = p2.get("meta") if isinstance(p2.get("meta"), dict) else {}
+        p2_rev = p2_meta.get("revision") or p2_meta.get("gitCommit") or p2_meta.get("git_commit")
         m2_lookup = {**p2.get("m2", {}), **p2.get("m2Large", {})}
         for cid, w in workers.get("m2", {}).items():
             if w.get("status") != "ok" or cid not in m2_lookup:
@@ -1057,11 +1743,24 @@ def stageMerge(args: argparse.Namespace) -> None:
                 "vram_peak_mib": w.get("vram_peak_mib"),
             })
 
+    generated_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    worst_errors = computeWorstErrors(audit, workers, host_vs_gpu, audit.get("fv_compare"))
+    provenance = {
+        **gitProvenance(),
+        "generated_utc": generated_utc,
+        "p2_host_reference": {
+            "file": "docs/p2_host_scaling.json",
+            "revision": p2_rev,
+            "dirty": p2_meta.get("dirty"),
+            "createdUtc": p2_meta.get("createdUtc"),
+        },
+        "stage_sha256": {name: sha256File(out / name) for name in REQUIRED_STAGE_FILES},
+    }
     merged = sanitizeObj(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "phase": "P3",
-            "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "generated_utc": generated_utc,
             "device": audit["gpu_at_start"],
             "env_summary": {
                 "cuda_release": next((l.strip() for l in env_audit.splitlines() if "Cuda compilation tools" in l), ""),
@@ -1070,6 +1769,22 @@ def stageMerge(args: argparse.Namespace) -> None:
                 "no_fftw_linked": "NO_FFTW_LINKED" in env_audit,
                 "kokkos_rpath_override": "kokkos-4.7.04-42hosrl" in env_audit,
             },
+            "vram_sampling": {
+                "scope": "device_wide_shared",
+                "process_attributed": False,
+                "note": VRAM_SAMPLING_NOTE,
+            },
+            "validation": {
+                "worker_inventory": "exact",
+                "launches_per_ok_worker": LAUNCHES_PER_WORKER,
+                "audit_workload_count": len(EXPECTED_AUDIT_WORKLOAD_IDS),
+                "fv_device_expectations": dict(FV_DEVICE_EXPECTATION),
+                "python_probe": "ok",
+                "finite_values_enforced": True,
+            },
+            "worst_errors": worst_errors,
+            "ctest": ctest,
+            "provenance": provenance,
             "audit": audit,
             "workers": workers,
             "capacity": capacity,
@@ -1077,6 +1792,7 @@ def stageMerge(args: argparse.Namespace) -> None:
             "p2_host_reference_revision": p2_rev,
         }
     )
+    _finiteWalk(merged, "merged")
     writeJson(json_out, merged)
     print(f"Merged P3 JSON written to {json_out} ({len(host_vs_gpu)} Host-vs-GPU comparisons)")
 

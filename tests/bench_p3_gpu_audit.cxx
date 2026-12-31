@@ -91,12 +91,58 @@ TransferDelta diffTransfers(const alouette::FieldTransfers& before,
 }
 
 /**
+ * \brief Throw unless `value` is finite.
+ * \param value Value to check.
+ * \param what  Human-readable metric name for the error message.
+ */
+void requireFinite(double value, const std::string& what) {
+  if (!std::isfinite(value)) {
+    throw std::runtime_error("non-finite metric: " + what);
+  }
+}
+
+/**
+ * \brief Check that every element of a buffer is finite.
+ * \param d First element.
+ * \param n Element count.
+ * \return True when all `n` elements are finite.
+ */
+bool allFinite(const double* d, std::size_t n) {
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!std::isfinite(d[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * \brief Enforce a justified parity bound, failing closed on non-finite values.
+ * \param value Measured parity metric.
+ * \param bound Justified upper bound (inclusive).
+ * \param what  Human-readable metric name for the error message.
+ *
+ * The comparison is written as `!(value <= bound)` so a NaN metric fails the
+ * check instead of passing silently.
+ */
+void requireWithin(double value, double bound, const std::string& what) {
+  requireFinite(value, what);
+  if (!(value <= bound)) {
+    std::ostringstream os;
+    os << std::setprecision(17) << what << " = " << value
+       << " exceeds justified bound " << bound;
+    throw std::runtime_error(os.str());
+  }
+}
+
+/**
  * \brief Format a `TransferDelta` and fenced duration as a JSON object string.
  * \param ms    Elapsed wall time in milliseconds.
  * \param delta Explicit `Field` transfer counter delta.
  * \return JSON object fragment.
  */
 std::string formatPhaseJson(double ms, const TransferDelta& delta) {
+  requireFinite(ms, "phase duration ms");
   std::ostringstream os;
   os << std::setprecision(9)
      << "{\"ms\":" << ms
@@ -249,6 +295,10 @@ void writeRawField(const fs::path& path, const alouette::Field<double>& f) {
   if (!out) {
     throw std::runtime_error("cannot open for write: " + path.string());
   }
+  if (!allFinite(f.hostData(), f.size())) {
+    throw std::runtime_error("refusing to write non-finite anchor field: " +
+                             path.string());
+  }
   const std::streamsize bytes =
       static_cast<std::streamsize>(f.size() * sizeof(double));
   out.write(reinterpret_cast<const char*>(f.hostData()), bytes);
@@ -279,6 +329,9 @@ std::vector<double> readRawField(const fs::path& path, std::size_t count) {
   if (!in) {
     throw std::runtime_error("short read: " + path.string());
   }
+  if (!allFinite(data.data(), count)) {
+    throw std::runtime_error("non-finite value in anchor field: " + path.string());
+  }
   return data;
 }
 
@@ -292,18 +345,30 @@ double fieldIntegralHost(const alouette::Field<double>& f, double dv) {
   const double* d = f.hostData();
   double s = 0.0;
   for (std::size_t i = 0; i < f.size(); ++i) {
+    if (!std::isfinite(d[i])) {
+      throw std::runtime_error("non-finite element in field integral");
+    }
     s += d[i];
   }
-  return s * dv;
+  const double total = s * dv;
+  requireFinite(total, "field integral");
+  return total;
 }
 
 /**
  * \brief Compute worst `L_inf` absolute difference between two buffers.
  * \param a First buffer.
  * \param b Second buffer.
- * \return Maximum `|a[i] - b[i]|`.
+ * \return Maximum `|a[i] - b[i]|`, or NaN when any input element is
+ *         non-finite (so `!(metric <= bound)` verdicts fail closed;
+ *         `std::max` would otherwise silently ignore NaN).
  */
 double maxAbsDiff(const double* a, const double* b, std::size_t n) {
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!std::isfinite(a[i]) || !std::isfinite(b[i])) {
+      return std::numeric_limits<double>::quiet_NaN();
+    }
+  }
   double worst = 0.0;
   for (std::size_t i = 0; i < n; ++i) {
     worst = std::max(worst, std::abs(a[i] - b[i]));
@@ -323,6 +388,7 @@ void writeScalars(const fs::path& path,
     throw std::runtime_error("cannot open scalar anchor: " + path.string());
   }
   for (const auto& [k, v] : values) {
+    requireFinite(v, "anchor scalar " + k);
     out << k << " " << std::hexfloat << v << "\n";
   }
 }
@@ -345,6 +411,9 @@ std::vector<std::pair<std::string, double>> readScalars(const fs::path& path) {
     const double val = std::strtod(tok.c_str(), &end);
     if (end == tok.c_str() || *end != '\0') {
       throw std::runtime_error("invalid scalar token in " + path.string());
+    }
+    if (!std::isfinite(val)) {
+      throw std::runtime_error("non-finite scalar token in " + path.string());
     }
     out.emplace_back(std::move(key), val);
   }
@@ -393,6 +462,216 @@ std::vector<HomSpec> homWorkloads() {
       {"mechanics_128x128", "mechanics", 128, false},
       {"mechanics_64x64x64", "mechanics", 64, true},
   };
+}
+
+/// Case-specific justified parity bounds for one phase-field workload.
+struct PfBounds {
+  const char* id;
+  double field_linf;      ///< Absolute L_inf vs Host anchor, all fields.
+  double rel_energy;      ///< Relative final-energy parity vs Host anchor.
+  double rel_mass0;       ///< Relative field-0 mass parity vs Host anchor.
+  double mass_drift;      ///< Relative field-0 mass drift vs init; 0 disables.
+  double rel_mass_extra;  ///< Relative fg field-3/4 mass parity vs Host anchor.
+};
+
+/// Justified per-case phase-field parity bounds (one row per pinned workload;
+/// `pfBoundsFor` throws on any unregistered id, so new cases must register
+/// justified bounds before they can run).
+///
+/// Rationale: each row notes its case's observed Host/Device maxima from the
+/// recorded T400 anchors (docs/p3_single_gpu.json), in the order field_linf /
+/// rel_energy / rel_mass0 / mass_drift / rel_mass_extra; the largest observed
+/// values are worst_linf 6.7e-16, rel_energy_diff 1.9e-16, rel_mass0_diff
+/// 1.8e-16, rel_mass_extra_diff 5.3e-16. Every bound sits ~3 orders of
+/// magnitude above its case's observed maximum, leaving headroom for
+/// platform-dependent reduction ordering.
+/// mass_drift is enforced only for ch (observed drift <= 1.7e-16). For ac and
+/// fg the recorded field-0 drifts are 4.6e-2 and 4.6e-2..6.9e-2, so a
+/// conservation bound does not apply to those models and is disabled (0);
+/// their mass parity vs the Host anchor is still enforced via rel_mass0.
+constexpr std::array<PfBounds, 6> kPfBounds{{
+    {"ch_256x256", 1e-12, 1e-12, 1e-12, 1e-12, 1e-12},      // 3.0e-16/0/1.0e-16/1.7e-16/0
+    {"ch_512x512", 1e-12, 1e-12, 1e-12, 1e-12, 1e-12},      // 2.4e-16/0/1.5e-16/6.4e-17/0
+    {"ch_128x128x128", 1e-12, 1e-12, 1e-12, 1e-12, 1e-12},  // 1.4e-16/0/1.8e-17/4.4e-17/0
+    {"ac_256x256", 1e-12, 1e-12, 1e-12, 0.0, 1e-12},        // 6.7e-16/0/0/4.6e-2/0
+    {"fg_128x128", 1e-12, 1e-12, 1e-12, 0.0, 1e-12},        // 3.9e-16/0/0/6.9e-2/5.2e-16
+    {"fg_64x64x64", 1e-12, 1e-12, 1e-12, 0.0, 1e-12},       // 4.4e-16/1.9e-16/1.7e-16/4.6e-2/0
+}};
+
+/**
+ * \brief Look up the justified parity bounds for a phase-field workload.
+ * \param id Workload id from `pfWorkloads()`.
+ * \return Matching `PfBounds` row.
+ * \throws std::runtime_error when no bounds are registered for `id`.
+ */
+const PfBounds& pfBoundsFor(const char* id) {
+  for (const auto& b : kPfBounds) {
+    if (std::strcmp(b.id, id) == 0) {
+      return b;
+    }
+  }
+  throw std::runtime_error("no justified parity bounds registered for workload: " +
+                           std::string(id));
+}
+
+/// Case-specific justified parity bounds for one homogenization workload.
+struct HomBounds {
+  const char* id;
+  double rel_eff;     ///< Relative effective-property parity vs Host anchor.
+  double field_linf;  ///< Absolute L_inf on gradient/strain fields vs anchor.
+  double residual;    ///< Absolute final solver residual.
+  int iter_slack;     ///< Allowed |dev_iters - host_iters|.
+};
+
+/// Per-case homogenization parity bounds, set above the recorded T400 anchor
+/// maxima (docs/p3_single_gpu.json; both cell types solve to residual tol
+/// kTol = 1e-10):
+/// - thermal: observed rel_eff_diff <= 1.8e-11 (bound 1e-8, ~580x), gradient
+///   worst_linf <= 2.2e-10 (bound 1e-6, ~4600x), residual <= 8.4e-11 (bound
+///   1e-9, 10x the solve tol), |dev_iters - host_iters| <= 5 with 79/83 Host
+///   vs 76/78 Device (iter_slack 8).
+/// - mechanics: observed rel_eff_diff <= 1.3e-13 (bound 1e-10, ~780x), strain
+///   worst_linf <= 4.0e-15 (bound 1e-8), residual <= 5.6e-11 (bound 1e-9),
+///   dev_iters == host_iters at 36/36 and 37/37 (iter_slack 4).
+constexpr std::array<HomBounds, 4> kHomBounds{{
+    {"thermal_128x128", 1e-8, 1e-6, 1e-9, 8},
+    {"thermal_64x64x64", 1e-8, 1e-6, 1e-9, 8},
+    {"mechanics_128x128", 1e-10, 1e-8, 1e-9, 4},
+    {"mechanics_64x64x64", 1e-10, 1e-8, 1e-9, 4},
+}};
+
+/**
+ * \brief Look up the justified parity bounds for a homogenization workload.
+ * \param id Workload id from `homWorkloads()`.
+ * \return Matching `HomBounds` row.
+ * \throws std::runtime_error when no bounds are registered for `id`.
+ */
+const HomBounds& homBoundsFor(const char* id) {
+  for (const auto& b : kHomBounds) {
+    if (std::strcmp(b.id, id) == 0) {
+      return b;
+    }
+  }
+  throw std::runtime_error("no justified parity bounds registered for workload: " +
+                           std::string(id));
+}
+
+/**
+ * \brief Negative controls proving the parity machinery fails closed.
+ * \param scratch_dir Writable directory for the anchor-guard probe files.
+ *
+ * Runs once per `--verify-device` launch, before any workload verdict:
+ * - perturbed control: a +1e-4 single-element perturbation must be detected
+ *   above every registered field bound (tightest 1e-12, loosest 1e-6), while
+ *   a +1e-15 roundoff-level perturbation must stay within the tightest bound
+ *   (the bounds are selective, not trivially failing);
+ * - NaN/Inf controls: non-finite elements must make `maxAbsDiff` non-finite
+ *   and `allFinite` false, so `!(metric <= bound)` verdicts fail closed;
+ * - verdict controls: `requireWithin` must reject NaN and over-bound values
+ *   and accept in-bound values;
+ * - input guards: `readScalars` must reject a `nan` token and
+ *   `readRawField` must reject a NaN payload, so corrupted anchors fail
+ *   loud at read time instead of silently passing parity.
+ *
+ * Results go to stderr only; the stdout JSON schema is unchanged.
+ * \throws std::runtime_error when any control is not detected.
+ */
+void runNegativeControls(const fs::path& scratch_dir) {
+  constexpr std::size_t kCtrlN = 64;
+  std::vector<double> a(kCtrlN, 0.25);
+  std::vector<double> b(kCtrlN, 0.25);
+
+  b[17] += 1e-4;
+  const double detected = maxAbsDiff(a.data(), b.data(), kCtrlN);
+  if (!std::isfinite(detected) || !(detected > 1e-8)) {
+    throw std::runtime_error(
+        "negative control FAILED: +1e-4 perturbation not detected by maxAbsDiff");
+  }
+  b[17] -= 1e-4;
+  b[17] += 1e-15;
+  const double roundoff = maxAbsDiff(a.data(), b.data(), kCtrlN);
+  if (!std::isfinite(roundoff) || !(roundoff <= 1e-12)) {
+    throw std::runtime_error(
+        "negative control FAILED: +1e-15 perturbation exceeds tightest bound");
+  }
+  b[17] -= 1e-15;
+
+  b[3] = std::numeric_limits<double>::quiet_NaN();
+  if (allFinite(b.data(), kCtrlN) ||
+      std::isfinite(maxAbsDiff(a.data(), b.data(), kCtrlN))) {
+    throw std::runtime_error("negative control FAILED: NaN payload not detected");
+  }
+  b[3] = 0.25;
+  b[5] = std::numeric_limits<double>::infinity();
+  if (allFinite(b.data(), kCtrlN) ||
+      std::isfinite(maxAbsDiff(a.data(), b.data(), kCtrlN))) {
+    throw std::runtime_error("negative control FAILED: +Inf payload not detected");
+  }
+  b[5] = 0.25;
+
+  bool nan_rejected = false;
+  try {
+    requireWithin(std::numeric_limits<double>::quiet_NaN(), 1e-12, "ctrl");
+  } catch (const std::exception&) {
+    nan_rejected = true;
+  }
+  bool over_rejected = false;
+  try {
+    requireWithin(2e-12, 1e-12, "ctrl");
+  } catch (const std::exception&) {
+    over_rejected = true;
+  }
+  if (!nan_rejected || !over_rejected) {
+    throw std::runtime_error("negative control FAILED: requireWithin verdict broken");
+  }
+  try {
+    requireWithin(5e-13, 1e-12, "ctrl");
+  } catch (const std::exception&) {
+    throw std::runtime_error(
+        "negative control FAILED: requireWithin rejected an in-bound value");
+  }
+
+  const fs::path bad_scalars = scratch_dir / "negative_control_scalars.txt";
+  {
+    std::ofstream out(bad_scalars, std::ios::trunc);
+    out << "final_energy nan\n";
+  }
+  bool scalars_rejected = false;
+  try {
+    readScalars(bad_scalars);
+  } catch (const std::exception&) {
+    scalars_rejected = true;
+  }
+  std::error_code ec;
+  fs::remove(bad_scalars, ec);
+  if (!scalars_rejected) {
+    throw std::runtime_error(
+        "negative control FAILED: readScalars accepted a nan token");
+  }
+
+  const fs::path bad_field = scratch_dir / "negative_control_field.bin";
+  {
+    std::vector<double> payload(kCtrlN, 0.25);
+    payload[9] = std::numeric_limits<double>::quiet_NaN();
+    std::ofstream out(bad_field, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(payload.data()),
+              static_cast<std::streamsize>(payload.size() * sizeof(double)));
+  }
+  bool field_rejected = false;
+  try {
+    readRawField(bad_field, kCtrlN);
+  } catch (const std::exception&) {
+    field_rejected = true;
+  }
+  fs::remove(bad_field, ec);
+  if (!field_rejected) {
+    throw std::runtime_error(
+        "negative control FAILED: readRawField accepted a NaN payload");
+  }
+
+  std::fprintf(stderr,
+               "negative controls passed: perturbed/NaN/Inf detection, verdict, "
+               "and anchor input guards verified\n");
 }
 
 /**
@@ -573,14 +852,33 @@ int runWriteAnchor(const fs::path& dir) {
  * \brief Verify Device execution, full-field parity, and explicit transfer accounting.
  * \param anchor_dir Directory written by `--write-anchor` on the Host build.
  * \param scratch_dir Temporary directory for checkpoint and VTI output probes.
+ * \param only_id   Optional workload id filter (empty = all workloads);
+ *                  an unknown id throws before any workload runs.
  * \return 0 on success.
  */
-int runVerifyDevice(const fs::path& anchor_dir, const fs::path& scratch_dir) {
+int runVerifyDevice(const fs::path& anchor_dir, const fs::path& scratch_dir,
+                    const std::string& only_id) {
   if (!alouette::deviceExecutionCompiled()) {
     throw std::runtime_error("--verify-device requires ALOUETTE_WITH_GPU=ON");
   }
+  if (!only_id.empty()) {
+    bool known = false;
+    for (const auto& spec : pfWorkloads()) {
+      known = known || only_id == spec.id;
+    }
+    for (const auto& spec : homWorkloads()) {
+      known = known || only_id == spec.id;
+    }
+    if (!known) {
+      throw std::invalid_argument("unknown workload id for --verify-device: " + only_id);
+    }
+  }
   fs::create_directories(scratch_dir);
+  runNegativeControls(scratch_dir);
   for (const auto& spec : pfWorkloads()) {
+    if (!only_id.empty() && only_id != spec.id) {
+      continue;
+    }
     const fs::path sub = anchor_dir / spec.id;
     const auto scalars = readScalars(sub / "scalars.txt");
     const double host_energy = findScalar(scalars, "final_energy");
@@ -672,6 +970,24 @@ int runVerifyDevice(const fs::path& anchor_dir, const fs::path& scratch_dir) {
     const double step_ms = steps_m.first / static_cast<double>(spec.steps);
     const double mcells_s = (total_cells / 1e6) / (step_ms / 1000.0);
 
+    const PfBounds& bounds = pfBoundsFor(spec.id);
+    requireFinite(dev_energy, std::string("dev_energy ") + spec.id);
+    requireFinite(dev_mass0, std::string("dev_mass0 ") + spec.id);
+    requireWithin(worst_linf, bounds.field_linf,
+                  std::string(spec.id) + " worst_linf vs Host anchor");
+    requireWithin(rel_energy_diff, bounds.rel_energy,
+                  std::string(spec.id) + " rel_energy_diff");
+    requireWithin(rel_mass0_diff, bounds.rel_mass0,
+                  std::string(spec.id) + " rel_mass0_diff");
+    if (bounds.mass_drift > 0.0) {
+      requireWithin(mass0_drift_dev, bounds.mass_drift,
+                    std::string(spec.id) + " mass0_drift_dev");
+    }
+    requireWithin(max_rel_mass_extra, bounds.rel_mass_extra,
+                  std::string(spec.id) + " rel_mass_extra_diff");
+    requireFinite(step_ms, std::string(spec.id) + " step_ms");
+    requireFinite(mcells_s, std::string(spec.id) + " mcells_per_s");
+
     std::printf("{\"type\":\"pf_audit\",\"id\":\"%s\",\"model\":\"%s\","
                 "\"grid\":[%d,%d,%d],\"n_fields\":%d,\"steps\":%d,"
                 "\"step_ms\":%.9f,\"mcells_per_s\":%.6f,"
@@ -708,6 +1024,9 @@ int runVerifyDevice(const fs::path& anchor_dir, const fs::path& scratch_dir) {
   constexpr int kMaxIter = 2000;
 
   for (const auto& spec : homWorkloads()) {
+    if (!only_id.empty() && only_id != spec.id) {
+      continue;
+    }
     const fs::path sub = anchor_dir / spec.id;
     const auto scalars = readScalars(sub / "scalars.txt");
     const int e = spec.edge;
@@ -767,6 +1086,20 @@ int runVerifyDevice(const fs::path& anchor_dir, const fs::path& scratch_dir) {
         back.copyFrom(cell->gradient(d));
         const auto ref = readRawField(sub / ("g" + std::to_string(d) + ".bin"), back.size());
         worst_linf = std::max(worst_linf, maxAbsDiff(back.hostData(), ref.data(), ref.size()));
+      }
+      const HomBounds& bounds = homBoundsFor(spec.id);
+      requireFinite(dev_eff, std::string("dev_eff ") + spec.id);
+      requireWithin(rel_eff, bounds.rel_eff,
+                    std::string(spec.id) + " rel_eff_diff");
+      requireWithin(worst_linf, bounds.field_linf,
+                    std::string(spec.id) + " gradient worst_linf vs Host anchor");
+      requireWithin(cell->residual(), bounds.residual,
+                    std::string(spec.id) + " residual");
+      if (std::abs(cell->iterations() - host_iters) > bounds.iter_slack) {
+        throw std::runtime_error(std::string(spec.id) +
+                                 " iteration count diverged: host " +
+                                 std::to_string(host_iters) + " vs device " +
+                                 std::to_string(cell->iterations()));
       }
       const auto mem = alouette::fieldStorageBytes();
       std::printf("{\"type\":\"hom_audit\",\"id\":\"%s\",\"kind\":\"thermal\","
@@ -860,6 +1193,20 @@ int runVerifyDevice(const fs::path& anchor_dir, const fs::path& scratch_dir) {
         const auto ref = readRawField(sub / ("e" + std::to_string(a) + ".bin"), back.size());
         worst_linf = std::max(worst_linf, maxAbsDiff(back.hostData(), ref.data(), ref.size()));
       }
+      const HomBounds& bounds = homBoundsFor(spec.id);
+      requireFinite(dev_eff, std::string("dev_eff ") + spec.id);
+      requireWithin(rel_eff, bounds.rel_eff,
+                    std::string(spec.id) + " rel_eff_diff");
+      requireWithin(worst_linf, bounds.field_linf,
+                    std::string(spec.id) + " strain worst_linf vs Host anchor");
+      requireWithin(cell->residual(), bounds.residual,
+                    std::string(spec.id) + " residual");
+      if (std::abs(cell->iterations() - host_iters) > bounds.iter_slack) {
+        throw std::runtime_error(std::string(spec.id) +
+                                 " iteration count diverged: host " +
+                                 std::to_string(host_iters) + " vs device " +
+                                 std::to_string(cell->iterations()));
+      }
       const auto mem = alouette::fieldStorageBytes();
       std::printf("{\"type\":\"hom_audit\",\"id\":\"%s\",\"kind\":\"mechanics\","
                   "\"grid\":[%d,%d,%d],\"host_iters\":%d,\"dev_iters\":%d,"
@@ -917,6 +1264,9 @@ int runCapacityProbe(const std::string& model_key, int nx, int ny, int nz) {
         static_cast<double>(nx) * static_cast<double>(ny) * static_cast<double>(nz);
     const double step_ms = steps_m.first / 3.0;
     const double mcells_s = (total_cells / 1e6) / (step_ms / 1000.0);
+    requireFinite(warm_m.first, "capacity_probe warmup_ms");
+    requireFinite(step_ms, "capacity_probe step_ms");
+    requireFinite(mcells_s, "capacity_probe mcells_per_s");
     std::printf("{\"type\":\"capacity_probe\",\"status\":\"ok\",\"model\":\"%s\","
                 "\"grid\":[%d,%d,%d],\"n_fields\":%d,"
                 "\"field_dev_bytes\":%zu,\"field_host_bytes\":%zu,"
@@ -1081,7 +1431,7 @@ int main(int argc, char** argv) {
   if (argc < 2) {
     std::fprintf(stderr,
                  "usage: %s --write-anchor <dir>\n"
-                 "       %s --verify-device <anchor-dir> <scratch-dir>\n"
+                 "       %s --verify-device <anchor-dir> <scratch-dir> [workload-id]\n"
                  "       %s --capacity-probe <ch|ac|fg> <nx> <ny> <nz>\n"
                  "       %s --lifecycle-check\n",
                  argv[0], argv[0], argv[0], argv[0]);
@@ -1093,8 +1443,8 @@ int main(int argc, char** argv) {
     const std::string mode = argv[1];
     if (mode == "--write-anchor" && argc == 3) {
       rc = runWriteAnchor(argv[2]);
-    } else if (mode == "--verify-device" && argc == 4) {
-      rc = runVerifyDevice(argv[2], argv[3]);
+    } else if (mode == "--verify-device" && (argc == 4 || argc == 5)) {
+      rc = runVerifyDevice(argv[2], argv[3], argc == 5 ? argv[4] : "");
     } else if (mode == "--capacity-probe" && argc == 6) {
       rc = runCapacityProbe(argv[2], std::atoi(argv[3]),
                             std::atoi(argv[4]), std::atoi(argv[5]));
