@@ -83,6 +83,16 @@ struct RefinementRow {
   double balance_err{-1.0};
 };
 
+struct FieldRecord {
+  std::string field;
+  std::string status{"pass"};
+  double spatial_floor_rel{-1.0};
+  double order_min{0.0};
+  double order_max{0.0};
+  double floor_bound{0.0};
+  std::vector<RefinementRow> rows;
+};
+
 struct CaseRecord {
   std::string case_id;
   std::string family;
@@ -93,6 +103,7 @@ struct CaseRecord {
   std::string norm{"global_volume_weighted_L2_and_Linf"};
   std::string notes;
   std::vector<RefinementRow> rows;
+  std::vector<FieldRecord> fields;
 };
 
 struct EnergyRecord {
@@ -905,7 +916,8 @@ double cStar(double x, double t) {
 /**
  * \brief Case 3: Coupled grand-potential MMS temporal refinement (phi, c, mu).
  * \param comm MPI communicator.
- * \return CaseRecord with 4 refinement levels, spatial floor, and negative control.
+ * \return CaseRecord with 4 refinement levels, per-field (phi, c, mu) order and
+ *         spatial-floor gates recorded separately, and a negative control.
  */
 CaseRecord runCase3GpMms(MPI_Comm comm) {
   constexpr double kT = 0.5;
@@ -962,24 +974,30 @@ CaseRecord runCase3GpMms(MPI_Comm comm) {
     };
   };
 
+  constexpr double kOrderMin = 0.90;
+  constexpr double kOrderMax = 1.15;
+  constexpr double kFloorBound = 1e-3;
+
   CaseRecord rec;
   rec.case_id = "p1.gp_mms_temporal";
   rec.family = "coupled_models";
-  rec.notes = "2D FreeEnergy_gp_mms (unequal chi), N=32, T=0.5 fixed, worst of (phi,c,mu)";
+  rec.notes =
+      "2D FreeEnergy_gp_mms (unequal chi), N=32, T=0.5 fixed, worst-of rows "
+      "plus per-field (phi,c,mu) order/floor gates";
 
   const std::vector<double> dts = {kT / 64.0, kT / 128.0, kT / 256.0, kT / 512.0};
   double ref_l2 = 0.0;
   double ref_inf = 0.0;
-  std::vector<double> phi_l2;
-  std::vector<double> c_l2;
-  std::vector<double> mu_l2;
+  std::vector<NormResult> phi_norms;
+  std::vector<NormResult> c_norms;
+  std::vector<NormResult> mu_norms;
   for (const double dt : dts) {
     const GpNorms g = eval_gp(32, dt, 0.0);
     requireAll(g.phi.finite && g.c.finite && g.mu.finite,
                "Case 3 produced non-finite values", comm);
-    phi_l2.push_back(g.phi.l2);
-    c_l2.push_back(g.c.l2);
-    mu_l2.push_back(g.mu.l2);
+    phi_norms.push_back(g.phi);
+    c_norms.push_back(g.c);
+    mu_norms.push_back(g.mu);
     RefinementRow row;
     row.label = "dt=" + std::to_string(dt);
     row.resolution = dt;
@@ -1001,15 +1019,56 @@ CaseRecord runCase3GpMms(MPI_Comm comm) {
   const double floor_max = std::max({floor.phi.l2, floor.c.l2, floor.mu.l2});
   rec.spatial_floor_rel =
       std::abs(rec.rows.back().l2 - floor_max) / rec.rows.back().l2;
-  requireAll(rec.spatial_floor_rel < 1e-3,
+  requireAll(rec.spatial_floor_rel < kFloorBound,
              "Case 3 spatial floor check exceeded 1e-3", comm);
 
-  const double p_phi = std::log2(phi_l2[phi_l2.size() - 2] / phi_l2.back());
-  const double p_c = std::log2(c_l2[c_l2.size() - 2] / c_l2.back());
-  const double p_mu = std::log2(mu_l2[mu_l2.size() - 2] / mu_l2.back());
-  requireAll(p_phi >= 0.90 && p_phi <= 1.15 && p_c >= 0.90 && p_c <= 1.15 &&
-                 p_mu >= 0.90 && p_mu <= 1.15,
-             "Case 3 per-field order outside [0.90, 1.15]", comm);
+  // Gate and record each coupled field separately so that one field cannot
+  // mask another field's convergence-order or spatial-floor failure.
+  auto gate_field = [&](const std::string& name,
+                        const std::vector<NormResult>& norms,
+                        const NormResult& floor_norm) {
+    FieldRecord field;
+    field.field = name;
+    field.order_min = kOrderMin;
+    field.order_max = kOrderMax;
+    field.floor_bound = kFloorBound;
+    double field_ref_l2 = 0.0;
+    double field_ref_inf = 0.0;
+    for (std::size_t i = 0; i < dts.size(); ++i) {
+      RefinementRow row;
+      row.label = "dt=" + std::to_string(dts[i]);
+      row.resolution = dts[i];
+      row.nx = 32;
+      row.ny = 32;
+      row.dt = dts[i];
+      row.steps = static_cast<int>(std::lround(kT / dts[i]));
+      row.l2 = norms[i].l2;
+      row.linf = norms[i].linf;
+      field.rows.push_back(row);
+      field_ref_l2 = norms[i].ref_l2;
+      field_ref_inf = norms[i].ref_linf;
+    }
+    computeRefinementOrders(field.rows, field_ref_l2, field_ref_inf);
+    const NormResult& coarse = norms[norms.size() - 2];
+    const NormResult& fine = norms.back();
+    const double p_l2 = std::log2(coarse.l2 / fine.l2);
+    const double p_linf = std::log2(coarse.linf / fine.linf);
+    const bool order_l2_ok =
+        std::isfinite(p_l2) && p_l2 >= kOrderMin && p_l2 <= kOrderMax;
+    const bool order_linf_ok =
+        std::isfinite(p_linf) && p_linf >= kOrderMin && p_linf <= kOrderMax;
+    requireAll(order_l2_ok,
+               "Case 3 " + name + " L2 order outside [0.90, 1.15]", comm);
+    requireAll(order_linf_ok,
+               "Case 3 " + name + " Linf order outside [0.90, 1.15]", comm);
+    field.spatial_floor_rel = std::abs(fine.l2 - floor_norm.l2) / fine.l2;
+    requireAll(field.spatial_floor_rel < kFloorBound,
+               "Case 3 " + name + " spatial floor check exceeded 1e-3", comm);
+    rec.fields.push_back(field);
+  };
+  gate_field("phi", phi_norms, floor.phi);
+  gate_field("c", c_norms, floor.c);
+  gate_field("mu", mu_norms, floor.mu);
   rec.positive_control = true;
 
   // Negative control: perturb initial phi by +5e-3.
@@ -1491,7 +1550,36 @@ CaseRecord runCase6EnergyPolicies(MPI_Comm comm,
 }
 
 /**
- * \brief Write machine-readable JSON refinement tables from rank 0.
+ * \brief Serialize one refinement row as a single-line JSON object.
+ * \param out Output stream.
+ * \param r   Refinement row to serialize.
+ */
+void writeJsonRow(std::ofstream& out, const RefinementRow& r) {
+  out << "{\"label\": \"" << jsonEscape(r.label)
+      << "\", \"nx\": " << r.nx << ", \"ny\": " << r.ny
+      << ", \"nz\": " << r.nz << ", \"dt\": " << jsonDouble(r.dt)
+      << ", \"steps\": " << r.steps << ", \"l2\": " << jsonDouble(r.l2)
+      << ", \"linf\": " << jsonDouble(r.linf) << ", \"orderL2\": "
+      << (r.has_order_l2 ? jsonDouble(r.order_l2) : "null")
+      << ", \"orderLinf\": "
+      << (r.has_order_linf ? jsonDouble(r.order_linf) : "null")
+      << ", \"ratioL2\": "
+      << (r.has_ratio_l2 ? jsonDouble(r.ratio_l2) : "null")
+      << ", \"ratioLinf\": "
+      << (r.has_ratio_linf ? jsonDouble(r.ratio_linf) : "null")
+      << ", \"floorL2\": " << (r.floor_l2 ? "true" : "false")
+      << ", \"floorLinf\": " << (r.floor_linf ? "true" : "false")
+      << ", \"iterations\": "
+      << (r.iterations >= 0 ? std::to_string(r.iterations) : "null")
+      << ", \"residual\": "
+      << (r.residual >= 0.0 ? jsonDouble(r.residual) : "null")
+      << ", \"balanceErr\": "
+      << (r.balance_err >= 0.0 ? jsonDouble(r.balance_err) : "null") << "}";
+}
+
+/**
+ * \brief Write machine-readable JSON refinement tables from rank 0, including
+ *        per-field series for coupled cases.
  * \param path    Output JSON path.
  * \param cases   Completed CaseRecord list.
  * \param energy  Completed EnergyRecord list.
@@ -1530,33 +1618,47 @@ void writeJsonReport(const std::string& path,
     out << "      \"notes\": \"" << jsonEscape(c.notes) << "\",\n";
     out << "      \"rows\": [\n";
     for (std::size_t ri = 0; ri < c.rows.size(); ++ri) {
-      const auto& r = c.rows[ri];
-      out << "        {\"label\": \"" << jsonEscape(r.label)
-          << "\", \"nx\": " << r.nx << ", \"ny\": " << r.ny
-          << ", \"nz\": " << r.nz << ", \"dt\": " << jsonDouble(r.dt)
-          << ", \"steps\": " << r.steps << ", \"l2\": " << jsonDouble(r.l2)
-          << ", \"linf\": " << jsonDouble(r.linf) << ", \"orderL2\": "
-          << (r.has_order_l2 ? jsonDouble(r.order_l2) : "null")
-          << ", \"orderLinf\": "
-          << (r.has_order_linf ? jsonDouble(r.order_linf) : "null")
-          << ", \"ratioL2\": "
-          << (r.has_ratio_l2 ? jsonDouble(r.ratio_l2) : "null")
-          << ", \"ratioLinf\": "
-          << (r.has_ratio_linf ? jsonDouble(r.ratio_linf) : "null")
-          << ", \"floorL2\": " << (r.floor_l2 ? "true" : "false")
-          << ", \"floorLinf\": " << (r.floor_linf ? "true" : "false")
-          << ", \"iterations\": "
-          << (r.iterations >= 0 ? std::to_string(r.iterations) : "null")
-          << ", \"residual\": "
-          << (r.residual >= 0.0 ? jsonDouble(r.residual) : "null")
-          << ", \"balanceErr\": "
-          << (r.balance_err >= 0.0 ? jsonDouble(r.balance_err) : "null") << "}";
+      out << "        ";
+      writeJsonRow(out, c.rows[ri]);
       if (ri + 1 < c.rows.size()) {
         out << ",";
       }
       out << "\n";
     }
-    out << "      ]\n";
+    if (c.fields.empty()) {
+      out << "      ]\n";
+    } else {
+      out << "      ],\n";
+      out << "      \"fields\": [\n";
+      for (std::size_t fi = 0; fi < c.fields.size(); ++fi) {
+        const auto& f = c.fields[fi];
+        out << "        {\"field\": \"" << jsonEscape(f.field)
+            << "\", \"status\": \"" << jsonEscape(f.status)
+            << "\", \"spatialFloorRel\": ";
+        if (f.spatial_floor_rel >= 0.0) {
+          out << jsonDouble(f.spatial_floor_rel);
+        } else {
+          out << "null";
+        }
+        out << ", \"orderBounds\": [" << jsonDouble(f.order_min) << ", "
+            << jsonDouble(f.order_max) << "], \"floorBound\": "
+            << jsonDouble(f.floor_bound) << ", \"rows\": [\n";
+        for (std::size_t ri = 0; ri < f.rows.size(); ++ri) {
+          out << "          ";
+          writeJsonRow(out, f.rows[ri]);
+          if (ri + 1 < f.rows.size()) {
+            out << ",";
+          }
+          out << "\n";
+        }
+        out << "        ]}";
+        if (fi + 1 < c.fields.size()) {
+          out << ",";
+        }
+        out << "\n";
+      }
+      out << "      ]\n";
+    }
     out << "    }";
     if (ci + 1 < cases.size()) {
       out << ",";

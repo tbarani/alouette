@@ -2,9 +2,12 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_p1_restart_protocol.cxx
- * \brief P1.2 restart & long-run verification: continuous vs split runs,
- *        OutputSeries cadence, cross-rank Host restarts (1->2, 2->1, 2->4),
- *        Host<->Device restarts, and transactional late/rank-local refusals.
+ * \brief P1.2 restart & long-run verification: continuous vs split runs with
+ *        per-step snapshot comparison (all fields, clock, invariants, staged
+ *        ABM history) and intermediate drift logging, OutputSeries cadence,
+ *        cross-rank Host restarts (1->2, 2->1, 2->4), Host<->Device restarts,
+ *        and transactional late/rank-local refusals with direct staged-history
+ *        checks distinguished from behavioral twin-advance checks.
  * \author Tommaso Barani
  */
 
@@ -52,6 +55,16 @@
 namespace {
 
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
+
+/// Relative tolerance for staged ABM history comparisons whose only difference
+/// is one spectral<->real round trip through a checkpoint file.
+constexpr double kHistRoundTripRelTol = 1e-12;
+
+/// Relative tolerance for enforced final-step history comparisons: round-off
+/// accumulated over at most 40 steps stays orders of magnitude below this,
+/// while structural history corruption (reset, reordered, or foreign slots)
+/// is O(1) relative.
+constexpr double kHistDriftRelTol = 1e-9;
 
 namespace fs = std::filesystem;
 
@@ -143,17 +156,24 @@ std::string jsonEscape(const std::string& s) {
 }
 
 /**
- * \brief Snapshot all local field bytes and clock of a solver via Host staging.
+ * \brief Snapshot of all local field bytes, the clock, and the staged ABM
+ *        multistep history of a solver via Host staging.
  */
 struct SolverSnapshot {
   std::vector<std::vector<double>> fields;
+  /// Real-space history slots in slot-major (s * n_fields + a) order.
+  std::vector<std::vector<double>> history_slots;
+  int hist_len{0};      ///< Valid history slots per field (0 when none).
+  double last_h{-1.0};  ///< Substep size shared by the slots (-1 when none).
   double time{0.0};
 };
 
 /**
- * \brief Capture every field and the physical clock from `solver`.
+ * \brief Capture every field, the physical clock, and the staged multistep
+ *        history from `solver`.
  * \param solver Source solver.
- * \return Snapshot holding Host copies of all local slabs and `time()`.
+ * \return Snapshot holding Host copies of all local slabs, the staged history
+ *         payload, and `time()`.
  */
 SolverSnapshot captureSnapshot(const alouette::StabilizedSemiImplicit& solver) {
   SolverSnapshot snap;
@@ -166,6 +186,18 @@ SolverSnapshot captureSnapshot(const alouette::StabilizedSemiImplicit& solver) {
       std::memcpy(buf.data(), f.data(), buf.size() * sizeof(double));
     }
     snap.fields.push_back(std::move(buf));
+  }
+  const alouette::CheckpointHistoryPayload history =
+      solver.stageCheckpointHistory();
+  snap.hist_len = history.hist_len;
+  snap.last_h = history.last_h;
+  snap.history_slots.reserve(history.real_slots.size());
+  for (const auto& f : history.real_slots) {
+    std::vector<double> buf(f.size());
+    if (!buf.empty()) {
+      std::memcpy(buf.data(), f.data(), buf.size() * sizeof(double));
+    }
+    snap.history_slots.push_back(std::move(buf));
   }
   return snap;
 }
@@ -193,6 +225,124 @@ bool snapshotsByteEqual(const SolverSnapshot& a, const SolverSnapshot& b,
   return global == 1;
 }
 
+/**
+ * \brief Check whether two snapshots carry byte-identical staged ABM history.
+ * \param a    First snapshot.
+ * \param b    Second snapshot.
+ * \param comm MPI communicator.
+ * \return True if hist_len, last_h, and every history slot byte match on all
+ *         ranks.
+ */
+bool historyByteEqual(const SolverSnapshot& a, const SolverSnapshot& b,
+                      MPI_Comm comm) {
+  bool ok = (a.hist_len == b.hist_len) && (a.last_h == b.last_h) &&
+            (a.history_slots.size() == b.history_slots.size());
+  for (std::size_t s = 0; ok && s < a.history_slots.size(); ++s) {
+    ok = (a.history_slots[s].size() == b.history_slots[s].size());
+    if (ok && !a.history_slots[s].empty()) {
+      ok = (std::memcmp(a.history_slots[s].data(), b.history_slots[s].data(),
+                        a.history_slots[s].size() * sizeof(double)) == 0);
+    }
+  }
+  int local = ok ? 1 : 0;
+  int global = 0;
+  MPI_Allreduce(&local, &global, 1, MPI_INT, MPI_LAND, comm);
+  return global == 1;
+}
+
+/**
+ * \brief Difference between a candidate snapshot and a reference snapshot.
+ */
+struct SnapshotDiff {
+  double field_linf{0.0};     ///< Global Linf over all field bytes.
+  double field_l2{0.0};       ///< Global volume-weighted L2 over all fields.
+  double hist_linf{0.0};      ///< Global Linf over staged history slots.
+  double hist_ref_max{0.0};   ///< Global max |reference slot| (relative scale).
+  double clock_diff{0.0};     ///< |candidate.time - reference.time|.
+  bool hist_meta_equal{true}; ///< hist_len/last_h/slot-count agreement.
+};
+
+/**
+ * \brief Global difference between a candidate and a reference snapshot.
+ * \param candidate Snapshot under test.
+ * \param reference Reference (continuous-run) snapshot at the same step.
+ * \param comm      MPI communicator.
+ * \return Field, clock, and staged-history differences; throws collectively on
+ *         shape mismatch or non-finite values.
+ */
+SnapshotDiff diffSnapshots(const SolverSnapshot& candidate,
+                           const SolverSnapshot& reference, MPI_Comm comm) {
+  SnapshotDiff d;
+  d.clock_diff = std::abs(candidate.time - reference.time);
+  requireAll(candidate.fields.size() == reference.fields.size(),
+             "snapshot field count mismatch", comm);
+  int local_fin = 1;
+  double local_max = 0.0;
+  double local_sum2 = 0.0;
+  double local_cells = 0.0;
+  for (std::size_t f = 0; f < candidate.fields.size(); ++f) {
+    requireAll(candidate.fields[f].size() == reference.fields[f].size(),
+               "snapshot slab size mismatch", comm);
+    const std::vector<double>& a = candidate.fields[f];
+    const std::vector<double>& b = reference.fields[f];
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      if (!std::isfinite(a[i]) || !std::isfinite(b[i])) {
+        local_fin = 0;
+        break;
+      }
+      const double diff = std::abs(a[i] - b[i]);
+      local_max = std::max(local_max, diff);
+      local_sum2 += diff * diff;
+    }
+    local_cells += static_cast<double>(a.size());
+  }
+  const int local_meta = (candidate.hist_len == reference.hist_len) &&
+                                 (candidate.last_h == reference.last_h) &&
+                                 (candidate.history_slots.size() ==
+                                  reference.history_slots.size())
+                             ? 1
+                             : 0;
+  int global_meta = 0;
+  MPI_Allreduce(&local_meta, &global_meta, 1, MPI_INT, MPI_LAND, comm);
+  d.hist_meta_equal = (global_meta == 1);
+  double local_hmax = 0.0;
+  double local_href = 0.0;
+  if (d.hist_meta_equal) {
+    for (std::size_t s = 0; s < candidate.history_slots.size(); ++s) {
+      requireAll(candidate.history_slots[s].size() ==
+                     reference.history_slots[s].size(),
+                 "snapshot history slot size mismatch", comm);
+      const std::vector<double>& a = candidate.history_slots[s];
+      const std::vector<double>& b = reference.history_slots[s];
+      for (std::size_t i = 0; i < a.size(); ++i) {
+        if (!std::isfinite(a[i]) || !std::isfinite(b[i])) {
+          local_fin = 0;
+          break;
+        }
+        local_hmax = std::max(local_hmax, std::abs(a[i] - b[i]));
+        local_href = std::max(local_href, std::abs(b[i]));
+      }
+    }
+  }
+  int global_fin = 0;
+  MPI_Allreduce(&local_fin, &global_fin, 1, MPI_INT, MPI_LAND, comm);
+  requireAll(global_fin == 1, "non-finite value in diffSnapshots", comm);
+  double global_max = 0.0;
+  double sums[2] = {local_sum2, local_cells};
+  double hmax = 0.0;
+  double href = 0.0;
+  MPI_Allreduce(&local_max, &global_max, 1, MPI_DOUBLE, MPI_MAX, comm);
+  MPI_Allreduce(MPI_IN_PLACE, sums, 2, MPI_DOUBLE, MPI_SUM, comm);
+  MPI_Allreduce(&local_hmax, &hmax, 1, MPI_DOUBLE, MPI_MAX, comm);
+  MPI_Allreduce(&local_href, &href, 1, MPI_DOUBLE, MPI_MAX, comm);
+  d.field_linf = global_max;
+  d.field_l2 = std::sqrt(sums[0] / std::max(1.0, sums[1]));
+  d.hist_linf = hmax;
+  d.hist_ref_max = href;
+  return d;
+}
+
+#ifdef ALOUETTE_HAVE_GPU
 /**
  * \brief Global Linf and volume-weighted L2 difference between two solvers.
  * \param a    First solver.
@@ -234,6 +384,7 @@ std::pair<double, double> globalFieldDiff(
   MPI_Allreduce(MPI_IN_PLACE, sums, 2, MPI_DOUBLE, MPI_SUM, comm);
   return {global_max, std::sqrt(sums[0] / std::max(1.0, sums[1]))};
 }
+#endif
 
 /**
  * \brief Global mean of field `slot` in `solver`.
@@ -329,24 +480,85 @@ void seedModelState(alouette::StabilizedSemiImplicit& solver,
 }
 
 /**
- * \brief Parse timestep entries from a `.pvd` collector file.
+ * \brief Parse `(timestep, file)` entries from a `.pvd` collector file.
  * \param path Path to `.pvd` file.
- * \return Ordered vector of timestep strings.
+ * \return Ordered vector of `{timestep, frame file}` pairs.
  */
-std::vector<double> parsePvdTimesteps(const fs::path& path) {
+std::vector<std::pair<double, std::string>> parsePvdFrames(const fs::path& path) {
   std::ifstream in(path);
   if (!in) {
     throw std::runtime_error("cannot open PVD collector: " + path.string());
   }
   const std::string text((std::istreambuf_iterator<char>(in)),
                          std::istreambuf_iterator<char>());
-  const std::regex re("timestep=\"([^\"]+)\"");
+  const std::regex time_re("timestep=\"([^\"]+)\"");
+  const std::regex file_re("file=\"([^\"]+)\"");
   std::vector<double> times;
-  for (std::sregex_iterator it(text.begin(), text.end(), re), end; it != end;
-       ++it) {
+  std::vector<std::string> files;
+  for (std::sregex_iterator it(text.begin(), text.end(), time_re), end;
+       it != end; ++it) {
     times.push_back(std::stod((*it)[1].str()));
   }
+  for (std::sregex_iterator it(text.begin(), text.end(), file_re), end;
+       it != end; ++it) {
+    files.push_back((*it)[1].str());
+  }
+  if (times.size() != files.size()) {
+    throw std::runtime_error("PVD collector time/file entry mismatch: " +
+                             path.string());
+  }
+  std::vector<std::pair<double, std::string>> frames;
+  frames.reserve(times.size());
+  for (std::size_t i = 0; i < times.size(); ++i) {
+    frames.emplace_back(times[i], files[i]);
+  }
+  return frames;
+}
+
+/**
+ * \brief Parse timestep entries from a `.pvd` collector file.
+ * \param path Path to `.pvd` file.
+ * \return Ordered vector of timesteps.
+ */
+std::vector<double> parsePvdTimesteps(const fs::path& path) {
+  std::vector<double> times;
+  for (const auto& frame : parsePvdFrames(path)) {
+    times.push_back(frame.first);
+  }
   return times;
+}
+
+/**
+ * \brief Verify output cadence on rank 0: expected frame count, absolute
+ *        cadence timestamps, strict ordering, and existence of every frame
+ *        file referenced by the collector.
+ * \param pvd_path    Path to the `.pvd` collector.
+ * \param dir         Output directory holding the frame files.
+ * \param dt          Time step.
+ * \param out_every   Output cadence in steps.
+ * \param total_steps Total simulated steps.
+ * \param label       Case label for failure messages.
+ */
+void checkPvdCadence(const fs::path& pvd_path, const fs::path& dir, double dt,
+                     int out_every, int total_steps, const std::string& label) {
+  const auto frames = parsePvdFrames(pvd_path);
+  const int expected_frames = total_steps / out_every + 1;
+  requireLocal(static_cast<int>(frames.size()) == expected_frames,
+               label + ": PVD frame count != " +
+                   std::to_string(expected_frames));
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    const double expected_time =
+        static_cast<double>(i) * static_cast<double>(out_every) * dt;
+    requireLocal(std::abs(frames[i].first - expected_time) <= 1e-12,
+                 label + ": PVD cadence timestamp mismatch at frame " +
+                     std::to_string(i));
+    requireLocal(fs::exists(dir / frames[i].second),
+                 label + ": PVD frame file missing: " + frames[i].second);
+    if (i > 0) {
+      requireLocal(frames[i].first > frames[i - 1].first,
+                   label + ": duplicate or out-of-order PVD timestamp");
+    }
+  }
 }
 
 /**
@@ -388,11 +600,20 @@ struct LongRunRow {
   double energy_drift{0.0};
   int abm_hist_len{0};
   int pvd_frames{0};
+  double pre_save_linf{0.0};             ///< Part1 vs continuous at the split step.
+  double post_load_linf{0.0};            ///< Part2 post-load vs continuous at the split step.
+  double post_load_hist_rel{0.0};        ///< Post-load history Linf / slot scale.
+  double max_intermediate_linf{0.0};     ///< Max per-step field Linf during continuation.
+  double max_intermediate_hist_rel{0.0}; ///< Max per-step history relative Linf.
+  double final_hist_rel{0.0};            ///< Final-step history Linf / slot scale.
+  double split_mass_drift{0.0};          ///< Part2 final conserved-mean drift vs m0.
   bool passed{false};
 };
 
 /**
- * \brief Subtest A: continuous vs split runs at steps {1, 5, 25} out of 40.
+ * \brief Subtest A: continuous vs split runs at steps {1, 5, 25} out of 40,
+ *        with per-step snapshot comparison (fields, clock, invariants, ABM
+ *        history) and intermediate drift logging.
  * \param dir       Scratch directory (removed after test).
  * \param json_path Optional JSON output path (rank 0 only).
  * \param comm      MPI communicator.
@@ -445,17 +666,35 @@ void runLongRunSubtest(const fs::path& dir, const std::string& json_path,
 
       const fs::path cont_out = dir / (spec.id + "_" + scheme + "_cont");
       std::vector<double> cont_pvd;
+      // Per-step continuous reference: all fields, clock, staged ABM history,
+      // Lyapunov functional, and conserved mean. No step index is exposed by
+      // the solver API, so the clock is the step proxy and is compared at
+      // every step.
+      std::vector<SolverSnapshot> cont_snaps;
+      std::vector<double> cont_lyap;
+      std::vector<double> cont_mean;
+      cont_snaps.reserve(static_cast<std::size_t>(kTotalSteps) + 1);
+      cont_lyap.reserve(static_cast<std::size_t>(kTotalSteps) + 1);
+      cont_mean.reserve(static_cast<std::size_t>(kTotalSteps) + 1);
       {
         alouette::OutputSeries series(cont_out.string(), "run",
                                       alouette::outputGrid(cont->grid()), opaque,
                                       alouette::OutputFormat::VtiAscii, false);
         series.add("u0", cont->field(0));
         series.write(cont->time());
+        cont_snaps.push_back(captureSnapshot(*cont));
+        cont_lyap.push_back(f0);
+        cont_mean.push_back(m0);
         for (int s = 1; s <= kTotalSteps; ++s) {
           cont->step();
           if (s % kOutEvery == 0) {
             series.write(cont->time());
           }
+          cont_snaps.push_back(captureSnapshot(*cont));
+          cont_lyap.push_back(cont->lyapunov());
+          cont_mean.push_back(spec.conserved_slot >= 0
+                                  ? globalMeanField(*cont, spec.conserved_slot, comm)
+                                  : 0.0);
         }
       }
       MPI_Barrier(comm);
@@ -463,10 +702,11 @@ void runLongRunSubtest(const fs::path& dir, const std::string& json_path,
         cont_pvd = parsePvdTimesteps(cont_out / "run.pvd");
         requireLocal(cont_pvd.size() == 9,
                      "continuous PVD frame count != 9 for " + spec.id);
+        checkPvdCadence(cont_out / "run.pvd", cont_out, spec.dt, kOutEvery,
+                        kTotalSteps, spec.id + "/" + scheme + " continuous");
       }
-      const double f_cont_end = cont->lyapunov();
-      const double m_cont_end =
-          spec.conserved_slot >= 0 ? globalMeanField(*cont, spec.conserved_slot, comm) : 0.0;
+      const double f_cont_end = cont_lyap.back();
+      const double m_cont_end = cont_mean.back();
       const double mass_drift =
           spec.conserved_slot >= 0 ? std::abs(m_cont_end - m0) : 0.0;
       if (spec.conserved_slot >= 0) {
@@ -481,6 +721,7 @@ void runLongRunSubtest(const fs::path& dir, const std::string& json_path,
         const fs::path split_out =
             dir / (spec.id + "_" + scheme + "_s" + std::to_string(split));
         double split_time = 0.0;
+        double pre_save_linf = 0.0;
         {
           auto part1 = makeSolver(grid, *spec.model, spec.dt, abm, comm,
                                   alouette::ExecutionKind::Host);
@@ -501,6 +742,20 @@ void runLongRunSubtest(const fs::path& dir, const std::string& json_path,
               series.write(part1->time());
             }
           }
+          // Direct pre-save comparison: the split prefix must reproduce the
+          // continuous snapshot at the same step (all fields, clock, history).
+          const SolverSnapshot part1_snap = captureSnapshot(*part1);
+          const SnapshotDiff pre =
+              diffSnapshots(part1_snap, cont_snaps[split], comm);
+          pre_save_linf = pre.field_linf;
+          requireAll(pre.field_linf <= 1e-13 && pre.field_l2 <= 1e-13 &&
+                         pre.clock_diff <= 1e-15 && pre.hist_meta_equal &&
+                         pre.hist_linf <= kHistRoundTripRelTol *
+                                              std::max(1.0, pre.hist_ref_max),
+                     "pre-checkpoint drift vs continuous for " + spec.id + "/" +
+                         scheme + " split=" + std::to_string(split) +
+                         " linf=" + std::to_string(pre.field_linf),
+                     comm);
           split_time = part1->time();
           part1->saveCheckpoint(ckpt.string());
         }
@@ -520,6 +775,29 @@ void runLongRunSubtest(const fs::path& dir, const std::string& json_path,
                      "ABM metadata mismatch at split=" + std::to_string(split),
                      comm);
         }
+        // Direct post-load comparison: the checkpoint round trip must restore
+        // the continuous snapshot at the split step, including the actual
+        // staged ABM history slots (not just their metadata).
+        const SolverSnapshot loaded_snap = captureSnapshot(*part2);
+        const SnapshotDiff post =
+            diffSnapshots(loaded_snap, cont_snaps[split], comm);
+        const double post_load_hist_rel =
+            post.hist_linf / std::max(1.0, post.hist_ref_max);
+        requireAll(post.field_linf <= 1e-13 && post.field_l2 <= 1e-13 &&
+                       post.clock_diff <= 1e-15 && post.hist_meta_equal &&
+                       post_load_hist_rel <= kHistRoundTripRelTol,
+                   "checkpoint round-trip drift vs continuous for " + spec.id +
+                       "/" + scheme + " split=" + std::to_string(split) +
+                       " linf=" + std::to_string(post.field_linf) +
+                       " hist_rel=" + std::to_string(post_load_hist_rel),
+                   comm);
+        double max_intermediate_linf = post.field_linf;
+        double max_intermediate_hist_rel = post_load_hist_rel;
+        double final_linf = 0.0;
+        double final_l2 = 0.0;
+        double final_hist_rel = 0.0;
+        double f_diff = 0.0;
+        double split_mass_drift = 0.0;
         {
           alouette::OutputSeries series(
               split_out.string(), "run", alouette::outputGrid(part2->grid()),
@@ -533,20 +811,46 @@ void runLongRunSubtest(const fs::path& dir, const std::string& json_path,
             if (s % kOutEvery == 0) {
               series.write(part2->time());
             }
+            // Per-step comparison against the continuous snapshot: all
+            // fields, clock, and staged ABM history. Intermediate drift is
+            // tracked and logged; enforcement happens at the final step.
+            const SolverSnapshot snap = captureSnapshot(*part2);
+            const SnapshotDiff d = diffSnapshots(snap, cont_snaps[s], comm);
+            const double hist_rel =
+                d.hist_linf / std::max(1.0, d.hist_ref_max);
+            max_intermediate_linf =
+                std::max(max_intermediate_linf, d.field_linf);
+            max_intermediate_hist_rel =
+                std::max(max_intermediate_hist_rel, hist_rel);
+            if (s == kTotalSteps) {
+              final_linf = d.field_linf;
+              final_l2 = d.field_l2;
+              final_hist_rel = hist_rel;
+              f_diff = std::abs(part2->lyapunov() - f_cont_end) /
+                       std::max(1.0, std::abs(f_cont_end));
+              const double m_split_end =
+                  spec.conserved_slot >= 0
+                      ? globalMeanField(*part2, spec.conserved_slot, comm)
+                      : 0.0;
+              split_mass_drift = spec.conserved_slot >= 0
+                                     ? std::abs(m_split_end - m0)
+                                     : 0.0;
+              requireAll(d.field_linf <= 1e-13 && d.field_l2 <= 1e-13 &&
+                             d.clock_diff <= 1e-15 && d.hist_meta_equal &&
+                             f_diff <= 1e-12 &&
+                             final_hist_rel <= kHistDriftRelTol &&
+                             (spec.conserved_slot < 0 ||
+                              (split_mass_drift <= 1e-12 &&
+                               std::abs(m_split_end - m_cont_end) <= 1e-12)),
+                         "split diverged from continuous for " + spec.id + "/" +
+                             scheme + " split=" + std::to_string(split) +
+                             " linf=" + std::to_string(d.field_linf) +
+                             " hist_rel=" + std::to_string(final_hist_rel),
+                         comm);
+            }
           }
         }
         MPI_Barrier(comm);
-        const auto [linf, l2] = globalFieldDiff(*cont, *part2, comm);
-        const double f_split_end = part2->lyapunov();
-        const double f_diff =
-            std::abs(f_split_end - f_cont_end) / std::max(1.0, std::abs(f_cont_end));
-        requireAll(std::abs(part2->time() - cont->time()) <= 1e-15,
-                   "final clock mismatch", comm);
-        requireAll(linf <= 1e-13 && l2 <= 1e-13 && f_diff <= 1e-12,
-                   "split diverged from continuous for " + spec.id + "/" +
-                       scheme + " split=" + std::to_string(split) +
-                       " linf=" + std::to_string(linf),
-                   comm);
 
         int pvd_count = 0;
         if (rank == 0) {
@@ -562,13 +866,27 @@ void runLongRunSubtest(const fs::path& dir, const std::string& json_path,
                            "duplicate or out-of-order PVD timestamp");
             }
           }
+          checkPvdCadence(split_out / "run.pvd", split_out, spec.dt, kOutEvery,
+                          kTotalSteps,
+                          spec.id + "/" + scheme +
+                              " split=" + std::to_string(split));
         }
         MPI_Bcast(&pvd_count, 1, MPI_INT, 0, comm);
+        if (rank == 0) {
+          std::printf(
+              "drift %s/%s split=%d pre_save=%.3e post_load=%.3e "
+              "max_intermediate=%.3e max_hist_rel=%.3e final_hist_rel=%.3e\n",
+              spec.id.c_str(), scheme.c_str(), split, pre_save_linf,
+              post.field_linf, max_intermediate_linf,
+              max_intermediate_hist_rel, final_hist_rel);
+        }
 
-        rows.push_back({spec.id, scheme, split, kTotalSteps, linf, l2,
-                        mass_drift, spec.conserved_slot >= 0, f_diff,
+        rows.push_back({spec.id, scheme, split, kTotalSteps, final_linf,
+                        final_l2, mass_drift, spec.conserved_slot >= 0, f_diff,
                         f_cont_end - f0, abm ? info.abm_hist_len : 0, pvd_count,
-                        true});
+                        pre_save_linf, post.field_linf, post_load_hist_rel,
+                        max_intermediate_linf, max_intermediate_hist_rel,
+                        final_hist_rel, split_mass_drift, true});
       }
     }
   }
@@ -591,6 +909,14 @@ void runLongRunSubtest(const fs::path& dir, const std::string& json_path,
           << ", \"energyDrift\": " << jsonDouble(r.energy_drift)
           << ", \"abmHistLen\": " << r.abm_hist_len
           << ", \"pvdFrames\": " << r.pvd_frames
+          << ", \"preSaveLinf\": " << jsonDouble(r.pre_save_linf)
+          << ", \"postLoadLinf\": " << jsonDouble(r.post_load_linf)
+          << ", \"postLoadHistRel\": " << jsonDouble(r.post_load_hist_rel)
+          << ", \"maxIntermediateLinf\": " << jsonDouble(r.max_intermediate_linf)
+          << ", \"maxIntermediateHistRel\": " << jsonDouble(r.max_intermediate_hist_rel)
+          << ", \"finalHistRel\": " << jsonDouble(r.final_hist_rel)
+          << ", \"splitMassDrift\": "
+          << (r.has_mass_drift ? jsonDouble(r.split_mass_drift) : "null")
           << ", \"status\": \"pass\"}";
       if (i + 1 < rows.size()) {
         out << ",";
@@ -746,8 +1072,13 @@ void runCrossLoad(const std::string& kind, const std::string& path,
     auto ref = makeSolver(grid, *model, kDt, kind == "abm", comm,
                           alouette::ExecutionKind::Host);
     seedModelState(*ref, "spinodal_ch");
-    for (int s = 0; s < 15; ++s) {
+    // Per-step continuous reference snapshots (all fields, clock, history).
+    std::vector<SolverSnapshot> ref_snaps;
+    ref_snaps.reserve(16);
+    ref_snaps.push_back(captureSnapshot(*ref));
+    for (int s = 1; s <= 15; ++s) {
       ref->step();
+      ref_snaps.push_back(captureSnapshot(*ref));
     }
     auto loaded = makeSolver(grid, *model, kDt, kind == "abm", comm,
                              alouette::ExecutionKind::Host);
@@ -757,48 +1088,103 @@ void runCrossLoad(const std::string& kind, const std::string& path,
       requireAll(!info.history_reset && info.abm_hist_len == 4,
                  "cross-rank ABM lost saved history", comm);
     }
-    for (int s = 5; s < 15; ++s) {
-      loaded->step();
-    }
-    const auto [linf, l2] = globalFieldDiff(*ref, *loaded, comm);
-    const double f_diff = std::abs(loaded->lyapunov() - ref->lyapunov()) /
-                          std::max(1.0, std::abs(ref->lyapunov()));
-    requireAll(linf <= 1e-13 && l2 <= 1e-13 && f_diff <= 1e-12,
-               "cross-rank " + kind + " diverged at np=" + std::to_string(size),
+    // Direct post-load comparison against the continuous reference at step 5:
+    // fields allow for cross-decomposition round-off, history slots for the
+    // spectral<->real checkpoint round trip.
+    const SolverSnapshot loaded_snap = captureSnapshot(*loaded);
+    const SnapshotDiff post =
+        diffSnapshots(loaded_snap, ref_snaps[5], comm);
+    const double post_hist_rel =
+        post.hist_linf / std::max(1.0, post.hist_ref_max);
+    requireAll(post.field_linf <= 1e-12 && post.field_l2 <= 1e-12 &&
+                   post.clock_diff <= 1e-15 && post.hist_meta_equal &&
+                   post_hist_rel <= kHistRoundTripRelTol,
+               "cross-rank " + kind + " post-load mismatch at np=" +
+                   std::to_string(size) +
+                   " linf=" + std::to_string(post.field_linf),
                comm);
+    double max_drift = post.field_linf;
+    double linf = 0.0;
+    double l2 = 0.0;
+    for (int s = 6; s <= 15; ++s) {
+      loaded->step();
+      const SolverSnapshot snap = captureSnapshot(*loaded);
+      const SnapshotDiff d = diffSnapshots(snap, ref_snaps[s], comm);
+      max_drift = std::max(max_drift, d.field_linf);
+      if (s == 15) {
+        linf = d.field_linf;
+        l2 = d.field_l2;
+        const double f_diff =
+            std::abs(loaded->lyapunov() - ref->lyapunov()) /
+            std::max(1.0, std::abs(ref->lyapunov()));
+        const double hist_rel = d.hist_linf / std::max(1.0, d.hist_ref_max);
+        requireAll(linf <= 1e-13 && l2 <= 1e-13 && f_diff <= 1e-12 &&
+                       d.clock_diff <= 1e-15 && d.hist_meta_equal &&
+                       hist_rel <= kHistDriftRelTol,
+                   "cross-rank " + kind + " diverged at np=" +
+                       std::to_string(size),
+                   comm);
+      }
+    }
     if (rank == 0) {
-      std::printf("PASS cross_load %s np=%d linf=%.3e\n", kind.c_str(), size,
-                  linf);
+      std::printf("PASS cross_load %s np=%d linf=%.3e max_drift=%.3e\n",
+                  kind.c_str(), size, linf, max_drift);
     }
   } else if (kind == "fieldstate_ssi") {
     checkFieldStateAbmRefusal(grid, kDt, alouette::ExecutionKind::Host, path,
                               comm);
     auto [ref_p, ref_s] = makeFieldStateProblem(
         grid, kDt, alouette::ExecutionKind::Host, false, comm);
+    const auto [nx, ny, nz] = ref_s->localShape();
+    // Per-step continuous reference copies of phi and the clock.
+    std::vector<alouette::Field<double>> ref_phi;
+    std::vector<double> ref_times;
+    ref_phi.reserve(16);
+    ref_times.reserve(16);
     double t = 0.0;
-    for (int s = 0; s < 15; ++s) {
+    ref_times.push_back(t);
+    ref_phi.emplace_back("ref_phi_0", nx, ny, nz);
+    ref_phi.back().copyFrom(ref_s->current("phi"));
+    for (int s = 1; s <= 15; ++s) {
       ref_p->solve(*ref_s, t, kDt);
       t += kDt;
       ref_s->update();
+      ref_times.push_back(t);
+      ref_phi.emplace_back("ref_phi_" + std::to_string(s), nx, ny, nz);
+      ref_phi.back().copyFrom(ref_s->current("phi"));
     }
     auto [res_p, res_s] = makeFieldStateProblem(
         grid, kDt, alouette::ExecutionKind::Host, false, comm);
     res_p->loadStateCheckpoint(path, *res_s);
     double tr = res_p->solver().time();
-    for (int s = 5; s < 15; ++s) {
+    // Direct post-load comparison at step 5.
+    const double post_diff =
+        globalSingleFieldDiff(ref_phi[5], res_s->current("phi"), comm);
+    requireAll(post_diff <= 1e-12 && std::abs(tr - ref_times[5]) <= 1e-15,
+               "cross-rank fieldstate_ssi post-load mismatch at np=" +
+                   std::to_string(size),
+               comm);
+    double max_drift = post_diff;
+    double diff = 0.0;
+    for (int s = 6; s <= 15; ++s) {
       res_p->solve(*res_s, tr, kDt);
       tr += kDt;
       res_s->update();
+      const double d =
+          globalSingleFieldDiff(ref_phi[s], res_s->current("phi"), comm);
+      max_drift = std::max(max_drift, d);
+      if (s == 15) {
+        diff = d;
+        requireAll(diff <= 1e-12 && std::abs(tr - t) <= 1e-15,
+                   "cross-rank fieldstate_ssi diverged at np=" +
+                       std::to_string(size),
+                   comm);
+      }
     }
-    const double diff =
-        globalSingleFieldDiff(ref_s->current("phi"), res_s->current("phi"), comm);
-    requireAll(diff <= 1e-12 && std::abs(tr - t) <= 1e-15,
-               "cross-rank fieldstate_ssi diverged at np=" +
-                   std::to_string(size),
-               comm);
     if (rank == 0) {
-      std::printf("PASS cross_load fieldstate_ssi np=%d linf=%.3e\n", size,
-                  diff);
+      std::printf(
+          "PASS cross_load fieldstate_ssi np=%d linf=%.3e max_drift=%.3e\n",
+          size, diff, max_drift);
     }
   } else {
     throw std::invalid_argument("unknown cross_load kind: " + kind);
@@ -865,19 +1251,29 @@ void runRefusalSubtest(const fs::path& dir, MPI_Comm comm) {
                      label + ": unexpected message: " + msg, comm);
         }
         const SolverSnapshot after = captureSnapshot(*target);
+        // Direct checks: live fields, clock, and the actual staged ABM history
+        // payload must be byte-identical after the refused load.
         requireAll(snapshotsByteEqual(before, after, comm),
                    label + ": live fields/clock mutated after refusal", comm);
-        // Advance both rejected solver and untouched twin by 3 steps:
-        // byte-identical output proves live ABM history was preserved intact.
+        requireAll(historyByteEqual(before, after, comm),
+                   label + ": direct ABM history payload mutated after refusal",
+                   comm);
+        // Behavioral check: advance both the rejected solver and an untouched
+        // twin by 3 steps; byte-identical output proves the preserved live
+        // history still drives the multistep updates.
         for (int st = 0; st < 3; ++st) {
           target->step();
           twin->step();
         }
         requireAll(snapshotsByteEqual(captureSnapshot(*target),
                                       captureSnapshot(*twin), comm),
-                   label + ": live ABM history corrupted after refusal", comm);
+                   label + ": behavioral twin advance diverged after refusal",
+                   comm);
         if (rank == 0) {
-          std::printf("PASS refusal %s\n", label.c_str());
+          std::printf(
+              "PASS refusal %s (direct: fields/clock/history unchanged; "
+              "behavioral: twin advance byte-identical)\n",
+              label.c_str());
         }
       };
 
@@ -944,8 +1340,12 @@ void runRefusalSubtest(const fs::path& dir, MPI_Comm comm) {
     }
     requireAll(threw, "rank_local_dt_mismatch: expected refusal on all ranks",
                comm);
-    requireAll(snapshotsByteEqual(before, captureSnapshot(*target), comm),
+    const SolverSnapshot after = captureSnapshot(*target);
+    requireAll(snapshotsByteEqual(before, after, comm),
                "rank_local_dt_mismatch: mutated target", comm);
+    requireAll(historyByteEqual(before, after, comm),
+               "rank_local_dt_mismatch: direct ABM history payload mutated",
+               comm);
     target->setDt(kDt);
     for (int st = 0; st < 3; ++st) {
       target->step();
@@ -972,7 +1372,7 @@ void runRefusalSubtest(const fs::path& dir, MPI_Comm comm) {
   asym_opts.allow_history_reset = (rank == 0);
   check_unchanged_and_history("rank_local_history_reset_mismatch",
                               omitted.string(), asym_opts,
-                              "allow_history_reset");
+                              "ranks disagree on shared restart metadata");
 
   if (rank == 0) {
     fs::remove_all(dir);
@@ -1188,11 +1588,11 @@ int runDriver(const std::string& self, const std::string& launcher,
       out << "  ],\n"
           << "  \"fieldStateAbmRefused\": true,\n"
           << "  \"refusals\": [\n"
-          << "    {\"caseId\": \"late_missing_u3\", \"ranks\": 2, \"status\": \"pass\"},\n"
-          << "    {\"caseId\": \"late_nan_u3\", \"ranks\": 2, \"status\": \"pass\"},\n"
-          << "    {\"caseId\": \"late_missing_abm_hist\", \"ranks\": 2, \"status\": \"pass\"},\n"
-          << "    {\"caseId\": \"rank_local_dt_mismatch\", \"ranks\": 2, \"status\": \"pass\"},\n"
-          << "    {\"caseId\": \"rank_local_history_reset_mismatch\", \"ranks\": 2, \"status\": \"pass\"}\n"
+          << "    {\"caseId\": \"late_missing_u3\", \"ranks\": 2, \"proof\": \"direct+behavioral\", \"status\": \"pass\"},\n"
+          << "    {\"caseId\": \"late_nan_u3\", \"ranks\": 2, \"proof\": \"direct+behavioral\", \"status\": \"pass\"},\n"
+          << "    {\"caseId\": \"late_missing_abm_hist\", \"ranks\": 2, \"proof\": \"direct+behavioral\", \"status\": \"pass\"},\n"
+          << "    {\"caseId\": \"rank_local_dt_mismatch\", \"ranks\": 2, \"proof\": \"direct+behavioral\", \"status\": \"pass\"},\n"
+          << "    {\"caseId\": \"rank_local_history_reset_mismatch\", \"ranks\": 2, \"proof\": \"direct+behavioral\", \"status\": \"pass\"}\n"
           << "  ]\n}\n";
     }
     fs::remove_all(scratch);
