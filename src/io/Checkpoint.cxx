@@ -10,6 +10,7 @@
 #include "../core/Hdf5Support.h"
 #include "../core/MpiComm.h"
 #include "alouette/core/Collective.h"
+#include "alouette/core/Parameters.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/models/PhysicsIdentity.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
@@ -158,6 +159,27 @@ void validateIntegration(const CheckpointIntegration& data) {
   }
 }
 
+// Keys describing the shared numerical configuration for the cross-rank
+// agreement checks in writeCheckpointImpl and readCheckpoint. Version zero
+// carries no further keys. Every value stored here must already be valid:
+// both callers validate the metadata inside their preflight guard before any
+// key is agreed.
+void addIntegrationAgreementKeys(Parameters& target, const std::string& prefix,
+                                 const CheckpointIntegration& data) {
+  target.set(prefix + "version", data.version);
+  if (data.version == 0) {
+    return;
+  }
+  target.set(prefix + "scheme", data.scheme);
+  target.set(prefix + "filter", data.filter);
+  target.set(prefix + "dt", data.dt);
+  target.set(prefix + "substeps", data.substeps);
+  target.set(prefix + "predictor_order", data.predictor_order);
+  target.set(prefix + "corrector_order", data.corrector_order);
+  target.set(prefix + "corrector_steps", data.corrector_steps);
+  target.set(prefix + "history", data.history);
+}
+
 void writeIntegration(hid_t file, const CheckpointIntegration& data) {
   writeIntAttr(file, "integration_version", data.version);
   if (data.version == 0) return;
@@ -246,11 +268,16 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5): the collective
   // helpers take the house's opaque communicator, which must not be null.
   void* const opaque_comm = core::fromMpiComm(comm);
+  const int comm_size = commSize(comm);
   int lnx = 0;
   int lny = 0;
   int lnz = 0;
   const bool has_history = (history != nullptr && history->hist_len > 0);
   CheckpointIntegration effective_integration = integration;
+  // Shared metadata that every rank must hold identically before the
+  // collective HDF5 create below; filled inside the preflight guard and
+  // verified immediately after it.
+  Parameters shared;
   core::collectiveGuard(opaque_comm, "writeCheckpoint preflight", [&] {
     validateIntegration(effective_integration);
     if (fields.empty()) {
@@ -259,6 +286,14 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
     if (grid.global_nx <= 0 || grid.global_ny <= 0 || grid.global_nz <= 0) {
       throw std::invalid_argument(
           "writeCheckpoint: global extents must be > 0");
+    }
+    // The reader refuses non-finite domain lengths and time, so the writer
+    // must not create such a file; finite values are also required for the
+    // cross-rank agreement serialization below.
+    if (!std::isfinite(time) || !std::isfinite(grid.lx) ||
+        !std::isfinite(grid.ly) || !std::isfinite(grid.lz)) {
+      throw std::invalid_argument(
+          "writeCheckpoint: time and domain lengths must be finite");
     }
     const Field<double>* first = fields.front().data;
     if (first == nullptr) {
@@ -315,9 +350,46 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
     } else if (effective_integration.scheme == "adams_bashforth_moulton") {
       effective_integration.history = "omitted_reset_required";
     }
+    if (comm_size > 1) {
+      // The path, the header attributes and the dataset sequence are shared
+      // by all ranks; only slab offsets, local extents and values may differ.
+      std::vector<std::string> names;
+      names.reserve(fields.size());
+      for (const NamedField& f : fields) {
+        names.push_back(f.name);
+      }
+      shared.set("path", path);
+      shared.set("field_names", names);
+      shared.set("nx", grid.global_nx);
+      shared.set("ny", grid.global_ny);
+      shared.set("nz", grid.global_nz);
+      shared.set("lengths", std::vector<double>{grid.lx, grid.ly, grid.lz});
+      shared.set("time", time);
+      shared.set("model", model);
+      shared.set("physics", physics_definition);
+      addIntegrationAgreementKeys(shared, "integration_", effective_integration);
+      shared.set("abm_hist_len", has_history ? history->hist_len : 0);
+      shared.set("abm_last_h", has_history ? history->last_h : -1.0);
+    }
   });
 
-  const int comm_size = commSize(comm);
+  // Uniform refusal on every rank BEFORE any collective HDF5 call: the FAPL
+  // setup below duplicates the communicator, and the create that follows
+  // assumes one shared path and one shared header. The temporary file
+  // (path + ".tmp") is derived from the agreed path, so it is covered too.
+  if (comm_size > 1) {
+    try {
+      shared.verifyRankAgreement(opaque_comm);
+    } catch (const std::invalid_argument& error) {
+      // std::runtime_error, like every coordinated refusal in this file.
+      throw std::runtime_error(
+          "writeCheckpoint: ranks disagree on shared checkpoint metadata "
+          "(path, field names, grid, lengths, time, model, physics identity, "
+          "integration, ABM history): " +
+          std::string(error.what()));
+    }
+  }
+
   int all_contiguous = isContiguousSlab(grid, lnx, lny, lnz) ? 1 : 0;
   if (comm_size > 1) {
     int local_contiguous = all_contiguous;
@@ -578,6 +650,14 @@ CheckpointInfo readCheckpoint(const std::string& path, const OutputGrid& grid,
       if (!f || f->residency() != FieldResidency::Host) {
         throw std::invalid_argument("destinations must be non-null Host fields");
       }
+      // The commit copies staged data into these fields only after every
+      // read succeeded; a read-only binding would fail mid-commit, after
+      // earlier fields were already overwritten. Refuse it here, before any
+      // HDF5 call, so the refusal leaves every destination untouched.
+      if (!f->writable()) {
+        throw std::invalid_argument(
+            "readCheckpoint: destination fields must be writable");
+      }
       if (f->extent(0) != fields.front()->extent(0) ||
           f->extent(1) != fields.front()->extent(1) ||
           f->extent(2) != fields.front()->extent(2)) {
@@ -595,6 +675,46 @@ CheckpointInfo readCheckpoint(const std::string& path, const OutputGrid& grid,
   });
 
   const int comm_size = commSize(comm);
+
+  // Every rank must hold the same shared restart metadata before the
+  // collective open below: one path, one destination count, one expected
+  // identity, one global geometry, one integration configuration and one
+  // restart policy. Local slab offsets and extents may differ. The integration
+  // and policy keys are agreed even when both rank-local values would be
+  // valid: validateRestart only coordinates EXCEPTIONS, and two accepted but
+  // different policies (allow_history_reset on one rank only, or a dt the
+  // file matches on one rank only) take different restore paths -- one rank
+  // entering the collective ABM history re-open while its peer skips it.
+  // The ABM history re-open in loadSolverCheckpoint reuses this agreed path.
+  if (comm_size > 1) {
+    Parameters shared;
+    core::collectiveGuard(opaque_comm, "readCheckpoint agreement", [&] {
+      shared.set("path", path);
+      shared.set("field_count", static_cast<int>(fields.size()));
+      shared.set("expected_model", expected_model);
+      shared.set("compatible_model", compatible_model);
+      shared.set("expected_physics", expected_physics);
+      shared.set("nx", grid.global_nx);
+      shared.set("ny", grid.global_ny);
+      shared.set("nz", grid.global_nz);
+      shared.set("lengths", std::vector<double>{grid.lx, grid.ly, grid.lz});
+      addIntegrationAgreementKeys(shared, "expected_integration_",
+                                  expected_integration);
+      shared.set("allow_timestep_change", options.allow_timestep_change);
+      shared.set("allow_history_reset", options.allow_history_reset);
+      shared.set("allow_unverified_integration",
+                 options.allow_unverified_integration);
+    });
+    try {
+      shared.verifyRankAgreement(opaque_comm);
+    } catch (const std::invalid_argument& error) {
+      throw std::runtime_error(
+          "readCheckpoint: ranks disagree on shared restart metadata "
+          "(path, field count, model, physics identity, grid, integration "
+          "or restart options): " +
+          std::string(error.what()));
+    }
+  }
 
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
   // every rank has passed the preflight guard above. For a single rank we

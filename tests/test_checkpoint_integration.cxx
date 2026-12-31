@@ -203,7 +203,8 @@ void run(int nz) {
   target.setDealiasing(true);
   target.setSubsteps(1);
   target.setDt(rank == size - 1 ? 0.02 : 0.01);
-  refuses(target, path, "dt/substeps mismatch");  // last rank only
+  refuses(target, path, size > 1 ? "ranks disagree on shared restart metadata"
+                                : "dt/substeps mismatch");
   target.setDt(0.01);
 
   AdamsBashforthMoulton abm(grid, *model, 0.01);
@@ -285,7 +286,8 @@ void run(int nz) {
   equal(loaded, bytes(twin), twin.time());  // refusal did not reset live history
   CheckpointRestartOptions reset;
   reset.allow_history_reset = rank != size - 1;
-  refuses(loaded, path, "allow_history_reset", reset);  // one rank refuses
+  refuses(loaded, path, size > 1 ? "ranks disagree on shared restart metadata"
+                                : "allow_history_reset", reset);
   reset.allow_history_reset = true;
   mutate(path, [](hid_t file) {
     require(H5Ldelete(file, "u0", H5P_DEFAULT) >= 0, "delete dataset fixture");
