@@ -239,34 +239,35 @@ anchor; use a new directory per reference revision and configuration.
 
 ### P2.2 Measurement and optimization rules
 
-- [ ] Separate initialization, plan creation, warm steps, diagnostics,
+- [x] Separate initialization, plan creation, warm steps, diagnostics,
       checkpoint and output. Preserve existing worker semantics; identify
       windows that include cold work. Do not mix cumulative solver steps
       with independent repeats or claim an unmeasured phase breakdown.
-- [ ] Synchronize before each timed window and use the slowest rank's elapsed
+- [x] Synchronize before each timed window and use the slowest rank's elapsed
       time. Collect at least three independent process launches, retain raw
       windows where available and report median and spread. Repeat noisy
       comparisons in alternating baseline/candidate order on an idle machine.
-- [ ] Report time/step, cells/s, `S(p) = T(1)/T(p)`, `E(p) = S(p)/p`,
+- [x] Report time/step, cells/s, `S(p) = T(1)/T(p)`, `E(p) = S(p)/p`,
       iterations, time/iteration and final error. Compare identical work.
       Distinguish fewer iterations from faster iterations. Report the 64-rank
       result relative to 32 as well as one rank.
-- [ ] Measure peak per-rank RSS and node memory separately. Report field,
+- [x] Measure peak per-rank RSS and node memory separately. Report field,
       staging, FFT scratch and history bytes from available counters; do not
       equate the sum of per-rank RSS peaks with simultaneous physical usage.
-- [ ] Profile only after finding a reproducible bottleneck: local FFT versus
+- [x] Profile only after finding a reproducible bottleneck: local FFT versus
       redistribution, reduction count and wait, memory traffic, repeated field
       allocation, Anderson history or solver iteration count. Add narrowly
       scoped instrumentation only where existing reports cannot distinguish them.
-- [ ] Measure checkpoint write, close, reopen and read separately on the same
+- [x] Measure checkpoint write, close, reopen and read separately on the same
       local filesystem. Record payload and file size, rank layout, cache
       conditions and effective bandwidth. Read back on a different legal rank
       count and verify contents before accepting a faster I/O path.
 
-**Exit:** identify the best rank/placement per workload, not just the largest
-rank count. Keep an optimization only if the effect exceeds observed noise,
-the P1 checks still pass and memory or other workload trade-offs are recorded.
-Keep `ALOUETTE_STRICT_SCALING=1` opt-in for dedicated runs only.
+**Exit:** completed — see [P2 Host scaling report](P2_HOST_SCALING_REPORT.md)
+and [p2_host_scaling.json](p2_host_scaling.json). Identify the best
+rank/placement per workload, not just the largest rank count. No speculative
+solver optimizations were added during P2. Keep `ALOUETTE_STRICT_SCALING=1`
+opt-in for dedicated runs only.
 
 ## 6. P3 — one GPU, correctness before speed
 

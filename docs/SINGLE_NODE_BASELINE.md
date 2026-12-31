@@ -248,6 +248,32 @@ and measured tables:
 * **Remaining open items carried forward:** FV-01/FV-02 CUDA CLI parity checks
   remain deferred to P3.
 
+## P2 Host scaling, memory & I/O summary
+
+Completed on branch `docs/single-node-qualification-plan` from `653bf67`; see
+the [P2 Host scaling report](P2_HOST_SCALING_REPORT.md) and
+[p2_host_scaling.json](p2_host_scaling.json) for full tables and placement
+bindings (`2× Xeon Gold 6226R`, 32 physical cores / 64 logical CPUs, 2 NUMA
+nodes, `OMP_NUM_THREADS=1`, PocketFFT default):
+
+* **Small 2D grids (`ch_256²`, `ac_256²`, `fg_256²`):** best at `1socket np=16`
+  (`6.02×–6.53×` speedup); cross-socket latency outweighs bandwidth.
+* **Large 2D & 3D grids (`ch_1024²`, `ch_128³`, `ch_256³`, `fg_64³`, `m4`, `m5`):**
+  `2socket` beats `1socket` by up to `2.01×` at `np=16` (single-socket DRAM BW
+  wall). `2socket np=32` wins across 10 workloads (`7.75×–11.77×`; M4 `64³`
+  separates `10.92×` per-iter from `77` vs `83` iters; M5 holds `44` iters with
+  R2C `1.41×–1.62×` faster than C2C).
+* **SMT (`np=64`):** slower than `np=32` on 13/14 workloads (`0.33×–0.79×`);
+  only `ch_256³` gained (`1.07×`, `279.4 ms/step`, `60.0 Mcells/s`).
+* **Phase breakdown, memory & HDF5 I/O (`bench_p2_host_profile`):** FFT +
+  redistribution dominates every workload (physics `6%–21%` at `np≥16`);
+  `sum(VmHWM)` (`1791 MiB` on `ch_128³ np=32`) differs from simultaneous
+  `node_delta` (`499 MiB`); 64 MiB 3D 4-field parallel HDF5 reaches
+  `1172 MiB/s` write and `2047 MiB/s` cross-rank read on `ext4` (warm cache,
+  all checksums verified).
+* **`bench_p4_phase_field`:** `--self-check-memory`, `--host`, `--host --sweep`,
+  and `--host --restart-audit` all passed.
+
 ## Issue register
 
 * **MGIS-01 — verified committed state and retry after rank-local refusal.**

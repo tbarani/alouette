@@ -1,0 +1,4309 @@
+{
+  "schemaVersion": 1,
+  "meta": {
+    "schemaVersion": 1,
+    "createdUtc": "2026-12-30T12:41:08.064833+00:00",
+    "revision": "653bf67",
+    "dirty": true,
+    "topology": {
+      "sockets": 2,
+      "physicalCoresPerSocket": 16,
+      "physicalCoresTotal": 32,
+      "logicalCpusTotal": 64,
+      "numaNodes": 2,
+      "taskset": "liste d'affinit\u00e9s actuelle du PID\u00a01499014\u00a0: 0-63",
+      "freeBytes": "total       utilis\u00e9      libre     partag\u00e9 tamp/cache   disponible\nMem:     270075129856  5155524608 164107186176    39129088 100812419072 262979108864\n\u00c9change: 2147479552           0  2147479552",
+      "numactlAvailable": false
+    },
+    "mpiVersion": "mpiexec (OpenRTE) 4.1.8",
+    "dependencies": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CXX_COMPILER_VERSION": null,
+      "ALOUETTE_WITH_GPU": "OFF",
+      "ALOUETTE_WITH_MGIS": "OFF",
+      "ALOUETTE_ALLOW_FFTW": "OFF",
+      "Heffte_DIR": "Heffte",
+      "Kokkos_DIR": "Kokkos"
+    },
+    "bindingCheckCount": {
+      "1socket_np4": 4,
+      "1socket_np16": 16,
+      "2socket_np4": 4,
+      "2socket_np16": 16,
+      "2socket_np32": 32,
+      "smt64_np64": 64
+    }
+  },
+  "m2": {
+    "ch_256x256": {
+      "grid": [
+        256,
+        256,
+        1
+      ],
+      "fftKind": "r2c",
+      "stepsPerWindow": 40,
+      "windowsPerLaunch": 5,
+      "heffteCeiling": 129,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            0.106147802,
+            0.106642124,
+            0.107522659
+          ],
+          "medianSec": 0.106642124,
+          "minSec": 0.106147802,
+          "maxSec": 0.107522659,
+          "spreadRel": 0.012892250720737774,
+          "secPerStep": 0.0026660531000000003,
+          "cellsPerSec": 24581655.931759197,
+          "finalEnergy": 4094.11180260122,
+          "energySpread": 0.0,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.072246303,
+            0.072327323,
+            0.072063655
+          ],
+          "medianSec": 0.072246303,
+          "minSec": 0.072063655,
+          "maxSec": 0.072327323,
+          "spreadRel": 0.003649570829942602,
+          "secPerStep": 0.001806157575,
+          "cellsPerSec": 36284763.24940807,
+          "finalEnergy": 4094.11180260122,
+          "energySpread": 0.0,
+          "speedupVs1": 1.4760910880104137,
+          "efficiencyVs1": 0.7380455440052068,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.03890029,
+            0.041103208,
+            0.038632559
+          ],
+          "medianSec": 0.03890029,
+          "minSec": 0.038632559,
+          "maxSec": 0.041103208,
+          "spreadRel": 0.06351235427807879,
+          "secPerStep": 0.0009725072499999999,
+          "cellsPerSec": 67388700.701203,
+          "finalEnergy": 4094.11180260122,
+          "energySpread": 0.0,
+          "speedupVs1": 2.7414223390108408,
+          "efficiencyVs1": 0.6853555847527102,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.025778091,
+            0.025359891,
+            0.026177949
+          ],
+          "medianSec": 0.025778091,
+          "minSec": 0.025359891,
+          "maxSec": 0.026177949,
+          "spreadRel": 0.031734623017662555,
+          "secPerStep": 0.000644452275,
+          "cellsPerSec": 101692557.45120925,
+          "finalEnergy": 4094.11180260122,
+          "energySpread": 0.0,
+          "speedupVs1": 4.13692868102607,
+          "efficiencyVs1": 0.5171160851282588,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.016478439,
+            0.016504914,
+            0.01646668
+          ],
+          "medianSec": 0.016478439,
+          "minSec": 0.01646668,
+          "maxSec": 0.016504914,
+          "spreadRel": 0.002320244047388111,
+          "secPerStep": 0.000411960975,
+          "cellsPerSec": 159083029.64862144,
+          "finalEnergy": 4094.11180260122,
+          "energySpread": 0.0,
+          "speedupVs1": 6.4716156669937,
+          "efficiencyVs1": 0.40447597918710626,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.081009393,
+            0.081102657,
+            0.083489097
+          ],
+          "medianSec": 0.081102657,
+          "minSec": 0.081009393,
+          "maxSec": 0.083489097,
+          "spreadRel": 0.030574879932725254,
+          "secPerStep": 0.0020275664249999998,
+          "cellsPerSec": 32322492.221185803,
+          "finalEnergy": 4094.11180260122,
+          "energySpread": 0.0,
+          "speedupVs1": 1.314902963043492,
+          "efficiencyVs1": 0.657451481521746,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.04525561,
+            0.044585504,
+            0.046869507
+          ],
+          "medianSec": 0.04525561,
+          "minSec": 0.044585504,
+          "maxSec": 0.046869507,
+          "spreadRel": 0.050468947385749516,
+          "secPerStep": 0.00113139025,
+          "cellsPerSec": 57925194.24663594,
+          "finalEnergy": 4094.11180260122,
+          "energySpread": 0.0,
+          "speedupVs1": 2.3564398756308886,
+          "efficiencyVs1": 0.5891099689077222,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.029145776,
+            0.028268688,
+            0.028026464
+          ],
+          "medianSec": 0.028268688,
+          "minSec": 0.028026464,
+          "maxSec": 0.029145776,
+          "spreadRel": 0.039595470437114054,
+          "secPerStep": 0.0007067172,
+          "cellsPerSec": 92732991.35778782,
+          "finalEnergy": 4094.11180260122,
+          "energySpread": 0.0,
+          "speedupVs1": 3.7724468854019686,
+          "efficiencyVs1": 0.4715558606752461,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.018198188,
+            0.018565734,
+            0.018133326
+          ],
+          "medianSec": 0.018198188,
+          "minSec": 0.018133326,
+          "maxSec": 0.018565734,
+          "spreadRel": 0.023761046978962887,
+          "secPerStep": 0.0004549547,
+          "cellsPerSec": 144049506.46734717,
+          "finalEnergy": 4094.11180260122,
+          "energySpread": 0.0,
+          "speedupVs1": 5.860040790874344,
+          "efficiencyVs1": 0.3662525494296465,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.023112201,
+            0.019101844,
+            0.019009181
+          ],
+          "medianSec": 0.019101844,
+          "minSec": 0.019009181,
+          "maxSec": 0.023112201,
+          "spreadRel": 0.2147970635714541,
+          "secPerStep": 0.0004775461,
+          "cellsPerSec": 137234918.2623416,
+          "finalEnergy": 4094.11180260122,
+          "energySpread": 0.0,
+          "speedupVs1": 5.582818287072181,
+          "efficiencyVs1": 0.17446307147100565,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.04534715,
+            0.044472736,
+            0.045077002
+          ],
+          "medianSec": 0.045077002,
+          "minSec": 0.044472736,
+          "maxSec": 0.04534715,
+          "spreadRel": 0.019398228835183048,
+          "secPerStep": 0.00112692505,
+          "cellsPerSec": 58154710.46632604,
+          "finalEnergy": 4094.11180260122,
+          "energySpread": 0.0,
+          "speedupVs1": 2.365776765721909,
+          "efficiencyVs1": 0.036965261964404826,
+          "speedupVs32": 0.4237603024265012
+        }
+      ]
+    },
+    "ac_256x256": {
+      "grid": [
+        256,
+        256,
+        1
+      ],
+      "fftKind": "r2c",
+      "stepsPerWindow": 40,
+      "windowsPerLaunch": 5,
+      "heffteCeiling": 129,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            0.409847893,
+            0.411342722,
+            0.408742287
+          ],
+          "medianSec": 0.409847893,
+          "minSec": 0.408742287,
+          "maxSec": 0.411342722,
+          "spreadRel": 0.006344878293664942,
+          "secPerStep": 0.010246197325000001,
+          "cellsPerSec": 6396129.014624457,
+          "finalEnergy": 12365.783119551204,
+          "energySpread": 0.0,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.287964693,
+            0.293551545,
+            0.290241175
+          ],
+          "medianSec": 0.290241175,
+          "minSec": 0.287964693,
+          "maxSec": 0.293551545,
+          "spreadRel": 0.019248998699099226,
+          "secPerStep": 0.0072560293750000004,
+          "cellsPerSec": 9031936.974483375,
+          "finalEnergy": 12365.783119551204,
+          "energySpread": 0.0,
+          "speedupVs1": 1.4120942454150414,
+          "efficiencyVs1": 0.7060471227075207,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.152375702,
+            0.152798061,
+            0.14989198
+          ],
+          "medianSec": 0.152375702,
+          "minSec": 0.14989198,
+          "maxSec": 0.152798061,
+          "spreadRel": 0.019071813693760733,
+          "secPerStep": 0.00380939255,
+          "cellsPerSec": 17203792.76743217,
+          "finalEnergy": 12365.783119551204,
+          "energySpread": 0.0,
+          "speedupVs1": 2.6897194737780437,
+          "efficiencyVs1": 0.6724298684445109,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.099591352,
+            0.098713015,
+            0.101596355
+          ],
+          "medianSec": 0.099591352,
+          "minSec": 0.098713015,
+          "maxSec": 0.101596355,
+          "spreadRel": 0.028951710586276592,
+          "secPerStep": 0.0024897838,
+          "cellsPerSec": 26321964.180183034,
+          "finalEnergy": 12365.783119551203,
+          "energySpread": 0.0,
+          "speedupVs1": 4.115296004817768,
+          "efficiencyVs1": 0.514412000602221,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.062727043,
+            0.062651796,
+            0.062727991
+          ],
+          "medianSec": 0.062727043,
+          "minSec": 0.062651796,
+          "maxSec": 0.062727991,
+          "spreadRel": 0.001214707347196346,
+          "secPerStep": 0.0015681760749999998,
+          "cellsPerSec": 41791225.5165607,
+          "finalEnergy": 12365.783119551204,
+          "energySpread": 0.0,
+          "speedupVs1": 6.533830918827149,
+          "efficiencyVs1": 0.4083644324266968,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.337332943,
+            0.322772644,
+            0.337765648
+          ],
+          "medianSec": 0.337332943,
+          "minSec": 0.322772644,
+          "maxSec": 0.337765648,
+          "spreadRel": 0.04444571546040784,
+          "secPerStep": 0.008433323575,
+          "cellsPerSec": 7771076.185701792,
+          "finalEnergy": 12365.783119551204,
+          "energySpread": 0.0,
+          "speedupVs1": 1.214965515538161,
+          "efficiencyVs1": 0.6074827577690805,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.171881212,
+            0.170576997,
+            0.169609644
+          ],
+          "medianSec": 0.170576997,
+          "minSec": 0.169609644,
+          "maxSec": 0.171881212,
+          "spreadRel": 0.013316965592963284,
+          "secPerStep": 0.004264424925,
+          "cellsPerSec": 15368074.512415057,
+          "finalEnergy": 12365.783119551204,
+          "energySpread": 0.0,
+          "speedupVs1": 2.4027149041672953,
+          "efficiencyVs1": 0.6006787260418238,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.1097151,
+            0.109251518,
+            0.108966264
+          ],
+          "medianSec": 0.109251518,
+          "minSec": 0.108966264,
+          "maxSec": 0.1097151,
+          "spreadRel": 0.006854238858264676,
+          "secPerStep": 0.0027312879500000003,
+          "cellsPerSec": 23994540.744047143,
+          "finalEnergy": 12365.783119551203,
+          "energySpread": 0.0,
+          "speedupVs1": 3.7514160032083033,
+          "efficiencyVs1": 0.4689270004010379,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.069054984,
+            0.069504499,
+            0.070460438
+          ],
+          "medianSec": 0.069504499,
+          "minSec": 0.069054984,
+          "maxSec": 0.070460438,
+          "spreadRel": 0.020221050726514846,
+          "secPerStep": 0.001737612475,
+          "cellsPerSec": 37716119.64284499,
+          "finalEnergy": 12365.783119551204,
+          "energySpread": 0.0,
+          "speedupVs1": 5.896710269071935,
+          "efficiencyVs1": 0.36854439181699594,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.072898828,
+            0.079137077,
+            0.073073314
+          ],
+          "medianSec": 0.073073314,
+          "minSec": 0.072898828,
+          "maxSec": 0.079137077,
+          "spreadRel": 0.08536972881782809,
+          "secPerStep": 0.00182683285,
+          "cellsPerSec": 35874108.56992198,
+          "finalEnergy": 12365.783119551204,
+          "energySpread": 0.0,
+          "speedupVs1": 5.608721851591404,
+          "efficiencyVs1": 0.17527255786223137,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.200788081,
+            0.207698587,
+            0.199077023
+          ],
+          "medianSec": 0.200788081,
+          "minSec": 0.199077023,
+          "maxSec": 0.207698587,
+          "spreadRel": 0.04293862442960445,
+          "secPerStep": 0.005019702025,
+          "cellsPerSec": 13055755.037571179,
+          "finalEnergy": 12365.783119551203,
+          "energySpread": 0.0,
+          "speedupVs1": 2.041196324795793,
+          "efficiencyVs1": 0.03189369257493427,
+          "speedupVs32": 0.3639325284452517
+        }
+      ]
+    },
+    "ch_512x512": {
+      "grid": [
+        512,
+        512,
+        1
+      ],
+      "fftKind": "r2c",
+      "stepsPerWindow": 40,
+      "windowsPerLaunch": 5,
+      "heffteCeiling": 257,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            0.525752763,
+            0.52390018,
+            0.531165263
+          ],
+          "medianSec": 0.525752763,
+          "minSec": 0.52390018,
+          "maxSec": 0.531165263,
+          "spreadRel": 0.01381843998031438,
+          "secPerStep": 0.013143819074999999,
+          "cellsPerSec": 19944279.398870226,
+          "finalEnergy": 4095.556259150718,
+          "energySpread": 0.0,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.424867086,
+            0.424213336,
+            0.426624
+          ],
+          "medianSec": 0.424867086,
+          "minSec": 0.424213336,
+          "maxSec": 0.426624,
+          "spreadRel": 0.00567392504487864,
+          "secPerStep": 0.01062167715,
+          "cellsPerSec": 24680094.894430116,
+          "finalEnergy": 4095.5562591507173,
+          "energySpread": 0.0,
+          "speedupVs1": 1.2374523240898918,
+          "efficiencyVs1": 0.6187261620449459,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.201567986,
+            0.200069891,
+            0.202812608
+          ],
+          "medianSec": 0.201567986,
+          "minSec": 0.200069891,
+          "maxSec": 0.202812608,
+          "spreadRel": 0.01360690779536789,
+          "secPerStep": 0.00503919965,
+          "cellsPerSec": 52020959.32039525,
+          "finalEnergy": 4095.556259150718,
+          "energySpread": 0.0,
+          "speedupVs1": 2.6083148094757465,
+          "efficiencyVs1": 0.6520787023689366,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.111163854,
+            0.109345171,
+            0.112033624
+          ],
+          "medianSec": 0.111163854,
+          "minSec": 0.109345171,
+          "maxSec": 0.112033624,
+          "spreadRel": 0.024184596910430914,
+          "secPerStep": 0.0027790963500000003,
+          "cellsPerSec": 94327064.26317316,
+          "finalEnergy": 4095.556259150718,
+          "energySpread": 0.0,
+          "speedupVs1": 4.729529825405297,
+          "efficiencyVs1": 0.5911912281756622,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.073874287,
+            0.072905644,
+            0.0731375
+          ],
+          "medianSec": 0.0731375,
+          "minSec": 0.072905644,
+          "maxSec": 0.073874287,
+          "spreadRel": 0.013244136045120375,
+          "secPerStep": 0.0018284374999999998,
+          "cellsPerSec": 143370500.76909932,
+          "finalEnergy": 4095.556259150718,
+          "energySpread": 0.0,
+          "speedupVs1": 7.1885525619552215,
+          "efficiencyVs1": 0.44928453512220135,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.44079898,
+            0.442907699,
+            0.444842768
+          ],
+          "medianSec": 0.442907699,
+          "minSec": 0.44079898,
+          "maxSec": 0.444842768,
+          "spreadRel": 0.009130091911091374,
+          "secPerStep": 0.011072692475,
+          "cellsPerSec": 23674819.88611808,
+          "finalEnergy": 4095.5562591507173,
+          "energySpread": 0.0,
+          "speedupVs1": 1.187048146119492,
+          "efficiencyVs1": 0.593524073059746,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.200914681,
+            0.202515832,
+            0.200102538
+          ],
+          "medianSec": 0.200914681,
+          "minSec": 0.200102538,
+          "maxSec": 0.202515832,
+          "spreadRel": 0.012011536379464526,
+          "secPerStep": 0.005022867025000001,
+          "cellsPerSec": 52190113.47408704,
+          "finalEnergy": 4095.556259150718,
+          "energySpread": 0.0,
+          "speedupVs1": 2.616796146419982,
+          "efficiencyVs1": 0.6541990366049955,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.107027723,
+            0.109107741,
+            0.105191523
+          ],
+          "medianSec": 0.107027723,
+          "minSec": 0.105191523,
+          "maxSec": 0.109107741,
+          "spreadRel": 0.03659068781646414,
+          "secPerStep": 0.002675693075,
+          "cellsPerSec": 97972373.00844006,
+          "finalEnergy": 4095.556259150718,
+          "energySpread": 0.0,
+          "speedupVs1": 4.9123044783452965,
+          "efficiencyVs1": 0.6140380597931621,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.068508137,
+            0.068724615,
+            0.069505203
+          ],
+          "medianSec": 0.068724615,
+          "minSec": 0.068508137,
+          "maxSec": 0.069505203,
+          "spreadRel": 0.014508135112870472,
+          "secPerStep": 0.0017181153750000001,
+          "cellsPerSec": 152576482.24002418,
+          "finalEnergy": 4095.556259150718,
+          "energySpread": 0.0,
+          "speedupVs1": 7.650137625361742,
+          "efficiencyVs1": 0.47813360158510887,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.050288446,
+            0.051126256,
+            0.050250281
+          ],
+          "medianSec": 0.050288446,
+          "minSec": 0.050250281,
+          "maxSec": 0.051126256,
+          "spreadRel": 0.017419011118378982,
+          "secPerStep": 0.00125721115,
+          "cellsPerSec": 208512309.16938654,
+          "finalEnergy": 4095.556259150718,
+          "energySpread": 0.0,
+          "speedupVs1": 10.45474268582489,
+          "efficiencyVs1": 0.3267107089320278,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.097877561,
+            0.097409062,
+            0.096820816
+          ],
+          "medianSec": 0.097409062,
+          "minSec": 0.096820816,
+          "maxSec": 0.097877561,
+          "spreadRel": 0.01084852865126653,
+          "secPerStep": 0.00243522655,
+          "cellsPerSec": 107646658.17231666,
+          "finalEnergy": 4095.556259150718,
+          "energySpread": 0.0,
+          "speedupVs1": 5.397370144063188,
+          "efficiencyVs1": 0.0843339085009873,
+          "speedupVs32": 0.5162604481295591
+        }
+      ]
+    },
+    "ch_1024x1024": {
+      "grid": [
+        1024,
+        1024,
+        1
+      ],
+      "fftKind": "r2c",
+      "stepsPerWindow": 40,
+      "windowsPerLaunch": 5,
+      "heffteCeiling": 513,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            2.988734467,
+            3.019476138,
+            3.026178784
+          ],
+          "medianSec": 3.019476138,
+          "minSec": 2.988734467,
+          "maxSec": 3.026178784,
+          "spreadRel": 0.012400931581728511,
+          "secPerStep": 0.07548690345,
+          "cellsPerSec": 13890833.403896898,
+          "finalEnergy": 4095.886240032535,
+          "energySpread": 0.0,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            2.439931234,
+            2.458099631,
+            2.455881345
+          ],
+          "medianSec": 2.455881345,
+          "minSec": 2.439931234,
+          "maxSec": 2.458099631,
+          "spreadRel": 0.007397913191934022,
+          "secPerStep": 0.061397033625,
+          "cellsPerSec": 17078610.123161305,
+          "finalEnergy": 4095.886240032535,
+          "energySpread": 0.0,
+          "speedupVs1": 1.2294877943299007,
+          "efficiencyVs1": 0.6147438971649504,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            1.38197324,
+            1.379874461,
+            1.378716899
+          ],
+          "medianSec": 1.379874461,
+          "minSec": 1.378716899,
+          "maxSec": 1.38197324,
+          "spreadRel": 0.002359882070460278,
+          "secPerStep": 0.034496861525,
+          "cellsPerSec": 30396272.404087927,
+          "finalEnergy": 4095.8862400325356,
+          "energySpread": 0.0,
+          "speedupVs1": 2.1882252504418225,
+          "efficiencyVs1": 0.5470563126104556,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.868267049,
+            0.867515473,
+            0.865703449
+          ],
+          "medianSec": 0.867515473,
+          "minSec": 0.865703449,
+          "maxSec": 0.868267049,
+          "spreadRel": 0.0029551057932542483,
+          "secPerStep": 0.021687886825,
+          "cellsPerSec": 48348463.29017581,
+          "finalEnergy": 4095.886240032535,
+          "energySpread": 0.0,
+          "speedupVs1": 3.4806020549215035,
+          "efficiencyVs1": 0.43507525686518794,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.735709814,
+            0.734865368,
+            0.734423298
+          ],
+          "medianSec": 0.734865368,
+          "minSec": 0.734423298,
+          "maxSec": 0.735709814,
+          "spreadRel": 0.001750682582173434,
+          "secPerStep": 0.0183716342,
+          "cellsPerSec": 57075815.28049366,
+          "finalEnergy": 4095.886240032535,
+          "energySpread": 0.0,
+          "speedupVs1": 4.108883435639057,
+          "efficiencyVs1": 0.25680521472744106,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            2.273533526,
+            2.291042938,
+            2.28714762
+          ],
+          "medianSec": 2.28714762,
+          "minSec": 2.273533526,
+          "maxSec": 2.291042938,
+          "spreadRel": 0.00765556706829439,
+          "secPerStep": 0.0571786905,
+          "cellsPerSec": 18338580.174374577,
+          "finalEnergy": 4095.886240032535,
+          "energySpread": 0.0,
+          "speedupVs1": 1.320192938836191,
+          "efficiencyVs1": 0.6600964694180955,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            1.16666832,
+            1.172034578,
+            1.176116886
+          ],
+          "medianSec": 1.172034578,
+          "minSec": 1.16666832,
+          "maxSec": 1.176116886,
+          "spreadRel": 0.008061678535221406,
+          "secPerStep": 0.029300864450000002,
+          "cellsPerSec": 35786520.96730204,
+          "finalEnergy": 4095.8862400325356,
+          "energySpread": 0.0,
+          "speedupVs1": 2.5762688189221663,
+          "efficiencyVs1": 0.6440672047305416,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.61682122,
+            0.613424082,
+            0.6035838
+          ],
+          "medianSec": 0.613424082,
+          "minSec": 0.6035838,
+          "maxSec": 0.61682122,
+          "spreadRel": 0.021579557093423574,
+          "secPerStep": 0.01533560205,
+          "cellsPerSec": 68375274.51359499,
+          "finalEnergy": 4095.886240032535,
+          "energySpread": 0.0,
+          "speedupVs1": 4.922330613684645,
+          "efficiencyVs1": 0.6152913267105806,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.366073588,
+            0.364293982,
+            0.369897077
+          ],
+          "medianSec": 0.366073588,
+          "minSec": 0.364293982,
+          "maxSec": 0.369897077,
+          "spreadRel": 0.01530592532122258,
+          "secPerStep": 0.0091518397,
+          "cellsPerSec": 114575433.39619464,
+          "finalEnergy": 4095.886240032535,
+          "energySpread": 0.0,
+          "speedupVs1": 8.248276403923464,
+          "efficiencyVs1": 0.5155172752452165,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.318138342,
+            0.313342634,
+            0.321155584
+          ],
+          "medianSec": 0.318138342,
+          "minSec": 0.313342634,
+          "maxSec": 0.321155584,
+          "spreadRel": 0.02455834135201467,
+          "secPerStep": 0.00795345855,
+          "cellsPerSec": 131838997.26239221,
+          "finalEnergy": 4095.8862400325347,
+          "energySpread": 0.0,
+          "speedupVs1": 9.49107900361158,
+          "efficiencyVs1": 0.29659621886286186,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.36855287,
+            0.420804629,
+            0.424959177
+          ],
+          "medianSec": 0.420804629,
+          "minSec": 0.36855287,
+          "maxSec": 0.424959177,
+          "spreadRel": 0.13404393182186228,
+          "secPerStep": 0.010520115725,
+          "cellsPerSec": 99673428.25974475,
+          "finalEnergy": 4095.8862400325347,
+          "energySpread": 0.0,
+          "speedupVs1": 7.1754822307337305,
+          "efficiencyVs1": 0.11211690985521454,
+          "speedupVs32": 0.7560238649370942
+        }
+      ]
+    },
+    "ch_128x128x128": {
+      "grid": [
+        128,
+        128,
+        128
+      ],
+      "fftKind": "r2c",
+      "stepsPerWindow": 2,
+      "windowsPerLaunch": 5,
+      "heffteCeiling": 8320,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            0.354068788,
+            0.353553518,
+            0.359867842
+          ],
+          "medianSec": 0.354068788,
+          "minSec": 0.353553518,
+          "maxSec": 0.359867842,
+          "spreadRel": 0.017833608084087835,
+          "secPerStep": 0.177034394,
+          "cellsPerSec": 11846014.509474356,
+          "finalEnergy": 524291.6944778261,
+          "energySpread": 0.0,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.278513448,
+            0.277070096,
+            0.276873029
+          ],
+          "medianSec": 0.277070096,
+          "minSec": 0.276873029,
+          "maxSec": 0.278513448,
+          "spreadRel": 0.0059205920223162735,
+          "secPerStep": 0.138535048,
+          "cellsPerSec": 15138060.947580572,
+          "finalEnergy": 524291.6944778261,
+          "energySpread": 0.0,
+          "speedupVs1": 1.2779032927465404,
+          "efficiencyVs1": 0.6389516463732702,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.169410494,
+            0.167219532,
+            0.167874898
+          ],
+          "medianSec": 0.167874898,
+          "minSec": 0.167219532,
+          "maxSec": 0.169410494,
+          "spreadRel": 0.013051159083950662,
+          "secPerStep": 0.083937449,
+          "cellsPerSec": 24984700.21408442,
+          "finalEnergy": 524291.6944778261,
+          "energySpread": 0.0,
+          "speedupVs1": 2.109122877918294,
+          "efficiencyVs1": 0.5272807194795734,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.115978644,
+            0.116366062,
+            0.115946622
+          ],
+          "medianSec": 0.115978644,
+          "minSec": 0.115946622,
+          "maxSec": 0.116366062,
+          "spreadRel": 0.0036165278842198484,
+          "secPerStep": 0.057989322,
+          "cellsPerSec": 36164451.10360145,
+          "finalEnergy": 524291.6944778261,
+          "energySpread": 0.0,
+          "speedupVs1": 3.0528791835158895,
+          "efficiencyVs1": 0.3816098979394862,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.097389528,
+            0.096766966,
+            0.096548618
+          ],
+          "medianSec": 0.096766966,
+          "minSec": 0.096548618,
+          "maxSec": 0.097389528,
+          "spreadRel": 0.008690052346996187,
+          "secPerStep": 0.048383483,
+          "cellsPerSec": 43344378.49379302,
+          "finalEnergy": 524291.6944778261,
+          "energySpread": 0.0,
+          "speedupVs1": 3.6589840793396378,
+          "efficiencyVs1": 0.22868650495872736,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.24800506,
+            0.248618911,
+            0.244972806
+          ],
+          "medianSec": 0.24800506,
+          "minSec": 0.244972806,
+          "maxSec": 0.248618911,
+          "spreadRel": 0.014701736327476587,
+          "secPerStep": 0.12400253,
+          "cellsPerSec": 16912171.066187117,
+          "finalEnergy": 524291.6944778261,
+          "energySpread": 0.0,
+          "speedupVs1": 1.427667596782098,
+          "efficiencyVs1": 0.713833798391049,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.132959902,
+            0.133086427,
+            0.133059774
+          ],
+          "medianSec": 0.133059774,
+          "minSec": 0.132959902,
+          "maxSec": 0.133086427,
+          "spreadRel": 0.0009508884330437554,
+          "secPerStep": 0.066529887,
+          "cellsPerSec": 31521953.43425129,
+          "finalEnergy": 524291.6944778261,
+          "energySpread": 0.0,
+          "speedupVs1": 2.660975419964264,
+          "efficiencyVs1": 0.665243854991066,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.074001415,
+            0.07412907,
+            0.075079283
+          ],
+          "medianSec": 0.07412907,
+          "minSec": 0.074001415,
+          "maxSec": 0.075079283,
+          "spreadRel": 0.014540422535990208,
+          "secPerStep": 0.037064535,
+          "cellsPerSec": 56581095.64844129,
+          "finalEnergy": 524291.6944778261,
+          "energySpread": 0.0,
+          "speedupVs1": 4.776382436741753,
+          "efficiencyVs1": 0.5970478045927191,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.051315081,
+            0.057381104,
+            0.050251858
+          ],
+          "medianSec": 0.051315081,
+          "minSec": 0.050251858,
+          "maxSec": 0.057381104,
+          "spreadRel": 0.1389308145104555,
+          "secPerStep": 0.0256575405,
+          "cellsPerSec": 81736283.33549742,
+          "finalEnergy": 524291.6944778261,
+          "energySpread": 0.0,
+          "speedupVs1": 6.899897283607523,
+          "efficiencyVs1": 0.4312435802254702,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.040566572,
+            0.043696735,
+            0.040987515
+          ],
+          "medianSec": 0.040987515,
+          "minSec": 0.040566572,
+          "maxSec": 0.043696735,
+          "spreadRel": 0.07636869422310667,
+          "secPerStep": 0.0204937575,
+          "cellsPerSec": 102331258.67718498,
+          "finalEnergy": 524291.6944778262,
+          "energySpread": 0.0,
+          "speedupVs1": 8.63845461233744,
+          "efficiencyVs1": 0.269951706635545,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.076375575,
+            0.082786765,
+            0.046165198
+          ],
+          "medianSec": 0.076375575,
+          "minSec": 0.046165198,
+          "maxSec": 0.082786765,
+          "spreadRel": 0.47949317566512595,
+          "secPerStep": 0.0381877875,
+          "cellsPerSec": 54916823.86679249,
+          "finalEnergy": 524291.6944778262,
+          "energySpread": 0.0,
+          "speedupVs1": 4.635890309172796,
+          "efficiencyVs1": 0.07243578608082493,
+          "speedupVs32": 0.5366573672276772
+        }
+      ]
+    }
+  },
+  "m2Large": {
+    "ch_256x256x256": {
+      "grid": [
+        256,
+        256,
+        256
+      ],
+      "fftKind": "r2c",
+      "stepsPerWindow": 2,
+      "windowsPerLaunch": 5,
+      "heffteCeiling": 33024,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            3.978578329,
+            4.014605394,
+            3.974507335
+          ],
+          "medianSec": 3.978578329,
+          "minSec": 3.974507335,
+          "maxSec": 4.014605394,
+          "spreadRel": 0.010078489270331508,
+          "secPerStep": 1.9892891645,
+          "cellsPerSec": 8433774.385041146,
+          "finalEnergy": 524288.4454651873,
+          "energySpread": 0.0,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            1.217773255,
+            1.225393251,
+            1.225510878
+          ],
+          "medianSec": 1.225393251,
+          "minSec": 1.217773255,
+          "maxSec": 1.225510878,
+          "spreadRel": 0.0063143998823932766,
+          "secPerStep": 0.6126966255,
+          "cellsPerSec": 27382582.67100575,
+          "finalEnergy": 524288.4454651873,
+          "energySpread": 0.0,
+          "speedupVs1": 3.2467767598305466,
+          "efficiencyVs1": 0.4058470949788183,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            1.108074168,
+            1.104618764,
+            1.11143915
+          ],
+          "medianSec": 1.108074168,
+          "minSec": 1.104618764,
+          "maxSec": 1.11143915,
+          "spreadRel": 0.00615517101378724,
+          "secPerStep": 0.554037084,
+          "cellsPerSec": 30281756.374271873,
+          "finalEnergy": 524288.4454651873,
+          "energySpread": 0.0,
+          "speedupVs1": 3.5905343197207356,
+          "efficiencyVs1": 0.22440839498254597,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.643054645,
+            0.63827091,
+            0.638402968
+          ],
+          "medianSec": 0.638402968,
+          "minSec": 0.63827091,
+          "maxSec": 0.643054645,
+          "spreadRel": 0.007493284398389507,
+          "secPerStep": 0.319201484,
+          "cellsPerSec": 52559956.143562295,
+          "finalEnergy": 524288.4454651873,
+          "energySpread": 0.0,
+          "speedupVs1": 6.232079937635879,
+          "efficiencyVs1": 0.38950499610224243,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.59859607,
+            0.598207965,
+            0.595601813
+          ],
+          "medianSec": 0.598207965,
+          "minSec": 0.595601813,
+          "maxSec": 0.59859607,
+          "spreadRel": 0.005005378021003115,
+          "secPerStep": 0.2991039825,
+          "cellsPerSec": 56091583.4679667,
+          "finalEnergy": 524288.4454651873,
+          "energySpread": 0.0,
+          "speedupVs1": 6.650828076152413,
+          "efficiencyVs1": 0.2078383773797629,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.558841923,
+            0.561407956,
+            0.553379257
+          ],
+          "medianSec": 0.558841923,
+          "minSec": 0.553379257,
+          "maxSec": 0.561407956,
+          "spreadRel": 0.014366672702183848,
+          "secPerStep": 0.2794209615,
+          "cellsPerSec": 60042796.753456876,
+          "finalEnergy": 524288.4454651873,
+          "energySpread": 0.0,
+          "speedupVs1": 7.1193268887953485,
+          "efficiencyVs1": 0.11123948263742732,
+          "speedupVs32": 1.0704421776173723
+        }
+      ]
+    }
+  },
+  "fissionGas": {
+    "fg_256x256": {
+      "grid": [
+        256,
+        256,
+        1
+      ],
+      "fftKind": "r2c",
+      "heffteCeiling": 129,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            0.025213308,
+            0.024145784,
+            0.024113511
+          ],
+          "medianSec": 0.024145784,
+          "minSec": 0.024113511,
+          "maxSec": 0.025213308,
+          "spreadRel": 0.04554820005016195,
+          "secPerStep": 0.024145784,
+          "cellsPerSec": 2714179.8336305832,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.017432494,
+            0.01685432,
+            0.017294866
+          ],
+          "medianSec": 0.017294866,
+          "minSec": 0.01685432,
+          "maxSec": 0.017432494,
+          "spreadRel": 0.03343038332878675,
+          "secPerStep": 0.017294866,
+          "cellsPerSec": 3789332.62622561,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 1.3961243758696946,
+          "efficiencyVs1": 0.6980621879348473,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.009584809,
+            0.009364973,
+            0.009370159
+          ],
+          "medianSec": 0.009370159,
+          "minSec": 0.009364973,
+          "maxSec": 0.009584809,
+          "spreadRel": 0.02346128811688247,
+          "secPerStep": 0.009370159,
+          "cellsPerSec": 6994118.242817438,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 2.576880925926657,
+          "efficiencyVs1": 0.6442202314816643,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.006542176,
+            0.00617431,
+            0.006182912
+          ],
+          "medianSec": 0.006182912,
+          "minSec": 0.00617431,
+          "maxSec": 0.006542176,
+          "spreadRel": 0.05949720778817499,
+          "secPerStep": 0.006182912,
+          "cellsPerSec": 10599536.270288175,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 3.905244648476317,
+          "efficiencyVs1": 0.4881555810595396,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.004108815,
+            0.003981566,
+            0.004010028
+          ],
+          "medianSec": 0.004010028,
+          "minSec": 0.003981566,
+          "maxSec": 0.004108815,
+          "spreadRel": 0.03173269613080016,
+          "secPerStep": 0.004010028,
+          "cellsPerSec": 16343028.02873197,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 6.021350474360778,
+          "efficiencyVs1": 0.37633440464754864,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.019035476,
+            0.018842543,
+            0.018411972
+          ],
+          "medianSec": 0.018842543,
+          "minSec": 0.018411972,
+          "maxSec": 0.019035476,
+          "spreadRel": 0.03309022566646128,
+          "secPerStep": 0.018842543,
+          "cellsPerSec": 3478086.7953969906,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 1.2814503859696644,
+          "efficiencyVs1": 0.6407251929848322,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.010636006,
+            0.010215009,
+            0.010222596
+          ],
+          "medianSec": 0.010222596,
+          "minSec": 0.010215009,
+          "maxSec": 0.010636006,
+          "spreadRel": 0.04118298326569878,
+          "secPerStep": 0.010222596,
+          "cellsPerSec": 6410896.018976001,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 2.3620011981301032,
+          "efficiencyVs1": 0.5905002995325258,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.006578049,
+            0.006574161,
+            0.006695413
+          ],
+          "medianSec": 0.006578049,
+          "minSec": 0.006574161,
+          "maxSec": 0.006695413,
+          "spreadRel": 0.018432821038578406,
+          "secPerStep": 0.006578049,
+          "cellsPerSec": 9962832.444695989,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 3.6706604040194897,
+          "efficiencyVs1": 0.4588325505024362,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.004313404,
+            0.004562643,
+            0.004493236
+          ],
+          "medianSec": 0.004493236,
+          "minSec": 0.004313404,
+          "maxSec": 0.004562643,
+          "spreadRel": 0.055469821749848006,
+          "secPerStep": 0.004493236,
+          "cellsPerSec": 14585479.151328797,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 5.3738072070997385,
+          "efficiencyVs1": 0.33586295044373365,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.004505387,
+            0.004539643,
+            0.005298126
+          ],
+          "medianSec": 0.004539643,
+          "minSec": 0.004505387,
+          "maxSec": 0.005298126,
+          "spreadRel": 0.17462584612931029,
+          "secPerStep": 0.004539643,
+          "cellsPerSec": 14436377.48607104,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 5.31887287172141,
+          "efficiencyVs1": 0.16621477724129408,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.014145688,
+            0.010727823,
+            0.013582796
+          ],
+          "medianSec": 0.013582796,
+          "minSec": 0.010727823,
+          "maxSec": 0.014145688,
+          "spreadRel": 0.251631917316582,
+          "secPerStep": 0.013582796,
+          "cellsPerSec": 4824927.062145378,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 1.7776740517931655,
+          "efficiencyVs1": 0.02777615705926821,
+          "speedupVs32": 0.3342200677975286
+        }
+      ]
+    },
+    "fg_64x64x64": {
+      "grid": [
+        64,
+        64,
+        64
+      ],
+      "fftKind": "r2c",
+      "heffteCeiling": 2112,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            0.130652881,
+            0.129843772,
+            0.130832002
+          ],
+          "medianSec": 0.130652881,
+          "minSec": 0.129843772,
+          "maxSec": 0.130832002,
+          "spreadRel": 0.007563782692246997,
+          "secPerStep": 0.130652881,
+          "cellsPerSec": 2006415.7636141218,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.102326903,
+            0.102058807,
+            0.102346492
+          ],
+          "medianSec": 0.102326903,
+          "minSec": 0.102058807,
+          "maxSec": 0.102346492,
+          "spreadRel": 0.002811430733909692,
+          "secPerStep": 0.102326903,
+          "cellsPerSec": 2561828.7304170635,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 1.2768184824278324,
+          "efficiencyVs1": 0.6384092412139162,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.052125251,
+            0.051154637,
+            0.052628838
+          ],
+          "medianSec": 0.052125251,
+          "minSec": 0.051154637,
+          "maxSec": 0.052628838,
+          "spreadRel": 0.028281897385971234,
+          "secPerStep": 0.052125251,
+          "cellsPerSec": 5029117.269862164,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 2.5065180213712543,
+          "efficiencyVs1": 0.6266295053428136,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.029907803,
+            0.029779986,
+            0.029393809
+          ],
+          "medianSec": 0.029779986,
+          "minSec": 0.029393809,
+          "maxSec": 0.029907803,
+          "spreadRel": 0.01725971261369969,
+          "secPerStep": 0.029779986,
+          "cellsPerSec": 8802690.504958598,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 4.387271404358619,
+          "efficiencyVs1": 0.5484089255448273,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.022585225,
+            0.022526145,
+            0.022566618
+          ],
+          "medianSec": 0.022566618,
+          "minSec": 0.022526145,
+          "maxSec": 0.022585225,
+          "spreadRel": 0.0026180263254334145,
+          "secPerStep": 0.022566618,
+          "cellsPerSec": 11616450.45792861,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 5.789652707375115,
+          "efficiencyVs1": 0.3618532942109447,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.117202668,
+            0.116220407,
+            0.117429818
+          ],
+          "medianSec": 0.117202668,
+          "minSec": 0.116220407,
+          "maxSec": 0.117429818,
+          "spreadRel": 0.010318971578360378,
+          "secPerStep": 0.117202668,
+          "cellsPerSec": 2236672.632742456,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 1.1147602970949433,
+          "efficiencyVs1": 0.5573801485474716,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.054993312,
+            0.055310988,
+            0.055479055
+          ],
+          "medianSec": 0.055310988,
+          "minSec": 0.054993312,
+          "maxSec": 0.055479055,
+          "spreadRel": 0.008782034412402773,
+          "secPerStep": 0.055310988,
+          "cellsPerSec": 4739456.109516612,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 2.362150554967487,
+          "efficiencyVs1": 0.5905376387418717,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.030058084,
+            0.030177835,
+            0.029834927
+          ],
+          "medianSec": 0.030058084,
+          "minSec": 0.029834927,
+          "maxSec": 0.030177835,
+          "spreadRel": 0.011408178911204036,
+          "secPerStep": 0.030058084,
+          "cellsPerSec": 8721247.834692325,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 4.346680280752426,
+          "efficiencyVs1": 0.5433350350940532,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.020195599,
+            0.020220464,
+            0.019925829
+          ],
+          "medianSec": 0.020195599,
+          "minSec": 0.019925829,
+          "maxSec": 0.020220464,
+          "spreadRel": 0.01458906962848695,
+          "secPerStep": 0.020195599,
+          "cellsPerSec": 12980253.767169766,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 6.469373896758397,
+          "efficiencyVs1": 0.40433586854739983,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.015174849,
+            0.017834441,
+            0.015218422
+          ],
+          "medianSec": 0.015218422,
+          "minSec": 0.015174849,
+          "maxSec": 0.017834441,
+          "spreadRel": 0.17476135173541638,
+          "secPerStep": 0.015218422,
+          "cellsPerSec": 17225439.010693748,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 8.585179264972412,
+          "efficiencyVs1": 0.2682868520303879,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.030015945,
+            0.049132336,
+            0.028588079
+          ],
+          "medianSec": 0.030015945,
+          "minSec": 0.028588079,
+          "maxSec": 0.049132336,
+          "spreadRel": 0.6844447842638305,
+          "secPerStep": 0.030015945,
+          "cellsPerSec": 8733491.482610326,
+          "rankInvariantBitExact": true,
+          "speedupVs1": 4.352782529418947,
+          "efficiencyVs1": 0.06801222702217105,
+          "speedupVs32": 0.5070112568503174
+        }
+      ]
+    }
+  },
+  "m4": {
+    "m4_256x256": {
+      "grid": [
+        256,
+        256,
+        1
+      ],
+      "fftKind": "r2c",
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            0.649531634,
+            0.64594246,
+            0.644974795
+          ],
+          "medianSec": 0.64594246,
+          "minSec": 0.644974795,
+          "maxSec": 0.649531634,
+          "spreadRel": 0.007054558698618503,
+          "iterations": 76,
+          "secPerIter": 0.008499242894736843,
+          "residual": 8.255647781e-11,
+          "conductivity": 2.9411764705765546,
+          "cellsPerSec": 101457.9533910807,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.389443159,
+            0.385559071,
+            0.388531498
+          ],
+          "medianSec": 0.388531498,
+          "minSec": 0.385559071,
+          "maxSec": 0.389443159,
+          "spreadRel": 0.009996842006359053,
+          "iterations": 75,
+          "secPerIter": 0.005180419973333333,
+          "residual": 9.964856231e-11,
+          "conductivity": 2.9411764705679166,
+          "cellsPerSec": 168676.1571130071,
+          "speedupVs1": 1.6625227641131943,
+          "efficiencyVs1": 0.8312613820565972,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.230762829,
+            0.226207832,
+            0.220908846
+          ],
+          "medianSec": 0.226207832,
+          "minSec": 0.220908846,
+          "maxSec": 0.230762829,
+          "spreadRel": 0.04356163494816577,
+          "iterations": 79,
+          "secPerIter": 0.0028633902784810125,
+          "residual": 9.712275767e-11,
+          "conductivity": 2.9411764707201504,
+          "cellsPerSec": 289715.8750895946,
+          "speedupVs1": 2.855526505377586,
+          "efficiencyVs1": 0.7138816263443964,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.132750251,
+            0.133171413,
+            0.132388369
+          ],
+          "medianSec": 0.132750251,
+          "minSec": 0.132388369,
+          "maxSec": 0.133171413,
+          "spreadRel": 0.005898625381883328,
+          "iterations": 78,
+          "secPerIter": 0.001701926294871795,
+          "residual": 9.671950034e-11,
+          "conductivity": 2.9411764707140886,
+          "cellsPerSec": 493678.91590653185,
+          "speedupVs1": 4.865847372296117,
+          "efficiencyVs1": 0.6082309215370146,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.08137807,
+            0.08224545,
+            0.083951559
+          ],
+          "medianSec": 0.08224545,
+          "minSec": 0.08137807,
+          "maxSec": 0.083951559,
+          "spreadRel": 0.03129035101637839,
+          "iterations": 75,
+          "secPerIter": 0.001096606,
+          "residual": 9.909840031e-11,
+          "conductivity": 2.941176470573847,
+          "cellsPerSec": 796834.3537545238,
+          "speedupVs1": 7.853838236644094,
+          "efficiencyVs1": 0.4908648897902559,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.421478336,
+            0.422398443,
+            0.418761196
+          ],
+          "medianSec": 0.421478336,
+          "minSec": 0.418761196,
+          "maxSec": 0.422398443,
+          "spreadRel": 0.008629736547123528,
+          "iterations": 75,
+          "secPerIter": 0.005619711146666667,
+          "residual": 9.964856231e-11,
+          "conductivity": 2.9411764705679166,
+          "cellsPerSec": 155490.79134639082,
+          "speedupVs1": 1.5325638468877318,
+          "efficiencyVs1": 0.7662819234438659,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.238019086,
+            0.234281465,
+            0.232399673
+          ],
+          "medianSec": 0.234281465,
+          "minSec": 0.232399673,
+          "maxSec": 0.238019086,
+          "spreadRel": 0.023985734424189255,
+          "iterations": 79,
+          "secPerIter": 0.002965588164556962,
+          "residual": 9.712275767e-11,
+          "conductivity": 2.9411764707201504,
+          "cellsPerSec": 279731.902820396,
+          "speedupVs1": 2.757121482060051,
+          "efficiencyVs1": 0.6892803705150128,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.139278573,
+            0.136335644,
+            0.136837951
+          ],
+          "medianSec": 0.136837951,
+          "minSec": 0.136335644,
+          "maxSec": 0.139278573,
+          "spreadRel": 0.02150667251660311,
+          "iterations": 78,
+          "secPerIter": 0.0017543327051282053,
+          "residual": 9.671950034e-11,
+          "conductivity": 2.9411764707140886,
+          "cellsPerSec": 478931.46251510293,
+          "speedupVs1": 4.720492051214651,
+          "efficiencyVs1": 0.5900615064018314,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.080084738,
+            0.085403157,
+            0.081260494
+          ],
+          "medianSec": 0.081260494,
+          "minSec": 0.080084738,
+          "maxSec": 0.085403157,
+          "spreadRel": 0.06544901142245076,
+          "iterations": 75,
+          "secPerIter": 0.0010834732533333334,
+          "residual": 9.909840031e-11,
+          "conductivity": 2.941176470573847,
+          "cellsPerSec": 806492.7589536927,
+          "speedupVs1": 7.949034373332753,
+          "efficiencyVs1": 0.4968146483332971,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.07233705,
+            0.071835324,
+            0.078234814
+          ],
+          "medianSec": 0.07233705,
+          "minSec": 0.071835324,
+          "maxSec": 0.078234814,
+          "spreadRel": 0.08846766629272267,
+          "iterations": 76,
+          "secPerIter": 0.0009518032894736843,
+          "residual": 8.683528171e-11,
+          "conductivity": 2.9411764705739953,
+          "cellsPerSec": 905981.0982062443,
+          "speedupVs1": 8.929621266004075,
+          "efficiencyVs1": 0.27905066456262734,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.137627901,
+            0.141892856,
+            0.136910586
+          ],
+          "medianSec": 0.137627901,
+          "minSec": 0.136910586,
+          "maxSec": 0.141892856,
+          "spreadRel": 0.03620101711788812,
+          "iterations": 75,
+          "secPerIter": 0.0018350386799999999,
+          "residual": 9.919286533e-11,
+          "conductivity": 2.941176470571329,
+          "cellsPerSec": 476182.51476493856,
+          "speedupVs1": 4.693397598209392,
+          "efficiencyVs1": 0.07333433747202175,
+          "speedupVs32": 0.5255987301586471
+        }
+      ]
+    },
+    "m4_64x64x64": {
+      "grid": [
+        64,
+        64,
+        64
+      ],
+      "fftKind": "r2c",
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            4.821276589,
+            4.825964229,
+            4.937908166
+          ],
+          "medianSec": 4.825964229,
+          "minSec": 4.821276589,
+          "maxSec": 4.937908166,
+          "spreadRel": 0.02416751792297624,
+          "iterations": 83,
+          "secPerIter": 0.0581441473373494,
+          "residual": 9.369474641e-11,
+          "conductivity": 2.941176470523104,
+          "cellsPerSec": 54319.50747266925,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            3.078066395,
+            3.085770018,
+            3.030525197
+          ],
+          "medianSec": 3.078066395,
+          "minSec": 3.030525197,
+          "maxSec": 3.085770018,
+          "spreadRel": 0.017947897774310374,
+          "iterations": 81,
+          "secPerIter": 0.038000819691358025,
+          "residual": 7.754760243e-11,
+          "conductivity": 2.9411764705120005,
+          "cellsPerSec": 85165.15447029531,
+          "speedupVs1": 1.5678557931171593,
+          "efficiencyVs1": 0.7839278965585796,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            1.737879783,
+            1.746392374,
+            1.755350704
+          ],
+          "medianSec": 1.746392374,
+          "minSec": 1.737879783,
+          "maxSec": 1.755350704,
+          "spreadRel": 0.010004006694087946,
+          "iterations": 85,
+          "secPerIter": 0.02054579263529412,
+          "residual": 6.611304249e-11,
+          "conductivity": 2.9411764705561336,
+          "cellsPerSec": 150106.01506440155,
+          "speedupVs1": 2.7633905763951763,
+          "efficiencyVs1": 0.6908476440987941,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            1.086062046,
+            1.089829879,
+            1.096889271
+          ],
+          "medianSec": 1.089829879,
+          "minSec": 1.086062046,
+          "maxSec": 1.096889271,
+          "spreadRel": 0.009934784509610703,
+          "iterations": 85,
+          "secPerIter": 0.012821527988235295,
+          "residual": 7.030780701e-11,
+          "conductivity": 2.9411764705700305,
+          "cellsPerSec": 240536.62415691576,
+          "speedupVs1": 4.428181243689319,
+          "efficiencyVs1": 0.5535226554611649,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.814960038,
+            0.813822106,
+            0.808011798
+          ],
+          "medianSec": 0.813822106,
+          "minSec": 0.808011798,
+          "maxSec": 0.814960038,
+          "spreadRel": 0.008537787249539335,
+          "iterations": 81,
+          "secPerIter": 0.010047186493827161,
+          "residual": 8.263835702e-11,
+          "conductivity": 2.9411764705722607,
+          "cellsPerSec": 322114.6219392571,
+          "speedupVs1": 5.929998943774083,
+          "efficiencyVs1": 0.3706249339858802,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            3.046752412,
+            3.111179561,
+            3.049844115
+          ],
+          "medianSec": 3.049844115,
+          "minSec": 3.046752412,
+          "maxSec": 3.111179561,
+          "spreadRel": 0.021124735091583566,
+          "iterations": 81,
+          "secPerIter": 0.037652396481481484,
+          "residual": 7.754760243e-11,
+          "conductivity": 2.9411764705120005,
+          "cellsPerSec": 85953.24551530399,
+          "speedupVs1": 1.5823642281467885,
+          "efficiencyVs1": 0.7911821140733942,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            1.680194838,
+            1.715727071,
+            1.667951892
+          ],
+          "medianSec": 1.680194838,
+          "minSec": 1.667951892,
+          "maxSec": 1.715727071,
+          "spreadRel": 0.02843430887864688,
+          "iterations": 85,
+          "secPerIter": 0.01976699809411765,
+          "residual": 6.611304249e-11,
+          "conductivity": 2.9411764705561336,
+          "cellsPerSec": 156020.00081850032,
+          "speedupVs1": 2.8722646444650013,
+          "efficiencyVs1": 0.7180661611162503,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.936344212,
+            0.950106181,
+            0.923952278
+          ],
+          "medianSec": 0.936344212,
+          "minSec": 0.923952278,
+          "maxSec": 0.950106181,
+          "spreadRel": 0.027931932151463952,
+          "iterations": 85,
+          "secPerIter": 0.011015814258823529,
+          "residual": 7.030780701e-11,
+          "conductivity": 2.9411764705700305,
+          "cellsPerSec": 279965.41938361444,
+          "speedupVs1": 5.1540492984859725,
+          "efficiencyVs1": 0.6442561623107466,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.573996466,
+            0.571967133,
+            0.565018044
+          ],
+          "medianSec": 0.571967133,
+          "minSec": 0.565018044,
+          "maxSec": 0.573996466,
+          "spreadRel": 0.015697443929876972,
+          "iterations": 81,
+          "secPerIter": 0.00706132262962963,
+          "residual": 8.263835702e-11,
+          "conductivity": 2.9411764705722607,
+          "cellsPerSec": 458320.04126712645,
+          "speedupVs1": 8.437485216480088,
+          "efficiencyVs1": 0.5273428260300055,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.394299965,
+            0.412219045,
+            0.409953472
+          ],
+          "medianSec": 0.409953472,
+          "minSec": 0.394299965,
+          "maxSec": 0.412219045,
+          "spreadRel": 0.043710033513266675,
+          "iterations": 77,
+          "secPerIter": 0.005324071064935065,
+          "residual": 9.707161632e-11,
+          "conductivity": 2.941176470579449,
+          "cellsPerSec": 639448.1762066892,
+          "speedupVs1": 11.771980379763683,
+          "efficiencyVs1": 0.3678743868676151,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.760698984,
+            0.723222689,
+            0.907048851
+          ],
+          "medianSec": 0.760698984,
+          "minSec": 0.723222689,
+          "maxSec": 0.907048851,
+          "spreadRel": 0.24165427569441844,
+          "iterations": 81,
+          "secPerIter": 0.009391345481481482,
+          "residual": 7.991034494e-11,
+          "conductivity": 2.941176470559676,
+          "cellsPerSec": 344609.37310782576,
+          "speedupVs1": 6.344118147264411,
+          "efficiencyVs1": 0.09912684605100643,
+          "speedupVs32": 0.5389168128558983
+        }
+      ]
+    }
+  },
+  "m5": {
+    "m5_256x256_r2c": {
+      "grid": [
+        256,
+        256,
+        1
+      ],
+      "fftKind": "r2c",
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            0.990201535,
+            0.990237346,
+            0.993680709
+          ],
+          "medianSec": 0.990237346,
+          "minSec": 0.990201535,
+          "maxSec": 0.993680709,
+          "spreadRel": 0.00351347483919283,
+          "iterations": 44,
+          "secPerIter": 0.022505394227272726,
+          "residual": 8.385902514e-11,
+          "maxRelErr": 2.262e-11,
+          "cellsPerSec": 66182.11307090007,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.614519669,
+            0.613315677,
+            0.619829519
+          ],
+          "medianSec": 0.614519669,
+          "minSec": 0.613315677,
+          "maxSec": 0.619829519,
+          "spreadRel": 0.01059989179939503,
+          "iterations": 44,
+          "secPerIter": 0.013966356113636363,
+          "residual": 8.385901177e-11,
+          "maxRelErr": 2.262e-11,
+          "cellsPerSec": 106645.8948444171,
+          "speedupVs1": 1.6114005717854412,
+          "efficiencyVs1": 0.8057002858927206,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.316698422,
+            0.32200494,
+            0.316307419
+          ],
+          "medianSec": 0.316698422,
+          "minSec": 0.316307419,
+          "maxSec": 0.32200494,
+          "spreadRel": 0.017990367504894102,
+          "iterations": 44,
+          "secPerIter": 0.007197691409090909,
+          "residual": 8.385900817e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 206935.03802807076,
+          "speedupVs1": 3.126751752492155,
+          "efficiencyVs1": 0.7816879381230387,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.216737522,
+            0.22048202,
+            0.213599058
+          ],
+          "medianSec": 0.216737522,
+          "minSec": 0.213599058,
+          "maxSec": 0.22048202,
+          "spreadRel": 0.031757131559342976,
+          "iterations": 44,
+          "secPerIter": 0.0049258527727272725,
+          "residual": 8.385904404e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 302374.9620981641,
+          "speedupVs1": 4.5688320917501315,
+          "efficiencyVs1": 0.5711040114687664,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.157143869,
+            0.15491571,
+            0.152640323
+          ],
+          "medianSec": 0.15491571,
+          "minSec": 0.152640323,
+          "maxSec": 0.157143869,
+          "spreadRel": 0.02907094445101789,
+          "iterations": 44,
+          "secPerIter": 0.003520811590909091,
+          "residual": 8.385904836e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 423042.9567149774,
+          "speedupVs1": 6.392104106161989,
+          "efficiencyVs1": 0.3995065066351243,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.643126837,
+            0.644528849,
+            0.642755475
+          ],
+          "medianSec": 0.643126837,
+          "minSec": 0.642755475,
+          "maxSec": 0.644528849,
+          "spreadRel": 0.0027574249712113853,
+          "iterations": 44,
+          "secPerIter": 0.014616519022727271,
+          "residual": 8.385901177e-11,
+          "maxRelErr": 2.262e-11,
+          "cellsPerSec": 101902.13847350302,
+          "speedupVs1": 1.539723253688448,
+          "efficiencyVs1": 0.769861626844224,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.308309495,
+            0.308667259,
+            0.306907284
+          ],
+          "medianSec": 0.308309495,
+          "minSec": 0.306907284,
+          "maxSec": 0.308667259,
+          "spreadRel": 0.005708468368773478,
+          "iterations": 44,
+          "secPerIter": 0.007007033977272727,
+          "residual": 8.385900817e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 212565.62338438522,
+          "speedupVs1": 3.2118288993986384,
+          "efficiencyVs1": 0.8029572248496596,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.182503828,
+            0.181918017,
+            0.191587711
+          ],
+          "medianSec": 0.182503828,
+          "minSec": 0.181918017,
+          "maxSec": 0.191587711,
+          "spreadRel": 0.05298351331019756,
+          "iterations": 44,
+          "secPerIter": 0.004147814272727273,
+          "residual": 8.385904404e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 359093.8377467896,
+          "speedupVs1": 5.425844251332635,
+          "efficiencyVs1": 0.6782305314165794,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.115028706,
+            0.117739587,
+            0.116056951
+          ],
+          "medianSec": 0.116056951,
+          "minSec": 0.115028706,
+          "maxSec": 0.117739587,
+          "spreadRel": 0.023358195925722813,
+          "iterations": 44,
+          "secPerIter": 0.0026376579772727274,
+          "residual": 8.385904836e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 564688.27963609,
+          "speedupVs1": 8.532339833742487,
+          "efficiencyVs1": 0.5332712396089054,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.109643146,
+            0.109324108,
+            0.109164134
+          ],
+          "medianSec": 0.109324108,
+          "minSec": 0.109164134,
+          "maxSec": 0.109643146,
+          "spreadRel": 0.004381577025993213,
+          "iterations": 44,
+          "secPerIter": 0.0024846388181818183,
+          "residual": 8.385905002e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 599465.2158515668,
+          "speedupVs1": 9.057813176943553,
+          "efficiencyVs1": 0.283056661779486,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.271816954,
+            0.272931825,
+            0.27529808
+          ],
+          "medianSec": 0.272931825,
+          "minSec": 0.271816954,
+          "maxSec": 0.27529808,
+          "spreadRel": 0.012754562425983123,
+          "iterations": 44,
+          "secPerIter": 0.006202996022727273,
+          "residual": 8.385903956e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 240118.57173490117,
+          "speedupVs1": 3.6281490661633176,
+          "efficiencyVs1": 0.05668982915880184,
+          "speedupVs32": 0.4005546366752943
+        }
+      ]
+    },
+    "m5_256x256_c2c": {
+      "grid": [
+        256,
+        256,
+        1
+      ],
+      "fftKind": "c2c",
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            1.508138324,
+            1.542299165,
+            1.526450673
+          ],
+          "medianSec": 1.526450673,
+          "minSec": 1.508138324,
+          "maxSec": 1.542299165,
+          "spreadRel": 0.022379262955718224,
+          "iterations": 44,
+          "secPerIter": 0.03469206075,
+          "residual": 8.385903402e-11,
+          "maxRelErr": 2.262e-11,
+          "cellsPerSec": 42933.58518503532,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            0.986185741,
+            0.986711382,
+            0.985289496
+          ],
+          "medianSec": 0.986185741,
+          "minSec": 0.985289496,
+          "maxSec": 0.986711382,
+          "spreadRel": 0.001441803446233287,
+          "iterations": 44,
+          "secPerIter": 0.022413312295454544,
+          "residual": 8.385903171e-11,
+          "maxRelErr": 2.262e-11,
+          "cellsPerSec": 66454.01294643135,
+          "speedupVs1": 1.5478328366948069,
+          "efficiencyVs1": 0.7739164183474034,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.495238044,
+            0.517714943,
+            0.50118312
+          ],
+          "medianSec": 0.50118312,
+          "minSec": 0.495238044,
+          "maxSec": 0.517714943,
+          "spreadRel": 0.044847677631281745,
+          "iterations": 44,
+          "secPerIter": 0.011390525454545454,
+          "residual": 8.385904302e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 130762.58434242559,
+          "speedupVs1": 3.0456945018419614,
+          "efficiencyVs1": 0.7614236254604904,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.321648419,
+            0.323711419,
+            0.326430547
+          ],
+          "medianSec": 0.323711419,
+          "minSec": 0.321648419,
+          "maxSec": 0.326430547,
+          "spreadRel": 0.01477281220036293,
+          "iterations": 44,
+          "secPerIter": 0.007357077704545454,
+          "residual": 8.385901251e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 202451.925243947,
+          "speedupVs1": 4.715467491741464,
+          "efficiencyVs1": 0.589433436467683,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.265720035,
+            0.26258881,
+            0.259249015
+          ],
+          "medianSec": 0.26258881,
+          "minSec": 0.259249015,
+          "maxSec": 0.265720035,
+          "spreadRel": 0.02464316739163407,
+          "iterations": 44,
+          "secPerIter": 0.0059679275,
+          "residual": 8.385900902e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 249576.51470373012,
+          "speedupVs1": 5.813083478309681,
+          "efficiencyVs1": 0.3633177173943551,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            1.080703997,
+            1.071227637,
+            1.080893844
+          ],
+          "medianSec": 1.080703997,
+          "minSec": 1.071227637,
+          "maxSec": 1.080893844,
+          "spreadRel": 0.008944361293039597,
+          "iterations": 44,
+          "secPerIter": 0.024561454477272728,
+          "residual": 8.385903171e-11,
+          "maxRelErr": 2.262e-11,
+          "cellsPerSec": 60641.95208116732,
+          "speedupVs1": 1.412459542332941,
+          "efficiencyVs1": 0.7062297711664705,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            0.496868558,
+            0.503152444,
+            0.497503146
+          ],
+          "medianSec": 0.497503146,
+          "minSec": 0.496868558,
+          "maxSec": 0.503152444,
+          "spreadRel": 0.01263084676051479,
+          "iterations": 44,
+          "secPerIter": 0.011306889681818182,
+          "residual": 8.385904302e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 131729.82025725723,
+          "speedupVs1": 3.0682231565225115,
+          "efficiencyVs1": 0.7670557891306279,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.285849339,
+            0.284396582,
+            0.283677088
+          ],
+          "medianSec": 0.284396582,
+          "minSec": 0.283677088,
+          "maxSec": 0.285849339,
+          "spreadRel": 0.007638105158380414,
+          "iterations": 44,
+          "secPerIter": 0.006463558681818182,
+          "residual": 8.385901251e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 230438.77510454747,
+          "speedupVs1": 5.367331288812746,
+          "efficiencyVs1": 0.6709164111015933,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.209153459,
+            0.208723179,
+            0.210601028
+          ],
+          "medianSec": 0.209153459,
+          "minSec": 0.208723179,
+          "maxSec": 0.210601028,
+          "spreadRel": 0.008978331073166649,
+          "iterations": 44,
+          "secPerIter": 0.004753487704545455,
+          "residual": 8.385900902e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 313339.3074794904,
+          "speedupVs1": 7.298232983084444,
+          "efficiencyVs1": 0.45613956144277773,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.160649061,
+            0.158960526,
+            0.158715077
+          ],
+          "medianSec": 0.158960526,
+          "minSec": 0.158715077,
+          "maxSec": 0.160649061,
+          "spreadRel": 0.0121664418750099,
+          "iterations": 44,
+          "secPerIter": 0.003612739227272727,
+          "residual": 8.385902556e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 412278.45458941173,
+          "speedupVs1": 9.602702704947014,
+          "efficiencyVs1": 0.30008445952959417,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.319768035,
+            0.341701329,
+            0.35406179
+          ],
+          "medianSec": 0.341701329,
+          "minSec": 0.319768035,
+          "maxSec": 0.35406179,
+          "spreadRel": 0.1003617840772284,
+          "iterations": 44,
+          "secPerIter": 0.007765939295454546,
+          "residual": 8.385902442e-11,
+          "maxRelErr": 2.261e-11,
+          "cellsPerSec": 191793.2253637796,
+          "speedupVs1": 4.467207304891694,
+          "efficiencyVs1": 0.06980011413893272,
+          "speedupVs32": 0.46520312480259624
+        }
+      ]
+    },
+    "m5_64x64x64_r2c": {
+      "grid": [
+        64,
+        64,
+        64
+      ],
+      "fftKind": "r2c",
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            4.557536261,
+            4.566693102,
+            4.589212209
+          ],
+          "medianSec": 4.566693102,
+          "minSec": 4.557536261,
+          "maxSec": 4.589212209,
+          "spreadRel": 0.006936298825539114,
+          "iterations": 44,
+          "secPerIter": 0.1037884795909091,
+          "residual": 9.940399036e-11,
+          "maxRelErr": 7.354e-12,
+          "cellsPerSec": 57403.46332561587,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            2.971410441,
+            2.949249731,
+            2.921021167
+          ],
+          "medianSec": 2.949249731,
+          "minSec": 2.921021167,
+          "maxSec": 2.971410441,
+          "spreadRel": 0.017085455148253784,
+          "iterations": 44,
+          "secPerIter": 0.06702840297727274,
+          "residual": 9.940398877e-11,
+          "maxRelErr": 7.283e-12,
+          "cellsPerSec": 88884.97886244276,
+          "speedupVs1": 1.548425368662007,
+          "efficiencyVs1": 0.7742126843310035,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            1.584660509,
+            1.576463754,
+            1.577562931
+          ],
+          "medianSec": 1.577562931,
+          "minSec": 1.576463754,
+          "maxSec": 1.584660509,
+          "spreadRel": 0.005195833927718074,
+          "iterations": 44,
+          "secPerIter": 0.03585370297727272,
+          "residual": 9.94039761e-11,
+          "maxRelErr": 7.285e-12,
+          "cellsPerSec": 166170.2331163612,
+          "speedupVs1": 2.8947771352013345,
+          "efficiencyVs1": 0.7236942838003336,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            1.003799985,
+            1.01511611,
+            0.993927124
+          ],
+          "medianSec": 1.003799985,
+          "minSec": 0.993927124,
+          "maxSec": 1.01511611,
+          "spreadRel": 0.021108772979310072,
+          "iterations": 44,
+          "secPerIter": 0.02281363602272727,
+          "residual": 9.94040138e-11,
+          "maxRelErr": 7.287e-12,
+          "cellsPerSec": 261151.62773189324,
+          "speedupVs1": 4.549405429608569,
+          "efficiencyVs1": 0.5686756787010712,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.86442081,
+            0.860881529,
+            0.873867651
+          ],
+          "medianSec": 0.86442081,
+          "minSec": 0.860881529,
+          "maxSec": 0.873867651,
+          "spreadRel": 0.015022916905482565,
+          "iterations": 44,
+          "secPerIter": 0.0196459275,
+          "residual": 9.940399284e-11,
+          "maxRelErr": 7.287e-12,
+          "cellsPerSec": 303259.70518918906,
+          "speedupVs1": 5.282951369484037,
+          "efficiencyVs1": 0.3301844605927523,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            3.085424895,
+            3.07204122,
+            3.145184306
+          ],
+          "medianSec": 3.085424895,
+          "minSec": 3.07204122,
+          "maxSec": 3.145184306,
+          "spreadRel": 0.023706001114637394,
+          "iterations": 44,
+          "secPerIter": 0.07012329306818182,
+          "residual": 9.940398877e-11,
+          "maxRelErr": 7.283e-12,
+          "cellsPerSec": 84962.04215659574,
+          "speedupVs1": 1.4800856470045434,
+          "efficiencyVs1": 0.7400428235022717,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            1.549386961,
+            1.548647202,
+            1.554296512
+          ],
+          "medianSec": 1.549386961,
+          "minSec": 1.548647202,
+          "maxSec": 1.554296512,
+          "spreadRel": 0.003646158217540421,
+          "iterations": 44,
+          "secPerIter": 0.035213340022727274,
+          "residual": 9.94039761e-11,
+          "maxRelErr": 7.285e-12,
+          "cellsPerSec": 169192.078285471,
+          "speedupVs1": 2.947419345166414,
+          "efficiencyVs1": 0.7368548362916035,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            0.867967382,
+            0.85605809,
+            0.860949843
+          ],
+          "medianSec": 0.860949843,
+          "minSec": 0.85605809,
+          "maxSec": 0.867967382,
+          "spreadRel": 0.013832736130715591,
+          "iterations": 44,
+          "secPerIter": 0.019567041886363636,
+          "residual": 9.94040138e-11,
+          "maxRelErr": 7.287e-12,
+          "cellsPerSec": 304482.31349523575,
+          "speedupVs1": 5.304249880675105,
+          "efficiencyVs1": 0.6630312350843881,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.6177467,
+            0.597044879,
+            0.595390765
+          ],
+          "medianSec": 0.597044879,
+          "minSec": 0.595390765,
+          "maxSec": 0.6177467,
+          "spreadRel": 0.037444312456786005,
+          "iterations": 44,
+          "secPerIter": 0.013569201795454545,
+          "residual": 9.940399284e-11,
+          "maxRelErr": 7.287e-12,
+          "cellsPerSec": 439069.17087886116,
+          "speedupVs1": 7.648827186406535,
+          "efficiencyVs1": 0.47805169915040846,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.478684381,
+            0.524932917,
+            0.513848803
+          ],
+          "medianSec": 0.513848803,
+          "minSec": 0.478684381,
+          "maxSec": 0.524932917,
+          "spreadRel": 0.0900041719081323,
+          "iterations": 44,
+          "secPerIter": 0.011678381886363637,
+          "residual": 9.940403942e-11,
+          "maxRelErr": 7.285e-12,
+          "cellsPerSec": 510157.8489032697,
+          "speedupVs1": 8.88723117644394,
+          "efficiencyVs1": 0.27772597426387313,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            0.785425879,
+            0.764516601,
+            0.759139522
+          ],
+          "medianSec": 0.764516601,
+          "minSec": 0.759139522,
+          "maxSec": 0.785425879,
+          "spreadRel": 0.034382977381546796,
+          "iterations": 44,
+          "secPerIter": 0.017375377295454544,
+          "residual": 9.940398662e-11,
+          "maxRelErr": 7.285e-12,
+          "cellsPerSec": 342888.56469187385,
+          "speedupVs1": 5.973307964832539,
+          "efficiencyVs1": 0.09333293695050843,
+          "speedupVs32": 0.672122491948347
+        }
+      ]
+    },
+    "m5_64x64x64_c2c": {
+      "grid": [
+        64,
+        64,
+        64
+      ],
+      "fftKind": "c2c",
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "samplesSeconds": [
+            6.474148802,
+            6.434227533,
+            6.444458731
+          ],
+          "medianSec": 6.444458731,
+          "minSec": 6.434227533,
+          "maxSec": 6.474148802,
+          "spreadRel": 0.006194665939587129,
+          "iterations": 44,
+          "secPerIter": 0.1464649711590909,
+          "residual": 9.940395725e-11,
+          "maxRelErr": 7.354e-12,
+          "cellsPerSec": 40677.42706443285,
+          "speedupVs1": 1.0,
+          "efficiencyVs1": 1.0,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 2,
+          "samplesSeconds": [
+            4.641861745,
+            4.624618605,
+            4.620363388
+          ],
+          "medianSec": 4.624618605,
+          "minSec": 4.620363388,
+          "maxSec": 4.641861745,
+          "spreadRel": 0.004648676752879944,
+          "iterations": 44,
+          "secPerIter": 0.10510496829545456,
+          "residual": 9.940399916e-11,
+          "maxRelErr": 7.283e-12,
+          "cellsPerSec": 56684.45819868858,
+          "speedupVs1": 1.3935113966008879,
+          "efficiencyVs1": 0.6967556983004439,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "samplesSeconds": [
+            2.671546429,
+            2.676085474,
+            2.671343362
+          ],
+          "medianSec": 2.671546429,
+          "minSec": 2.671343362,
+          "maxSec": 2.676085474,
+          "spreadRel": 0.0017750438279956191,
+          "iterations": 44,
+          "secPerIter": 0.06071696429545455,
+          "residual": 9.940403742e-11,
+          "maxRelErr": 7.285e-12,
+          "cellsPerSec": 98124.44101827736,
+          "speedupVs1": 2.412257807330063,
+          "efficiencyVs1": 0.6030644518325158,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 8,
+          "samplesSeconds": [
+            1.538616017,
+            1.554762533,
+            1.53397232
+          ],
+          "medianSec": 1.538616017,
+          "minSec": 1.53397232,
+          "maxSec": 1.554762533,
+          "spreadRel": 0.013512281667609824,
+          "iterations": 44,
+          "secPerIter": 0.03496854584090909,
+          "residual": 9.940401034e-11,
+          "maxRelErr": 7.287e-12,
+          "cellsPerSec": 170376.4923175111,
+          "speedupVs1": 4.1884776057157085,
+          "efficiencyVs1": 0.5235597007144636,
+          "speedupVs32": null
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "samplesSeconds": [
+            1.259300087,
+            1.246536924,
+            1.262116569
+          ],
+          "medianSec": 1.259300087,
+          "minSec": 1.246536924,
+          "maxSec": 1.262116569,
+          "spreadRel": 0.012371669914765985,
+          "iterations": 44,
+          "secPerIter": 0.02862045652272727,
+          "residual": 9.940398068e-11,
+          "maxRelErr": 7.287e-12,
+          "cellsPerSec": 208166.42729256002,
+          "speedupVs1": 5.117492484537564,
+          "efficiencyVs1": 0.31984328028359776,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 2,
+          "samplesSeconds": [
+            4.584940964,
+            4.817386999,
+            4.831263928
+          ],
+          "medianSec": 4.817386999,
+          "minSec": 4.584940964,
+          "maxSec": 4.831263928,
+          "spreadRel": 0.05113206891020631,
+          "iterations": 44,
+          "secPerIter": 0.10948606815909091,
+          "residual": 9.940399916e-11,
+          "maxRelErr": 7.283e-12,
+          "cellsPerSec": 54416.22191748685,
+          "speedupVs1": 1.337749849106528,
+          "efficiencyVs1": 0.668874924553264,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 4,
+          "samplesSeconds": [
+            2.560624011,
+            2.513230973,
+            2.510941312
+          ],
+          "medianSec": 2.513230973,
+          "minSec": 2.510941312,
+          "maxSec": 2.560624011,
+          "spreadRel": 0.01976845723045284,
+          "iterations": 44,
+          "secPerIter": 0.05711888575000001,
+          "residual": 9.940403742e-11,
+          "maxRelErr": 7.285e-12,
+          "cellsPerSec": 104305.57430504815,
+          "speedupVs1": 2.564212680901096,
+          "efficiencyVs1": 0.641053170225274,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 8,
+          "samplesSeconds": [
+            1.28653356,
+            1.285838672,
+            1.288966212
+          ],
+          "medianSec": 1.28653356,
+          "minSec": 1.285838672,
+          "maxSec": 1.288966212,
+          "spreadRel": 0.0024309820569314573,
+          "iterations": 44,
+          "secPerIter": 0.029239399090909092,
+          "residual": 9.940401034e-11,
+          "maxRelErr": 7.287e-12,
+          "cellsPerSec": 203759.93922770268,
+          "speedupVs1": 5.009164884124748,
+          "efficiencyVs1": 0.6261456105155935,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "samplesSeconds": [
+            0.84290532,
+            0.837648108,
+            0.824311164
+          ],
+          "medianSec": 0.837648108,
+          "minSec": 0.824311164,
+          "maxSec": 0.84290532,
+          "spreadRel": 0.02219805169069864,
+          "iterations": 44,
+          "secPerIter": 0.019037457,
+          "residual": 9.940398068e-11,
+          "maxRelErr": 7.287e-12,
+          "cellsPerSec": 312952.41700707097,
+          "speedupVs1": 7.693515534091077,
+          "efficiencyVs1": 0.4808447208806923,
+          "speedupVs32": null
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "samplesSeconds": [
+            0.831333557,
+            0.883928467,
+            0.827518106
+          ],
+          "medianSec": 0.831333557,
+          "minSec": 0.827518106,
+          "maxSec": 0.883928467,
+          "spreadRel": 0.06785526762995815,
+          "iterations": 44,
+          "secPerIter": 0.018893944477272728,
+          "residual": 9.940404037e-11,
+          "maxRelErr": 7.286e-12,
+          "cellsPerSec": 315329.5061803935,
+          "speedupVs1": 7.751953083977338,
+          "efficiencyVs1": 0.24224853387429182,
+          "speedupVs32": null
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "samplesSeconds": [
+            1.054934019,
+            1.035322272,
+            1.097606999
+          ],
+          "medianSec": 1.054934019,
+          "minSec": 1.035322272,
+          "maxSec": 1.097606999,
+          "spreadRel": 0.05904134844285459,
+          "iterations": 44,
+          "secPerIter": 0.02397577315909091,
+          "residual": 9.940396366e-11,
+          "maxRelErr": 7.285e-12,
+          "cellsPerSec": 248493.2661935514,
+          "speedupVs1": 6.10887374464317,
+          "efficiencyVs1": 0.09545115226004953,
+          "speedupVs32": 0.788043178082401
+        }
+      ]
+    }
+  },
+  "p4": {
+    "selfCheckMemory": {
+      "status": "pass",
+      "lines": 7
+    },
+    "hostDefault": {
+      "status": "pass",
+      "lines": 132
+    },
+    "hostSweep": {
+      "status": "pass",
+      "lines": 318
+    },
+    "hostRestartAudit": {
+      "status": "pass",
+      "lines": 64
+    }
+  },
+  "profile": {
+    "ch_512x512": {
+      "model": "ch",
+      "grid": [
+        512,
+        512,
+        1
+      ],
+      "steps": 40,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.027201022,
+          "tWarmupMed": 0.03174484,
+          "tStepsMed": 0.534774257,
+          "tPerStepMed": 0.013369356425000001,
+          "tDiagMed": 0.014143506,
+          "tFftEquivMed": 0.803393676,
+          "tPhysicsMed": 0.284414802,
+          "fftSharePct": 150.2304319035312,
+          "physicsSharePct": 53.18408623397891,
+          "samplesStepsSec": [
+            0.550555967,
+            0.526395362,
+            0.534774257
+          ],
+          "memory": {
+            "statePayloadBytes": 2097152,
+            "stateRealBytes": 8388608,
+            "stateSpectralBytes": 8421376,
+            "sharedSpectralBytes": 4210688,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 21020672,
+            "rssMinBytes": 65490944,
+            "rssMedBytes": 65490944,
+            "rssMaxBytes": 65490944,
+            "rssSumBytes": 65490944,
+            "nodeDeltaBytes": 4259840
+          }
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.009354809,
+          "tWarmupMed": 0.013116482,
+          "tStepsMed": 0.205711937,
+          "tPerStepMed": 0.005142798425,
+          "tDiagMed": 0.003745907,
+          "tFftEquivMed": 0.221070666,
+          "tPhysicsMed": 0.067190783,
+          "fftSharePct": 107.46613406299313,
+          "physicsSharePct": 32.662559100787625,
+          "samplesStepsSec": [
+            0.205711937,
+            0.202821795,
+            0.206766586
+          ],
+          "memory": {
+            "statePayloadBytes": 524288,
+            "stateRealBytes": 2097152,
+            "stateSpectralBytes": 2105344,
+            "sharedSpectralBytes": 1052672,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 5255168,
+            "rssMinBytes": 33976320,
+            "rssMedBytes": 34025472,
+            "rssMaxBytes": 34070528,
+            "rssSumBytes": 136089600,
+            "nodeDeltaBytes": 17776640
+          }
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.005604499,
+          "tWarmupMed": 0.008501359,
+          "tStepsMed": 0.076579081,
+          "tPerStepMed": 0.0019144770249999998,
+          "tDiagMed": 0.001267888,
+          "tFftEquivMed": 0.084974446,
+          "tPhysicsMed": 0.015169948,
+          "fftSharePct": 110.96300045700471,
+          "physicsSharePct": 19.809519521395146,
+          "samplesStepsSec": [
+            0.074695944,
+            0.077492739,
+            0.076579081
+          ],
+          "memory": {
+            "statePayloadBytes": 131072,
+            "stateRealBytes": 524288,
+            "stateSpectralBytes": 526336,
+            "sharedSpectralBytes": 263168,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 1313792,
+            "rssMinBytes": 27701248,
+            "rssMedBytes": 28004352,
+            "rssMaxBytes": 28192768,
+            "rssSumBytes": 447754240,
+            "nodeDeltaBytes": 81620992
+          }
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.005583331,
+          "tWarmupMed": 0.008808351,
+          "tStepsMed": 0.072355564,
+          "tPerStepMed": 0.0018088891,
+          "tDiagMed": 0.001198369,
+          "tFftEquivMed": 0.0844629,
+          "tPhysicsMed": 0.015313513,
+          "fftSharePct": 116.73310984073042,
+          "physicsSharePct": 21.164250754786462,
+          "samplesStepsSec": [
+            0.072115774,
+            0.076017679,
+            0.072355564
+          ],
+          "memory": {
+            "statePayloadBytes": 131072,
+            "stateRealBytes": 524288,
+            "stateSpectralBytes": 526336,
+            "sharedSpectralBytes": 263168,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 1313792,
+            "rssMinBytes": 27688960,
+            "rssMedBytes": 27996160,
+            "rssMaxBytes": 28299264,
+            "rssSumBytes": 447963136,
+            "nodeDeltaBytes": 72949760
+          }
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.004273491,
+          "tWarmupMed": 0.008121587,
+          "tStepsMed": 0.051734123,
+          "tPerStepMed": 0.001293353075,
+          "tDiagMed": 0.001007158,
+          "tFftEquivMed": 0.056599074,
+          "tPhysicsMed": 0.007753864,
+          "fftSharePct": 109.40375658827733,
+          "physicsSharePct": 14.987910397166683,
+          "samplesStepsSec": [
+            0.052479696,
+            0.051734123,
+            0.05160889
+          ],
+          "memory": {
+            "statePayloadBytes": 65536,
+            "stateRealBytes": 262144,
+            "stateSpectralBytes": 263168,
+            "sharedSpectralBytes": 131584,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 656896,
+            "rssMinBytes": 29073408,
+            "rssMedBytes": 29691904,
+            "rssMaxBytes": 30572544,
+            "rssSumBytes": 949096448,
+            "nodeDeltaBytes": 157646848
+          }
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.007623057,
+          "tWarmupMed": 0.010944792,
+          "tStepsMed": 0.096974485,
+          "tPerStepMed": 0.002424362125,
+          "tDiagMed": 0.001275256,
+          "tFftEquivMed": 0.106233542,
+          "tPhysicsMed": 0.006563357,
+          "fftSharePct": 109.54793108723392,
+          "physicsSharePct": 6.768127719368656,
+          "samplesStepsSec": [
+            0.096974485,
+            0.096747155,
+            0.183605198
+          ],
+          "memory": {
+            "statePayloadBytes": 32768,
+            "stateRealBytes": 131072,
+            "stateSpectralBytes": 131584,
+            "sharedSpectralBytes": 65792,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 328448,
+            "rssMinBytes": 24547328,
+            "rssMedBytes": 24952832,
+            "rssMaxBytes": 25341952,
+            "rssSumBytes": 1596649472,
+            "nodeDeltaBytes": 295370752
+          }
+        }
+      ]
+    },
+    "ch_128x128x128": {
+      "model": "ch",
+      "grid": [
+        128,
+        128,
+        128
+      ],
+      "steps": 10,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.201328404,
+          "tWarmupMed": 0.351537209,
+          "tStepsMed": 1.792853686,
+          "tPerStepMed": 0.1792853686,
+          "tDiagMed": 0.139408373,
+          "tFftEquivMed": 2.123233806,
+          "tPhysicsMed": 0.889533556,
+          "fftSharePct": 118.42761194512781,
+          "physicsSharePct": 49.61551313117026,
+          "samplesStepsSec": [
+            1.798872584,
+            1.785541497,
+            1.792853686
+          ],
+          "memory": {
+            "statePayloadBytes": 16777216,
+            "stateRealBytes": 67108864,
+            "stateSpectralBytes": 68157440,
+            "sharedSpectralBytes": 34078720,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 169345024,
+            "rssMinBytes": 392753152,
+            "rssMedBytes": 392753152,
+            "rssMaxBytes": 392753152,
+            "rssSumBytes": 392753152,
+            "nodeDeltaBytes": 150859776
+          }
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.066332396,
+          "tWarmupMed": 0.168454206,
+          "tStepsMed": 0.84962824,
+          "tPerStepMed": 0.084962824,
+          "tDiagMed": 0.044439745,
+          "tFftEquivMed": 0.821668238,
+          "tPhysicsMed": 0.181042988,
+          "fftSharePct": 96.70914869778811,
+          "physicsSharePct": 21.30849464231556,
+          "samplesStepsSec": [
+            0.850401774,
+            0.84962824,
+            0.845889345
+          ],
+          "memory": {
+            "statePayloadBytes": 4194304,
+            "stateRealBytes": 16777216,
+            "stateSpectralBytes": 17039360,
+            "sharedSpectralBytes": 8519680,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 42336256,
+            "rssMinBytes": 130146304,
+            "rssMedBytes": 130527232,
+            "rssMaxBytes": 130785280,
+            "rssSumBytes": 521691136,
+            "nodeDeltaBytes": 91516928
+          }
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.033961279,
+          "tWarmupMed": 0.099527145,
+          "tStepsMed": 0.48030386,
+          "tPerStepMed": 0.048030386,
+          "tDiagMed": 0.016788051,
+          "tFftEquivMed": 0.45493543,
+          "tPhysicsMed": 0.040706604,
+          "fftSharePct": 94.71825398196881,
+          "physicsSharePct": 8.475177359598984,
+          "samplesStepsSec": [
+            0.480048128,
+            0.48030386,
+            0.481280855
+          ],
+          "memory": {
+            "statePayloadBytes": 1048576,
+            "stateRealBytes": 4194304,
+            "stateSpectralBytes": 4259840,
+            "sharedSpectralBytes": 2129920,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 10584064,
+            "rssMinBytes": 56758272,
+            "rssMedBytes": 57081856,
+            "rssMaxBytes": 57458688,
+            "rssSumBytes": 912945152,
+            "nodeDeltaBytes": 263208960
+          }
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.029520332,
+          "tWarmupMed": 0.052932541,
+          "tStepsMed": 0.249230484,
+          "tPerStepMed": 0.0249230484,
+          "tDiagMed": 0.01102281,
+          "tFftEquivMed": 0.231046416,
+          "tPhysicsMed": 0.033445454,
+          "fftSharePct": 92.70391498336937,
+          "physicsSharePct": 13.419487641808695,
+          "samplesStepsSec": [
+            0.248836732,
+            0.249230484,
+            0.251023729
+          ],
+          "memory": {
+            "statePayloadBytes": 1048576,
+            "stateRealBytes": 4194304,
+            "stateSpectralBytes": 4259840,
+            "sharedSpectralBytes": 2129920,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 10584064,
+            "rssMinBytes": 56606720,
+            "rssMedBytes": 57094144,
+            "rssMaxBytes": 57499648,
+            "rssSumBytes": 912826368,
+            "nodeDeltaBytes": 329019392
+          }
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.02113963,
+          "tWarmupMed": 0.044158412,
+          "tStepsMed": 0.201404109,
+          "tPerStepMed": 0.0201404109,
+          "tDiagMed": 0.007472807,
+          "tFftEquivMed": 0.155652218,
+          "tPhysicsMed": 0.01904499,
+          "fftSharePct": 77.28353645456161,
+          "physicsSharePct": 9.456107968482412,
+          "samplesStepsSec": [
+            0.201404109,
+            0.200766919,
+            0.20179719
+          ],
+          "memory": {
+            "statePayloadBytes": 524288,
+            "stateRealBytes": 2097152,
+            "stateSpectralBytes": 2129920,
+            "sharedSpectralBytes": 1064960,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 5292032,
+            "rssMinBytes": 57749504,
+            "rssMedBytes": 58748928,
+            "rssMaxBytes": 59482112,
+            "rssSumBytes": 1877561344,
+            "nodeDeltaBytes": 523476992
+          }
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "fftsPerStep": 4,
+          "tInitPlanMed": 0.022208249,
+          "tWarmupMed": 0.050476421,
+          "tStepsMed": 0.21942402,
+          "tPerStepMed": 0.021942402,
+          "tDiagMed": 0.007609509,
+          "tFftEquivMed": 0.172289088,
+          "tPhysicsMed": 0.012180055,
+          "fftSharePct": 78.51879115148833,
+          "physicsSharePct": 5.55092145335775,
+          "samplesStepsSec": [
+            0.21942402,
+            0.239842086,
+            0.216857277
+          ],
+          "memory": {
+            "statePayloadBytes": 262144,
+            "stateRealBytes": 1048576,
+            "stateSpectralBytes": 1064960,
+            "sharedSpectralBytes": 532480,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 2646016,
+            "rssMinBytes": 31031296,
+            "rssMedBytes": 31502336,
+            "rssMaxBytes": 32169984,
+            "rssSumBytes": 2015158272,
+            "nodeDeltaBytes": 1081790464
+          }
+        }
+      ]
+    },
+    "ac_256x256": {
+      "model": "ac",
+      "grid": [
+        256,
+        256,
+        1
+      ],
+      "steps": 40,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "fftsPerStep": 16,
+          "tInitPlanMed": 0.017722467,
+          "tWarmupMed": 0.024858648,
+          "tStepsMed": 0.426752514,
+          "tPerStepMed": 0.01066881285,
+          "tDiagMed": 0.006446389,
+          "tFftEquivMed": 0.442426512,
+          "tPhysicsMed": 0.22825509,
+          "fftSharePct": 103.67285428575119,
+          "physicsSharePct": 53.486524979206095,
+          "samplesStepsSec": [
+            0.418480615,
+            0.426752514,
+            0.443618527
+          ],
+          "memory": {
+            "statePayloadBytes": 2097152,
+            "stateRealBytes": 8388608,
+            "stateSpectralBytes": 8454144,
+            "sharedSpectralBytes": 1056768,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 17899520,
+            "rssMinBytes": 45101056,
+            "rssMedBytes": 45101056,
+            "rssMaxBytes": 45101056,
+            "rssSumBytes": 45101056,
+            "nodeDeltaBytes": 9908224
+          }
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "fftsPerStep": 16,
+          "tInitPlanMed": 0.005709574,
+          "tWarmupMed": 0.009113085,
+          "tStepsMed": 0.153072647,
+          "tPerStepMed": 0.003826816175,
+          "tDiagMed": 0.001937581,
+          "tFftEquivMed": 0.150816544,
+          "tPhysicsMed": 0.051219526,
+          "fftSharePct": 98.52612269780634,
+          "physicsSharePct": 33.460926562536024,
+          "samplesStepsSec": [
+            0.151639256,
+            0.155370922,
+            0.153072647
+          ],
+          "memory": {
+            "statePayloadBytes": 524288,
+            "stateRealBytes": 2097152,
+            "stateSpectralBytes": 2113536,
+            "sharedSpectralBytes": 264192,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 4474880,
+            "rssMinBytes": 27049984,
+            "rssMedBytes": 27168768,
+            "rssMaxBytes": 27176960,
+            "rssSumBytes": 108515328,
+            "nodeDeltaBytes": 23740416
+          }
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "fftsPerStep": 16,
+          "tInitPlanMed": 0.004202226,
+          "tWarmupMed": 0.005340427,
+          "tStepsMed": 0.066010783,
+          "tPerStepMed": 0.001650269575,
+          "tDiagMed": 0.000676851,
+          "tFftEquivMed": 0.06864176,
+          "tPhysicsMed": 0.012757206,
+          "fftSharePct": 103.98567761270154,
+          "physicsSharePct": 19.325942550931416,
+          "samplesStepsSec": [
+            0.065307939,
+            0.066060143,
+            0.066010783
+          ],
+          "memory": {
+            "statePayloadBytes": 131072,
+            "stateRealBytes": 524288,
+            "stateSpectralBytes": 528384,
+            "sharedSpectralBytes": 66048,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 1118720,
+            "rssMinBytes": 23994368,
+            "rssMedBytes": 24293376,
+            "rssMaxBytes": 24469504,
+            "rssSumBytes": 387448832,
+            "nodeDeltaBytes": 61415424
+          }
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "fftsPerStep": 16,
+          "tInitPlanMed": 0.004000935,
+          "tWarmupMed": 0.005913791,
+          "tStepsMed": 0.07275573,
+          "tPerStepMed": 0.0018188932500000001,
+          "tDiagMed": 0.000676178,
+          "tFftEquivMed": 0.074297184,
+          "tPhysicsMed": 0.012922895,
+          "fftSharePct": 102.11867024081815,
+          "physicsSharePct": 17.76203056446551,
+          "samplesStepsSec": [
+            0.07275573,
+            0.071547031,
+            0.073705087
+          ],
+          "memory": {
+            "statePayloadBytes": 131072,
+            "stateRealBytes": 524288,
+            "stateSpectralBytes": 528384,
+            "sharedSpectralBytes": 66048,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 1118720,
+            "rssMinBytes": 23830528,
+            "rssMedBytes": 24182784,
+            "rssMaxBytes": 24551424,
+            "rssSumBytes": 386379776,
+            "nodeDeltaBytes": 31629312
+          }
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "fftsPerStep": 16,
+          "tInitPlanMed": 0.003675013,
+          "tWarmupMed": 0.006901323,
+          "tStepsMed": 0.076009104,
+          "tPerStepMed": 0.0019002275999999998,
+          "tDiagMed": 0.000607272,
+          "tFftEquivMed": 0.076288824,
+          "tPhysicsMed": 0.006605636,
+          "fftSharePct": 100.36800854802868,
+          "physicsSharePct": 8.690585275153357,
+          "samplesStepsSec": [
+            0.078099514,
+            0.076009104,
+            0.075650949
+          ],
+          "memory": {
+            "statePayloadBytes": 65536,
+            "stateRealBytes": 262144,
+            "stateSpectralBytes": 264192,
+            "sharedSpectralBytes": 33024,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 559360,
+            "rssMinBytes": 28188672,
+            "rssMedBytes": 28708864,
+            "rssMaxBytes": 29450240,
+            "rssSumBytes": 918630400,
+            "nodeDeltaBytes": 138948608
+          }
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "fftsPerStep": 16,
+          "tInitPlanMed": 0.006031843,
+          "tWarmupMed": 0.012372211,
+          "tStepsMed": 0.17787334,
+          "tPerStepMed": 0.0044468335,
+          "tDiagMed": 0.001180119,
+          "tFftEquivMed": 0.200826376,
+          "tPhysicsMed": 0.00542361,
+          "fftSharePct": 112.90414628746501,
+          "physicsSharePct": 3.0491415970487763,
+          "samplesStepsSec": [
+            0.229455088,
+            0.17787334,
+            0.17492036
+          ],
+          "memory": {
+            "statePayloadBytes": 32768,
+            "stateRealBytes": 131072,
+            "stateSpectralBytes": 132096,
+            "sharedSpectralBytes": 16512,
+            "derivativeBytes": 0,
+            "fluxBytes": 0,
+            "historyBytes": 0,
+            "solverTotalBytes": 279680,
+            "rssMinBytes": 24285184,
+            "rssMedBytes": 24731648,
+            "rssMaxBytes": 25128960,
+            "rssSumBytes": 1581961216,
+            "nodeDeltaBytes": 178561024
+          }
+        }
+      ]
+    },
+    "fg_64x64x64": {
+      "model": "fg",
+      "grid": [
+        64,
+        64,
+        64
+      ],
+      "steps": 10,
+      "rows": [
+        {
+          "placement": "1socket",
+          "np": 1,
+          "fftsPerStep": 46,
+          "tInitPlanMed": 0.115615379,
+          "tWarmupMed": 0.25588938,
+          "tStepsMed": 1.303392046,
+          "tPerStepMed": 0.13033920459999998,
+          "tDiagMed": 0.025907508,
+          "tFftEquivMed": 1.423500521,
+          "tPhysicsMed": 0.220229331,
+          "fftSharePct": 109.21506889416756,
+          "physicsSharePct": 16.896629964550208,
+          "samplesStepsSec": [
+            1.353688499,
+            1.303392046,
+            1.297213284
+          ],
+          "memory": {
+            "statePayloadBytes": 10485760,
+            "stateRealBytes": 41943040,
+            "stateSpectralBytes": 43253760,
+            "sharedSpectralBytes": 4325376,
+            "derivativeBytes": 41943040,
+            "fluxBytes": 12582912,
+            "historyBytes": 0,
+            "solverTotalBytes": 144048128,
+            "rssMinBytes": 239697920,
+            "rssMedBytes": 239697920,
+            "rssMaxBytes": 239697920,
+            "rssSumBytes": 239697920,
+            "nodeDeltaBytes": 152748032
+          }
+        },
+        {
+          "placement": "1socket",
+          "np": 4,
+          "fftsPerStep": 46,
+          "tInitPlanMed": 0.033650186,
+          "tWarmupMed": 0.103343174,
+          "tStepsMed": 0.510430691,
+          "tPerStepMed": 0.051043069100000005,
+          "tDiagMed": 0.008478423,
+          "tFftEquivMed": 0.376017616,
+          "tPhysicsMed": 0.056240524,
+          "fftSharePct": 73.66673333520221,
+          "physicsSharePct": 11.018248900711184,
+          "samplesStepsSec": [
+            0.504118977,
+            0.510430691,
+            0.510442697
+          ],
+          "memory": {
+            "statePayloadBytes": 2621440,
+            "stateRealBytes": 10485760,
+            "stateSpectralBytes": 10813440,
+            "sharedSpectralBytes": 1081344,
+            "derivativeBytes": 10485760,
+            "fluxBytes": 3145728,
+            "historyBytes": 0,
+            "solverTotalBytes": 36012032,
+            "rssMinBytes": 77537280,
+            "rssMedBytes": 77623296,
+            "rssMaxBytes": 77631488,
+            "rssSumBytes": 310394880,
+            "nodeDeltaBytes": 57044992
+          }
+        },
+        {
+          "placement": "1socket",
+          "np": 16,
+          "fftsPerStep": 46,
+          "tInitPlanMed": 0.019075475,
+          "tWarmupMed": 0.0476513,
+          "tStepsMed": 0.224837847,
+          "tPerStepMed": 0.022483784700000002,
+          "tDiagMed": 0.002997219,
+          "tFftEquivMed": 0.146973496,
+          "tPhysicsMed": 0.015866156,
+          "fftSharePct": 65.36866366630882,
+          "physicsSharePct": 7.05671051902574,
+          "samplesStepsSec": [
+            0.224126912,
+            0.233082261,
+            0.224837847
+          ],
+          "memory": {
+            "statePayloadBytes": 655360,
+            "stateRealBytes": 2621440,
+            "stateSpectralBytes": 2703360,
+            "sharedSpectralBytes": 270336,
+            "derivativeBytes": 2621440,
+            "fluxBytes": 786432,
+            "historyBytes": 0,
+            "solverTotalBytes": 9003008,
+            "rssMinBytes": 38752256,
+            "rssMedBytes": 38932480,
+            "rssMaxBytes": 39084032,
+            "rssSumBytes": 622903296,
+            "nodeDeltaBytes": 167673856
+          }
+        },
+        {
+          "placement": "2socket",
+          "np": 16,
+          "fftsPerStep": 46,
+          "tInitPlanMed": 0.016483219,
+          "tWarmupMed": 0.042998828,
+          "tStepsMed": 0.198876744,
+          "tPerStepMed": 0.0198876744,
+          "tDiagMed": 0.002855185,
+          "tFftEquivMed": 0.159639918,
+          "tPhysicsMed": 0.014413217,
+          "fftSharePct": 80.27078218859013,
+          "physicsSharePct": 7.247311430239425,
+          "samplesStepsSec": [
+            0.197671617,
+            0.198876744,
+            0.201252827
+          ],
+          "memory": {
+            "statePayloadBytes": 655360,
+            "stateRealBytes": 2621440,
+            "stateSpectralBytes": 2703360,
+            "sharedSpectralBytes": 270336,
+            "derivativeBytes": 2621440,
+            "fluxBytes": 786432,
+            "historyBytes": 0,
+            "solverTotalBytes": 9003008,
+            "rssMinBytes": 38600704,
+            "rssMedBytes": 38838272,
+            "rssMaxBytes": 39243776,
+            "rssSumBytes": 621764608,
+            "nodeDeltaBytes": 197218304
+          }
+        },
+        {
+          "placement": "2socket",
+          "np": 32,
+          "fftsPerStep": 46,
+          "tInitPlanMed": 0.011992535,
+          "tWarmupMed": 0.0343254,
+          "tStepsMed": 0.151883641,
+          "tPerStepMed": 0.0151883641,
+          "tDiagMed": 0.001932983,
+          "tFftEquivMed": 0.121594215,
+          "tPhysicsMed": 0.008429342,
+          "fftSharePct": 80.0574796597087,
+          "physicsSharePct": 5.549868270540077,
+          "samplesStepsSec": [
+            0.154391756,
+            0.149998267,
+            0.151883641
+          ],
+          "memory": {
+            "statePayloadBytes": 327680,
+            "stateRealBytes": 1310720,
+            "stateSpectralBytes": 1351680,
+            "sharedSpectralBytes": 135168,
+            "derivativeBytes": 1310720,
+            "fluxBytes": 393216,
+            "historyBytes": 0,
+            "solverTotalBytes": 4501504,
+            "rssMinBytes": 34496512,
+            "rssMedBytes": 35098624,
+            "rssMaxBytes": 35946496,
+            "rssSumBytes": 1124921344,
+            "nodeDeltaBytes": 455553024
+          }
+        },
+        {
+          "placement": "smt64",
+          "np": 64,
+          "fftsPerStep": 46,
+          "tInitPlanMed": 0.015535316,
+          "tWarmupMed": 0.064779186,
+          "tStepsMed": 0.284424328,
+          "tPerStepMed": 0.0284424328,
+          "tDiagMed": 0.002791223,
+          "tFftEquivMed": 0.245388334,
+          "tPhysicsMed": 0.008573957,
+          "fftSharePct": 86.2754377325979,
+          "physicsSharePct": 3.0144949485474393,
+          "samplesStepsSec": [
+            0.284424328,
+            0.284417745,
+            0.362481312
+          ],
+          "memory": {
+            "statePayloadBytes": 163840,
+            "stateRealBytes": 655360,
+            "stateSpectralBytes": 675840,
+            "sharedSpectralBytes": 67584,
+            "derivativeBytes": 655360,
+            "fluxBytes": 196608,
+            "historyBytes": 0,
+            "solverTotalBytes": 2250752,
+            "rssMinBytes": 27287552,
+            "rssMedBytes": 27631616,
+            "rssMaxBytes": 28082176,
+            "rssSumBytes": 1766711296,
+            "nodeDeltaBytes": 607707136
+          }
+        }
+      ]
+    }
+  },
+  "io": {
+    "io_2d_512x512_4f": {
+      "grid": [
+        512,
+        512,
+        1
+      ],
+      "cacheCondition": "warm local filesystem page cache (unprivileged; no drop_caches)",
+      "rows": [
+        {
+          "writerNp": 1,
+          "readerNp": 4,
+          "payloadBytes": 8388608,
+          "fileBytes": 8398848,
+          "fsType": "ext4",
+          "writeSecSamples": [
+            0.012680033,
+            0.012408268,
+            0.012449182
+          ],
+          "writeSecMed": 0.012449182,
+          "writeBwMiBsMed": 642.613,
+          "readSecSamples": [
+            0.008998784,
+            0.008783621,
+            0.009194835
+          ],
+          "readSecMed": 0.008998784,
+          "readBwMiBsMed": 889.009,
+          "verified": true
+        },
+        {
+          "writerNp": 4,
+          "readerNp": 16,
+          "payloadBytes": 8388608,
+          "fileBytes": 8398848,
+          "fsType": "ext4",
+          "writeSecSamples": [
+            0.01060931,
+            0.011123274,
+            0.010959361
+          ],
+          "writeSecMed": 0.010959361,
+          "writeBwMiBsMed": 729.97,
+          "readSecSamples": [
+            0.009878523,
+            0.010383195,
+            0.009565282
+          ],
+          "readSecMed": 0.009878523,
+          "readBwMiBsMed": 809.838,
+          "verified": true
+        },
+        {
+          "writerNp": 16,
+          "readerNp": 8,
+          "payloadBytes": 8388608,
+          "fileBytes": 8398848,
+          "fsType": "ext4",
+          "writeSecSamples": [
+            0.012215047,
+            0.011964729,
+            0.011963452
+          ],
+          "writeSecMed": 0.011964729,
+          "writeBwMiBsMed": 668.632,
+          "readSecSamples": [
+            0.007805711,
+            0.008858144,
+            0.007960905
+          ],
+          "readSecMed": 0.007960905,
+          "readBwMiBsMed": 1004.911,
+          "verified": true
+        },
+        {
+          "writerNp": 32,
+          "readerNp": 16,
+          "payloadBytes": 8388608,
+          "fileBytes": 8398848,
+          "fsType": "ext4",
+          "writeSecSamples": [
+            0.017708299,
+            0.017014169,
+            0.017412624
+          ],
+          "writeSecMed": 0.017412624,
+          "writeBwMiBsMed": 459.437,
+          "readSecSamples": [
+            0.009767465,
+            0.009233376,
+            0.009936437
+          ],
+          "readSecMed": 0.009767465,
+          "readBwMiBsMed": 819.046,
+          "verified": true
+        }
+      ]
+    },
+    "io_3d_128x128x128_4f": {
+      "grid": [
+        128,
+        128,
+        128
+      ],
+      "cacheCondition": "warm local filesystem page cache (unprivileged; no drop_caches)",
+      "rows": [
+        {
+          "writerNp": 1,
+          "readerNp": 8,
+          "payloadBytes": 67108864,
+          "fileBytes": 67119104,
+          "fsType": "ext4",
+          "writeSecSamples": [
+            0.087942437,
+            0.08564958,
+            0.085930453
+          ],
+          "writeSecMed": 0.085930453,
+          "writeBwMiBsMed": 744.788,
+          "readSecSamples": [
+            0.034845712,
+            0.033618023,
+            0.033399961
+          ],
+          "readSecMed": 0.033618023,
+          "readBwMiBsMed": 1903.741,
+          "verified": true
+        },
+        {
+          "writerNp": 4,
+          "readerNp": 16,
+          "payloadBytes": 67108864,
+          "fileBytes": 67119104,
+          "fsType": "ext4",
+          "writeSecSamples": [
+            0.056752611,
+            0.055777931,
+            0.058049158
+          ],
+          "writeSecMed": 0.056752611,
+          "writeBwMiBsMed": 1127.701,
+          "readSecSamples": [
+            0.031106014,
+            0.031438018,
+            0.031848064
+          ],
+          "readSecMed": 0.031438018,
+          "readBwMiBsMed": 2035.752,
+          "verified": true
+        },
+        {
+          "writerNp": 16,
+          "readerNp": 8,
+          "payloadBytes": 67108864,
+          "fileBytes": 67119104,
+          "fsType": "ext4",
+          "writeSecSamples": [
+            0.055309115,
+            0.054592761,
+            0.054518419
+          ],
+          "writeSecMed": 0.054592761,
+          "writeBwMiBsMed": 1172.317,
+          "readSecSamples": [
+            0.034251116,
+            0.034173423,
+            0.034485232
+          ],
+          "readSecMed": 0.034251116,
+          "readBwMiBsMed": 1868.552,
+          "verified": true
+        },
+        {
+          "writerNp": 32,
+          "readerNp": 16,
+          "payloadBytes": 67108864,
+          "fileBytes": 67119104,
+          "fsType": "ext4",
+          "writeSecSamples": [
+            0.05880932,
+            0.059057714,
+            0.054604939
+          ],
+          "writeSecMed": 0.05880932,
+          "writeBwMiBsMed": 1088.263,
+          "readSecSamples": [
+            0.031053451,
+            0.031267902,
+            0.031477083
+          ],
+          "readSecMed": 0.031267902,
+          "readBwMiBsMed": 2046.827,
+          "verified": true
+        }
+      ]
+    }
+  }
+}

@@ -2642,6 +2642,9 @@ set_tests_properties(eq.legacy_characterization PROPERTIES
 add_executable(bench_p0_baseline bench_p0_baseline.cxx)
 target_link_libraries(bench_p0_baseline PRIVATE alouette_core)
 
+# P2: Host phase-breakdown, FFT-vs-physics, memory, and HDF5 I/O probe (not in ctest).
+alouetteAddPfTarget(bench_p2_host_profile)
+
 # P1: Pure equation descriptors, resolver, canonical identity, and POD packs.
 add_executable(test_equation_runtime test_equation_runtime.cxx)
 target_link_libraries(test_equation_runtime PRIVATE alouette_core MPI::MPI_CXX)
