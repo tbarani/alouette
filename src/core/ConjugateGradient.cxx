@@ -7,7 +7,7 @@
  */
 #include "alouette/core/ConjugateGradient.h"
 
-#include "MpiComm.h"
+#include "core/MpiComm.h"
 
 #include <algorithm>
 #include <cmath>

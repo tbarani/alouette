@@ -2,11 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_p5_device_fv2d.cxx
- * \brief P5.3 tests for portable Kokkos resident 2D mixed-boundary FV evolution.
+ * \brief P5.3 tests for 2D mixed-boundary FV evolution and coupled write refusal.
  * \author Tommaso Barani
  */
 
-#include "../src/thermal/DeviceFVEvolution2D.h"
+#include "thermal/DeviceFVEvolution2D.h"
 #include "alouette/assembly/BoundaryFvLowering.h"
 #include "alouette/core/BoundaryFaces.h"
 #include "alouette/core/BoundaryGrid.h"
@@ -48,6 +48,25 @@ void requireAll(bool cond, MPI_Comm comm, const std::string& msg) {
   if (global == 0) {
     throw std::runtime_error("test_p5_device_fv2d: " + msg);
   }
+}
+
+void requireFvDiagnostics(const alouette::SolveReport& report, double rtol,
+                          double atol, MPI_Comm comm,
+                          const std::string& label) {
+  const double rhs_norm = report.metrics.getDouble("rhsNorm");
+  const double expected = atol + rtol * rhs_norm;
+  const double scale =
+      std::max(std::fabs(expected), std::fabs(report.residual));
+  const double roundoff =
+      8.0 * std::numeric_limits<double>::epsilon() * scale;
+  requireAll(std::isfinite(report.residual) &&
+                 report.residual <= report.tolerance + roundoff &&
+                 std::fabs(report.tolerance - expected) <= roundoff &&
+                 std::fabs(report.metrics.getDouble("tolerance") - expected) <=
+                     roundoff &&
+                 report.metrics.getDouble("rtol") == rtol &&
+                 report.metrics.getDouble("atol") == atol,
+             comm, label);
 }
 
 double maxFieldDiff(const alouette::Field<double>& a,
@@ -106,6 +125,54 @@ void addFaces(alouette::BoundaryEvolutionProblem& prob,
   }
 }
 
+class NonfiniteWriteProblem final : public alouette::Problem {
+ public:
+  NonfiniteWriteProblem(int rank, int fail_rank)
+      : rank_(rank), fail_rank_(fail_rank) {}
+
+  void setInject(bool inject) noexcept { inject_ = inject; }
+
+  std::string name() const override { return "nonfinite_write"; }
+  std::vector<std::string> reads() const override { return {"u"}; }
+  std::vector<std::string> writes() const override { return {"u"}; }
+
+  alouette::SolveReport solve(alouette::FieldState& state, double /*t*/,
+                              double /*dt*/) override {
+    auto& field = state.current("u");
+    if (field.residency() == alouette::FieldResidency::Device) {
+      auto edit = field.editHost();
+      auto values = edit.values();
+      for (double& value : values) {
+        value += 1.0;
+      }
+      if (inject_ && rank_ == fail_rank_ && !values.empty()) {
+        values[0] = std::numeric_limits<double>::quiet_NaN();
+      }
+      edit.commit();
+    } else {
+      double* data = field.hostData();
+      for (std::size_t i = 0; i < field.size(); ++i) {
+        data[i] += 1.0;
+      }
+      if (inject_ && rank_ == fail_rank_ && field.size() > 0) {
+        data[0] = std::numeric_limits<double>::quiet_NaN();
+      }
+    }
+    alouette::SolveReport report;
+    report.converged = true;
+    report.iterations = 1;
+    report.residual = 0.0;
+    report.tolerance = 0.0;
+    last_report_ = report;
+    return report;
+  }
+
+ private:
+  int rank_{0};
+  int fail_rank_{0};
+  bool inject_{true};
+};
+
 void testFaceCombinations(alouette::ExecutionKind exec, MPI_Comm comm,
                           void* opaque_comm) {
   constexpr int kNx = 16;
@@ -161,9 +228,16 @@ void testFaceCombinations(alouette::ExecutionKind exec, MPI_Comm comm,
 
     const double int_prev = integrateHost(run_state.current("u"), grid, comm);
     const auto xfer_before = alouette::fieldTransfers();
-    requireAll(host_p.solve(host_state, kDt, kDt).converged &&
-                   run_p.solve(run_state, kDt, kDt).converged,
+    const alouette::SolveReport host_report =
+        host_p.solve(host_state, kDt, kDt);
+    const alouette::SolveReport run_report =
+        run_p.solve(run_state, kDt, kDt);
+    requireAll(host_report.converged && run_report.converged,
                comm, "combo step 1 converged");
+    requireFvDiagnostics(host_report, 1e-13, 1e-14, comm,
+                         "Host FV absolute residual/tolerance diagnostics");
+    requireFvDiagnostics(run_report, 1e-13, 1e-14, comm,
+                         "run FV absolute residual/tolerance diagnostics");
     const auto xfer_after = alouette::fieldTransfers();
     if (exec == alouette::ExecutionKind::Device) {
       requireAll(
@@ -402,6 +476,49 @@ void testHostPortableEngine(MPI_Comm comm, void* opaque_comm) {
              "Host FVEvolution2D engine conservation balance");
 }
 
+void testStaggeredNonfiniteWrite(alouette::ExecutionKind exec, int rank,
+                                 int size, MPI_Comm comm, void* opaque_comm) {
+  const alouette::core::BoundaryGrid grid(8, 8, 1.0, 1.0, opaque_comm);
+  alouette::FieldState state(grid, exec);
+  state.addField("u", true);
+  state.initializeField("u", alouette::ConstantCoefficient(3.0), 0.0);
+
+  NonfiniteWriteProblem problem(rank, size - 1);
+  problem.setInject(false);
+  alouette::StaggeredCoupling coupling(opaque_comm);
+  coupling.addProblem(problem);
+  coupling.initialize(state);
+
+  const alouette::SolveReport accepted = coupling.execute(state, 0.0, 0.1);
+  requireAll(accepted.converged, comm, "custom finite write accepted");
+  const auto [nx, ny, nz] = state.localShape();
+  alouette::Field<double> snapshot("accepted_u", nx, ny, nz,
+                                   state.residency());
+  snapshot.copyFrom(state.current("u"));
+
+  problem.setInject(true);
+  const alouette::SolveReport rejected = coupling.execute(state, 0.1, 0.1);
+  const double rejected_current_diff =
+      maxFieldDiff(state.current("u"), snapshot, comm);
+  const double rejected_previous_diff =
+      maxFieldDiff(state.previous("u"), snapshot, comm);
+  requireAll(!rejected.converged && std::isnan(rejected.residual) &&
+                 rejected.failing_problem == "nonfinite_write" &&
+                 rejected_current_diff == 0.0 && rejected_previous_diff == 0.0,
+             comm, "rank-local custom NaN write refused with accepted rollback");
+
+  problem.setInject(false);
+  const alouette::SolveReport retry = coupling.execute(state, 0.1, 0.01);
+  const double retry_integral = integrateHost(state.current("u"), grid, comm);
+  const double retry_history_diff =
+      maxFieldDiff(state.current("u"), state.previous("u"), comm);
+  requireAll(retry.converged &&
+                 std::fabs(retry_integral - 5.0 * grid.lx() * grid.ly()) <=
+                     1e-12 &&
+                 retry_history_diff == 0.0,
+             comm, "custom smaller retry succeeds after nonfinite rollback");
+}
+
 }  // namespace
 
 /**
@@ -434,6 +551,7 @@ int main(int argc, char** argv) {
     testFaceCombinations(exec, comm, opaque_comm);
     testVariableAndLaggedDiffusivity(exec, comm, opaque_comm);
     testAssembledLoweringAndRefusals(exec, rank, size, comm, opaque_comm);
+    testStaggeredNonfiniteWrite(exec, rank, size, comm, opaque_comm);
 
     if (rank == 0) {
       std::printf("test_p5_device_fv2d PASSED (exec=%s, np=%d)\n",

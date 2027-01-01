@@ -5,9 +5,9 @@
  * \brief Dense matrix and physical halo checks for CUDA boundary conduction.
  * \author Tommaso Barani
  */
-#include "../src/thermal/DeviceBoundaryConduction.h"
-#include "../src/fft/FieldRealTransform.h"
-#include "../src/core/DeviceFlexibleGmres.h"
+#include "thermal/DeviceBoundaryConduction.h"
+#include "fft/FieldRealTransform.h"
+#include "core/DeviceFlexibleGmres.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/fft/DistributedRealTransform.h"

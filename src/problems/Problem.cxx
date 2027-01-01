@@ -6,7 +6,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/problems/Problem.h"
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 
 #include <nlohmann/json.hpp>
 

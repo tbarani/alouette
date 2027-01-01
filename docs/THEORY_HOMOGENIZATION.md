@@ -89,8 +89,8 @@ iterations.
 
 `io/voxel.h` reads Mérope-style VTK legacy (binary big-endian or ASCII; the
 file's DIMENSIONS are NODE counts, CELL_DATA is the voxel count, payload
-x-fastest) and grayscale PNG (hand-written decoder; the gray value IS the phase
-id). `PhaseMap` (`fromCoeffs` = Mérope's Coeffs.txt, or `fromJson`) →
+x-fastest) and grayscale or indexed PNG (libpng; the raw sample or palette
+index is the phase ID). `PhaseMap` (`fromCoeffs` = Mérope's Coeffs.txt, or `fromJson`) →
 `fillLocal` with an explicit box origin → the cell solver. An unmapped id
 throws; nothing defaults silently. Readers are cross-validated against the
 real VTK reader and PIL.

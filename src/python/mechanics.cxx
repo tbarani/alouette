@@ -18,8 +18,8 @@
 #include "alouette/homogenization/mechanics/LocalLaw.h"
 #include "alouette/homogenization/mechanics/MechanicsCell.h"
 
-#include "bindings.h"
-#include "../core/MpiComm.h"
+#include "python/bindings.h"
+#include "core/MpiComm.h"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>

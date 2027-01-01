@@ -5,11 +5,11 @@
  * \brief Portable Kokkos Host/Device harmonic-face stencil and non-wrapping row exchange.
  * \author Tommaso Barani
  */
-#include "DeviceBoundaryStencil.h"
+#include "thermal/DeviceBoundaryStencil.h"
 #include "alouette/core/Collective.h"
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
-#include "../core/MpiComm.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/MpiComm.h"
 
 #include <algorithm>
 #include <cmath>

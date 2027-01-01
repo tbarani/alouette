@@ -11,7 +11,7 @@
 #include "alouette/core/Collective.h"
 #include "alouette/core/ConjugateGradient.h"
 #include "alouette/core/FVOperator2D.h"
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 
 #include <algorithm>
 #include <cmath>

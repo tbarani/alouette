@@ -15,7 +15,9 @@
 #include "alouette/fft/SpectralOperators.h"
 // Retained for callers relying on CheckpointInfo/CheckpointRestartOptions/writeCheckpoint transitively.
 #include "alouette/io/Checkpoint.h"
+#include "alouette/models/ExactLinearCompensation.h"
 #include "alouette/models/Model.h"
+#include "alouette/models/RecoveredPotentialFlux.h"
 #include "alouette/time/IntegrationMetadata.h"
 #include "alouette/time/WorkloadReport.h"
 
@@ -38,6 +40,28 @@ class DeviceStep;
 struct StateDiagnostics {
   double mass{};   ///< Physical integral, or NaN when the field is not finite.
   bool finite{};   ///< True if every cell on the communicator is finite.
+};
+
+/// Selectable nonlinear dealiasing / evaluation policy for spectral integrators.
+enum class DealiasingPolicy {
+  None,       ///< No spectral dealiasing ("none").
+  TwoThirds,  ///< Legacy 2/3-rule truncation `|m| <= N/3` ("legacy_two_thirds_v1", default).
+  HalfBand,   ///< Strict half-band cubic truncation `4|m| < N` ("half_band_v1").
+  Padded      ///< 2x zero-padded pseudospectral evaluation ("padded_2x_v1").
+};
+
+/// Collective spectral-energy and tail-resolution diagnostics for one field.
+struct SpectralTailDiagnostics {
+  double total_energy{0.0};        ///< Parseval mean-square energy `(1/N^2) sum w_k |uhat_k|^2`.
+  double ac_energy{0.0};           ///< Fluctuation energy (`k != 0`).
+  double tail_energy{0.0};         ///< Energy in top-1/3 modes (`|m| > N/3`).
+  double cubic_tail_energy{0.0};   ///< Energy outside half-band (`4|m| >= N`).
+  double nyquist_energy{0.0};      ///< Energy on even-grid Nyquist planes.
+  double tail_ratio{0.0};          ///< `sqrt(tail_energy / ac_energy)`, or 0 if `ac_energy == 0`.
+  double cubic_tail_ratio{0.0};    ///< `sqrt(cubic_tail_energy / ac_energy)`, or 0 if `ac_energy == 0`.
+  double nyquist_ratio{0.0};       ///< `sqrt(nyquist_energy / ac_energy)`, or 0 if `ac_energy == 0`.
+  double max_tail_amplitude{0.0};  ///< Max `|uhat_k| / N` in the top-1/3 tail band.
+  bool finite{true};               ///< Collective finiteness across all ranks.
 };
 
 /**
@@ -422,6 +446,13 @@ class StabilizedSemiImplicit {
   StateDiagnostics stateDiagnostics(int a) const;
 
   /**
+   * \brief Compute collective spectral-energy and tail-resolution diagnostics for field `a`.
+   * \param a Field index in `0..nFields()-1`, the same on all ranks.
+   * \return Collective Parseval energy, tail bands, ratios, and finiteness flag.
+   */
+  SpectralTailDiagnostics spectralDiagnostics(int a) const;
+
+  /**
    * \brief Collective checkpoint/restart of the full solver state: every field
    *        and the clock.
    *
@@ -556,6 +587,27 @@ class StabilizedSemiImplicit {
    */
   virtual void discardStagedCheckpointHistory() noexcept {}
 
+  /**
+   * \brief Capture multistep history in native spectral layout and residency for trial rollback.
+   *
+   * Default implementation is a no-op for single-step integrators.
+   */
+  virtual void captureTrialHistory() {}
+
+  /**
+   * \brief Restore captured trial history without a transform or Host staging.
+   *
+   * Default implementation is a no-op for single-step integrators.
+   */
+  virtual void restoreTrialHistory() {}
+
+  /**
+   * \brief Invalidate any captured trial snapshot, retaining buffers for reuse.
+   *
+   * Default implementation is a no-op for single-step integrators.
+   */
+  virtual void discardTrialHistory() noexcept {}
+
   /** \brief Collectively describe the current resolved solver configuration.
    * \param driver_json Caller-owned context as a JSON object, isolated from facts.
    * \return Version-one JSON with physics, grid, scheme/filter, FFT, per-rank
@@ -573,15 +625,47 @@ class StabilizedSemiImplicit {
                           const std::string& driver_json = "{}") const;
 
   /**
-   * \brief Turn the 2/3-rule dealiasing on or off.
-   * \param on True (the default) to zero the top third of each axis.
+   * \brief Select the nonlinear dealiasing / evaluation policy.
+   *
+   * Collective over `mpiComm()` when distributed. Selecting
+   * `DealiasingPolicy::Padded` lazily allocates a 2x zero-padded FFT context.
+   *
+   * \param policy New policy (`None`, `TwoThirds`, `HalfBand`, or `Padded`).
    */
-  void setDealiasing(bool on) { dealias_ = on; }
+  void setDealiasingPolicy(DealiasingPolicy policy);
   /**
-   * \brief Whether the 2/3-rule dealiasing is active.
-   * \return The current setting (true by default).
+   * \brief Active nonlinear dealiasing / evaluation policy.
+   * \return The current policy (`DealiasingPolicy::TwoThirds` by default).
    */
-  bool dealiasing() const { return dealias_; }
+  DealiasingPolicy dealiasingPolicy() const noexcept { return dealiasing_policy_; }
+  /**
+   * \brief Return the canonical persisted metadata name for a dealiasing policy.
+   * \param policy Policy enum value.
+   * \return `"none"`, `"legacy_two_thirds_v1"`, `"half_band_v1"`, or `"padded_2x_v1"`.
+   */
+  static std::string dealiasingPolicyName(DealiasingPolicy policy);
+  /**
+   * \brief Parse a dealiasing policy name or alias.
+   * \param name Policy string (`"none"`, `"off"`, `"false"`, `"two_thirds"`,
+   *             `"legacy_two_thirds_v1"`, `"half_band"`, `"half_band_v1"`,
+   *             `"cubic"`, `"padded"`, or `"padded_2x_v1"`).
+   * \return Parsed `DealiasingPolicy` enum value.
+   * \throws std::invalid_argument If `name` is not recognized.
+   */
+  static DealiasingPolicy parseDealiasingPolicy(const std::string& name);
+
+  /**
+   * \brief Turn the 2/3-rule dealiasing on or off.
+   * \param on True (the default) to select `TwoThirds`; false for `None`.
+   */
+  void setDealiasing(bool on) {
+    setDealiasingPolicy(on ? DealiasingPolicy::TwoThirds : DealiasingPolicy::None);
+  }
+  /**
+   * \brief Whether any dealiasing policy other than `None` is active.
+   * \return True when `dealiasingPolicy() != DealiasingPolicy::None`.
+   */
+  bool dealiasing() const { return dealiasing_policy_ != DealiasingPolicy::None; }
 
  protected:
   /** \brief Reset omitted multistep history after a successful permitted restart. */
@@ -791,6 +875,18 @@ class StabilizedSemiImplicit {
   SpectralGrid2D grid_;
   /// Model being integrated (non-owning; must outlive the solver).
   const Model* model_{nullptr};
+  /// The model's optional exact all-modes linear compensation capability,
+  /// cast ONCE in the constructor; nullptr when the model does not provide
+  /// it. The capability is an interface independent of Model, so Model's
+  /// vtable is unchanged and older plugin binaries stay loadable.
+  const ExactLinearCompensation* exact_linear_{nullptr};
+  /// The model's optional full-stage recovered-potential flux capability, cast
+  /// ONCE in the constructor; nullptr when the model does not provide it
+  /// (independent interface: Model's vtable is unchanged).
+  const RecoveredPotentialFlux* recovered_flux_{nullptr};
+  /// Per-field derived-potential name for the recovered flux; empty when the
+  /// field does not opt in. Allocated only for recovered-potential models.
+  std::vector<std::string> recovered_potential_name_;
   /// Current time step, re-read by every update.
   double dt_{0.0};
   /// Internal updates per step(); 1 means substepping is off.
@@ -803,7 +899,9 @@ class StabilizedSemiImplicit {
   CheckpointRestartOptions restart_options_;
   /// Empty until a checkpoint has been loaded successfully.
   std::string restart_path_;
-  /// Whether the 2/3-rule dealiasing of the nonlinear terms is active.
+  /// Active nonlinear dealiasing / evaluation policy.
+  DealiasingPolicy dealiasing_policy_{DealiasingPolicy::TwoThirds};
+  /// Whether any dealiasing policy other than `None` is active.
   bool dealias_{true};
 
   /// Communicator used by EVERY collective this solver performs -- the FFT
@@ -875,6 +973,13 @@ class StabilizedSemiImplicit {
 
  private:
   mutable std::unique_ptr<detail::StepOpsBase> step_ops_;
+  /// Lazily allocated 2x zero-padded FFT context; destroyed before step_ops_.
+  struct PaddedContext;
+  std::unique_ptr<PaddedContext> padded_ctx_;
+  void ensurePaddedContext();
+  std::size_t paddedBytes() const;
+  void computeNhatPadded(double t);
+  void addManufacturedSource(double t);
   /// Lazy Host-only facade bound to step_ops_->fft; destroyed before step_ops_.
   mutable std::unique_ptr<SpectralOperators> spectral_operators_;
   /// Collectively initialize the lazy facade on first public access.

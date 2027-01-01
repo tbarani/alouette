@@ -7,7 +7,7 @@
  */
 #pragma once
 
-#include "Arguments.h"
+#include "cli/Arguments.h"
 
 #include <nlohmann/json.hpp>
 

@@ -6,7 +6,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/BoundaryGrid.h"
-#include "MpiComm.h"
+#include "core/MpiComm.h"
 
 #include <cmath>
 #include <limits>

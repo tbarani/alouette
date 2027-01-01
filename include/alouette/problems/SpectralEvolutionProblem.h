@@ -67,11 +67,13 @@ class SpectralEvolutionProblem final : public Problem {
   /**
    * \brief Configure the spectral time-integration scheme and options.
    *
-   * Supported schemes are `"StabilizedSemiImplicit"` (default) and
-   * `"AdamsBashforthMoulton"`. Supported parameter keys include `"fft"`
-   * (`"r2c"` or `"c2c"`), `"order"`, `"predictor_order"`, `"corrector_order"`,
-   * `"correctors"`, `"corrector_steps"`, `"substeps"`, `"dealiasing"`,
-   * `"transport"` (`"staged"` or `"aware"`), and `"dt"`.
+   * Supported schemes are `"StabilizedSemiImplicit"` (default),
+   * `"AdamsBashforthMoulton"`, and `"ImexBdf2"`. Supported parameter keys
+   * include `"fft"` (`"r2c"` or `"c2c"`), `"order"`, `"predictor_order"`,
+   * `"corrector_order"`, `"correctors"`, `"corrector_steps"`,
+   * `"maxStepRatio"`, `"substeps"`, `"dealiasing"`, `"dealiasingPolicy"`
+   * (`"none"`, `"two_thirds"`, `"half_band"`, or `"padded"`), `"transport"`
+   * (`"staged"` or `"aware"`), and `"dt"`.
    *
    * \param scheme Scheme identifier string.
    * \param params Optional integrator configuration parameters.
@@ -80,6 +82,23 @@ class SpectralEvolutionProblem final : public Problem {
    */
   void setTimeIntegrator(const std::string& scheme,
                            const Parameters& params = {});
+
+  /**
+   * \brief Arm embedded temporal error gating for adaptive coupling trials.
+   * \param rtol Positive finite relative tolerance.
+   * \param atol Positive finite absolute tolerance.
+   * \throws std::invalid_argument If `rtol` or `atol` is non-positive or non-finite.
+   */
+  void setTrialErrorTolerance(double rtol, double atol);
+
+  /// \brief Disable embedded temporal error gating on subsequent trials.
+  void clearTrialErrorTolerance() noexcept;
+
+  /// \return True when embedded temporal error gating is currently armed.
+  bool hasTrialErrorTolerance() const noexcept { return error_gating_; }
+
+  /// \return Configured time-integration scheme name.
+  const std::string& timeIntegratorScheme() const noexcept { return scheme_; }
 
   /// \copydoc Problem::setSolverParameters
   void setSolverParameters(const Parameters& params) override;
@@ -249,6 +268,9 @@ class SpectralEvolutionProblem final : public Problem {
   std::unique_ptr<StabilizedSemiImplicit> solver_;
   std::size_t solver_construction_count_{0};
   std::unique_ptr<Trial> trial_;
+  bool error_gating_{false};
+  double error_rtol_{1e-4};
+  double error_atol_{1e-7};
 };
 
 }  // namespace alouette

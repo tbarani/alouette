@@ -24,6 +24,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -106,6 +107,36 @@ void initIc(alouette::StabilizedSemiImplicit& solver) {
   }
 }
 
+/// Exercise equilibrium recovery across the one-plane MPI slab boundary.
+void checkSlabEquilibrium(const alouette::SpectralGrid& grid) {
+  auto params = pinnedParameters();
+  params.mobility = 0.0;
+  const alouette::FissionGas model(params);
+  alouette::StabilizedSemiImplicit solver(grid, model, kDt);
+  initIc(solver);
+  auto& gas = solver.field(kPhases);
+  auto& vacancy = solver.field(kPhases + 1);
+  std::vector<double> initial(gas.size());
+  for (std::size_t i = 0; i < gas.size(); ++i) {
+    const double b = solver.field(0).hostData()[i];
+    const double a = solver.field(1).hostData()[i];
+    const double c = solver.field(2).hostData()[i];
+    const double h = b * b / (b * b + a * a + c * c);
+    // Both species have the same coexistence fractions in pinnedParameters.
+    initial[i] = h * params.gas.equilibrium_bubble;
+    gas.hostData()[i] = vacancy.hostData()[i] = initial[i];
+  }
+  for (int step = 0; step < 4; ++step) solver.step();
+  alouette::core::collectiveGuard(solver.mpiComm(), "3D frozen equilibrium", [&] {
+    for (std::size_t i = 0; i < gas.size(); ++i) {
+      if (!(std::abs(gas.hostData()[i] - initial[i]) < 1e-12 &&
+            std::abs(vacancy.hostData()[i] - initial[i]) < 1e-12)) {
+        throw std::runtime_error("inventory drift at uniform chemical potential");
+      }
+    }
+  });
+}
+
 }  // namespace
 
 /**
@@ -153,6 +184,7 @@ int main(int argc, char** argv) {
         ? alouette::SpectralGrid(edge, edge, planar ? 1 : edge, length, length,
                                  planar ? 1.0 : length)
         : alouette::SpectralGrid(kNx, kNy, kNz, kTwoPi, kTwoPi, kTwoPi);
+    if (!scaling) checkSlabEquilibrium(grid);
     const auto evolve = [&](alouette::StabilizedSemiImplicit& solver) {
       initIc(solver);
       if (!scaling) {

@@ -7,9 +7,9 @@
  */
 #include "alouette/materials/MgisLaw.h"
 
-#include "../core/Hdf5Support.h"
-#include "../core/MpiComm.h"
-#include "MgisHelpers.h"
+#include "core/Hdf5Support.h"
+#include "core/MpiComm.h"
+#include "materials/MgisHelpers.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Field.h"
 

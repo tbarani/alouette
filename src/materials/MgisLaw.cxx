@@ -7,7 +7,7 @@
  */
 #include "alouette/materials/MgisLaw.h"
 
-#include "MgisHelpers.h"
+#include "materials/MgisHelpers.h"
 
 #include <algorithm>
 #include <array>

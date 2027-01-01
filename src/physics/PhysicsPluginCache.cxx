@@ -7,7 +7,7 @@
  */
 #include "alouette/physics/PhysicsPlugin.h"
 #include "alouette/core/Collective.h"
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 
 #include <mpi.h>
 #include <nlohmann/json.hpp>

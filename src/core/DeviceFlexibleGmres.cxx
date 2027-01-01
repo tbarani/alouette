@@ -5,11 +5,11 @@
  * \brief Portable FGMRES across Host and Device with MGS or CGS2 and true residuals.
  * \author Tommaso Barani
  */
-#include "DeviceFlexibleGmres.h"
-#include "ExecSpace.h"
-#include "FieldAccess.h"
-#include "FieldOps.h"
-#include "MpiComm.h"
+#include "core/DeviceFlexibleGmres.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/FieldOps.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 
 #include <algorithm>

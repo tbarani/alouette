@@ -7,8 +7,8 @@
  */
 #include "alouette/physics/MaterialLaw.h"
 
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
 
 #include <cmath>
 #include <stdexcept>

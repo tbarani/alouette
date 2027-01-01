@@ -9,7 +9,7 @@
 #include "alouette/time/StabilizedSemiImplicit.h"
 #include "alouette/core/BuildInfo.h"
 #include "alouette/core/Collective.h"
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 #include "alouette/models/PhysicsIdentity.h"
 
 #include <Kokkos_Core.hpp>

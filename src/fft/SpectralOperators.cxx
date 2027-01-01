@@ -7,7 +7,7 @@
  */
 #include "alouette/fft/SpectralOperators.h"
 
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 
 #include <mpi.h>
@@ -41,13 +41,27 @@ bool rejectedUnchecked(int index, int extent) noexcept {
   return mode < -edge || mode > edge;
 }
 
+bool rejectedHalfBandUnchecked(int index, int extent) noexcept {
+  if (extent <= 1) return false;
+  const int mode = signedMode(index, extent);
+  const int edge = (extent - 1) / 4;
+  return mode < -edge || mode > edge;
+}
+
 bool rejectedMode(int global_i, int global_j, int global_k,
                   const std::array<int, 3>& global_shape,
                   SpectralFilter filter_selection) noexcept {
-  return filter_selection == SpectralFilter::TwoThirds &&
-         (rejectedUnchecked(global_i, global_shape[0]) ||
-          rejectedUnchecked(global_j, global_shape[1]) ||
-          rejectedUnchecked(global_k, global_shape[2]));
+  if (filter_selection == SpectralFilter::TwoThirds) {
+    return rejectedUnchecked(global_i, global_shape[0]) ||
+           rejectedUnchecked(global_j, global_shape[1]) ||
+           rejectedUnchecked(global_k, global_shape[2]);
+  }
+  if (filter_selection == SpectralFilter::HalfBand) {
+    return rejectedHalfBandUnchecked(global_i, global_shape[0]) ||
+           rejectedHalfBandUnchecked(global_j, global_shape[1]) ||
+           rejectedHalfBandUnchecked(global_k, global_shape[2]);
+  }
+  return false;
 }
 
 double waveNumber(int index, int extent, double length) noexcept {
@@ -83,6 +97,7 @@ void validateFilter(SpectralFilter filter_selection) {
   switch (filter_selection) {
     case SpectralFilter::None:
     case SpectralFilter::TwoThirds:
+    case SpectralFilter::HalfBand:
       return;
     default:
       throw std::invalid_argument("SpectralOperators: unknown filter selection");
@@ -234,13 +249,15 @@ void applyLaplacian(Complex* data, const std::array<int, 3>& spectral_shape,
                });
 }
 
-void applyTwoThirds(Complex* data, const std::array<int, 3>& spectral_shape,
-                    const std::array<int, 3>& origin,
-                    const std::array<int, 3>& global_shape) noexcept {
+void applyFilterMask(Complex* data, const std::array<int, 3>& spectral_shape,
+                     const std::array<int, 3>& origin,
+                     const std::array<int, 3>& global_shape,
+                     SpectralFilter filter_selection) noexcept {
+  if (filter_selection == SpectralFilter::None) return;
   spectralLoop(spectral_shape, origin,
                [&](std::size_t flat, int global_i, int global_j, int global_k) {
                  if (rejectedMode(global_i, global_j, global_k, global_shape,
-                                  SpectralFilter::TwoThirds)) {
+                                  filter_selection)) {
                    data[flat] = Complex{0.0, 0.0};
                  }
                });
@@ -317,6 +334,14 @@ bool SpectralOperators::twoThirdsRejects(int global_index, int extent) {
         "SpectralOperators::twoThirdsRejects: require 0 <= index < extent");
   }
   return rejectedUnchecked(global_index, extent);
+}
+
+bool SpectralOperators::halfBandRejects(int global_index, int extent) {
+  if (extent <= 0 || global_index < 0 || global_index >= extent) {
+    throw std::invalid_argument(
+        "SpectralOperators::halfBandRejects: require 0 <= index < extent");
+  }
+  return rejectedHalfBandUnchecked(global_index, extent);
 }
 
 void SpectralOperators::gradient(const Field<double>& in, Field<double>& out_x,
@@ -413,11 +438,14 @@ void SpectralOperators::laplacian(const Field<double>& in, Field<double>& out,
   plan_->inverse(impl_->work, out);
 }
 
-void SpectralOperators::filter(const Field<double>& in, Field<double>& out) {
+void SpectralOperators::filter(const Field<double>& in, Field<double>& out,
+                               SpectralFilter filter_selection) {
+  const int root_filter = broadcastFilter(plan_->mpiComm(), filter_selection);
   Complex* spectrum = nullptr;
   Complex* work = nullptr;
   core::collectiveGuard(plan_->mpiComm(), "SpectralOperators::filter validation", [&] {
     validatePlan(*plan_);
+    validateFilterAgreement(filter_selection, root_filter);
     inputData(in, plan_->realShape(), "filter input");
     outputData(out, plan_->realShape(), "filter output");
     requireDistinct(in, out, "SpectralOperators::filter: input aliases output");
@@ -427,16 +455,20 @@ void SpectralOperators::filter(const Field<double>& in, Field<double>& out) {
 
   plan_->forward(in, impl_->spectrum);
   std::copy_n(spectrum, impl_->work.size(), work);
-  applyTwoThirds(work, plan_->spectralShape(), plan_->origin(), global_shape_);
+  applyFilterMask(work, plan_->spectralShape(), plan_->origin(), global_shape_,
+                  filter_selection);
   plan_->inverse(impl_->work, out);
 }
 
 void SpectralOperators::filterSpectrum(
-    const Field<std::complex<double>>& in, Field<std::complex<double>>& out) {
+    const Field<std::complex<double>>& in, Field<std::complex<double>>& out,
+    SpectralFilter filter_selection) {
+  const int root_filter = broadcastFilter(plan_->mpiComm(), filter_selection);
   const Complex* input = nullptr;
   Complex* output = nullptr;
   core::collectiveGuard(plan_->mpiComm(), "SpectralOperators::filterSpectrum validation", [&] {
     validatePlan(*plan_);
+    validateFilterAgreement(filter_selection, root_filter);
     input = inputData(in, plan_->spectralShape(), "spectral filter input");
     output = outputData(out, plan_->spectralShape(), "spectral filter output");
     requireDistinct(in, out,
@@ -447,7 +479,7 @@ void SpectralOperators::filterSpectrum(
                [&](std::size_t flat, int global_i, int global_j, int global_k) {
                  output[flat] =
                      rejectedMode(global_i, global_j, global_k, global_shape_,
-                                  SpectralFilter::TwoThirds)
+                                  filter_selection)
                          ? Complex{0.0, 0.0}
                          : input[flat];
                });

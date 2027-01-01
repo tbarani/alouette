@@ -6,8 +6,8 @@
  * \author Tommaso Barani
  */
 #include "alouette/homogenization/thermal/GreenOperator.h"
-#include "../../core/ExecSpace.h"
-#include "../../core/FieldAccess.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
 
 #include <array>
 #include <cmath>

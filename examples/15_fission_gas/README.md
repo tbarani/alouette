@@ -30,11 +30,15 @@ the stage-2 generator. The factors to notice:
   vacancies are produced in the fuel, not in the bubbles (the 2019 paper's
   `s_s0 h_m`), and it sits in the density path because it is a function of
   the state;
-* the transport is a flux divergence, `J_s = Va D_s chi_s grad mu_s -
-  D_ref_s grad c_s` with `D_ref_s = D_s` (the drag-only split): the diffusion
-  is implicit and has no forward-Euler ceiling, and the flux divergence's
-  `k = 0` symbol vanishes identically, so the inventories change only through
-  the production;
+* the transport is a flux divergence, `J_s = Va D_s chi_s grad mu_s`.
+  The solver recovers `mu_s` on the full stage before filtering its spectrum
+  and taking the gradient. Filtering concentrations and phase fields separately
+  first would disturb a uniform chemical potential across an interface.
+  The nonlinear flux is filtered before taking its divergence. Its zero mode
+  cannot change the inventories, so only production changes their totals.
+  The numerical split `D_ref_s = D_s` adds an implicit `-D_ref k^2` symbol
+  with matching explicit compensation on every mode, outside the filter.
+  This does not guarantee positive concentrations or unconditional stability;
 * `c_s` is the SITE FRACTION; `mu_s` is conjugate to the NUMBER density
   `c_s/Va`. The model's derived fields are `h`, `mu_g`, `mu_v`, `chi_g`,
   `chi_v`, `rho_g`, `rho_v`.
@@ -133,8 +137,9 @@ reference production needs `t ~ 1e7 s` to drive visible growth. The frames
 show the coupled fields and lens-like bubbles, not a growing bubble. For a
 growth demonstration scale the sources, the diffusivity and the mobility
 together (`--source-factor`, `--diffusivity-factor`, `--mobility-factor`);
-the diffusivity is the safe axis (with `D_ref = D` the diffusion stays
-implicit), the sources only accumulate, and the mobility is the delicate one:
+`D_ref = D` treats the constant-coefficient diffusion implicitly, but the
+interfacial flux and source terms still require timestep checks. In particular,
+the mobility is sensitive to the timestep:
 its explicit stability and coupling ceilings scale as `1/L` (the baseline is
 `L m dt = 2.3e-3`, with a ~214 s nonlinear ceiling and the reference's ~400 s
 staggered-coupling estimate at dx = 5 nm). The numbers in any growth demo
@@ -189,10 +194,11 @@ one coherent system for every parameter); map the quantities instead: width
   are fine (the spectral method is exponentially accurate on an analytic
   profile), but the lens angle carries a diffuse-core bias of order a degree;
   the checked angle lives in `fission_gas.bubble_gb`, not here.
-* The `mu` extremes at the interfaces are physical (the moving interface
-  changes the local equilibrium composition; with the transport off they
-  remain), not a reference-split artifact: the split is the drag-only
-  `D_ref = D`.
+* A moving interface changes the local equilibrium composition. To separate
+  that effect from artificial transport, set both production rates and the
+  phase mobility to zero, leaving diffusion on. The initial uniform `mu`
+  should then keep both inventories stationary **pointwise**, not just in
+  the mean. This control does not establish positivity in an evolving run.
 * The frame payload is 12 ASCII arrays per frame, about 13 MB at 240 x 224;
   the default writes two frames. The run takes about 4 s serial.
 

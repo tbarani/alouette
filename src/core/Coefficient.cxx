@@ -7,8 +7,8 @@
  */
 #include "alouette/core/Coefficient.h"
 
-#include "ExecSpace.h"
-#include "FieldAccess.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
 #include "alouette/core/ScalarExpr.h"
 
 #include <Kokkos_Core.hpp>

@@ -6,13 +6,13 @@
  * \author Tommaso Barani
  */
 
-#include "sim_run.h"
+#include "cli/sim_run.h"
 
-#include "../core/MpiComm.h"
-#include "CliCommon.h"
-#include "PeriodicRunner.h"
-#include "SimRunConfig.h"
-#include "SimRunProblems.h"
+#include "core/MpiComm.h"
+#include "cli/CliCommon.h"
+#include "cli/PeriodicRunner.h"
+#include "cli/SimRunConfig.h"
+#include "cli/SimRunProblems.h"
 #include "alouette/core/BuildInfo.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Execution.h"
@@ -190,8 +190,13 @@ void printDryRunReport(
               opts.exec_opts.execution == alouette::ExecutionKind::Device
                   ? "device"
                   : "host");
-  std::printf("  coupling  = %s (dt=%g, steps=%ld", cfg.coupling_scheme.c_str(),
-              cfg.dt, cfg.steps);
+  std::printf("  coupling  = %s (dt=%g", cfg.coupling_scheme.c_str(), cfg.dt);
+  if (cfg.adaptive) {
+    std::printf(", adaptive=true, tEnd=%g, rtol=%g, atol=%g", cfg.t_end,
+                cfg.adaptive_opts.rtol, cfg.adaptive_opts.atol);
+  } else {
+    std::printf(", steps=%ld", cfg.steps);
+  }
   if (cfg.coupling_scheme == "picard") {
     std::printf(", maxIters=%d, rtol=%g", cfg.picard_max_iters,
                 cfg.picard_rtol);
@@ -273,7 +278,35 @@ nlohmann::json buildRunManifest(
     const alouette::SolveReport& last_report,
     const std::string& resolved_ckpt_path, const std::string& resolved_csv_path,
     const nlohmann::json& restart_manifest,
-    const alouette::SpectralEvolutionProblem* assembled_state_problem) {
+    const alouette::SpectralEvolutionProblem* assembled_state_problem,
+    const alouette::AdaptiveRunReport* adaptive_report) {
+  nlohmann::json coupling_json = {
+      {"scheme", cfg.coupling_scheme},
+      {"dt", cfg.dt},
+      {"requested_steps", cfg.steps},
+      {"completed_steps", completed_steps},
+      {"maxIters", cfg.picard_max_iters},
+      {"rtol", cfg.picard_rtol},
+      {"lastReport",
+       {{"converged", last_report.converged},
+        {"iterations", last_report.iterations},
+        {"residual", last_report.residual},
+        {"tolerance", last_report.tolerance},
+        {"failingProblem", last_report.failing_problem}}}};
+  if (adaptive_report != nullptr) {
+    coupling_json["adaptive"] = {
+        {"enabled", true},
+        {"t_start", adaptive_report->t_start},
+        {"t_end", adaptive_report->t_end},
+        {"accepted_steps", adaptive_report->accepted_steps},
+        {"rejected_steps", adaptive_report->rejected_steps},
+        {"dt_min_used", adaptive_report->dt_min_used},
+        {"dt_max_used", adaptive_report->dt_max_used},
+        {"final_dt", adaptive_report->dt_next},
+        {"max_error_norm", adaptive_report->max_error_norm},
+        {"rtol", cfg.adaptive_opts.rtol},
+        {"atol", cfg.adaptive_opts.atol}};
+  }
   return {
       {"schemaVersion", 1},
       {"command", "run"},
@@ -287,19 +320,7 @@ nlohmann::json buildRunManifest(
       {"parameters", nlohmann::json::parse(cfg.run_params.toJsonString())},
       {"fields", field_order},
       {"problems", built.problem_manifest},
-      {"coupling",
-       {{"scheme", cfg.coupling_scheme},
-        {"dt", cfg.dt},
-        {"requested_steps", cfg.steps},
-        {"completed_steps", completed_steps},
-        {"maxIters", cfg.picard_max_iters},
-        {"rtol", cfg.picard_rtol},
-        {"lastReport",
-         {{"converged", last_report.converged},
-          {"iterations", last_report.iterations},
-          {"residual", last_report.residual},
-          {"tolerance", last_report.tolerance},
-          {"failingProblem", last_report.failing_problem}}}}},
+      {"coupling", std::move(coupling_json)},
       {"final_time", t},
       {"final_metrics",
        nlohmann::json::parse(last_report.metrics.toJsonString())},
@@ -462,47 +483,74 @@ int simRunMain(int argc, char** argv) {
 
         long completed_steps = 0;
         alouette::SolveReport last_report;
-        for (long step = 0; step < cfg.steps; ++step) {
-          if (staggered) {
-            last_report = staggered->execute(*state, t, cfg.dt);
-          } else {
-            last_report = picard->execute(*state, t, cfg.dt);
-          }
-          if (!last_report.converged) {
-            throw std::runtime_error(
-                "alouette run: " + cfg.coupling_scheme +
-                " coupling failed to converge at step " +
-                std::to_string(step) + " (iterations=" +
-                std::to_string(last_report.iterations) + ", residual=" +
-                std::to_string(last_report.residual) + ", tolerance=" +
-                std::to_string(last_report.tolerance) + ", failing_problem=" +
-                (last_report.failing_problem.empty()
-                     ? cfg.coupling_scheme
-                     : last_report.failing_problem) +
-                ")");
-          }
-          t += cfg.dt;
-          ++completed_steps;
+        alouette::AdaptiveRunReport adaptive_report;
+        const bool ran_adaptive = cfg.adaptive;
+        if (cfg.adaptive) {
+          alouette::AdaptiveCoupling adaptive(cfg.adaptive_opts);
+          adaptive_report = adaptive.advanceTo(
+              *coupling, *state, t, cfg.t_end, cfg.dt,
+              [&](const alouette::AdaptiveStepResult& res,
+                  const alouette::SolveReport& step_report) {
+                last_report = step_report;
+                ++completed_steps;
+                alouette::Parameters flat_metrics;
+                flattenMetricsInto("", last_report.metrics, flat_metrics);
+                if (vti_pp) {
+                  vti_pp->execute(*state, res.t_new, res.dt_used, flat_metrics);
+                }
+                if (csv_pp) {
+                  csv_pp->execute(*state, res.t_new, res.dt_used, flat_metrics);
+                }
+                if (ckpt_pp) {
+                  ckpt_pp->execute(*state, res.t_new, res.dt_used, flat_metrics);
+                }
+                coupling->executePostProcessings(*state, res.t_new,
+                                                 res.dt_used);
+              });
+        } else {
+          for (long step = 0; step < cfg.steps; ++step) {
+            if (staggered) {
+              last_report = staggered->execute(*state, t, cfg.dt);
+            } else {
+              last_report = picard->execute(*state, t, cfg.dt);
+            }
+            if (!last_report.converged) {
+              throw std::runtime_error(
+                  "alouette run: " + cfg.coupling_scheme +
+                  " coupling failed to converge at step " +
+                  std::to_string(step) + " (iterations=" +
+                  std::to_string(last_report.iterations) + ", residual=" +
+                  std::to_string(last_report.residual) + ", tolerance=" +
+                  std::to_string(last_report.tolerance) + ", failing_problem=" +
+                  (last_report.failing_problem.empty()
+                       ? cfg.coupling_scheme
+                       : last_report.failing_problem) +
+                  ")");
+            }
+            t += cfg.dt;
+            ++completed_steps;
 
-          alouette::Parameters flat_metrics;
-          flattenMetricsInto("", last_report.metrics, flat_metrics);
-          if (vti_pp) {
-            vti_pp->execute(*state, t, cfg.dt, flat_metrics);
+            alouette::Parameters flat_metrics;
+            flattenMetricsInto("", last_report.metrics, flat_metrics);
+            if (vti_pp) {
+              vti_pp->execute(*state, t, cfg.dt, flat_metrics);
+            }
+            if (csv_pp) {
+              csv_pp->execute(*state, t, cfg.dt, flat_metrics);
+            }
+            if (ckpt_pp) {
+              ckpt_pp->execute(*state, t, cfg.dt, flat_metrics);
+            }
+            coupling->executePostProcessings(*state, t, cfg.dt);
           }
-          if (csv_pp) {
-            csv_pp->execute(*state, t, cfg.dt, flat_metrics);
-          }
-          if (ckpt_pp) {
-            ckpt_pp->execute(*state, t, cfg.dt, flat_metrics);
-          }
-          coupling->executePostProcessings(*state, t, cfg.dt);
         }
 
         const std::string manifest_path = cfg.out_dir + "/runManifest.json";
         const nlohmann::json manifest = buildRunManifest(
             spec, cfg, opts, field_order, built, completed_steps, t,
             last_report, resolved_ckpt_path, resolved_csv_path,
-            restart_manifest, assembled_state_problem);
+            restart_manifest, assembled_state_problem,
+            ran_adaptive ? &adaptive_report : nullptr);
         writeManifestAtomic(manifest_path, manifest, comm);
 
         if (rank == 0) {

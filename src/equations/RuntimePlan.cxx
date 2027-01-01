@@ -8,7 +8,7 @@
 
 #include "alouette/equations/Runtime.h"
 
-#include "EquationNaming.h"
+#include "equations/EquationNaming.h"
 
 #include <nlohmann/json.hpp>
 

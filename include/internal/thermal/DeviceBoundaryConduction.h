@@ -7,9 +7,9 @@
  */
 #pragma once
 
-#include "DeviceBoundaryStencil.h"
-#include "../core/ExecSpace.h"
-#include "../fft/FieldRealTransform.h"
+#include "thermal/DeviceBoundaryStencil.h"
+#include "core/ExecSpace.h"
+#include "fft/FieldRealTransform.h"
 
 #include <functional>
 #include <memory>

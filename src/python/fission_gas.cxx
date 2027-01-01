@@ -8,7 +8,7 @@
  */
 #include "alouette/models/FissionGas.h"
 
-#include "bindings.h"
+#include "python/bindings.h"
 
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>

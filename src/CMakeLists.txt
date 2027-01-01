@@ -47,6 +47,8 @@ add_library(alouette_core
   io/VoxelPhaseMap.cxx
   io/png.cxx
   time/AdamsBashforthMoulton.cxx
+  time/AdaptiveTimeController.cxx
+  time/ImexBdf2.cxx
   time/StabilizedSemiImplicit.cxx
   time/DeviceStep.cxx
   time/WorkloadReport.cxx
@@ -123,7 +125,7 @@ target_link_libraries(alouette_core
 # $<LINK_ONLY:FFTW3::FFTW3>, so the installed export names a target that
 # AlouetteConfig.cmake re-creates with find_dependency(FFTW3) instead of
 # baking the build host's spack view. POCKETFFT builds link nothing: the
-# header is vendored under src/fft/third_party/pocketfft/ and compiled into
+# header is vendored under include/internal/fft/third_party/pocketfft/ and compiled into
 # these two translation units only, with POCKETFFT_NO_MULTITHREADING to match
 # the single-thread-per-rank execution model (OMP_NUM_THREADS=1).
 if(ALOUETTE_WITH_FFTW)
@@ -186,7 +188,7 @@ target_include_directories(alouette_core
     $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   PRIVATE
-    "${PROJECT_SOURCE_DIR}/src"
+    "${PROJECT_SOURCE_DIR}/include/internal"
 )
 
 # The M6 composite-voxel module (docs/DESIGN_M6_PIPELINE.md D1): the
@@ -256,6 +258,12 @@ endif()
 if(NOT ALOUETTE_WITH_FFTW)
   set_property(SOURCE fft/FieldFftHostPlan.cxx APPEND PROPERTY COMPILE_OPTIONS
     "$<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-ffp-contract=off>")
+  # Keep the Host spectral update reproducible across MPI slab sizes too.
+  # Contracted arithmetic can break the bitwise fission-gas rank gate.
+  if(NOT ALOUETTE_HAVE_GPU)
+    set_property(SOURCE time/DeviceStep.cxx APPEND PROPERTY COMPILE_OPTIONS
+      "$<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-ffp-contract=off>")
+  endif()
 endif()
 
 if(ALOUETTE_HAVE_GPU)
@@ -306,7 +314,7 @@ set(ALOUETTE_REGISTRY_H "${ALOUETTE_REGISTRY_DIR}/free_energy_registry.h")
 set(ALOUETTE_REGISTRY_CXX "${ALOUETTE_REGISTRY_DIR}/free_energy_registry.cxx")
 set(registry_outputs "${ALOUETTE_REGISTRY_H}" "${ALOUETTE_REGISTRY_CXX}")
 if(ALOUETTE_HAVE_GPU)
-  target_include_directories(alouette_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/models")
+  target_include_directories(alouette_core PRIVATE "${PROJECT_SOURCE_DIR}/include/internal/models")
 endif()
 add_custom_command(
   OUTPUT ${registry_outputs}
@@ -369,6 +377,7 @@ add_executable(alouette cli/main.cxx cli/Arguments.cxx cli/CliCommon.cxx
                         cli/PhysicsQuery.cxx cli/SimRunConfig.cxx
                         cli/SimRunProblems.cxx cli/sim_run.cxx)
 target_link_libraries(alouette PRIVATE alouette_core)
+target_include_directories(alouette PRIVATE "${PROJECT_SOURCE_DIR}/include/internal")
 set_target_properties(alouette PROPERTIES ENABLE_EXPORTS ON)
 # The CLI includes generated free-energy headers, so it must wait for the
 # codegen custom commands wired into alouette_core.

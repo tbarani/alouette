@@ -8,8 +8,8 @@
 #pragma once
 
 #include "alouette/thermal/BoundaryConduction.h"
-#include "../core/FieldOps.h"
-#include "../core/DevicePhysicalRows.h"
+#include "core/FieldOps.h"
+#include "core/DevicePhysicalRows.h"
 
 namespace alouette::detail {
 

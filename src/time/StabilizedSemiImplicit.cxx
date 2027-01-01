@@ -7,15 +7,15 @@
  * \author Tommaso Barani
  */
 #include "alouette/time/StabilizedSemiImplicit.h"
-#include "DeviceStep.h"
-#include "StabilizedMath.h"
+#include "time/DeviceStep.h"
+#include "time/StabilizedMath.h"
 
 #include "alouette/assembly/SpectralAssembly.h"
-#include "../assembly/SpectralDeviceHooks.h"
+#include "assembly/SpectralDeviceHooks.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/Collective.h"
-#include "../core/FieldAccess.h"
-#include "../core/MpiComm.h"
+#include "core/FieldAccess.h"
+#include "core/MpiComm.h"
 #include "alouette/io/Checkpoint.h"
 #include "alouette/io/RunManifest.h"
 #include "alouette/models/PhysicsIdentity.h"
@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -194,6 +195,13 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
                                                void* mpi_comm, FftKind kind,
                                                ExecutionKind exec, CudaTransport transport)
     : grid_(grid), model_(&model), dt_(dt), cuda_transport_(transport) {
+  // The optional exact all-modes compensation capability, cast ONCE here: it
+  // is an interface independent of Model, so Model's vtable is unchanged and
+  // dynamically loaded models built against an older header set stay loadable
+  // -- they simply do not provide the capability (nullptr).
+  exact_linear_ = dynamic_cast<const ExactLinearCompensation*>(&model);
+  // Same once-only cast pattern for the recovered-potential flux capability.
+  recovered_flux_ = dynamic_cast<const RecoveredPotentialFlux*>(&model);
   // Resolve the communicator ONCE. nullptr is the documented default and means
   // "today's world behaviour", so every existing caller is byte-identical: the
   // same Runtime::mpiComm() value is used, at the same points, as before this
@@ -210,7 +218,8 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   MPI_Comm_size(comm, &ranks);
   if (ranks > 1) {
     const std::array local{static_cast<int>(exec), static_cast<int>(transport),
-                           static_cast<int>(assembled != nullptr)};
+                           static_cast<int>(assembled != nullptr),
+                           static_cast<int>(recovered_flux_ != nullptr)};
     auto root = local;
     MPI_Bcast(root.data(), static_cast<int>(root.size()), MPI_INT, 0, comm);
     core::collectiveGuard(mpi_comm_, "solver execution agreement", [&] {
@@ -238,10 +247,22 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     if (nf <= 0) {
       throw std::invalid_argument("StabilizedSemiImplicit: model has no fields");
     }
+    if (recovered_flux_ && assembled) {
+      throw std::invalid_argument("Recovered flux requires a non-assembled model");
+    }
     caps_.reserve(static_cast<std::size_t>(nf));
     for (int a = 0; a < nf; ++a) {
       const FieldCapabilities cap = model.fieldCapabilities(a);
       caps_.push_back(cap);
+      if (recovered_flux_) {
+        const auto name = recovered_flux_->fluxPotentialName(a);
+        if ((!name.empty() && (!cap.has_flux || !cap.needs_gradient)) ||
+            (name.empty() && cap.has_flux && !cap.frozen)) {
+          throw std::invalid_argument("Incompatible recovered flux for field " +
+                                      std::to_string(a));
+        }
+        recovered_potential_name_.push_back(name);
+      }
       any_grad = any_grad || cap.needs_gradient;
       any_lap = any_lap || cap.needs_laplacian;
       any_flux = any_flux || cap.has_flux;
@@ -570,6 +591,9 @@ SolverWorkload StabilizedSemiImplicit::workloadReport() const {
   report.state_real_bytes = 4 * nf * real_bytes;
   report.state_spectral_bytes = 4 * nf * spectral_bytes;
   report.shared_spectral_bytes = (1 + static_cast<int>(in_cplx_ != nullptr)) * spectral_bytes;
+  if (padded_ctx_) {
+    report.shared_spectral_bytes += paddedBytes();
+  }
   if (cudaExecution()) {
     report.shared_spectral_bytes += step_ops_->metadataBytes();
     report.execution = "device";
@@ -603,6 +627,10 @@ SolverWorkload StabilizedSemiImplicit::workloadReport() const {
   report.derivative_inverse = deriv_inverses;
   report.flux_forward = active_flux_fields *
                         static_cast<std::size_t>(derivs_.dim);
+  if (recovered_flux_ && active_flux_fields) {
+    report.nonlinear_forward += active_flux_fields;
+    if (dealias_) report.band_limit_inverse += nf;
+  }
   report.source_forward = model_->hasSource() ? evolving_fields : 0;
   report.grouped_density = step_ops_->use_grouped_density;
   report.density_groups =
@@ -645,6 +673,516 @@ void StabilizedSemiImplicit::applyDealias(
     return;
   }
   step_ops_->copyFiltered(f, f, true);
+}
+
+std::string StabilizedSemiImplicit::dealiasingPolicyName(DealiasingPolicy policy) {
+  switch (policy) {
+    case DealiasingPolicy::None:
+      return "none";
+    case DealiasingPolicy::TwoThirds:
+      return "legacy_two_thirds_v1";
+    case DealiasingPolicy::HalfBand:
+      return "half_band_v1";
+    case DealiasingPolicy::Padded:
+      return "padded_2x_v1";
+  }
+  throw std::invalid_argument("StabilizedSemiImplicit: unknown DealiasingPolicy");
+}
+
+DealiasingPolicy StabilizedSemiImplicit::parseDealiasingPolicy(const std::string& name) {
+  std::string lower;
+  lower.reserve(name.size());
+  for (unsigned char ch : name) {
+    lower.push_back(static_cast<char>(std::tolower(ch)));
+  }
+  if (lower == "none" || lower == "off" || lower == "false") {
+    return DealiasingPolicy::None;
+  }
+  if (lower == "two_thirds" || lower == "legacy_two_thirds_v1" ||
+      lower == "twothirds" || lower == "2/3") {
+    return DealiasingPolicy::TwoThirds;
+  }
+  if (lower == "half_band" || lower == "half_band_v1" ||
+      lower == "halfband" || lower == "cubic") {
+    return DealiasingPolicy::HalfBand;
+  }
+  if (lower == "padded" || lower == "padded_2x_v1" || lower == "padded_2x") {
+    return DealiasingPolicy::Padded;
+  }
+  throw std::invalid_argument(
+      "StabilizedSemiImplicit: unrecognized dealiasingPolicy '" + name +
+      "' (expected 'none', 'two_thirds', 'half_band', or 'padded')");
+}
+
+namespace {
+
+int mapBaseIndexToPad(int g, int base_n, int pad_n) noexcept {
+  if (base_n <= 1) return g == 0 ? 0 : -1;
+  const int kmax = (base_n - 1) / 2;
+  if (g >= 0 && g <= kmax) return g;
+  if (g >= base_n - kmax && g < base_n) return pad_n + (g - base_n);
+  return -1;
+}
+
+bool containsMode(const int* origin, const int* shape, int gx, int gy, int gz) noexcept {
+  return gx >= origin[0] && gx < origin[0] + shape[0] &&
+         gy >= origin[1] && gy < origin[1] + shape[1] &&
+         gz >= origin[2] && gz < origin[2] + shape[2];
+}
+
+int findOwner(const std::vector<std::array<int, 12>>& boxes, int off,
+              int gx, int gy, int gz) noexcept {
+  for (std::size_t r = 0; r < boxes.size(); ++r) {
+    if (containsMode(&boxes[r][off], &boxes[r][off + 3], gx, gy, gz)) {
+      return static_cast<int>(r);
+    }
+  }
+  return -1;
+}
+
+}  // namespace
+
+/// \cond INTERNAL
+struct StabilizedSemiImplicit::PaddedContext {
+  using Spectrum = Field<std::complex<double>>;
+
+  SpectralGrid grid;
+  std::unique_ptr<detail::StepOpsBase> step_ops;
+  std::vector<Field<double>> ubl;
+  std::vector<Field<double>> nloc;
+  std::vector<Field<double>> grad;
+  std::vector<Field<double>> lap;
+  std::vector<Field<double>> flux;
+  FieldDerivatives derivs;
+  std::vector<Spectrum> uhat;
+  std::unique_ptr<Spectrum> work_hat;
+  std::unique_ptr<Spectrum> in_cplx;
+  std::unique_ptr<Spectrum> accum_hat;
+  double scale_prolong{1.0};
+  double scale_restrict{1.0};
+
+  bool distributed{false};
+  bool device{false};
+  void* mpi_comm{nullptr};
+  std::vector<int> send_idx;
+  std::vector<int> recv_idx;
+  std::vector<int> send_counts;
+  std::vector<int> send_displs;
+  std::vector<int> recv_counts;
+  std::vector<int> recv_displs;
+  std::vector<int> send_counts_dbl;
+  std::vector<int> send_displs_dbl;
+  std::vector<int> recv_counts_dbl;
+  std::vector<int> recv_displs_dbl;
+  std::vector<std::complex<double>> send_buf;
+  std::vector<std::complex<double>> recv_buf;
+  std::unique_ptr<Spectrum> host_base_scratch;
+  std::unique_ptr<Spectrum> host_pad_scratch;
+
+  PaddedContext(const SpectralGrid& base_grid,
+                const detail::StepOpsBase& base_ops,
+                const std::vector<FieldCapabilities>& caps,
+                bool need_derivs, bool any_flux,
+                void* comm, FftKind kind, ExecutionKind exec,
+                CudaTransport transport)
+      : grid((base_grid.Nx > 1) ? 2 * base_grid.Nx : 1,
+             (base_grid.Ny > 1) ? 2 * base_grid.Ny : 1,
+             (base_grid.Nz > 1) ? 2 * base_grid.Nz : 1,
+             base_grid.Lx, base_grid.Ly, base_grid.Lz),
+        device(exec == ExecutionKind::Cuda),
+        mpi_comm(comm) {
+    int ranks = 1;
+    MPI_Comm_size(core::toMpiComm(comm), &ranks);
+    distributed = (ranks > 1);
+
+    // FieldFft constructor is collective-safe internally; keep it unguarded.
+    FieldFft plan(kind, {grid.Nx, grid.Ny, grid.Nz}, comm, exec, transport);
+    const auto real_shape = plan.realShape();
+    const auto spectral_shape = plan.spectralShape();
+    const auto low = plan.origin();
+    grid.ox0 = low[0];
+    grid.oy0 = low[1];
+    grid.oz0 = low[2];
+
+    std::vector<std::array<int, 12>> all_boxes;
+    const auto alloc_buffers = [&] {
+      step_ops = detail::makeStepOps(exec, grid, base_ops.model, kind, std::move(plan));
+      step_ops->distributed = base_ops.distributed;
+      step_ops->has_energy = base_ops.has_energy;
+      step_ops->use_grouped_density = base_ops.use_grouped_density;
+      step_ops->density_groups = base_ops.density_groups;
+      step_ops->bulk_laws = base_ops.bulk_laws;
+      step_ops->distributed_gp = base_ops.distributed_gp;
+      step_ops->derived_exprs = base_ops.derived_exprs;
+      step_ops->stage_derived_mask = base_ops.stage_derived_mask;
+      step_ops->transport_terms = base_ops.transport_terms;
+      for (int a = 0; a < kMaxEquationFields; ++a) {
+        step_ops->slot_group_offset[a] = base_ops.slot_group_offset[a];
+        step_ops->slot_group_count[a] = base_ops.slot_group_count[a];
+        step_ops->transport_reference[a] = base_ops.transport_reference[a];
+      }
+
+      const double base_total = static_cast<double>(base_grid.Nx) *
+                                static_cast<double>(base_grid.Ny) *
+                                static_cast<double>(base_grid.Nz);
+      const double pad_total = static_cast<double>(grid.Nx) *
+                               static_cast<double>(grid.Ny) *
+                               static_cast<double>(grid.Nz);
+      scale_prolong = pad_total / base_total;
+      scale_restrict = base_total / pad_total;
+
+      const auto residency = step_ops->residency();
+      const int nf = static_cast<int>(caps.size());
+      const auto [nx, ny, nz] = real_shape;
+      const auto [snx, sny, snz] = spectral_shape;
+
+      ubl.reserve(static_cast<std::size_t>(nf));
+      nloc.reserve(static_cast<std::size_t>(nf));
+      uhat.reserve(static_cast<std::size_t>(nf));
+      for (int a = 0; a < nf; ++a) {
+        const std::string tag = std::to_string(a);
+        ubl.emplace_back("pad_ubl_" + tag, nx, ny, nz, residency);
+        nloc.emplace_back("pad_nloc_" + tag, nx, ny, nz, residency);
+        uhat.emplace_back("pad_uhat_" + tag, snx, sny, snz, residency);
+        detail::StepOpsBase::zero(ubl.back());
+        detail::StepOpsBase::zero(nloc.back());
+        step_ops->zeroSpectrum(uhat.back());
+      }
+      work_hat = std::make_unique<Spectrum>("pad_work_hat", snx, sny, snz, residency);
+      in_cplx = std::make_unique<Spectrum>("pad_in_cplx", snx, sny, snz, residency);
+      step_ops->zeroSpectrum(*work_hat);
+      step_ops->zeroSpectrum(*in_cplx);
+      if (base_ops.use_grouped_density) {
+        accum_hat = std::make_unique<Spectrum>("pad_accum_hat", snx, sny, snz, residency);
+        step_ops->zeroSpectrum(*accum_hat);
+      }
+
+      derivs.n_fields = nf;
+      derivs.dim = (grid.Nz > 1) ? 3 : 2;
+      if (need_derivs) {
+        grad.reserve(static_cast<std::size_t>(nf) * derivs.dim);
+        lap.reserve(static_cast<std::size_t>(nf));
+        for (int a = 0; a < nf; ++a) {
+          const auto& cap = caps[static_cast<std::size_t>(a)];
+          for (int c = 0; c < derivs.dim; ++c) {
+            grad.emplace_back("pad_grad_" + std::to_string(a) + "_" + std::to_string(c),
+                              cap.needs_gradient ? nx : 0,
+                              cap.needs_gradient ? ny : 0,
+                              cap.needs_gradient ? nz : 0, residency);
+          }
+          lap.emplace_back("pad_lap_" + std::to_string(a),
+                           cap.needs_laplacian ? nx : 0,
+                           cap.needs_laplacian ? ny : 0,
+                           cap.needs_laplacian ? nz : 0, residency);
+        }
+        for (const auto& g : grad) {
+          derivs.grad.push_back(std::cref(g));
+        }
+        for (const auto& l : lap) {
+          derivs.lap.push_back(std::cref(l));
+        }
+        for (auto& g : grad) {
+          if (g.size() > 0) detail::StepOpsBase::zero(g);
+        }
+        for (auto& l : lap) {
+          if (l.size() > 0) detail::StepOpsBase::zero(l);
+        }
+      }
+
+      if (any_flux) {
+        flux.reserve(static_cast<std::size_t>(nf) * derivs.dim);
+        for (int a = 0; a < nf; ++a) {
+          const bool active = caps[static_cast<std::size_t>(a)].has_flux;
+          for (int c = 0; c < derivs.dim; ++c) {
+            flux.emplace_back("pad_flux_" + std::to_string(a) + "_" + std::to_string(c),
+                              active ? nx : 0, active ? ny : 0, active ? nz : 0, residency);
+          }
+        }
+        for (auto& f : flux) {
+          if (f.size() > 0) detail::StepOpsBase::zero(f);
+        }
+      }
+
+      for (const auto& f : ubl) step_ops->band.emplace_back(std::cref(f));
+      for (auto& f : nloc) step_ops->density.emplace_back(std::ref(f));
+      step_ops->grad = derivs.grad;
+      step_ops->lap = derivs.lap;
+      if (distributed) {
+        all_boxes.resize(static_cast<std::size_t>(ranks));
+      }
+    };
+    if (distributed) {
+      core::collectiveGuard(comm, "PaddedContext buffer allocation", alloc_buffers);
+    } else {
+      alloc_buffers();
+    }
+
+    if (distributed) {
+      const auto base_spec = base_ops.fft.spectralShape();
+      const auto base_orig = base_ops.fft.origin();
+      const auto pad_spec = step_ops->fft.spectralShape();
+      const auto pad_orig = step_ops->fft.origin();
+      std::array<int, 12> my_box{
+          base_orig[0], base_orig[1], base_orig[2],
+          base_spec[0], base_spec[1], base_spec[2],
+          pad_orig[0],  pad_orig[1],  pad_orig[2],
+          pad_spec[0],  pad_spec[1],  pad_spec[2]};
+      MPI_Allgather(my_box.data(), 12, MPI_INT, all_boxes.data(), 12, MPI_INT,
+                    core::toMpiComm(comm));
+
+      std::vector<int> expected_recv;
+      core::collectiveGuard(comm, "PaddedContext mode schedule", [&] {
+        expected_recv.resize(static_cast<std::size_t>(ranks));
+        std::vector<std::vector<int>> send_lists(static_cast<std::size_t>(ranks));
+        std::vector<std::vector<int>> recv_lists(static_cast<std::size_t>(ranks));
+
+        // Sender: iterate local base slab in ascending (gk, gj, gi) order.
+        for (int k = 0; k < base_spec[2]; ++k) {
+          const int gk = base_orig[2] + k;
+          const int pgk = mapBaseIndexToPad(gk, base_grid.Nz, grid.Nz);
+          if (pgk < 0) continue;
+          for (int j = 0; j < base_spec[1]; ++j) {
+            const int gj = base_orig[1] + j;
+            const int pgj = mapBaseIndexToPad(gj, base_grid.Ny, grid.Ny);
+            if (pgj < 0) continue;
+            for (int i = 0; i < base_spec[0]; ++i) {
+              const int gi = base_orig[0] + i;
+              const int pgi = mapBaseIndexToPad(gi, base_grid.Nx, grid.Nx);
+              if (pgi < 0) continue;
+              const int dst = findOwner(all_boxes, 6, pgi, pgj, pgk);
+              if (dst < 0) {
+                throw std::runtime_error("PaddedContext: base mode has no owning padded rank");
+              }
+              const int flat = (k * base_spec[1] + j) * base_spec[0] + i;
+              send_lists[static_cast<std::size_t>(dst)].push_back(flat);
+            }
+          }
+        }
+
+        // Receiver: iterate each source rank's base slab in ascending (gk, gj, gi)
+        // order so sender and receiver entries align identically.
+        for (int src = 0; src < ranks; ++src) {
+          const auto& sb = all_boxes[static_cast<std::size_t>(src)];
+          for (int k = 0; k < sb[5]; ++k) {
+            const int gk = sb[2] + k;
+            const int pgk = mapBaseIndexToPad(gk, base_grid.Nz, grid.Nz);
+            if (pgk < 0 || pgk < pad_orig[2] || pgk >= pad_orig[2] + pad_spec[2]) continue;
+            for (int j = 0; j < sb[4]; ++j) {
+              const int gj = sb[1] + j;
+              const int pgj = mapBaseIndexToPad(gj, base_grid.Ny, grid.Ny);
+              if (pgj < 0 || pgj < pad_orig[1] || pgj >= pad_orig[1] + pad_spec[1]) continue;
+              for (int i = 0; i < sb[3]; ++i) {
+                const int gi = sb[0] + i;
+                const int pgi = mapBaseIndexToPad(gi, base_grid.Nx, grid.Nx);
+                if (pgi < 0 || pgi < pad_orig[0] || pgi >= pad_orig[0] + pad_spec[0]) continue;
+                const int pflat = ((pgk - pad_orig[2]) * pad_spec[1] +
+                                   (pgj - pad_orig[1])) * pad_spec[0] +
+                                  (pgi - pad_orig[0]);
+                recv_lists[static_cast<std::size_t>(src)].push_back(pflat);
+              }
+            }
+          }
+        }
+
+        send_counts.assign(static_cast<std::size_t>(ranks), 0);
+        send_displs.assign(static_cast<std::size_t>(ranks), 0);
+        recv_counts.assign(static_cast<std::size_t>(ranks), 0);
+        recv_displs.assign(static_cast<std::size_t>(ranks), 0);
+        send_counts_dbl.assign(static_cast<std::size_t>(ranks), 0);
+        send_displs_dbl.assign(static_cast<std::size_t>(ranks), 0);
+        recv_counts_dbl.assign(static_cast<std::size_t>(ranks), 0);
+        recv_displs_dbl.assign(static_cast<std::size_t>(ranks), 0);
+        int total_send = 0;
+        int total_recv = 0;
+        for (int r = 0; r < ranks; ++r) {
+          const auto ru = static_cast<std::size_t>(r);
+          send_counts[ru] = static_cast<int>(send_lists[ru].size());
+          send_displs[ru] = total_send;
+          send_counts_dbl[ru] = 2 * send_counts[ru];
+          send_displs_dbl[ru] = 2 * total_send;
+          total_send += send_counts[ru];
+          send_idx.insert(send_idx.end(), send_lists[ru].begin(), send_lists[ru].end());
+
+          recv_counts[ru] = static_cast<int>(recv_lists[ru].size());
+          recv_displs[ru] = total_recv;
+          recv_counts_dbl[ru] = 2 * recv_counts[ru];
+          recv_displs_dbl[ru] = 2 * total_recv;
+          total_recv += recv_counts[ru];
+          recv_idx.insert(recv_idx.end(), recv_lists[ru].begin(), recv_lists[ru].end());
+        }
+      });
+
+      MPI_Alltoall(send_counts.data(), 1, MPI_INT, expected_recv.data(), 1,
+                   MPI_INT, core::toMpiComm(comm));
+
+      core::collectiveGuard(comm, "PaddedContext staging buffers", [&] {
+        if (expected_recv != recv_counts) {
+          throw std::runtime_error("PaddedContext: send/recv mode count mismatch");
+        }
+        int total_send = 0;
+        int total_recv = 0;
+        for (int c : send_counts) total_send += c;
+        for (int c : recv_counts) total_recv += c;
+        send_buf.assign(static_cast<std::size_t>(total_send), {0.0, 0.0});
+        recv_buf.assign(static_cast<std::size_t>(total_recv), {0.0, 0.0});
+        if (device) {
+          host_base_scratch = std::make_unique<Spectrum>(
+              "pad_host_base", base_spec[0], base_spec[1], base_spec[2],
+              FieldResidency::Host);
+          host_pad_scratch = std::make_unique<Spectrum>(
+              "pad_host_pad", pad_spec[0], pad_spec[1], pad_spec[2],
+              FieldResidency::Host);
+        }
+      });
+    }
+  }
+
+  void prolong(const detail::StepOpsBase& base_ops,
+               const SpectralGrid& base_grid,
+               const Spectrum& base_in, Spectrum& pad_out) {
+    if (!distributed) {
+      base_ops.prolongSpectrumSerial(base_grid, grid, base_in, pad_out,
+                                     scale_prolong);
+      return;
+    }
+    const std::complex<double>* src_ptr = nullptr;
+    std::complex<double>* dst_ptr = nullptr;
+    if (device) {
+      host_base_scratch->copyFrom(base_in);
+      src_ptr = host_base_scratch->hostData();
+      dst_ptr = host_pad_scratch->hostData();
+    } else {
+      src_ptr = base_in.hostData();
+      dst_ptr = pad_out.hostData();
+    }
+    for (std::size_t p = 0; p < send_idx.size(); ++p) {
+      send_buf[p] = src_ptr[static_cast<std::size_t>(send_idx[p])] * scale_prolong;
+    }
+    MPI_Alltoallv(send_buf.data(), send_counts_dbl.data(), send_displs_dbl.data(),
+                  MPI_DOUBLE, recv_buf.data(), recv_counts_dbl.data(),
+                  recv_displs_dbl.data(), MPI_DOUBLE, core::toMpiComm(mpi_comm));
+    std::fill_n(dst_ptr, pad_out.size(), std::complex<double>(0.0, 0.0));
+    for (std::size_t q = 0; q < recv_idx.size(); ++q) {
+      dst_ptr[static_cast<std::size_t>(recv_idx[q])] = recv_buf[q];
+    }
+    if (device) {
+      pad_out.copyFrom(*host_pad_scratch);
+    }
+  }
+
+  void restrict(const detail::StepOpsBase& base_ops,
+                const SpectralGrid& base_grid,
+                const Spectrum& pad_in, Spectrum& base_out) {
+    if (!distributed) {
+      base_ops.restrictSpectrumSerial(base_grid, grid, pad_in, base_out,
+                                      scale_restrict);
+      return;
+    }
+    const std::complex<double>* src_ptr = nullptr;
+    std::complex<double>* dst_ptr = nullptr;
+    if (device) {
+      host_pad_scratch->copyFrom(pad_in);
+      src_ptr = host_pad_scratch->hostData();
+      dst_ptr = host_base_scratch->hostData();
+    } else {
+      src_ptr = pad_in.hostData();
+      dst_ptr = base_out.hostData();
+    }
+    for (std::size_t q = 0; q < recv_idx.size(); ++q) {
+      recv_buf[q] = src_ptr[static_cast<std::size_t>(recv_idx[q])] * scale_restrict;
+    }
+    MPI_Alltoallv(recv_buf.data(), recv_counts_dbl.data(), recv_displs_dbl.data(),
+                  MPI_DOUBLE, send_buf.data(), send_counts_dbl.data(),
+                  send_displs_dbl.data(), MPI_DOUBLE, core::toMpiComm(mpi_comm));
+    std::fill_n(dst_ptr, base_out.size(), std::complex<double>(0.0, 0.0));
+    for (std::size_t p = 0; p < send_idx.size(); ++p) {
+      dst_ptr[static_cast<std::size_t>(send_idx[p])] = send_buf[p];
+    }
+    if (device) {
+      base_out.copyFrom(*host_base_scratch);
+    }
+  }
+
+  std::size_t bytes() const {
+    std::size_t total = step_ops ? step_ops->metadataBytes() : 0;
+    for (const auto& f : ubl) total += f.size() * sizeof(double);
+    for (const auto& f : nloc) total += f.size() * sizeof(double);
+    for (const auto& f : grad) total += f.size() * sizeof(double);
+    for (const auto& f : lap) total += f.size() * sizeof(double);
+    for (const auto& f : flux) total += f.size() * sizeof(double);
+    for (const auto& f : uhat) total += f.size() * sizeof(std::complex<double>);
+    if (work_hat) total += work_hat->size() * sizeof(std::complex<double>);
+    if (in_cplx) total += in_cplx->size() * sizeof(std::complex<double>);
+    if (accum_hat) total += accum_hat->size() * sizeof(std::complex<double>);
+    if (host_base_scratch) {
+      total += host_base_scratch->size() * sizeof(std::complex<double>);
+    }
+    if (host_pad_scratch) {
+      total += host_pad_scratch->size() * sizeof(std::complex<double>);
+    }
+    total += (send_buf.size() + recv_buf.size()) * sizeof(std::complex<double>);
+    return total;
+  }
+};
+/// \endcond
+
+std::size_t StabilizedSemiImplicit::paddedBytes() const {
+  return padded_ctx_ ? padded_ctx_->bytes() : 0;
+}
+
+void StabilizedSemiImplicit::ensurePaddedContext() {
+  if (padded_ctx_) return;
+  const bool any_flux = std::any_of(caps_.begin(), caps_.end(),
+                                    [](const auto& cap) { return cap.has_flux; });
+  // PaddedContext coordinates its own internal MPI collectives and rank-local
+  // allocations; never wrap it in an outer collectiveGuard.
+  padded_ctx_ = std::make_unique<PaddedContext>(
+      grid_, *step_ops_, caps_, need_derivs_, any_flux,
+      mpi_comm_, fftKind(), execution(), cuda_transport_);
+}
+
+void StabilizedSemiImplicit::setDealiasingPolicy(DealiasingPolicy policy) {
+  int root_policy = static_cast<int>(policy);
+  if (step_ops_->distributed) {
+    MPI_Bcast(&root_policy, 1, MPI_INT, 0, core::toMpiComm(mpi_comm_));
+    core::collectiveGuard(mpi_comm_, "setDealiasingPolicy", [&] {
+      if (static_cast<int>(policy) != root_policy) {
+        throw std::invalid_argument(
+            "StabilizedSemiImplicit::setDealiasingPolicy: ranks disagree on policy");
+      }
+      if (policy != DealiasingPolicy::None &&
+          policy != DealiasingPolicy::TwoThirds &&
+          policy != DealiasingPolicy::HalfBand &&
+          policy != DealiasingPolicy::Padded) {
+        throw std::invalid_argument(
+            "StabilizedSemiImplicit::setDealiasingPolicy: unknown policy");
+      }
+    });
+  } else if (policy != DealiasingPolicy::None &&
+             policy != DealiasingPolicy::TwoThirds &&
+             policy != DealiasingPolicy::HalfBand &&
+             policy != DealiasingPolicy::Padded) {
+    throw std::invalid_argument(
+        "StabilizedSemiImplicit::setDealiasingPolicy: unknown policy");
+  }
+
+  if (policy == dealiasing_policy_) {
+    return;
+  }
+
+  if (policy == DealiasingPolicy::Padded) {
+    ensurePaddedContext();
+    step_ops_->setFilterMask(grid_, SpectralFilter::None);
+  } else if (policy == DealiasingPolicy::HalfBand) {
+    step_ops_->setFilterMask(grid_, SpectralFilter::HalfBand);
+  } else if (policy == DealiasingPolicy::TwoThirds) {
+    step_ops_->setFilterMask(grid_, SpectralFilter::TwoThirds);
+  } else {
+    step_ops_->setFilterMask(grid_, SpectralFilter::None);
+  }
+  dealiasing_policy_ = policy;
+  dealias_ = (policy != DealiasingPolicy::None);
+  resetCheckpointHistory();
 }
 
 void StabilizedSemiImplicit::step() {
@@ -742,7 +1280,7 @@ void StabilizedSemiImplicit::computeDerivs(
     step_ops_->laplacianSymbol(src_hat, *in_cplx_);
     inverse(*in_cplx_, lap_[static_cast<std::size_t>(a)]);
   }
-  if (cap.needs_gradient) {
+  if (cap.needs_gradient && !(recovered_flux_ && cap.has_flux)) {
     for (int c = 0; c < derivs_.dim; ++c) {
       step_ops_->derivativeSymbol(c, src_hat, *in_cplx_);
       inverse(*in_cplx_, grad_[static_cast<std::size_t>(a) * derivs_.dim + c]);
@@ -750,18 +1288,210 @@ void StabilizedSemiImplicit::computeDerivs(
   }
 }
 
-void StabilizedSemiImplicit::computeNhat(double t) {
+void StabilizedSemiImplicit::addManufacturedSource(double t) {
   const int nf = nFields();
-  // Every buffer touched in this function is spectral except the inverse
-  // targets (ubl_, nloc_ are written by the plan / the model): the copy
-  // from uhat_, the dealiasing, the P_a multiply, the flux accumulation and
-  // the source all run over the OUTBOX extents (docs/DESIGN_R2C.md A2).
   const int nx = snx();
   const int ny = sny();
   const int nz = snz();
+  detail::StepOpsBase::AbmSourceCache* cache_entry = nullptr;
+  if (step_ops_->abm_source_cache.active &&
+      step_ops_->abm_source_cache.time == t) {
+    cache_entry = &step_ops_->abm_source_cache;
+  }
+  const bool use_cached = cache_entry != nullptr && cache_entry->populated;
+  if (use_cached) {
+    for (int a = 0; a < nf; ++a) {
+      if (caps_[static_cast<std::size_t>(a)].frozen) {
+        continue;
+      }
+      step_ops_->add(nhat_[a], cache_entry->hat[static_cast<std::size_t>(a)]);
+    }
+    return;
+  }
 
-  // Band-limited copies used to evaluate the nonlinear term.
-  if (!need_derivs_ && !dealias_) {
+  if (cache_entry != nullptr && cache_entry->hat.empty()) {
+    const auto residency = uhat_[0].residency();
+    cache_entry->hat.reserve(static_cast<std::size_t>(nf));
+    for (int a = 0; a < nf; ++a) {
+      const bool frozen = caps_[static_cast<std::size_t>(a)].frozen;
+      cache_entry->hat.emplace_back("abm_src_hat_" + std::to_string(a),
+                                    frozen ? 0 : nx, frozen ? 0 : ny,
+                                    frozen ? 0 : nz, residency);
+    }
+  }
+
+  if (step_ops_->model.has_value()) {
+    const auto& dev_model = *step_ops_->model;
+    auto eval_sources = [&] {
+      for (int a = 0; a < nf; ++a) {
+        if (caps_[static_cast<std::size_t>(a)].frozen) {
+          continue;
+        }
+        dev_model.source(dev_model.parameters.get(), a, grid_, t, src_[a]);
+      }
+    };
+    if (dev_model.can_fail_locally) {
+      cudaGuard("CUDA source", eval_sources);
+    } else {
+      eval_sources();
+    }
+  } else {
+    for (int a = 0; a < nf; ++a) {
+      if (caps_[static_cast<std::size_t>(a)].frozen) {
+        continue;
+      }
+      model_->source(a, grid_, t, src_[a]);
+    }
+  }
+  for (int a = 0; a < nf; ++a) {
+    if (caps_[static_cast<std::size_t>(a)].frozen) {
+      continue;
+    }
+    forward(src_[a], *work_hat_);
+    if (cache_entry != nullptr) {
+      step_ops_->copySpectrum(*work_hat_, cache_entry->hat[static_cast<std::size_t>(a)]);
+    }
+    step_ops_->add(nhat_[a], *work_hat_);
+  }
+  if (cache_entry != nullptr) {
+    cache_entry->populated = true;
+  }
+}
+
+void StabilizedSemiImplicit::computeNhatPadded(double t) {
+  auto& ctx = *padded_ctx_;
+  auto& pops = *ctx.step_ops;
+  const int nf = nFields();
+
+  // 1. Prolong base spectrum to the 2x padded grid, invert, and compute
+  //    padded derivatives (skipping raw gradients for recovered-flux fields).
+  for (int a = 0; a < nf; ++a) {
+    ctx.prolong(*step_ops_, grid_, uhat_[a], ctx.uhat[a]);
+    ++pops.executed_inverses;
+    pops.fft.inverseUnchecked(ctx.uhat[a], ctx.ubl[a]);
+    if (need_derivs_) {
+      const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
+      if (cap.needs_laplacian) {
+        pops.laplacianSymbol(ctx.uhat[a], *ctx.in_cplx);
+        ++pops.executed_inverses;
+        pops.fft.inverseUnchecked(*ctx.in_cplx, ctx.lap[static_cast<std::size_t>(a)]);
+      }
+      if (cap.needs_gradient && !(recovered_flux_ && cap.has_flux)) {
+        for (int c = 0; c < ctx.derivs.dim; ++c) {
+          pops.derivativeSymbol(c, ctx.uhat[a], *ctx.in_cplx);
+          ++pops.executed_inverses;
+          pops.fft.inverseUnchecked(
+              *ctx.in_cplx,
+              ctx.grad[static_cast<std::size_t>(a) * ctx.derivs.dim + c]);
+        }
+      }
+    }
+  }
+
+  // 2. Build views over padded real buffers.
+  ConstFields pad_ubl_view;
+  Fields pad_nloc_view;
+  pad_ubl_view.reserve(static_cast<std::size_t>(nf));
+  pad_nloc_view.reserve(static_cast<std::size_t>(nf));
+  for (int a = 0; a < nf; ++a) {
+    pad_ubl_view.emplace_back(std::cref(ctx.ubl[static_cast<std::size_t>(a)]));
+    pad_nloc_view.emplace_back(std::ref(ctx.nloc[static_cast<std::size_t>(a)]));
+  }
+
+  detail::ConstFieldPack stage{};
+  const bool prepared_stage = pops.stage_derived_mask != 0 ||
+                              !pops.transport_terms.empty();
+  if (pops.use_grouped_density) {
+    if (prepared_stage) {
+      const auto prepare_stage = [&] {
+        stage = detail::prepareDerivedStage(
+            pops.derived_exprs, pops.stage_derived_mask,
+            pops.band, pops.derived_scratch, execution(), pops.bulk_laws);
+      };
+      if (pops.distributed_gp) {
+        core::collectiveGuard(mpi_comm_, "padded equation stage inputs", prepare_stage);
+      } else {
+        cudaGuard("padded equation stage inputs", prepare_stage);
+      }
+    }
+    const detail::ConstFieldPack pack =
+        prepared_stage ? stage : buildFieldPack(ctx.ubl, execution());
+    ensureBarrierSumScratch(pops, ctx.ubl[0].extent(0), ctx.ubl[0].extent(1),
+                            ctx.ubl[0].extent(2), pops.residency());
+    const std::size_t n_cells = ctx.ubl.empty() ? 0 : ctx.ubl[0].size();
+    const std::vector<const double*> barrier_sum_ptrs =
+        populateBarrierSums(pops, pack, n_cells, execution());
+
+    for (int a = 0; a < nf; ++a) {
+      if (caps_[static_cast<std::size_t>(a)].frozen) {
+        continue;
+      }
+      const int g_count = pops.slot_group_count[a];
+      const double reference = pops.transport_reference[a];
+      if (g_count == 0) {
+        step_ops_->zeroSpectrum(nhat_[a]);
+      } else {
+        const int g_begin = pops.slot_group_offset[a];
+        for (int g = 0; g < g_count; ++g) {
+          const auto& group =
+              pops.density_groups[static_cast<std::size_t>(g_begin + g)];
+          evalGroupedDensityNoFence(group, pops.bulk_laws, pack,
+                                    barrier_sum_ptrs, ctx.nloc[a], execution());
+          ++pops.executed_forwards;
+          pops.fft.forwardUnchecked(ctx.nloc[a], *ctx.work_hat);
+          pops.accumulateFilteredScaled(*ctx.work_hat, *ctx.accum_hat, false,
+                                        group.const_factor, group.k2_factor,
+                                        g == 0);
+        }
+        ctx.restrict(*step_ops_, grid_, *ctx.accum_hat, nhat_[a]);
+      }
+      if (reference != 0.0) {
+        step_ops_->accumulateFilteredScaled(uhat_[a], nhat_[a], false, 0.0,
+                                            reference, g_count == 0);
+      }
+    }
+  } else {
+    if (pops.model.has_value()) {
+      const auto& dev_model = *pops.model;
+      auto eval_density = [&] {
+        if (need_derivs_) {
+          dev_model.density3(dev_model.parameters.get(), pops.band,
+                             ctx.derivs.grad, ctx.derivs.lap, pops.density);
+        } else {
+          dev_model.density(dev_model.parameters.get(), pops.band, pops.density);
+        }
+      };
+      if (dev_model.can_fail_locally) {
+        cudaGuard("CUDA padded nonlinear density", eval_density);
+      } else {
+        eval_density();
+      }
+    } else if (need_derivs_) {
+      model_->explicitRhs(pad_ubl_view, ctx.derivs, pad_nloc_view);
+    } else {
+      model_->explicitRhs(pad_ubl_view, pad_nloc_view);
+    }
+
+    for (int a = 0; a < nf; ++a) {
+      if (caps_[static_cast<std::size_t>(a)].frozen) {
+        continue;
+      }
+      ++pops.executed_forwards;
+      pops.fft.forwardUnchecked(ctx.nloc[a], *ctx.work_hat);
+      ctx.restrict(*step_ops_, grid_, *ctx.work_hat, nhat_[a]);
+      step_ops_->multiply(nhat_[a], Phat_[a]);
+    }
+  }
+
+  // 3. Recovered-potential gradients: recover the potential on the FULL BASE
+  //    stage state (preserving discrete equilibrium manifolds such as mu = 0
+  //    identically on rational switching weights), then prolong the potential
+  //    spectrum onto the 2x padded grid before differentiating so the flux
+  //    product chi * grad(mu) is still evaluated on the padded grid.
+  const bool any_active_flux = std::any_of(caps_.begin(), caps_.end(), [](const auto& cap) {
+    return cap.has_flux && !cap.frozen;
+  });
+  if (recovered_flux_ && any_active_flux) {
     if (nf == 1) {
       inverse(uhat_[0], ubl_[0]);
     } else if (nf > 1) {
@@ -776,6 +1506,134 @@ void StabilizedSemiImplicit::computeNhat(double t) {
       step_ops_->executed_inverses += ins.size();
       step_ops_->fft.inverseBatchUnchecked(ins, outs);
     }
+    const ConstFields base_full_state = ublView();
+    for (int a = 0; a < nf; ++a) {
+      if (!caps_[static_cast<std::size_t>(a)].has_flux ||
+          caps_[static_cast<std::size_t>(a)].frozen) {
+        continue;
+      }
+      const auto& name = recovered_potential_name_[static_cast<std::size_t>(a)];
+      auto& base_potential = nloc_[static_cast<std::size_t>(a)];
+      const auto recover = [&] {
+        const bool provided = step_ops_->model
+            ? step_ops_->model->derivedField(name, step_ops_->band, base_potential)
+            : model_->derivedField(name, base_full_state, base_potential);
+        if (!provided) throw std::logic_error("Missing flux potential: " + name);
+      };
+      if (step_ops_->model) {
+        cudaGuard("CUDA padded recovered potential", recover);
+      } else {
+        recover();
+      }
+      forward(base_potential, *work_hat_);
+      ctx.prolong(*step_ops_, grid_, *work_hat_, *ctx.work_hat);
+      for (int c = 0; c < ctx.derivs.dim; ++c) {
+        pops.derivativeSymbol(c, *ctx.work_hat, *ctx.in_cplx);
+        ++pops.executed_inverses;
+        pops.fft.inverseUnchecked(
+            *ctx.in_cplx,
+            ctx.grad[static_cast<std::size_t>(a) * ctx.derivs.dim + c]);
+      }
+    }
+  }
+
+  // 4. Flux-divergence terms evaluated on the padded grid, then restricted to
+  //    base modes before the exact i k_c multiply (preserves k = 0 exactly).
+  if (any_active_flux) {
+    Fields pad_flux_view;
+    pad_flux_view.reserve(ctx.flux.size());
+    for (auto& f : ctx.flux) {
+      pad_flux_view.emplace_back(std::ref(f));
+    }
+    if (pops.use_grouped_density) {
+      detail::evalAssembledFlux(pops.transport_terms, pops.bulk_laws,
+                                stage, ctx.derivs, pad_flux_view, execution());
+    } else if (pops.model.has_value()) {
+      const auto& dev_model = *pops.model;
+      auto eval_flux = [&] {
+        if (dev_model.flux == nullptr) {
+          throw std::logic_error("CUDA model declares hasFlux but has no device flux hook");
+        }
+        dev_model.flux(dev_model.parameters.get(), pops.band, ctx.derivs.grad,
+                       pad_flux_view);
+      };
+      if (dev_model.can_fail_locally) {
+        cudaGuard("CUDA padded flux density", eval_flux);
+      } else {
+        eval_flux();
+      }
+    } else if (recovered_flux_) {
+      recovered_flux_->recoveredFluxDensity(pad_ubl_view, ctx.derivs.grad,
+                                            pad_flux_view);
+    } else {
+      model_->fluxDensity(pad_ubl_view, ctx.derivs, pad_flux_view);
+    }
+
+    for (int a = 0; a < nf; ++a) {
+      const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
+      if (cap.frozen || !cap.has_flux) {
+        continue;
+      }
+      for (int c = 0; c < ctx.derivs.dim; ++c) {
+        const Field<double>& jc =
+            ctx.flux[static_cast<std::size_t>(a) * ctx.derivs.dim + c];
+        ++pops.executed_forwards;
+        pops.fft.forwardUnchecked(jc, *ctx.work_hat);
+        ctx.restrict(*step_ops_, grid_, *ctx.work_hat, *work_hat_);
+        step_ops_->multiplyIkInplace(c, *work_hat_);
+        step_ops_->add(nhat_[a], *work_hat_);
+      }
+    }
+  }
+
+  // 5. Exact all-modes linear compensation on the base spectrum.
+  if (exact_linear_ && !step_ops_->use_grouped_density) {
+    for (int a = 0; a < nf; ++a) {
+      if (caps_[static_cast<std::size_t>(a)].frozen) continue;
+      const double coefficient = exact_linear_->exactLinearCoefficient(a);
+      if (coefficient != 0.0) {
+        step_ops_->accumulateFilteredScaled(uhat_[a], nhat_[a], false, 0.0,
+                                            coefficient, false);
+      }
+    }
+  }
+
+  // 6. Manufactured source on the base grid.
+  if (model_->hasSource()) {
+    addManufacturedSource(t);
+  }
+}
+
+void StabilizedSemiImplicit::computeNhat(double t) {
+  if (dealiasing_policy_ == DealiasingPolicy::Padded) {
+    computeNhatPadded(t);
+    return;
+  }
+  const int nf = nFields();
+  // Every buffer touched in this function is spectral except the inverse
+  // targets (ubl_, nloc_ are written by the plan / the model): the copy
+  // from uhat_, the dealiasing, the P_a multiply, the flux accumulation and
+  // the source all run over the OUTBOX extents (docs/DESIGN_R2C.md A2).
+
+  const auto inverseStage = [&] {
+    if (nf == 1) {
+      inverse(uhat_[0], ubl_[0]);
+    } else if (nf > 1) {
+      std::vector<const Spectrum*> ins;
+      std::vector<Field<double>*> outs;
+      ins.reserve(static_cast<std::size_t>(nf));
+      outs.reserve(static_cast<std::size_t>(nf));
+      for (int a = 0; a < nf; ++a) {
+        ins.push_back(&uhat_[static_cast<std::size_t>(a)]);
+        outs.push_back(&ubl_[static_cast<std::size_t>(a)]);
+      }
+      step_ops_->executed_inverses += ins.size();
+      step_ops_->fft.inverseBatchUnchecked(ins, outs);
+    }
+  };
+  // Band-limited copies used to evaluate the nonlinear term.
+  if (!need_derivs_ && !dealias_) {
+    inverseStage();
   } else {
     for (int a = 0; a < nf; ++a) {
       if (dealias_) {
@@ -785,6 +1643,8 @@ void StabilizedSemiImplicit::computeNhat(double t) {
         // the already-dealiased spectrum in work_hat_ (read-only here). Computing
         // them from ubl_ instead would reintroduce the aliasing that the filter
         // just removed.
+        // Opting fields skip their own raw gradients here: their grad_ slots
+        // carry the recovered potential's gradient instead (see below).
         if (need_derivs_) {
           computeDerivs(a, *work_hat_);
         }
@@ -944,25 +1804,47 @@ void StabilizedSemiImplicit::computeNhat(double t) {
     }
   }
 
+  const bool any_active_flux = std::any_of(caps_.begin(), caps_.end(), [](const auto& cap) {
+    return cap.has_flux && !cap.frozen;
+  });
+  if (recovered_flux_ && any_active_flux) {
+    // u_ can be stale during ABM corrections or hoisted substeps. Restore
+    // the full stage into the now-unused band scratch before recovering mu.
+    if (dealias_) inverseStage();
+    const auto& full_state = step_ops_->band;
+    for (int a = 0; a < nf; ++a) {
+      if (!caps_[a].has_flux || caps_[a].frozen) continue;
+      const auto& name = recovered_potential_name_[a];
+      auto& potential = nloc_[a];  // The density already lives in nhat_.
+      const auto recover = [&] {
+        const bool provided = step_ops_->model
+            ? step_ops_->model->derivedField(name, full_state, potential)
+            : model_->derivedField(name, full_state, potential);
+        if (!provided) throw std::logic_error("Missing flux potential: " + name);
+      };
+      if (step_ops_->model) {
+        cudaGuard("CUDA recovered potential", recover);
+      } else {
+        recover();
+      }
+      forward(potential, *work_hat_);
+      applyDealias(*work_hat_);
+      for (int c = 0; c < derivs_.dim; ++c) {
+        step_ops_->derivativeSymbol(c, *work_hat_, *in_cplx_);
+        inverse(*in_cplx_, grad_[static_cast<std::size_t>(a) * derivs_.dim + c]);
+      }
+    }
+  }
+
   // Flux-divergence terms (audit F02, D3). Added AFTER the P_a multiply above
   // and NOT subject to P_a: the transport is one divergence of a pointwise
   // flux, not a density. The k = 0 coefficient of sum_c i k_c FT(J_c) vanishes
   // identically, so a field with hasFlux() cannot change its total on ANY
   // grid, whatever the aliasing in the flux samples -- the structural
   // conservation the expanded pointwise form `a lap v + grad a . grad v`
-  // cannot have. Evaluated from the same band-limited fields the density saw
-  // (ublView), and a model with no opting field never reaches this block
+  // cannot have. Only recovered fluxes use the unfiltered stage state.
+  // A model with no opting field never reaches this block
   // (flux_ is empty: no buffers, no transforms, byte-identical path).
-  bool any_active_flux = false;
-  if (!flux_.empty()) {
-    for (int a = 0; a < nf; ++a) {
-      const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
-      if (!cap.frozen && cap.has_flux) {
-        any_active_flux = true;
-        break;
-      }
-    }
-  }
   if (any_active_flux) {
     Fields J = fluxView();
     if (step_ops_->use_grouped_density) {
@@ -982,7 +1864,11 @@ void StabilizedSemiImplicit::computeNhat(double t) {
         eval_flux();
       }
     } else {
-      model_->fluxDensity(ublView(), derivs_, J);
+      if (recovered_flux_) {
+        recovered_flux_->recoveredFluxDensity(ublView(), derivs_.grad, J);
+      } else {
+        model_->fluxDensity(ublView(), derivs_, J);
+      }
     }
     for (int a = 0; a < nf; ++a) {
       const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
@@ -1003,70 +1889,22 @@ void StabilizedSemiImplicit::computeNhat(double t) {
     }
   }
 
-  if (model_->hasSource()) {
-    detail::StepOpsBase::AbmSourceCache* cache_entry = nullptr;
-    if (step_ops_->abm_source_cache.active &&
-        step_ops_->abm_source_cache.time == t) {
-      cache_entry = &step_ops_->abm_source_cache;
-    }
-    const bool use_cached = cache_entry != nullptr && cache_entry->populated;
-    if (use_cached) {
-      for (int a = 0; a < nf; ++a) {
-        if (caps_[static_cast<std::size_t>(a)].frozen) {
-          continue;
-        }
-        step_ops_->add(nhat_[a], cache_entry->hat[static_cast<std::size_t>(a)]);
-      }
-      return;
-    }
-
-    if (cache_entry != nullptr && cache_entry->hat.empty()) {
-      const auto residency = uhat_[0].residency();
-      cache_entry->hat.reserve(static_cast<std::size_t>(nf));
-      for (int a = 0; a < nf; ++a) {
-        const bool frozen = caps_[static_cast<std::size_t>(a)].frozen;
-        cache_entry->hat.emplace_back("abm_src_hat_" + std::to_string(a),
-                                      frozen ? 0 : nx, frozen ? 0 : ny,
-                                      frozen ? 0 : nz, residency);
-      }
-    }
-
-    if (step_ops_->model.has_value()) {
-      const auto& dev_model = *step_ops_->model;
-      auto eval_sources = [&] {
-        for (int a = 0; a < nf; ++a) {
-          if (caps_[static_cast<std::size_t>(a)].frozen) {
-            continue;
-          }
-          dev_model.source(dev_model.parameters.get(), a, grid_, t, src_[a]);
-        }
-      };
-      if (dev_model.can_fail_locally) {
-        cudaGuard("CUDA source", eval_sources);
-      } else {
-        eval_sources();
-      }
-    } else {
-      for (int a = 0; a < nf; ++a) {
-        if (caps_[static_cast<std::size_t>(a)].frozen) {
-          continue;
-        }
-        model_->source(a, grid_, t, src_[a]);
-      }
-    }
+  // Sum the physical flux components before adding the reference split.
+  // The linear compensation, unlike the physical flux, must reach every
+  // mode of the implicit symbol (including Nyquist); it vanishes at k=0.
+  if (exact_linear_ && !step_ops_->use_grouped_density) {
     for (int a = 0; a < nf; ++a) {
-      if (caps_[static_cast<std::size_t>(a)].frozen) {
-        continue;
+      if (caps_[static_cast<std::size_t>(a)].frozen) continue;
+      const double coefficient = exact_linear_->exactLinearCoefficient(a);
+      if (coefficient != 0.0) {
+        step_ops_->accumulateFilteredScaled(uhat_[a], nhat_[a], false, 0.0,
+                                            coefficient, false);
       }
-      forward(src_[a], *work_hat_);
-      if (cache_entry != nullptr) {
-        step_ops_->copySpectrum(*work_hat_, cache_entry->hat[static_cast<std::size_t>(a)]);
-      }
-      step_ops_->add(nhat_[a], *work_hat_);
     }
-    if (cache_entry != nullptr) {
-      cache_entry->populated = true;
-    }
+  }
+
+  if (model_->hasSource()) {
+    addManufacturedSource(t);
   }
 }
 
@@ -1282,6 +2120,71 @@ StateDiagnostics StabilizedSemiImplicit::stateDiagnostics(int a) const {
                  : std::numeric_limits<double>::quiet_NaN(), finite};
 }
 
+SpectralTailDiagnostics StabilizedSemiImplicit::spectralDiagnostics(int a) const {
+  detail::SpectralTailReduction local{};
+  bool ok = true;
+  std::string message;
+  try {
+    const auto& state = field(a);
+    if (!lyap_bulk_ || !lyap_hat_) {
+      cudaGuard("CUDA Lyapunov buffers", [&] { ensureLyapunovScratch(); });
+    }
+    forward(state, *lyap_hat_);
+    local = step_ops_->spectralTailReduce(grid_, *lyap_hat_);
+  } catch (const std::exception& error) {
+    ok = false;
+    message = std::string("spectral diagnostics: ") + error.what();
+  }
+  const double local_sum[7] = {
+      ok ? local.total_sq : 0.0,
+      ok ? local.ac_sq : 0.0,
+      ok ? local.tail_sq : 0.0,
+      ok ? local.cubic_tail_sq : 0.0,
+      ok ? local.nyquist_sq : 0.0,
+      (ok && local.finite) ? 0.0 : 1.0,
+      ok ? 0.0 : 1.0};
+  double global_sum[7]{};
+  double local_max = (ok && local.finite) ? local.max_tail_mag : 0.0;
+  double global_max = 0.0;
+  MPI_Comm comm = core::toMpiComm(mpi_comm_);
+  MPI_Allreduce(local_sum, global_sum, 7, MPI_DOUBLE, MPI_SUM, comm);
+  MPI_Allreduce(&local_max, &global_max, 1, MPI_DOUBLE, MPI_MAX, comm);
+  if (global_sum[6] != 0.0) {
+    throw std::runtime_error(core::collectiveFailure(ok, message, mpi_comm_));
+  }
+  SpectralTailDiagnostics out;
+  out.finite = (global_sum[5] == 0.0);
+  if (!out.finite) {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    out.total_energy = nan;
+    out.ac_energy = nan;
+    out.tail_energy = nan;
+    out.cubic_tail_energy = nan;
+    out.nyquist_energy = nan;
+    out.tail_ratio = nan;
+    out.cubic_tail_ratio = nan;
+    out.nyquist_ratio = nan;
+    out.max_tail_amplitude = nan;
+    return out;
+  }
+  const double n_tot = static_cast<double>(grid_.Nx) *
+                       static_cast<double>(grid_.Ny) *
+                       static_cast<double>(grid_.Nz);
+  const double inv_n2 = 1.0 / (n_tot * n_tot);
+  out.total_energy = global_sum[0] * inv_n2;
+  out.ac_energy = global_sum[1] * inv_n2;
+  out.tail_energy = global_sum[2] * inv_n2;
+  out.cubic_tail_energy = global_sum[3] * inv_n2;
+  out.nyquist_energy = global_sum[4] * inv_n2;
+  if (out.ac_energy > 0.0) {
+    out.tail_ratio = std::sqrt(out.tail_energy / out.ac_energy);
+    out.cubic_tail_ratio = std::sqrt(out.cubic_tail_energy / out.ac_energy);
+    out.nyquist_ratio = std::sqrt(out.nyquist_energy / out.ac_energy);
+  }
+  out.max_tail_amplitude = global_max / n_tot;
+  return out;
+}
+
 FftKind StabilizedSemiImplicit::fftKind() const noexcept {
   return step_ops_->hermitian ? FftKind::R2C : FftKind::C2C;
 }
@@ -1413,7 +2316,7 @@ IntegrationMetadata StabilizedSemiImplicit::integrationMetadata() const {
   IntegrationMetadata data;
   data.version = IntegrationMetadata::kCurrentVersion;
   data.scheme = "stabilized_semi_implicit";
-  data.filter = dealias_ ? "legacy_two_thirds_v1" : "none";
+  data.filter = dealiasingPolicyName(dealiasing_policy_);
   data.dt = dt_;
   data.substeps = substeps_;
   data.history = "not_required";

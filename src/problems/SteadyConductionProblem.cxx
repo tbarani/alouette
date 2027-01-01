@@ -9,10 +9,10 @@
 
 #ifdef ALOUETTE_HAVE_GPU
 #include "alouette/core/Collective.h"
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
-#include "../core/MpiComm.h"
-#include "../thermal/DeviceBoundaryConduction.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/MpiComm.h"
+#include "thermal/DeviceBoundaryConduction.h"
 #include <mpi.h>
 #endif
 

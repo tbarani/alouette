@@ -8,7 +8,7 @@
 #include "alouette/time/StabilizedSemiImplicit.h"
 #include "alouette/models/FissionGas.h"
 #include "alouette/models/ThermalPhaseField.h"
-#include "../src/models/DeviceThermodynamics.h"
+#include "models/DeviceThermodynamics.h"
 #include "free_energy_registry.h"
 #include "test_free_energy_registry.h"
 

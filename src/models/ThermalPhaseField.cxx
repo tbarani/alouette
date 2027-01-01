@@ -7,10 +7,10 @@
  * \author Tommaso Barani
  */
 #include "alouette/models/ThermalPhaseField.h"
-#include "DeviceThermodynamics.h"
-#include "ModelKernelUtils.h"
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
+#include "models/DeviceThermodynamics.h"
+#include "models/ModelKernelUtils.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/models/PhysicsIdentity.h"
 
@@ -26,6 +26,7 @@
 #include <string>
 #include <type_traits>
 #include <typeinfo>
+#include <vector>
 
 namespace alouette {
 namespace {
@@ -38,20 +39,34 @@ struct ThermalDeviceParams {
 };
 static_assert(std::is_trivially_copyable_v<ThermalDeviceParams>);
 
-KOKKOS_INLINE_FUNCTION double thermalH(double phi) {
+KOKKOS_INLINE_FUNCTION double thermalH(double phi, ThermalInterpolation kind) {
+  if (kind == ThermalInterpolation::Quintic) {
+    return phi * phi * phi * (10.0 - 15.0 * phi + 6.0 * phi * phi);
+  }
   return phi * phi * (3.0 - 2.0 * phi);
 }
 
-KOKKOS_INLINE_FUNCTION double thermalHp(double phi) {
+KOKKOS_INLINE_FUNCTION double thermalHp(double phi, ThermalInterpolation kind) {
+  if (kind == ThermalInterpolation::Quintic) {
+    const double om = 1.0 - phi;
+    return 30.0 * phi * phi * om * om;
+  }
   return 6.0 * phi * (1.0 - phi);
 }
 
+KOKKOS_INLINE_FUNCTION double thermalHpp(double phi, ThermalInterpolation kind) {
+  if (kind == ThermalInterpolation::Quintic) {
+    return 60.0 * phi * (1.0 - phi) * (1.0 - 2.0 * phi);
+  }
+  return 6.0 - 12.0 * phi;
+}
+
 KOKKOS_INLINE_FUNCTION double thermalT(const ThermalPhaseFieldParams& p, double H, double phi) {
-  return (H + p.latent * thermalH(phi)) / p.cp;
+  return (H + p.latent * thermalH(phi, p.interpolation)) / p.cp;
 }
 
 KOKKOS_INLINE_FUNCTION double thermalAlpha(const ThermalPhaseFieldParams& p, double phi) {
-  const double h = thermalH(phi);
+  const double h = thermalH(phi, p.interpolation);
   return h * p.alpha_alpha + (1.0 - h) * p.alpha_beta;
 }
 
@@ -60,7 +75,8 @@ KOKKOS_INLINE_FUNCTION double thermalDfdphi(const ThermalPhaseFieldParams& p, do
   // f = W g(phi) + S_L (T - T_m)/T_m h(phi)
   // g'(phi) = 2 phi (1 - phi) (1 - 2 phi)
   const double gp = 2.0 * phi * (1.0 - phi) * (1.0 - 2.0 * phi);
-  return p.W * gp + p.latent * (T - p.melting) / p.melting * thermalHp(phi);
+  return p.W * gp +
+         p.latent * (T - p.melting) / p.melting * thermalHp(phi, p.interpolation);
 }
 
 template <class Exec>
@@ -232,7 +248,7 @@ void thermalFluxImpl(ThermalPhaseFieldParams p, const ConstFields& u,
   Kokkos::parallel_for("alouette_thermal_flux", detail::RangePolicy<Exec>(exec, 0, count),
                        KOKKOS_LAMBDA(std::size_t i) {
                          const double v = phi(i);
-                         const double hp = thermalHp(v);
+                         const double hp = thermalHp(v, p.interpolation);
                          const double alpha = thermalAlpha(p, v);
                          for (int c = 0; c < dim; ++c) {
                            const double gT =
@@ -274,6 +290,11 @@ ThermalPhaseField::ThermalPhaseField(ThermalPhaseFieldParams params)
     throw std::invalid_argument(
         "ThermalPhaseField: latent, W, and stabilization must be finite");
   }
+  if (p_.interpolation != ThermalInterpolation::Cubic &&
+      p_.interpolation != ThermalInterpolation::Quintic) {
+    throw std::invalid_argument(
+        "ThermalPhaseField: unknown interpolation polynomial");
+  }
 }
 
 int ThermalPhaseField::nNonconserved() const { return 1; }
@@ -281,11 +302,143 @@ int ThermalPhaseField::nConserved() const { return 1; }
 bool ThermalPhaseField::needsGradients() const { return true; }
 
 double ThermalPhaseField::interpolation(double phi) {
-  return thermalH(phi);
+  return thermalH(phi, ThermalInterpolation::Cubic);
+}
+
+double ThermalPhaseField::interpolation(double phi, ThermalInterpolation kind) {
+  if (kind != ThermalInterpolation::Cubic &&
+      kind != ThermalInterpolation::Quintic) {
+    throw std::invalid_argument(
+        "ThermalPhaseField::interpolation: unknown interpolation polynomial");
+  }
+  return thermalH(phi, kind);
 }
 
 double ThermalPhaseField::interpolationPrime(double phi) {
-  return thermalHp(phi);
+  return thermalHp(phi, ThermalInterpolation::Cubic);
+}
+
+double ThermalPhaseField::interpolationPrime(double phi,
+                                             ThermalInterpolation kind) {
+  if (kind != ThermalInterpolation::Cubic &&
+      kind != ThermalInterpolation::Quintic) {
+    throw std::invalid_argument(
+        "ThermalPhaseField::interpolationPrime: unknown interpolation polynomial");
+  }
+  return thermalHp(phi, kind);
+}
+
+double ThermalPhaseField::evalInterpolation(double phi) const {
+  return thermalH(phi, p_.interpolation);
+}
+
+double ThermalPhaseField::evalInterpolationPrime(double phi) const {
+  return thermalHp(phi, p_.interpolation);
+}
+
+double ThermalPhaseField::evalInterpolationDoublePrime(double phi) const {
+  return thermalHpp(phi, p_.interpolation);
+}
+
+double ThermalPhaseField::interfaceWidth() const {
+  if (!std::isfinite(p_.W) || !(p_.W > 0.0) ||
+      !std::isfinite(p_.kappa) || !(p_.kappa > 0.0)) {
+    throw std::invalid_argument(
+        "ThermalPhaseField::interfaceWidth: W and kappa must be finite and positive");
+  }
+  return std::sqrt(2.0 * p_.kappa / p_.W);
+}
+
+double ThermalPhaseField::thinInterfaceConstant(double alpha_ratio,
+                                                ThermalInterpolation kind) {
+  if (!std::isfinite(alpha_ratio) || !(alpha_ratio > 0.0)) {
+    throw std::invalid_argument(
+        "ThermalPhaseField::thinInterfaceConstant: alpha_ratio must be finite and positive");
+  }
+  if (kind != ThermalInterpolation::Cubic &&
+      kind != ThermalInterpolation::Quintic) {
+    throw std::invalid_argument(
+        "ThermalPhaseField::thinInterfaceConstant: unknown interpolation polynomial");
+  }
+  if (alpha_ratio == 1.0) {
+    return kind == ThermalInterpolation::Quintic ? (209.0 / 840.0) : (19.0 / 60.0);
+  }
+  // Matched-asymptotic composite quadrature over u in [-16, 16].
+  constexpr int kSteps = 4000;
+  constexpr int kMid = kSteps / 2;
+  constexpr double kUMax = 16.0;
+  constexpr double kDu = (2.0 * kUMax) / static_cast<double>(kSteps);
+
+  std::vector<double> w(kSteps + 1, 0.0);
+  std::vector<double> integrand(kSteps + 1, 0.0);
+  for (int i = 0; i <= kSteps; ++i) {
+    const double u = -kUMax + static_cast<double>(i) * kDu;
+    const double phi = 0.5 * (1.0 - std::tanh(u));
+    const double ch = std::cosh(u);
+    const double dphi = -0.5 / (ch * ch);
+    const double h = thermalH(phi, kind);
+    const double hp = thermalHp(phi, kind);
+    const double alpha = alpha_ratio * h + (1.0 - h);
+    w[static_cast<std::size_t>(i)] = -hp * dphi;
+    integrand[static_cast<std::size_t>(i)] = (h - 1.0) / alpha;
+  }
+  std::vector<double> t_rel(kSteps + 1, 0.0);
+  for (int i = kMid + 1; i <= kSteps; ++i) {
+    const auto iu = static_cast<std::size_t>(i);
+    t_rel[iu] = t_rel[iu - 1] + 0.5 * (integrand[iu - 1] + integrand[iu]) * kDu;
+  }
+  for (int i = kMid - 1; i >= 0; --i) {
+    const auto iu = static_cast<std::size_t>(i);
+    t_rel[iu] = t_rel[iu + 1] - 0.5 * (integrand[iu] + integrand[iu + 1]) * kDu;
+  }
+  double i_plus = 0.0;
+  for (int i = kMid; i < kSteps; ++i) {
+    const auto iu = static_cast<std::size_t>(i);
+    i_plus += 0.5 * ((integrand[iu] + 1.0) + (integrand[iu + 1] + 1.0)) * kDu;
+  }
+  double c_ti = 0.0;
+  for (int i = 0; i < kSteps; ++i) {
+    const auto iu = static_cast<std::size_t>(i);
+    const double f0 = (t_rel[iu] - i_plus) * w[iu];
+    const double f1 = (t_rel[iu + 1] - i_plus) * w[iu + 1];
+    c_ti += 0.5 * (f0 + f1) * kDu;
+  }
+  return -c_ti;
+}
+
+double ThermalPhaseField::thinInterfaceMobility(
+    const ThermalPhaseFieldParams& params) {
+  if (!std::isfinite(params.W) || !(params.W > 0.0) ||
+      !std::isfinite(params.kappa) || !(params.kappa > 0.0) ||
+      !std::isfinite(params.melting) || !(params.melting > 0.0) ||
+      !std::isfinite(params.alpha_alpha) || !(params.alpha_alpha > 0.0) ||
+      !std::isfinite(params.alpha_beta) || !(params.alpha_beta > 0.0) ||
+      !std::isfinite(params.latent) || params.latent == 0.0) {
+    throw std::invalid_argument(
+        "ThermalPhaseField::thinInterfaceMobility: require positive W, kappa, "
+        "melting, alpha_alpha, alpha_beta and finite nonzero latent");
+  }
+  const double eps = std::sqrt(2.0 * params.kappa / params.W);
+  const double c_ti = thinInterfaceConstant(
+      params.alpha_alpha / params.alpha_beta, params.interpolation);
+  return (params.melting * params.alpha_beta) /
+         (3.0 * eps * eps * params.latent * params.latent * c_ti);
+}
+
+double ThermalPhaseField::effectiveKineticCoeff() const {
+  if (!std::isfinite(p_.L_phi) || !(p_.L_phi > 0.0) ||
+      !std::isfinite(p_.latent) || p_.latent == 0.0 ||
+      !std::isfinite(p_.alpha_alpha) || !(p_.alpha_alpha > 0.0) ||
+      !std::isfinite(p_.alpha_beta) || !(p_.alpha_beta > 0.0)) {
+    throw std::invalid_argument(
+        "ThermalPhaseField::effectiveKineticCoeff: require positive L_phi, "
+        "alpha_alpha, alpha_beta and finite nonzero latent");
+  }
+  const double eps = interfaceWidth();
+  const double c_ti =
+      thinInterfaceConstant(p_.alpha_alpha / p_.alpha_beta, p_.interpolation);
+  return p_.melting / (3.0 * eps * p_.L_phi * p_.latent) -
+         (eps * p_.latent / p_.alpha_beta) * c_ti;
 }
 
 double ThermalPhaseField::conductivity(double phi) const {
@@ -293,7 +446,17 @@ double ThermalPhaseField::conductivity(double phi) const {
 }
 
 double ThermalPhaseField::interpolationDoublePrime(double phi) {
-  return 6.0 - 12.0 * phi;
+  return thermalHpp(phi, ThermalInterpolation::Cubic);
+}
+
+double ThermalPhaseField::interpolationDoublePrime(double phi,
+                                                   ThermalInterpolation kind) {
+  if (kind != ThermalInterpolation::Cubic &&
+      kind != ThermalInterpolation::Quintic) {
+    throw std::invalid_argument(
+        "ThermalPhaseField::interpolationDoublePrime: unknown interpolation polynomial");
+  }
+  return thermalHpp(phi, kind);
 }
 
 double ThermalPhaseField::temperature(double H, double phi) const {
@@ -301,20 +464,20 @@ double ThermalPhaseField::temperature(double H, double phi) const {
 }
 
 double ThermalPhaseField::enthalpy(double phi, double T) const {
-  return p_.cp * T - p_.latent * interpolation(phi);
+  return p_.cp * T - p_.latent * evalInterpolation(phi);
 }
 
 double ThermalPhaseField::freeEnergy(double phi, double T) const {
   const double d = T - p_.melting;
   const double g = phi * phi * (1.0 - phi) * (1.0 - phi);
-  return p_.W * g + p_.latent / p_.melting * d * interpolation(phi) -
+  return p_.W * g + p_.latent / p_.melting * d * evalInterpolation(phi) -
          p_.cp / (2.0 * p_.melting) * d * d;
 }
 
 double ThermalPhaseField::internalEnergy(double phi, double T) const {
   // e = f - T df/dT, which for this f is exactly:
   const double g = phi * phi * (1.0 - phi) * (1.0 - phi);
-  return p_.W * g - p_.latent * interpolation(phi) +
+  return p_.W * g - p_.latent * evalInterpolation(phi) +
          p_.cp / (2.0 * p_.melting) *
              (T * T - p_.melting * p_.melting);
 }
@@ -429,7 +592,7 @@ bool ThermalPhaseField::derivedField(const std::string& name,
 std::string ThermalPhaseField::name() const { return "thermal_phase_field"; }
 
 std::string ThermalPhaseField::physicsDefinition() const {
-  const nlohmann::json coefficients = {
+  nlohmann::json coefficients = {
       {"alphaAlpha", p_.alpha_alpha}, {"alphaBeta", p_.alpha_beta},
       {"latent", p_.latent}, {"melting", p_.melting}, {"cp", p_.cp},
       {"W", p_.W}, {"kappa", p_.kappa}, {"L_phi", p_.L_phi},
@@ -439,6 +602,14 @@ std::string ThermalPhaseField::physicsDefinition() const {
     if (!std::isfinite(value.get<double>())) {
       throw std::invalid_argument("ThermalPhaseField physics identity: non-finite coefficient");
     }
+  }
+  if (p_.interpolation == ThermalInterpolation::Quintic) {
+    coefficients["interpolation"] = "quintic";
+    return canonicalPhysicsDefinition(nlohmann::json{
+        {"name", name()},
+        {"formulation", "thermal_enthalpy_fixed_T_flux_quintic_v1"},
+        {"fields", {"phi", "H"}},
+        {"parameters", coefficients}}.dump());
   }
   return canonicalPhysicsDefinition(nlohmann::json{
       {"name", name()}, {"formulation", "thermal_enthalpy_fixed_T_flux_v1"},

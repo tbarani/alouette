@@ -16,10 +16,11 @@
 
 namespace alouette {
 
-/// Spectral mask applied before a derivative symbol.
+/// Spectral mask applied before a derivative symbol or filter.
 enum class SpectralFilter {
-  None,      ///< Retain every stored mode.
-  TwoThirds  ///< Reject modes outside the inclusive per-axis cutoff.
+  None,       ///< Retain every stored mode.
+  TwoThirds,  ///< Reject modes outside the inclusive two-thirds cutoff (`|m| <= floor(N/3)`).
+  HalfBand    ///< Reject modes outside the strict cubic half-band cutoff (`4|m| < N`).
 };
 
 /**
@@ -106,6 +107,15 @@ class SpectralOperators {
   static bool twoThirdsRejects(int global_index, int extent);
 
   /**
+   * \brief Test the strict half-band cubic cutoff (`4|m| < N`) for one global FFT index.
+   * \param global_index Global FFT-ordered index in [0, extent).
+   * \param extent Positive global extent along the axis.
+   * \return True when `extent > 1` and the signed mode exceeds `(extent - 1) / 4`.
+   * \throws std::invalid_argument If the index or extent is outside its stated domain.
+   */
+  static bool halfBandRejects(int global_index, int extent);
+
+  /**
    * \brief Compute all three periodic first derivatives of a real field.
    * \param in Read-only local real field with plan().realShape().
    * \param out_x Writable local x-derivative with plan().realShape().
@@ -140,19 +150,23 @@ class SpectralOperators {
                  SpectralFilter filter_selection = SpectralFilter::None);
 
   /**
-   * \brief Apply the two-thirds mask to a real field through the reused plan.
+   * \brief Apply a spectral mask to a real field through the reused plan.
    * \param in Read-only local real field with plan().realShape().
    * \param out Writable filtered local real field with plan().realShape().
+   * \param filter_selection Mask to apply (defaults to `SpectralFilter::TwoThirds`).
    */
-  void filter(const Field<double>& in, Field<double>& out);
+  void filter(const Field<double>& in, Field<double>& out,
+              SpectralFilter filter_selection = SpectralFilter::TwoThirds);
 
   /**
-   * \brief Apply the two-thirds mask to an existing local spectrum without another FFT.
+   * \brief Apply a spectral mask to an existing local spectrum without another FFT.
    * \param in Read-only local spectrum with plan().spectralShape().
    * \param out Writable filtered local spectrum with plan().spectralShape().
+   * \param filter_selection Mask to apply (defaults to `SpectralFilter::TwoThirds`).
    */
   void filterSpectrum(const Field<std::complex<double>>& in,
-                      Field<std::complex<double>>& out);
+                      Field<std::complex<double>>& out,
+                      SpectralFilter filter_selection = SpectralFilter::TwoThirds);
 
  private:
   struct Impl;

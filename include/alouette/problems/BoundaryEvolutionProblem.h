@@ -166,12 +166,18 @@ class BoundaryEvolutionProblem final : public Problem {
    *
    * Optional `solver_params_` overrides: `"max_iter"` (default 500),
    * `"rtol"` (default 1e-10), `"atol"` (default 1e-12).
-   * Records `"iterations"`, `"residual"`, and `"rhs_norm"` in `SolveReport::metrics`.
+   * Records `"iterations"`, `"residual"`, `"tolerance"`, `"rtol"`,
+   * `"atol"`, and `"rhsNorm"` in `SolveReport::metrics`. The residual and
+   * tolerance are comparable absolute weighted norms:
+   * \verbatim
+   *   tolerance = atol + rtol * rhsNorm
+   * \endverbatim
    *
    * \param state Shared field state updated in place.
    * \param t     Start time of the step (must be finite).
    * \param dt    Time-step size (must be strictly positive and finite).
-   * \return Solve report with convergence status, iterations, and residual.
+   * \return Solve report with convergence status, iterations, absolute residual,
+   *         and the corresponding absolute stopping threshold.
    * \throws std::invalid_argument On invalid `t`, `dt`, boundary conditions,
    *         or slab shapes.
    * \throws std::runtime_error If PCG fails to converge or breaks down.

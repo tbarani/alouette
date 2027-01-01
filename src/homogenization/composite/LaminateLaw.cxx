@@ -7,8 +7,8 @@
  * \author Tommaso Barani
  */
 #include "alouette/homogenization/composite/LaminateLaw.h"
-#include "../../core/ExecSpace.h"
-#include "../../core/FieldAccess.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
 
 #include "alouette/core/Runtime.h"
 

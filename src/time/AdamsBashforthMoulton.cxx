@@ -7,7 +7,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/time/AdamsBashforthMoulton.h"
-#include "DeviceStep.h"
+#include "time/DeviceStep.h"
 
 #include "alouette/core/Runtime.h"
 

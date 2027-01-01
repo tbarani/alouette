@@ -105,8 +105,8 @@ on **all** ranks, including idle ones.
 ## 5. Dealiasing
 
 Nonlinear terms (the cubic in the double well, the `∇a·∇v` corrections) alias:
-products of band-limited functions have content beyond the stored band. The code
-applies the 2/3 rule per axis: zero every stored mode whose signed mode satisfies
+products of band-limited functions have content beyond the stored band. By
+default the solver applies the 2/3 rule per axis: zero every stored mode whose signed mode satisfies
 `3|m| > N` (`StabilizedSemiImplicit::applyDealias`). The mask commutes with the
 diagonal `i k_c` symbols, so dealiasing each flux component before the
 `i k_c` multiply is exactly equivalent to dealiasing the assembled divergence,
@@ -129,6 +129,28 @@ the rule is a high-wavenumber damper, not a truncation.
 closed form `-(1/4) k^2 h / [1 + h(S + M kappa k^4)]`. The filter itself is
 pinned by `ALOUETTE-MONO-1` and the PFHub gold samples and must not be moved
 silently.
+
+**Selectable dealiasing policies (`DealiasingPolicy`).** Beyond the default
+`TwoThirds` (`legacy_two_thirds_v1`) and `None` (`none`), spectral integrators
+support two higher-accuracy cubic-capable options via
+`StabilizedSemiImplicit::setDealiasingPolicy(...)`:
+
+- **`HalfBand` (`half_band_v1`):** strict cubic truncation retaining signed modes
+  satisfying `4|m| < N` (`|m| <= (N - 1) / 4`), so threefold products cannot
+  alias back into the retained band. Available on `SpectralOperators` as
+  `SpectralFilter::HalfBand` and `SpectralOperators::halfBandRejects`.
+- **`Padded` (`padded_2x_v1`):** 2× zero-padded pseudospectral evaluation
+  (lazy `PaddedContext` allocating a 2× FFT plan per non-degenerate axis).
+  Retained base modes `|m| <= (N - 1) / 2` are prolonged onto the 2× grid
+  (dropping even-grid Nyquist planes), nonlinear densities, recovered-potential
+  gradients, and fluxes are evaluated on the padded grid, and spectra are
+  restricted back to base modes before applying `i k_c` (preserving structural
+  `k = 0` conservation) and exact all-modes linear compensation.
+
+**Spectral-tail diagnostics.** `StabilizedSemiImplicit::spectralDiagnostics(a)`
+computes collective Parseval energies (total, AC, top-1/3 tail, outside
+half-band, and even-grid Nyquist planes), normalized RMS ratios relative to AC
+energy, max tail amplitude, and finiteness across all ranks.
 
 ## 6. The FFT backends and the FFTW switch
 
@@ -204,7 +226,7 @@ convergence to `kEtaTol`). The three other former stock failures
 stock within their existing tolerances.
 
 **PocketFFT provenance and contract.** Vendored header-only under
-`src/fft/third_party/pocketfft/` (upstream mreineck/pocketfft branch `cpp`,
+`include/internal/fft/third_party/pocketfft/` (upstream mreineck/pocketfft branch `cpp`,
 commit `2b80f5e8f323e5c5f5aa8f4f579265d9c364728d`, BSD-3-Clause; pin table in
 that directory's README). Normalisation matches the FFTW calls it replaces:
 type-2/ortho=false/fct=1 equals REDFT10/RODFT10, type-3 the unnormalised

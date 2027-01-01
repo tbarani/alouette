@@ -7,8 +7,8 @@
  */
 #include "alouette/io/voxel.h"
 
-#include "../core/MpiComm.h"
-#include "VoxelText.h"
+#include "core/MpiComm.h"
+#include "io/VoxelText.h"
 #include "alouette/core/Collective.h"
 
 #include <mpi.h>

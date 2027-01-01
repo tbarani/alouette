@@ -9,8 +9,8 @@
  */
 
 #include "alouette/fft/HeffteBackend.h"
-#include "../core/MpiComm.h"
-#include "PencilBoxes.h"
+#include "core/MpiComm.h"
+#include "fft/PencilBoxes.h"
 
 #include <heffte.h>
 #include <mpi.h>
@@ -19,7 +19,7 @@
 // it is needed only when heFFTe's CPU backend IS FFTW (Heffte_ENABLE_FFTW from
 // heffte_config.h, already pulled in by HeffteBackend.h above).
 #if defined(Heffte_ENABLE_FFTW)
-#include "FftwLock.h"
+#include "fft/FftwLock.h"
 #endif
 
 #include <algorithm>

@@ -17,7 +17,7 @@
 #include "alouette/physics/ComposedModel.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
-#include "../src/time/DeviceStep.h"
+#include "time/DeviceStep.h"
 #include "free_energy_registry.h"
 
 #include <Kokkos_Core.hpp>

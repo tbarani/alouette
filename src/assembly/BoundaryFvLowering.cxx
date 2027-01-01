@@ -8,7 +8,7 @@
  */
 #include "alouette/assembly/BoundaryFvLowering.h"
 
-#include "../equations/KernelDescriptors.h"
+#include "equations/KernelDescriptors.h"
 #include "alouette/core/BuildInfo.h"
 
 #include <nlohmann/json.hpp>

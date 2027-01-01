@@ -15,12 +15,12 @@
 #include "alouette/core/CellSupport.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/FlexibleGmres.h"
-#include "../../core/DeviceFlexibleGmres.h"
-#include "../CellFft.h"
-#include "../../core/ExecSpace.h"
-#include "../../core/FieldAccess.h"
-#include "../../core/FieldOps.h"
-#include "../../core/MpiComm.h"
+#include "core/DeviceFlexibleGmres.h"
+#include "homogenization/CellFft.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/FieldOps.h"
+#include "core/MpiComm.h"
 
 #include <mpi.h>
 

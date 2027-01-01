@@ -8,7 +8,7 @@
  */
 #pragma once
 
-#include "../core/ExecSpace.h"
+#include "core/ExecSpace.h"
 #include "alouette/core/ScalarExpr.h"
 #include "alouette/equations/EquationSystem.h"
 #include "alouette/physics/MaterialLaw.h"

@@ -7,7 +7,9 @@
  */
 #pragma once
 
+#include "alouette/models/ExactLinearCompensation.h"
 #include "alouette/models/Model.h"
+#include "alouette/models/RecoveredPotentialFlux.h"
 
 #include <cstddef>
 #include <functional>
@@ -94,9 +96,14 @@ struct FissionGasParams {
   /// The vacancy diffusivity D_v [m^2/s].
   double diffusivity_vacancy{6.4e-21};
   /// The reference diffusivity of the gas inventory field [m^2/s], the
-  /// constant part of the split.
+  /// constant part of the numerical split: implicit in the linear symbol
+  /// (-D_ref k^2) and compensated exactly on ALL modes by the integrator
+  /// through the ExactLinearCompensation capability, outside the dealiasing
+  /// filter. It is not part of the physical flux and the continuum equation
+  /// does not depend on it.
   double reference_diffusivity_gas{6.4e-21};
-  /// The reference diffusivity of the vacancy inventory field [m^2/s].
+  /// The reference diffusivity of the vacancy inventory field [m^2/s]; see
+  /// reference_diffusivity_gas.
   double reference_diffusivity_vacancy{6.4e-21};
   /// The gas production rate s_g0 [1/(m^3 s)], applied in the matrix.
   double production_gas{0.0};
@@ -133,7 +140,9 @@ struct FissionGasParams {
  * bubble at index 0, then the grains), then the two conserved inventory
  * fields (the gas site fraction, then the vacancy site fraction).
  */
-class FissionGas : public Model {
+class FissionGas : public Model,
+                   public ExactLinearCompensation,
+                   public RecoveredPotentialFlux {
  public:
   /**
    * \brief The largest number of order parameters the model can carry.
@@ -192,8 +201,10 @@ class FissionGas : public Model {
    *        component.
    *
    * True for the two inventory fields only: their transport is the flux
-   * `J_s = Va D_s chi_s grad mu_s - D_ref_s grad c_s`. The order
-   * parameters' transport is local and carries no flux.
+   * `J_s = Va D_s chi_s grad mu_s`. The order parameters' transport is
+   * local and carries no flux. The reference diffusivity is NOT in the flux:
+   * its implicit symbol is compensated on all modes through the
+   * ExactLinearCompensation capability, outside the dealiasing filter.
    *
    * \param field Index of the field in the fixed field layout.
    * \return True for the inventory fields, false for the order parameters.
@@ -206,7 +217,10 @@ class FissionGas : public Model {
    * `grad h = sum_k h_eta_k grad eta_k`. The spectral divergence
    * `sum_c i k_c FT(J_{a,c})` is `div(Va D_s chi_s grad mu_s)` for the
    * band-limited state, with a k = 0 coefficient of exactly zero on every
-   * grid.
+   * grid. The reference-diffusivity half of the numerical split is
+   * deliberately absent here: the integrator adds it on ALL modes through
+   * the ExactLinearCompensation capability, so the dealiasing filter cannot
+   * strip it from the rejected modes.
    *
    * \param u The current real fields, in the fixed field layout.
    * \param d The gradients of `u`.
@@ -215,6 +229,54 @@ class FissionGas : public Model {
    */
   void fluxDensity(const ConstFields& u, const FieldDerivatives& d,
                     Fields& J) const override;
+  /**
+   * \brief The per-field coefficient of the exact all-modes linear
+   *        compensation (the ExactLinearCompensation capability).
+   *
+   * The two inventory fields' implicit symbol carries `-D_ref_s k^2`; the
+   * integrator adds the matching `+D_ref_s k^2 uhat` on ALL modes, outside
+   * the dealiasing filter, so the reference split cancels exactly on every
+   * mode -- the rejected 2/3-rule and Nyquist modes included -- instead of
+   * only inside the retained band. The order parameters carry no reference
+   * term.
+   *
+   * \param field Index of the field in the fixed field layout.
+   * \return The species' reference diffusivity for the inventory fields, 0
+   *         for the order parameters.
+   */
+  double exactLinearCoefficient(int field) const override;
+
+  /**
+   * \brief The derived potential whose recovered full-stage gradient feeds a
+   *        field's flux (the RecoveredPotentialFlux capability).
+   *
+   * The two inventory fields name their species chemical potential ("mu_g",
+   * "mu_v"); the order parameters name none.
+   *
+   * \param field Index of the field in the fixed field layout.
+   * \return The derived-field name, or an empty string for the order parameters.
+   */
+  std::string fluxPotentialName(int field) const override;
+
+  /**
+   * \brief The inventory flux from the FULL stage state and the recovered
+   *        potential gradients (the RecoveredPotentialFlux capability).
+   *
+   * `J_s = Va D_s chi_s grad mu_s` with `chi_s` evaluated pointwise on the
+   * full state and `grad mu_s` the filtered spectral gradient of the potential
+   * recovered from that same full state -- not the chain rule on band-limited
+   * inputs, which does not commute with the dealiasing filter. Host only: on
+   * Device the integrator routes through the model's device flux hook, which
+   * shares the kernel with Recovered = true and the resident interaction table.
+   *
+   * \param full_state The full stage state, in the fixed field layout.
+   * \param potential_grad Gradient view in the flat `a * dim + c` layout; only
+   *        the inventory fields' slots are read.
+   * \param J Output: the flux densities, in the `a * dim + c` layout.
+   */
+  void recoveredFluxDensity(const ConstFields& full_state,
+                            const ConstFields& potential_grad,
+                            Fields& J) const override;
   /**
    * \brief A physical field derived from the order parameters, by name.
    *

@@ -6,7 +6,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/Collective.h"
-#include "MpiComm.h"
+#include "core/MpiComm.h"
 
 #include <mpi.h>
 

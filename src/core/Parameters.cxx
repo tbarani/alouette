@@ -7,7 +7,7 @@
  */
 #include "alouette/core/Parameters.h"
 #include "alouette/core/Collective.h"
-#include "MpiComm.h"
+#include "core/MpiComm.h"
 
 #include <mpi.h>
 #include <nlohmann/json.hpp>

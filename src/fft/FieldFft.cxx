@@ -7,11 +7,11 @@
  */
 #include "alouette/fft/FieldFft.h"
 
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
-#include "../core/MpiComm.h"
-#include "FieldFftHostPlan.h"
-#include "PencilBoxes.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/MpiComm.h"
+#include "fft/FieldFftHostPlan.h"
+#include "fft/PencilBoxes.h"
 #include "alouette/core/Collective.h"
 
 #include <heffte.h>

@@ -5,9 +5,9 @@
  * \brief Host-only implementation of `detail::HostHefftePlan`.
  * \author Tommaso Barani
  */
-#include "FieldFftHostPlan.h"
+#include "fft/FieldFftHostPlan.h"
 
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 #include "alouette/fft/HeffteBackend.h"
 
 #include <heffte.h>
@@ -16,10 +16,10 @@
 // The planner mutex exists only for heFFTe's FFTW backend: plan creation and
 // destruction inside libheffte call FFTW's non-thread-safe planner.
 #if defined(Heffte_ENABLE_FFTW)
-#include "FftwLock.h"
+#include "fft/FftwLock.h"
 #include <mutex>
 #elif defined(ALOUETTE_HOST_FFT_POCKETFFT)
-#include "third_party/pocketfft/pocketfft_hdronly.h"
+#include "fft/third_party/pocketfft/pocketfft_hdronly.h"
 #endif
 
 #include <array>

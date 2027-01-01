@@ -8,7 +8,7 @@
 
 #include "alouette/io/voxel.h"
 
-#include "VoxelText.h"
+#include "io/VoxelText.h"
 
 #include <nlohmann/json.hpp>
 

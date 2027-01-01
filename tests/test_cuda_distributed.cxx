@@ -15,7 +15,7 @@
 #include "alouette/models/FissionGas.h"
 #include "alouette/models/ThermalPhaseField.h"
 #include "free_energy_registry.h"
-#include "../src/models/DeviceThermodynamics.h"
+#include "models/DeviceThermodynamics.h"
 
 #include <mpi.h>
 

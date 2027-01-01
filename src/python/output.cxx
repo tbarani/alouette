@@ -7,7 +7,7 @@
  */
 #include "alouette/io/Output.h"
 
-#include "bindings.h"
+#include "python/bindings.h"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>

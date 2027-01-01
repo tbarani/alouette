@@ -53,16 +53,21 @@ core
 - `time/`: `StabilizedSemiImplicit` (default; holds the FFT plumbing,
   dealiasing, source, exact spectral Lyapunov; step driver
   `forwardState → computeNhat → applyUpdate → inverseState` with
-  `applyUpdate` a protected virtual hook) and `AdamsBashforthMoulton` (Marlin's
-  scheme).
+  `applyUpdate` a protected virtual hook). `AdamsBashforthMoulton` (Marlin's
+  scheme) and `ImexBdf2` reuse that driver. `ImexBdf2` starts with ARS(2,2,2)
+  and supplies the embedded error estimate used by `AdaptiveTimeController`.
+  The base solver owns the filter masks, optional padded FFT context and
+  collective spectral diagnostics. Changing the dealiasing policy invalidates
+  either multistep scheme's explicit history.
 - `problems/`: composable `Problem` interface (`SpectralEvolutionProblem`,
   `BoundaryEvolutionProblem`, `SteadyConductionProblem`,
   `HomogenizationProblem`), `BoundaryAssembly` (`assembleBoundaryFv`),
   transactional `StaggeredCoupling`/`PicardCoupling` (`SolveReport` with
   `tolerance` and `failing_problem`, `CouplingBase::lastReport()`,
-  `beginTrial()`/`update()`/`revert()` rollback), `PostProcessing` adapters
-  (`alouette_field_state` format v2 with exact assembled ABM history and v1
-  read compatibility), and `HomogenizationProblem::stepCount()`/`setStepCount()`.
+  `beginTrial()`/`update()`/`revert()` rollback), `AdaptiveCoupling` for
+  error-controlled coupled trials, `PostProcessing` adapters
+  (`alouette_field_state` format v2 with assembled ABM or IMEX-BDF2 history
+  and v1 read compatibility), and `HomogenizationProblem::stepCount()`/`setStepCount()`.
 - CUDA paths are opt-in and use typed device storage, device kernels and FFT
   plans. Periodic and mixed-boundary paths have separate operator assembly
   and qualification records. See [GPU support and evidence](README.md#current-scope-and-evidence).

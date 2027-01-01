@@ -7,10 +7,10 @@
  */
 #include "alouette/problems/PostProcessing.h"
 
-#include "../core/Hdf5Support.h"
-#include "../core/MpiComm.h"
-#include "../core/FieldOps.h"
-#include "FieldStateH5Internal.h"
+#include "core/Hdf5Support.h"
+#include "core/MpiComm.h"
+#include "core/FieldOps.h"
+#include "problems/FieldStateH5Internal.h"
 #include "alouette/core/Collective.h"
 
 #include <hdf5.h>

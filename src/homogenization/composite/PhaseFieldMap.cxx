@@ -7,11 +7,11 @@
  * \author Tommaso Barani
  */
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
-#include "../CellFft.h"
-#include "../../core/ExecSpace.h"
-#include "../../core/FieldAccess.h"
-#include "../../core/FieldOps.h"
-#include "../../core/MpiComm.h"
+#include "homogenization/CellFft.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/FieldOps.h"
+#include "core/MpiComm.h"
 
 #include "alouette/core/Collective.h"
 #include "alouette/fft/FftBackend.h"

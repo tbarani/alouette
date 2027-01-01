@@ -9,8 +9,8 @@
 
 #include "alouette/equations/EquationSystem.h"
 
-#include "EquationNaming.h"
-#include "KernelDescriptors.h"
+#include "equations/EquationNaming.h"
+#include "equations/KernelDescriptors.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 

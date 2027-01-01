@@ -7,8 +7,8 @@
  */
 #include "alouette/io/Checkpoint.h"
 
-#include "../core/Hdf5Support.h"
-#include "../core/MpiComm.h"
+#include "core/Hdf5Support.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Parameters.h"
 #include "alouette/core/Runtime.h"
@@ -139,7 +139,10 @@ void validateIntegration(const CheckpointIntegration& data) {
   if (!(data.dt > 0.0) || !std::isfinite(data.dt) || data.substeps < 1) {
     throw std::runtime_error("checkpoint: invalid integration dt/substeps");
   }
-  if (data.filter != "legacy_two_thirds_v1" && data.filter != "none") {
+  if (data.filter != "legacy_two_thirds_v1" &&
+      data.filter != "half_band_v1" &&
+      data.filter != "padded_2x_v1" &&
+      data.filter != "none") {
     throw std::runtime_error("checkpoint: unsupported integration filter policy");
   }
   if (data.scheme == "stabilized_semi_implicit") {
@@ -153,6 +156,12 @@ void validateIntegration(const CheckpointIntegration& data) {
         data.corrector_steps < 0 ||
         (data.history != "omitted_reset_required" && data.history != "saved")) {
       throw std::runtime_error("checkpoint: malformed ABM integration metadata");
+    }
+  } else if (data.scheme == "imex_bdf2") {
+    if (data.predictor_order != 0 || data.corrector_order != 0 ||
+        data.corrector_steps != 0 ||
+        (data.history != "omitted_reset_required" && data.history != "saved")) {
+      throw std::runtime_error("checkpoint: malformed IMEX-BDF2 integration metadata");
     }
   } else {
     throw std::runtime_error("checkpoint: unsupported integration scheme");
@@ -224,11 +233,12 @@ void validateRestart(CheckpointInfo& info, const CheckpointIntegration& expected
     }
   } else {
     const bool abm = (expected.scheme == "adams_bashforth_moulton");
+    const bool imex = (expected.scheme == "imex_bdf2");
     if (stored.scheme != expected.scheme || stored.filter != expected.filter ||
         stored.predictor_order != expected.predictor_order ||
         stored.corrector_order != expected.corrector_order ||
         stored.corrector_steps != expected.corrector_steps ||
-        (!abm && stored.history != expected.history)) {
+        (!(abm || imex) && stored.history != expected.history)) {
       throw std::runtime_error("checkpoint: integration scheme/filter/order mismatch");
     }
     info.timestep_changed = stored.dt != expected.dt ||
@@ -252,6 +262,16 @@ void validateRestart(CheckpointInfo& info, const CheckpointIntegration& expected
       throw std::runtime_error(
           "checkpoint: ABM history was not saved; explicitly "
           "allow_history_reset to restart from AB1");
+    }
+  } else if (expected.scheme == "imex_bdf2") {
+    const bool can_restore =
+        (!info.integration_unverified && info.abm_hist_len == 2 &&
+         !options.allow_history_reset);
+    info.history_reset = !can_restore;
+    if (info.history_reset && !options.allow_history_reset) {
+      throw std::runtime_error(
+          "checkpoint: IMEX-BDF2 history was not saved; explicitly "
+          "allow_history_reset to restart from step 0");
     }
   } else {
     info.history_reset = false;
@@ -344,10 +364,17 @@ void writeCheckpointImpl(const std::string& path, const OutputGrid& grid,
               "writeCheckpoint: ABM history slot residency or shape mismatch");
         }
       }
-      if (effective_integration.scheme == "adams_bashforth_moulton") {
+      if (effective_integration.scheme == "imex_bdf2" &&
+          history->hist_len != 2) {
+        throw std::invalid_argument(
+            "writeCheckpoint: IMEX-BDF2 history must have exactly 2 slots");
+      }
+      if (effective_integration.scheme == "adams_bashforth_moulton" ||
+          effective_integration.scheme == "imex_bdf2") {
         effective_integration.history = "saved";
       }
-    } else if (effective_integration.scheme == "adams_bashforth_moulton") {
+    } else if (effective_integration.scheme == "adams_bashforth_moulton" ||
+               effective_integration.scheme == "imex_bdf2") {
       effective_integration.history = "omitted_reset_required";
     }
     if (comm_size > 1) {
@@ -766,13 +793,17 @@ CheckpointInfo readCheckpoint(const std::string& path, const OutputGrid& grid,
             "readCheckpoint: non-finite abm_last_h -- the file is malformed");
       }
       if (info.abm_hist_len > 0) {
-        if (!(info.abm_last_h > 0.0) ||
-            info.integration.scheme != "adams_bashforth_moulton" ||
+        const bool valid_abm =
+            (info.integration.scheme == "adams_bashforth_moulton");
+        const bool valid_imex =
+            (info.integration.scheme == "imex_bdf2" && info.abm_hist_len == 2);
+        if (!(info.abm_last_h > 0.0) || (!valid_abm && !valid_imex) ||
             info.integration.history != "saved") {
           throw std::runtime_error(
               "readCheckpoint: malformed ABM history metadata");
         }
-      } else if (info.integration.scheme == "adams_bashforth_moulton" &&
+      } else if ((info.integration.scheme == "adams_bashforth_moulton" ||
+                  info.integration.scheme == "imex_bdf2") &&
                  info.integration.history != "omitted_reset_required") {
         throw std::runtime_error(
             "readCheckpoint: malformed empty ABM history metadata");

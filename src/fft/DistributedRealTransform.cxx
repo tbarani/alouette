@@ -7,7 +7,7 @@
  */
 #include "alouette/fft/DistributedRealTransform.h"
 #include "alouette/core/Collective.h"
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 
 #include <algorithm>
 #include <cmath>

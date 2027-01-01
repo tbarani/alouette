@@ -9,7 +9,7 @@
 #include "alouette/core/BuildInfo.h"
 #include "alouette/models/PhysicsIdentity.h"
 
-#include "bindings.h"
+#include "python/bindings.h"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>

@@ -11,7 +11,7 @@
 #include "alouette/core/Collective.h"
 #include "alouette/core/FVOperator2D.h"
 #ifdef ALOUETTE_HAVE_GPU
-#include "../thermal/DeviceFVEvolution2D.h"
+#include "thermal/DeviceFVEvolution2D.h"
 #endif
 
 #include <cmath>
@@ -457,10 +457,14 @@ SolveReport BoundaryEvolutionProblem::solve(FieldState& state, double t,
     report.converged = true;
     report.iterations = stats.iterations;
     report.residual = stats.residual;
-    report.tolerance = rtol;
+    const double tolerance = atol + rtol * stats.rhs_norm;
+    report.tolerance = tolerance;
     report.failing_problem.clear();
     report.metrics.set("iterations", stats.iterations);
     report.metrics.set("residual", stats.residual);
+    report.metrics.set("tolerance", tolerance);
+    report.metrics.set("rtol", rtol);
+    report.metrics.set("atol", atol);
     report.metrics.set("rhsNorm", stats.rhs_norm);
     if (trial_) {
       trial_->pending_report = report;
@@ -577,10 +581,14 @@ SolveReport BoundaryEvolutionProblem::solve(FieldState& state, double t,
   report.converged = stats.converged;
   report.iterations = stats.iterations;
   report.residual = stats.residual;
-  report.tolerance = pcg_params.rtol;
+  const double tolerance = atol + rtol * stats.rhs_norm;
+  report.tolerance = tolerance;
   report.failing_problem = stats.converged ? std::string{} : name_;
   report.metrics.set("iterations", stats.iterations);
   report.metrics.set("residual", stats.residual);
+  report.metrics.set("tolerance", tolerance);
+  report.metrics.set("rtol", rtol);
+  report.metrics.set("atol", atol);
   report.metrics.set("rhsNorm", stats.rhs_norm);
   if (trial_) {
     trial_->pending_report = report;

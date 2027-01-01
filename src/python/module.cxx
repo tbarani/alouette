@@ -8,8 +8,8 @@
  */
 #include "alouette/core/Runtime.h"
 
-#include "bindings.h"
-#include "../core/MpiComm.h"
+#include "python/bindings.h"
+#include "core/MpiComm.h"
 #include "free_energy_registry.h"
 
 #include <pybind11/pybind11.h>

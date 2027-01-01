@@ -7,7 +7,7 @@
  */
 #include "alouette/core/FieldState.h"
 
-#include "FieldOps.h"
+#include "core/FieldOps.h"
 #include "alouette/core/Collective.h"
 
 #include <stdexcept>

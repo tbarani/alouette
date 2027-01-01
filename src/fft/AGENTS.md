@@ -22,7 +22,7 @@
   `FieldFftHostPlan.cxx`) free of `<Kokkos_Core.hpp>`, compile with
   `--host-only` under `nvcc_wrapper`, and guard `<heffte.h>` with
   `#if defined(__NVCC__) && !defined(HEFFTE_BACKEND_STOCK_FFT_H)`.
-- **Direct host backend:** Vendored PocketFFT (`src/fft/third_party/pocketfft/`)
+- **Direct host backend:** Vendored PocketFFT (`include/internal/fft/third_party/pocketfft/`)
   is default; `ALOUETTE_ALLOW_FFTW=OFF` enforces no FFTW linkage across both
   direct transforms and heFFTe (`~fftw`). See `docs/THEORY_FFT.md` §6 and
   `docs/HEFFTE_LIMITATION.md`.

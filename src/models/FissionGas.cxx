@@ -7,10 +7,10 @@
  * \author Tommaso Barani
  */
 #include "alouette/models/FissionGas.h"
-#include "DeviceThermodynamics.h"
-#include "ModelKernelUtils.h"
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
+#include "models/DeviceThermodynamics.h"
+#include "models/ModelKernelUtils.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
 #include "alouette/models/PhysicsIdentity.h"
 
 #include <nlohmann/json.hpp>
@@ -485,15 +485,21 @@ void fissionGasExplicitRhs(const Parameters& physics, const double* gamma_ptr,
  * \brief Single-source inventory flux-density kernel launcher.
  * \tparam Exec       Kokkos execution space (`HostExec` or `DeviceExec`).
  * \tparam Collective True for Host collective refusal; false for rank-local throw.
+ * \tparam Recovered  False: raw-gradient flux -- `grad mu` rebuilt by the chain
+ *                    rule on the given gradients. True: recovered-potential flux
+ *                    -- `state` is the FULL stage state and `grad` carries the
+ *                    recovered potentials' filtered spectral gradients in the
+ *                    inventory fields' slots; the grad_h loop is skipped.
  * \param physics     Immutable scalar parameters.
- * \param gamma_ptr   Interaction table pointer in \p Exec memory.
+ * \param gamma_ptr   Interaction table pointer in \p Exec memory (RESIDENT when
+ *                    Exec is DeviceExec -- never a host pointer).
  * \param state       Input state fields.
  * \param grad        Input gradient fields (`n_fields * dim`).
  * \param J           Output flux fields (`n_fields * dim`).
  * \param guard_comm  Communicator for collective failure reduction (Host).
  * \param prefix      Error prefix for input/output validation.
  */
-template <class Exec, bool Collective>
+template <class Exec, bool Collective, bool Recovered = false>
 void fissionGasFlux(const Parameters& physics, const double* gamma_ptr,
                       const ConstFields& state, const ConstFields& grad,
                       Fields& J, void* guard_comm, const char* prefix) {
@@ -556,16 +562,20 @@ void fissionGasFlux(const Parameters& physics, const double* gamma_ptr,
             return;
           }
           // grad h = sum_p h_eta_p grad eta_p, per axis, computed once: it does
-          // not depend on the species.
+          // not depend on the species. Skipped on the recovered path, where the
+          // potential gradient arrives ready-made in the inventory slots.
           double grad_h[kMaxComponents] = {0.0, 0.0, 0.0};
-          for (int axis = 0; axis < dim; ++axis) {
-            double sum = 0.0;
-            for (int p = 0; p < n_eta; ++p) {
-              sum += h_eta[p] *
-                     pointers.gradient[static_cast<std::size_t>(p * dim + axis)]
-                                      [i];
+          // NVCC forbids first capture of dim and pointers inside if constexpr.
+          if (!Recovered) {
+            for (int axis = 0; axis < dim; ++axis) {
+              double sum = 0.0;
+              for (int p = 0; p < n_eta; ++p) {
+                sum += h_eta[p] *
+                       pointers.gradient[static_cast<std::size_t>(p * dim + axis)]
+                                        [i];
+              }
+              grad_h[axis] = sum;
             }
-            grad_h[axis] = sum;
           }
           for (int which = 0; which < 2; ++which) {
             const int field = n_eta + which;
@@ -573,18 +583,24 @@ void fissionGasFlux(const Parameters& physics, const double* gamma_ptr,
                 which == 0 ? gas_state : vacancy_state;
             const double diffusivity = which == 0 ? physics.diffusivity_gas
                                                   : physics.diffusivity_vacancy;
-            const double reference = which == 0 ? physics.reference_gas
-                                                : physics.reference_vacancy;
             for (int axis = 0; axis < dim; ++axis) {
               const std::size_t b =
                   static_cast<std::size_t>(field * dim + axis);
-              const double grad_c = pointers.gradient[b][i];
-              // The chain rule at fixed c: grad mu = muC grad c + mu_h grad h.
-              const double grad_mu =
-                  species.muC * grad_c + species.mu_h * grad_h[axis];
+              // The inventory slot carries the recovered potential's filtered
+              // spectral gradient on the recovered path, and the field's own raw
+              // gradient otherwise.
+              double grad_mu = pointers.gradient[b][i];
+              if (!Recovered) {
+                // The chain rule at fixed c: grad mu = muC grad c + mu_h grad h.
+                grad_mu = species.muC * grad_mu + species.mu_h * grad_h[axis];
+              }
+              // The reference diffusivity is NOT part of the physical flux:
+              // its implicit -D_ref k^2 symbol is compensated exactly on ALL
+              // modes through the ExactLinearCompensation capability, outside
+              // the dealiasing filter. Riding the filtered flux instead would
+              // leave the rejected modes decaying spuriously.
               const double value = physics.atomic_volume * diffusivity *
-                                       species.chi * grad_mu -
-                                   reference * grad_c;
+                                   species.chi * grad_mu;
               if (!Kokkos::isfinite(value)) {
                 bad = 1;
                 return;
@@ -840,6 +856,45 @@ bool FissionGas::hasFlux(int field) const {
   return field >= nNonconserved();
 }
 
+double FissionGas::exactLinearCoefficient(int field) const {
+  // The inventory fields' implicit symbol carries -D_ref k^2 (linearSymbol);
+  // the integrator adds the matching +D_ref k^2 uhat on ALL modes, outside
+  // the dealiasing filter, so the reference split cancels exactly on every
+  // mode -- the rejected 2/3-rule and Nyquist modes included. The order
+  // parameters carry no reference term.
+  const int n_eta = nNonconserved();
+  if (field == n_eta) {
+    return p_.reference_diffusivity_gas;
+  }
+  if (field == n_eta + 1) {
+    return p_.reference_diffusivity_vacancy;
+  }
+  return 0.0;
+}
+
+std::string FissionGas::fluxPotentialName(int field) const {
+  const int n_eta = nNonconserved();
+  if (field == n_eta) {
+    return "mu_g";
+  }
+  if (field == n_eta + 1) {
+    return "mu_v";
+  }
+  return "";
+}
+
+void FissionGas::recoveredFluxDensity(const ConstFields& full_state,
+                                      const ConstFields& potential_grad,
+                                      Fields& J) const {
+  // Host only: on Device the integrator routes the flux through the model's
+  // device flux hook, which shares this kernel with Recovered = true and the
+  // RESIDENT interaction table (deviceFissionGas) -- a host pointer captured
+  // here would be an illegal device access.
+  fissionGasFlux<detail::HostExec, true, true>(
+      makeParameters(p_), p_.interaction.data(), full_state, potential_grad, J,
+      guardComm(), "FissionGas::recoveredFluxDensity");
+}
+
 void FissionGas::explicitRhs(const ConstFields& u, const Fields& N) const {
   (void)u;
   (void)N;
@@ -904,7 +959,17 @@ std::string FissionGas::physicsDefinition() const {
         {"equilibriumBubble", s.equilibrium_bubble}};
   };
   return canonicalPhysicsDefinition(nlohmann::json{
-      {"name", name()}, {"formulation", "fission_gas_inventory_flux_scalar_barrier_v1"},
+      // v2: the reference-diffusivity compensation moved out of the
+      // dealiased flux into the exact all-modes linear term (the
+      // ExactLinearCompensation capability). The in-band scheme is unchanged,
+      // but the rejected modes no longer decay, so a v1 checkpoint must be
+      // REFUSED rather than silently resumed with different semantics.
+      // v3: the inventory flux uses the filtered spectral gradient of the
+      // species potential RECOVERED FROM THE FULL STAGE STATE
+      // (RecoveredPotentialFlux) instead of the chain rule on band-limited
+      // inputs, so a raw uniform-mu equilibrium is preserved exactly; the
+      // in-band discretisation changes, so a v2 checkpoint must be REFUSED too.
+      {"name", name()}, {"formulation", "fission_gas_inventory_flux_scalar_barrier_v3"},
       {"field_layout", "bubble_then_grains_then_gas_vacancy_site_fractions"},
       {"parameters", {
           {"phases", p_.phases}, {"barrierCoeff", p_.barrier_coeff},
@@ -1021,9 +1086,12 @@ std::optional<DeviceThermodynamics> deviceFissionGas(const Model& model) {
       [](const void* context, const ConstFields& state, const ConstFields& grad,
          Fields& J) {
         const auto& c = *static_cast<const Context*>(context);
-        fissionGasFlux<DeviceExec, false>(
+        // Recovered-potential semantics: state is the FULL stage state and grad
+        // carries the recovered potentials' filtered spectral gradients in the
+        // inventory slots; the interaction table is the RESIDENT copy.
+        fissionGasFlux<DeviceExec, false, true>(
             c.physics, c.gamma.data(), state, grad, J, nullptr,
-            "CUDA FissionGas: the inventory flux");
+            "CUDA FissionGas: the recovered-potential inventory flux");
       },
       true,
   };
