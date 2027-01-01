@@ -75,10 +75,11 @@ class CouplingBase {
  * \brief Single-sweep transactional staggered coupling across MPI ranks.
  *
  * Executes each registered problem once inside `core::collectiveGuard`. Only
- * when every problem succeeds and converges on every rank does it commit via
- * `state.update()` followed by `problem.update(state)`. Any exception on any
- * rank rolls back the declared writes (or uses legacy `state.revert()` in
- * runs without assembled equations) and calls `problem.revert(state)`.
+ * when every problem succeeds and converges and every declared write is finite
+ * on every rank does it commit via `state.update()` followed by
+ * `problem.update(state)`. Any exception or non-finite trial on any rank rolls
+ * back the declared writes (or uses legacy `state.revert()` in runs without
+ * assembled equations) and calls `problem.revert(state)`.
  */
 class StaggeredCoupling final : public CouplingBase {
  public:

@@ -7,6 +7,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/models/FissionGas.h"
+#include "alouette/time/AdamsBashforthMoulton.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 // The generated kernels, so the check can compare the MODEL's assembly
@@ -15,10 +16,12 @@
 #include "fission_gas_thermodynamics.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -190,6 +193,116 @@ double mmsError(const alouette::FissionGasParams& params,
     }
   }
   return worst;
+}
+
+/// Check full-grid equilibrium with live diffusion, including out-of-band modes.
+void checkTransportEquilibrium(const alouette::SpectralGrid& grid) {
+  Config config;
+  config.mobility = 0.0;
+  config.atomic_volume = 0.8;
+  constexpr double dt = 0.0005;
+  for (const double reference : {0.0, 0.5, 1.0, 2.0}) {
+    config.reference = reference;
+    auto params = makeParams(config, 2);
+    params.vacancy = {2.0, 3.0, 0.03, 0.4};
+    params.diffusivity_vacancy = 0.5;
+    params.reference_diffusivity_vacancy = reference * params.diffusivity_vacancy;
+    const alouette::FissionGas model(params);
+    const auto run_case = [&](alouette::StabilizedSemiImplicit& solver) {
+      // Uniform mu_g=0 and mu_v=0.02 on the original samples, not on
+      // separately projected concentrations and order parameters.
+      const auto initial = [&](int i, int j) {
+        const double x = grid.dx * (grid.ox0 + i);
+        const double y = grid.dy * (grid.oy0 + j);
+        const double bubble = 0.5 + 0.2 * std::cos(x) + 0.15 * std::sin(24.0 * y);
+        const double grain = 1.0 - bubble;
+        const double h = switchingWeight(bubble, grain);
+        const auto& v = params.vacancy;
+        const double vacancy = (1.0 - h) * v.equilibrium_matrix +
+                               h * v.equilibrium_bubble +
+                               0.02 / params.atomic_volume *
+                                   ((1.0 - h) / v.curvature_matrix + h / v.curvature_bubble);
+        return std::array{bubble, grain, h * params.gas.equilibrium_bubble, vacancy};
+      };
+      for (int i = 0; i < grid.Nx; ++i) {
+        for (int j = 0; j < grid.Ny; ++j) {
+          const auto values = initial(i, j);
+          for (int a = 0; a < 4; ++a) solver.field(a).host(i, j) = values[a];
+        }
+      }
+      for (int step = 0; step < 8; ++step) solver.step();
+      double worst = 0.0;
+      for (int i = 0; i < grid.Nx; ++i) {
+        for (int j = 0; j < grid.Ny; ++j) {
+          const auto values = initial(i, j);
+          for (int a = 0; a < 4; ++a) {
+            const double error = std::abs(solver.field(a).host(i, j) - values[a]);
+            if (!std::isfinite(error)) throw std::runtime_error("G10 non-finite equilibrium");
+            worst = std::max(worst, error);
+          }
+        }
+      }
+      std::cout << "G10 equilibrium reference=" << reference << " worst=" << worst << '\n';
+      require(worst < 1e-12, "G10 uniform chemical potentials must not move inventory");
+
+      // A resolved perturbation must relax, without disturbing vacancy equilibrium.
+      for (int i = 0; i < grid.Nx; ++i) {
+        for (int j = 0; j < grid.Ny; ++j) {
+          solver.field(2).host(i, j) += 0.01 * std::cos(grid.dx * (grid.ox0 + i));
+        }
+      }
+      // Discard any ABM history from before the perturbation.
+      solver.setDt(0.5 * dt);
+      const double before = modeAmplitude(solver.field(2), grid);
+      const double total = integral(solver.field(2), grid);
+      solver.step();
+      require(modeAmplitude(solver.field(2), grid) < before - 1e-7,
+              "G10 live gas transport must relax a perturbation");
+      close(integral(solver.field(2), grid), total, 1e-12, "G10 gas conservation");
+      for (int i = 0; i < grid.Nx; ++i) {
+        for (int j = 0; j < grid.Ny; ++j) {
+          if (!(std::abs(solver.field(3).host(i, j) - initial(i, j)[3]) < 1e-12)) {
+            throw std::runtime_error("G10 gas perturbation disturbed equilibrated vacancies");
+          }
+        }
+      }
+    };
+    alouette::StabilizedSemiImplicit ssi(grid, model, dt);
+    run_case(ssi);
+    alouette::AdamsBashforthMoulton abm(grid, model, dt, nullptr, alouette::FftKind::C2C);
+    abm.setCorrectorSteps(1);
+    run_case(abm);
+  }
+
+  // With chi varying only in y and mu proportional to cos(x), the
+  // perturbation decays at D=1 on every row. AB1 followed by AM2 gives
+  // 1-dt+dt²/2. Reusing the old state in the corrector gives only 1-dt.
+  config.reference = 0.0;
+  const alouette::FissionGas model(makeParams(config, 2));
+  alouette::AdamsBashforthMoulton solver(grid, model, dt);
+  solver.setCorrectorOrder(2);
+  solver.setCorrectorSteps(1);
+  for (int i = 0; i < grid.Nx; ++i) {
+    for (int j = 0; j < grid.Ny; ++j) {
+      const double h = 0.5 + 0.3 * std::cos(grid.dy * (grid.oy0 + j));
+      solver.field(0).host(i, j) = std::sqrt(h);
+      solver.field(1).host(i, j) = std::sqrt(1.0 - h);
+      solver.field(2).host(i, j) =
+          0.5 * h + 0.05 * (1.0 - h + h / 4.0) * std::cos(grid.dx * (grid.ox0 + i));
+      solver.field(3).host(i, j) = 0.5 * h;
+    }
+  }
+  solver.step();
+  for (int i = 0; i < grid.Nx; ++i) {
+    for (int j = 0; j < grid.Ny; ++j) {
+      const double h = 0.5 + 0.3 * std::cos(grid.dy * (grid.oy0 + j));
+      const double amplitude = 0.05 * (1.0 - h + h / 4.0);
+      const double expected = 0.5 * h + amplitude * (1.0 - dt + dt * dt / 2.0) *
+                                            std::cos(grid.dx * (grid.ox0 + i));
+      close(solver.field(2).host(i, j), expected, 1e-11,
+            "G10 chemical potential must follow the ABM stage");
+    }
+  }
 }
 
 }  // namespace
@@ -802,9 +915,13 @@ int run() {
                                           .host(i, j);
                 const double grad_mu =
                     species.muC * grad_c + species.mu_h * grad_h[c];
+                // The reference diffusivity is not part of the physical
+                // flux: its split is compensated on all modes through the
+                // ExactLinearCompensation capability, outside the dealiasing
+                // filter.
                 const double expected =
                     config.atomic_volume * config.diffusivity *
-                    species.chi * grad_mu - config.reference * grad_c;
+                    species.chi * grad_mu;
                 const double computed =
                     flux_fields[static_cast<std::size_t>((3 + which) * dim +
                                                          c)]
@@ -943,6 +1060,91 @@ int run() {
       }
     }
 
+    // ---- G9: the reference split cancels on ALL modes --------------------
+    // The reference diffusivity is a numerical split, not physics: the
+    // implicit -D_ref k^2 symbol and the explicit +D_ref k^2 uhat
+    // compensation must cancel on EVERY mode. When the compensation rode the
+    // dealiased flux it cancelled only inside the retained band, and the
+    // rejected modes decayed by (1 + dt D_ref k^2)^-steps -- the audit's
+    // dominant frozen-equilibrium drift. With the physical diffusivity, the
+    // mobility and the production at zero, nothing else can move the state,
+    // so a heterogeneous state carrying in-band (mode 1), out-of-band (mode
+    // 24) and Nyquist (the checkerboard, mode 32) content must stay frozen to
+    // roundoff for ANY reference value, independently per species.
+    {
+      // The fixture's teeth: mode 24 and the Nyquist checkerboard must be
+      // representable and OUTSIDE the retained 2/3 band, or the check would
+      // pass even with the compensation riding the filtered flux.
+      require(grid.Nx / 3 < 24 && 24 <= grid.Nx / 2 && grid.Ny / 3 < 24 &&
+                  24 <= grid.Ny / 2,
+              "G9 the fixture's mode 24 must be representable and out-of-band");
+      const double dt = 0.5;
+      const int steps = 8;
+      const double tolerance = 1e-12;
+      // (reference_gas, reference_vacancy): the control, each species alone,
+      // and both at once with unequal values.
+      const std::pair<double, double> cases[] = {
+          {0.0, 0.0}, {2.0, 0.0}, {0.0, 3.0}, {2.0, 3.0}};
+      for (const auto& refs : cases) {
+        Config config;
+        config.mobility = 0.0;
+        config.diffusivity = 0.0;
+        config.production = 0.0;
+        config.stabilization = 0.0;
+        alouette::FissionGasParams params = makeParams(config, 2);
+        params.reference_diffusivity_gas = refs.first;
+        params.reference_diffusivity_vacancy = refs.second;
+        alouette::FissionGas model(params);
+        alouette::StabilizedSemiImplicit solver(grid, model, dt);
+        std::vector<std::vector<double>> initial(4);
+        for (auto& slab : initial) {
+          slab.resize(static_cast<std::size_t>(n_grid) * m_grid);
+        }
+        for (int i = 0; i < n_grid; ++i) {
+          for (int j = 0; j < m_grid; ++j) {
+            const double x = grid.dx * (grid.ox0 + i);
+            const double y = grid.dy * (grid.oy0 + j);
+            const double checker = ((i + j) % 2 == 0) ? 1.0 : -1.0;
+            const double values[4] = {
+                0.5 + 0.2 * std::cos(x),
+                0.5 - 0.2 * std::cos(x),
+                0.2 + 0.05 * std::cos(x) + 0.03 * std::cos(24.0 * x) +
+                    0.02 * checker,
+                0.25 + 0.04 * std::sin(y) + 0.03 * std::cos(24.0 * y) +
+                    0.02 * checker};
+            for (int a = 0; a < 4; ++a) {
+              solver.field(a).host(i, j) = values[a];
+              initial[a][static_cast<std::size_t>(i) * m_grid + j] = values[a];
+            }
+          }
+        }
+        for (int s = 0; s < steps; ++s) {
+          solver.step();
+        }
+        double worst = 0.0;
+        double scale = 0.0;
+        for (int a = 0; a < 4; ++a) {
+          for (int i = 0; i < n_grid; ++i) {
+            for (int j = 0; j < m_grid; ++j) {
+              const double v = solver.field(a).host(i, j);
+              if (!std::isfinite(v)) {
+                throw std::runtime_error("G9 non-finite frozen state");
+              }
+              worst = std::max(worst, std::abs(v -
+                  initial[a][static_cast<std::size_t>(i) * m_grid + j]));
+              scale = std::max(scale, std::abs(v));
+            }
+          }
+        }
+        require(worst <= tolerance * scale,
+                "G9 the frozen state must not move under any reference split");
+        std::cout << "GOLD fission_gas.frozen_split reference_gas=" << refs.first
+                  << " reference_vacancy=" << refs.second << " worst=" << worst
+                  << std::endl;
+      }
+    }
+
+    checkTransportEquilibrium(grid);
     std::cout << "GOLD fission_gas.checks=" << checks << std::endl;
     return 0;
   } catch (const std::exception& error) {

@@ -15,7 +15,9 @@
 #include "alouette/fft/SpectralOperators.h"
 // Retained for callers relying on CheckpointInfo/CheckpointRestartOptions/writeCheckpoint transitively.
 #include "alouette/io/Checkpoint.h"
+#include "alouette/models/ExactLinearCompensation.h"
 #include "alouette/models/Model.h"
+#include "alouette/models/RecoveredPotentialFlux.h"
 #include "alouette/time/IntegrationMetadata.h"
 #include "alouette/time/WorkloadReport.h"
 
@@ -791,6 +793,18 @@ class StabilizedSemiImplicit {
   SpectralGrid2D grid_;
   /// Model being integrated (non-owning; must outlive the solver).
   const Model* model_{nullptr};
+  /// The model's optional exact all-modes linear compensation capability,
+  /// cast ONCE in the constructor; nullptr when the model does not provide
+  /// it. The capability is an interface independent of Model, so Model's
+  /// vtable is unchanged and older plugin binaries stay loadable.
+  const ExactLinearCompensation* exact_linear_{nullptr};
+  /// The model's optional full-stage recovered-potential flux capability, cast
+  /// ONCE in the constructor; nullptr when the model does not provide it
+  /// (independent interface: Model's vtable is unchanged).
+  const RecoveredPotentialFlux* recovered_flux_{nullptr};
+  /// Per-field derived-potential name for the recovered flux; empty when the
+  /// field does not opt in. Allocated only for recovered-potential models.
+  std::vector<std::string> recovered_potential_name_;
   /// Current time step, re-read by every update.
   double dt_{0.0};
   /// Internal updates per step(); 1 means substepping is off.

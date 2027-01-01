@@ -194,6 +194,13 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
                                                void* mpi_comm, FftKind kind,
                                                ExecutionKind exec, CudaTransport transport)
     : grid_(grid), model_(&model), dt_(dt), cuda_transport_(transport) {
+  // The optional exact all-modes compensation capability, cast ONCE here: it
+  // is an interface independent of Model, so Model's vtable is unchanged and
+  // dynamically loaded models built against an older header set stay loadable
+  // -- they simply do not provide the capability (nullptr).
+  exact_linear_ = dynamic_cast<const ExactLinearCompensation*>(&model);
+  // Same once-only cast pattern for the recovered-potential flux capability.
+  recovered_flux_ = dynamic_cast<const RecoveredPotentialFlux*>(&model);
   // Resolve the communicator ONCE. nullptr is the documented default and means
   // "today's world behaviour", so every existing caller is byte-identical: the
   // same Runtime::mpiComm() value is used, at the same points, as before this
@@ -210,7 +217,8 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   MPI_Comm_size(comm, &ranks);
   if (ranks > 1) {
     const std::array local{static_cast<int>(exec), static_cast<int>(transport),
-                           static_cast<int>(assembled != nullptr)};
+                           static_cast<int>(assembled != nullptr),
+                           static_cast<int>(recovered_flux_ != nullptr)};
     auto root = local;
     MPI_Bcast(root.data(), static_cast<int>(root.size()), MPI_INT, 0, comm);
     core::collectiveGuard(mpi_comm_, "solver execution agreement", [&] {
@@ -238,10 +246,22 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     if (nf <= 0) {
       throw std::invalid_argument("StabilizedSemiImplicit: model has no fields");
     }
+    if (recovered_flux_ && assembled) {
+      throw std::invalid_argument("Recovered flux requires a non-assembled model");
+    }
     caps_.reserve(static_cast<std::size_t>(nf));
     for (int a = 0; a < nf; ++a) {
       const FieldCapabilities cap = model.fieldCapabilities(a);
       caps_.push_back(cap);
+      if (recovered_flux_) {
+        const auto name = recovered_flux_->fluxPotentialName(a);
+        if ((!name.empty() && (!cap.has_flux || !cap.needs_gradient)) ||
+            (name.empty() && cap.has_flux && !cap.frozen)) {
+          throw std::invalid_argument("Incompatible recovered flux for field " +
+                                      std::to_string(a));
+        }
+        recovered_potential_name_.push_back(name);
+      }
       any_grad = any_grad || cap.needs_gradient;
       any_lap = any_lap || cap.needs_laplacian;
       any_flux = any_flux || cap.has_flux;
@@ -603,6 +623,10 @@ SolverWorkload StabilizedSemiImplicit::workloadReport() const {
   report.derivative_inverse = deriv_inverses;
   report.flux_forward = active_flux_fields *
                         static_cast<std::size_t>(derivs_.dim);
+  if (recovered_flux_ && active_flux_fields) {
+    report.nonlinear_forward += active_flux_fields;
+    if (dealias_) report.band_limit_inverse += nf;
+  }
   report.source_forward = model_->hasSource() ? evolving_fields : 0;
   report.grouped_density = step_ops_->use_grouped_density;
   report.density_groups =
@@ -742,7 +766,7 @@ void StabilizedSemiImplicit::computeDerivs(
     step_ops_->laplacianSymbol(src_hat, *in_cplx_);
     inverse(*in_cplx_, lap_[static_cast<std::size_t>(a)]);
   }
-  if (cap.needs_gradient) {
+  if (cap.needs_gradient && !(recovered_flux_ && cap.has_flux)) {
     for (int c = 0; c < derivs_.dim; ++c) {
       step_ops_->derivativeSymbol(c, src_hat, *in_cplx_);
       inverse(*in_cplx_, grad_[static_cast<std::size_t>(a) * derivs_.dim + c]);
@@ -760,8 +784,7 @@ void StabilizedSemiImplicit::computeNhat(double t) {
   const int ny = sny();
   const int nz = snz();
 
-  // Band-limited copies used to evaluate the nonlinear term.
-  if (!need_derivs_ && !dealias_) {
+  const auto inverseStage = [&] {
     if (nf == 1) {
       inverse(uhat_[0], ubl_[0]);
     } else if (nf > 1) {
@@ -776,6 +799,10 @@ void StabilizedSemiImplicit::computeNhat(double t) {
       step_ops_->executed_inverses += ins.size();
       step_ops_->fft.inverseBatchUnchecked(ins, outs);
     }
+  };
+  // Band-limited copies used to evaluate the nonlinear term.
+  if (!need_derivs_ && !dealias_) {
+    inverseStage();
   } else {
     for (int a = 0; a < nf; ++a) {
       if (dealias_) {
@@ -785,6 +812,8 @@ void StabilizedSemiImplicit::computeNhat(double t) {
         // the already-dealiased spectrum in work_hat_ (read-only here). Computing
         // them from ubl_ instead would reintroduce the aliasing that the filter
         // just removed.
+        // Opting fields skip their own raw gradients here: their grad_ slots
+        // carry the recovered potential's gradient instead (see below).
         if (need_derivs_) {
           computeDerivs(a, *work_hat_);
         }
@@ -944,25 +973,47 @@ void StabilizedSemiImplicit::computeNhat(double t) {
     }
   }
 
+  const bool any_active_flux = std::any_of(caps_.begin(), caps_.end(), [](const auto& cap) {
+    return cap.has_flux && !cap.frozen;
+  });
+  if (recovered_flux_ && any_active_flux) {
+    // u_ can be stale during ABM corrections or hoisted substeps. Restore
+    // the full stage into the now-unused band scratch before recovering mu.
+    if (dealias_) inverseStage();
+    const auto& full_state = step_ops_->band;
+    for (int a = 0; a < nf; ++a) {
+      if (!caps_[a].has_flux || caps_[a].frozen) continue;
+      const auto& name = recovered_potential_name_[a];
+      auto& potential = nloc_[a];  // The density already lives in nhat_.
+      const auto recover = [&] {
+        const bool provided = step_ops_->model
+            ? step_ops_->model->derivedField(name, full_state, potential)
+            : model_->derivedField(name, full_state, potential);
+        if (!provided) throw std::logic_error("Missing flux potential: " + name);
+      };
+      if (step_ops_->model) {
+        cudaGuard("CUDA recovered potential", recover);
+      } else {
+        recover();
+      }
+      forward(potential, *work_hat_);
+      applyDealias(*work_hat_);
+      for (int c = 0; c < derivs_.dim; ++c) {
+        step_ops_->derivativeSymbol(c, *work_hat_, *in_cplx_);
+        inverse(*in_cplx_, grad_[static_cast<std::size_t>(a) * derivs_.dim + c]);
+      }
+    }
+  }
+
   // Flux-divergence terms (audit F02, D3). Added AFTER the P_a multiply above
   // and NOT subject to P_a: the transport is one divergence of a pointwise
   // flux, not a density. The k = 0 coefficient of sum_c i k_c FT(J_c) vanishes
   // identically, so a field with hasFlux() cannot change its total on ANY
   // grid, whatever the aliasing in the flux samples -- the structural
   // conservation the expanded pointwise form `a lap v + grad a . grad v`
-  // cannot have. Evaluated from the same band-limited fields the density saw
-  // (ublView), and a model with no opting field never reaches this block
+  // cannot have. Only recovered fluxes use the unfiltered stage state.
+  // A model with no opting field never reaches this block
   // (flux_ is empty: no buffers, no transforms, byte-identical path).
-  bool any_active_flux = false;
-  if (!flux_.empty()) {
-    for (int a = 0; a < nf; ++a) {
-      const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
-      if (!cap.frozen && cap.has_flux) {
-        any_active_flux = true;
-        break;
-      }
-    }
-  }
   if (any_active_flux) {
     Fields J = fluxView();
     if (step_ops_->use_grouped_density) {
@@ -982,7 +1033,11 @@ void StabilizedSemiImplicit::computeNhat(double t) {
         eval_flux();
       }
     } else {
-      model_->fluxDensity(ublView(), derivs_, J);
+      if (recovered_flux_) {
+        recovered_flux_->recoveredFluxDensity(ublView(), derivs_.grad, J);
+      } else {
+        model_->fluxDensity(ublView(), derivs_, J);
+      }
     }
     for (int a = 0; a < nf; ++a) {
       const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
@@ -999,6 +1054,20 @@ void StabilizedSemiImplicit::computeNhat(double t) {
         step_ops_->copyFiltered(*work_hat_, *work_hat_, dealias_);
         step_ops_->multiplyIkInplace(c, *work_hat_);
         step_ops_->add(nhat_[a], *work_hat_);
+      }
+    }
+  }
+
+  // Sum the physical flux components before adding the reference split.
+  // The linear compensation, unlike the physical flux, must reach every
+  // mode of the implicit symbol (including Nyquist); it vanishes at k=0.
+  if (exact_linear_ && !step_ops_->use_grouped_density) {
+    for (int a = 0; a < nf; ++a) {
+      if (caps_[static_cast<std::size_t>(a)].frozen) continue;
+      const double coefficient = exact_linear_->exactLinearCoefficient(a);
+      if (coefficient != 0.0) {
+        step_ops_->accumulateFilteredScaled(uhat_[a], nhat_[a], false, 0.0,
+                                            coefficient, false);
       }
     }
   }

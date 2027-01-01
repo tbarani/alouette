@@ -392,6 +392,18 @@ void testForcedFailuresAndNegativeControls(int rank, int size, MPI_Comm comm,
                    fieldsBitEqual(state.current("u"), state.previous("u")),
                comm, "staggered rejects NaN residual");
 
+    // Rank-local NaN field negative control under StaggeredCoupling.
+    prob.setMode(CustomDiagnosticProblem::Mode::NanField, 1e-9, 0.0);
+    const alouette::SolveReport nan_field_rep =
+        staggered.execute(state, 0.1, 0.1);
+    requireAll(!nan_field_rep.converged &&
+                   std::isnan(nan_field_rep.residual) &&
+                   nan_field_rep.failing_problem == "diag_sub" &&
+                   prob.lastReport().converged &&
+                   prob.lastReport().residual == accepted_res &&
+                   fieldsBitEqual(state.current("u"), state.previous("u")),
+               comm, "staggered collectively rejects NaN field and rolls back");
+
     // Rank-local throw in StaggeredCoupling.
     prob.setMode(CustomDiagnosticProblem::Mode::ThrowOnRank, 1e-9, 0.0);
     bool threw = false;
@@ -464,6 +476,39 @@ void testForcedFailuresAndNegativeControls(int rank, int size, MPI_Comm comm,
                    fieldsBitEqual(state.current("u"), state.previous("u")),
                comm, "Picard sweep-1 throw reports iterations == 1");
   }
+}
+
+void testStaggeredDiagnosticPairing(int rank, int size, MPI_Comm comm,
+                                    void* opaque_comm) {
+  const alouette::SpectralGrid grid(8, 8, 1.0, 1.0);
+  alouette::FieldState state = makeLocalState(grid, opaque_comm);
+  state.addField("u", true);
+  state.addField("v", true);
+  state.initializeField("u", alouette::ConstantCoefficient(0.0), 0.0);
+  state.initializeField("v", alouette::ConstantCoefficient(0.0), 0.0);
+
+  CustomDiagnosticProblem first("first", "u", rank, size - 1);
+  CustomDiagnosticProblem second("second", "v", rank, size - 1);
+  alouette::StaggeredCoupling coupling(opaque_comm);
+  coupling.addProblem(first);
+  coupling.addProblem(second);
+  coupling.initialize(state);
+
+  first.setMode(CustomDiagnosticProblem::Mode::Ok, 0.5, 0.25);
+  second.setMode(CustomDiagnosticProblem::Mode::Ok, 2.0, 0.1);
+  const alouette::SolveReport accepted = coupling.execute(state, 0.0, 0.1);
+  requireAll(accepted.converged && accepted.residual == 0.25 &&
+                 accepted.tolerance == 0.5,
+             comm, "staggered success keeps residual/tolerance from one problem");
+
+  first.setMode(CustomDiagnosticProblem::Mode::NonConverge, 0.05, 0.1);
+  second.setMode(CustomDiagnosticProblem::Mode::Ok, 2.0, 0.5);
+  const alouette::SolveReport rejected = coupling.execute(state, 0.1, 0.1);
+  requireAll(!rejected.converged && rejected.failing_problem == "first" &&
+                 rejected.residual == 0.1 && rejected.tolerance == 0.05 &&
+                 fieldsBitEqual(state.current("u"), state.previous("u")) &&
+                 fieldsBitEqual(state.current("v"), state.previous("v")),
+             comm, "staggered failure keeps residual/tolerance from one problem");
 }
 
 // Test 3a: Legacy Spectral ABM + Homogenization cadence 2 rollback & retry.
@@ -814,6 +859,78 @@ void testBoundaryFvPicardRollbackParity(MPI_Comm comm, void* opaque_comm) {
              comm, "boundary FV Picard retry matches clean reference");
 }
 
+void testStaggeredNonfiniteBuiltInRetry(MPI_Comm comm, void* opaque_comm) {
+  constexpr int kNx = 32;
+  constexpr int kNy = 32;
+  constexpr int kSubsteps = 50;
+  constexpr double kBadDt = 500.0;
+  constexpr double kRetryDt = 0.05;
+  const alouette::SpectralGrid grid(kNx, kNy, 32.0, 32.0);
+
+  auto setup = [&](alouette::FieldState& state,
+                   alouette::SpectralEvolutionProblem& evo,
+                   alouette::StaggeredCoupling& coupling) {
+    state.addField("phi", true);
+    state.initializeField(
+        "phi", alouette::TanhCircleCoefficient(16.0, 16.0, 8.0, 1.2, 1.0, -1.0),
+        0.0);
+    std::shared_ptr<alouette::Model> model(
+        alouette::generated::makeModel("spinodal_ch"));
+    evo.setModel(model, {"phi"});
+    evo.setTimeIntegrator(
+        "StabilizedSemiImplicit",
+        alouette::Parameters{{"fft", "r2c"}, {"substeps", kSubsteps}});
+    coupling.addProblem(evo);
+    coupling.initialize(state);
+  };
+
+  alouette::FieldState clean_state = makeLocalState(grid, opaque_comm);
+  alouette::SpectralEvolutionProblem clean_evo(
+      "ch", grid, alouette::ExecutionKind::Host, opaque_comm);
+  alouette::StaggeredCoupling clean_coupling(opaque_comm);
+  setup(clean_state, clean_evo, clean_coupling);
+
+  alouette::FieldState retry_state = makeLocalState(grid, opaque_comm);
+  alouette::SpectralEvolutionProblem retry_evo(
+      "ch", grid, alouette::ExecutionKind::Host, opaque_comm);
+  alouette::StaggeredCoupling retry_coupling(opaque_comm);
+  setup(retry_state, retry_evo, retry_coupling);
+
+  requireAll(clean_evo.solver().substeps() == kSubsteps &&
+                 retry_evo.solver().substeps() == kSubsteps,
+             comm, "built-in retry test configures fifty substeps");
+
+  // One outer step performs fifty inner updates of dt=10 from the bounded IC.
+  const alouette::SolveReport failed =
+      retry_coupling.execute(retry_state, 0.0, kBadDt);
+  requireAll(!failed.converged && std::isnan(failed.residual) &&
+                 failed.failing_problem == "ch",
+             comm, "built-in spectral evolution produces a nonfinite trial");
+  requireAll(fieldsBitEqual(retry_state.current("phi"),
+                            clean_state.current("phi")) &&
+                 fieldsBitEqual(retry_state.previous("phi"),
+                                clean_state.previous("phi")) &&
+                 retry_evo.solver().time() == clean_evo.solver().time() &&
+                 retry_evo.solver().dt() == clean_evo.solver().dt() &&
+                 retry_evo.solver().substeps() == clean_evo.solver().substeps(),
+             comm, "nonfinite built-in trial preserves bounded initial state");
+
+  const alouette::SolveReport clean_retry =
+      clean_coupling.execute(clean_state, 0.0, kRetryDt);
+  const alouette::SolveReport retry =
+      retry_coupling.execute(retry_state, 0.0, kRetryDt);
+  requireAll(clean_retry.converged && retry.converged,
+             comm, "smaller retry after built-in nonfinite trial converges");
+  requireAll(fieldsBitEqual(retry_state.current("phi"),
+                            clean_state.current("phi")) &&
+                 fieldsBitEqual(retry_state.previous("phi"),
+                                clean_state.previous("phi")) &&
+                 retry_evo.solver().time() == clean_evo.solver().time() &&
+                 retry_evo.solver().dt() == clean_evo.solver().dt() &&
+                 retry_evo.solver().substeps() == clean_evo.solver().substeps(),
+             comm, "smaller retry matches fresh clean path bit-identically");
+}
+
 // Test 4: HDF5 FieldState restart after rollback-and-retry.
 void testRestartAfterRollbackAndRetry(int rank, int size, MPI_Comm comm,
                                       void* opaque_comm) {
@@ -958,10 +1075,12 @@ int main(int argc, char** argv) {
 
     testConvergedReferences(comm, opaque_comm);
     testForcedFailuresAndNegativeControls(rank, size, comm, opaque_comm);
+    testStaggeredDiagnosticPairing(rank, size, comm, opaque_comm);
     testLegacyAbmHomRollbackParity(/*three_d=*/false, comm, opaque_comm);
     testLegacyAbmHomRollbackParity(/*three_d=*/true, comm, opaque_comm);
     testAssembledAbmPicardRollbackParity(comm, opaque_comm);
     testBoundaryFvPicardRollbackParity(comm, opaque_comm);
+    testStaggeredNonfiniteBuiltInRetry(comm, opaque_comm);
     testRestartAfterRollbackAndRetry(rank, size, comm, opaque_comm);
 
     if (rank == 0) {

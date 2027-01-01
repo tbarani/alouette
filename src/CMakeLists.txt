@@ -256,6 +256,12 @@ endif()
 if(NOT ALOUETTE_WITH_FFTW)
   set_property(SOURCE fft/FieldFftHostPlan.cxx APPEND PROPERTY COMPILE_OPTIONS
     "$<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-ffp-contract=off>")
+  # Keep the Host spectral update reproducible across MPI slab sizes too.
+  # Contracted arithmetic can break the bitwise fission-gas rank gate.
+  if(NOT ALOUETTE_HAVE_GPU)
+    set_property(SOURCE time/DeviceStep.cxx APPEND PROPERTY COMPILE_OPTIONS
+      "$<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-ffp-contract=off>")
+  endif()
 endif()
 
 if(ALOUETTE_HAVE_GPU)

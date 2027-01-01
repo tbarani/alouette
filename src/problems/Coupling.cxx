@@ -256,9 +256,10 @@ SolveReport StaggeredCoupling::execute(FieldState& state, double t, double dt) {
   int local_conv = 1;
   int local_nonfinite = 0;
   int local_fail_idx = n_problems;
-  double local_res = 0.0;
-  double local_tol = 0.0;
-  double local_fail_tol = 0.0;
+  std::vector<double> local_residuals(
+      static_cast<std::size_t>(n_problems), 0.0);
+  std::vector<double> local_tolerances(
+      static_cast<std::size_t>(n_problems), 0.0);
   std::string active_problem = "StaggeredCoupling";
 
   try {
@@ -271,28 +272,43 @@ SolveReport StaggeredCoupling::execute(FieldState& state, double t, double dt) {
                             [&] { report = problem->solve(state, t, dt); });
       const bool res_finite = std::isfinite(report.residual);
       const bool tol_finite = std::isfinite(report.tolerance);
+      const auto slot = static_cast<std::size_t>(idx);
+      local_residuals[slot] =
+          res_finite ? std::max(0.0, report.residual) : 0.0;
+      local_tolerances[slot] =
+          tol_finite ? std::max(0.0, report.tolerance) : 0.0;
       if (!res_finite) {
         local_nonfinite = 1;
       }
       const bool ok = report.converged && res_finite;
       if (!ok) {
         local_conv = 0;
-        if (idx < local_fail_idx) {
-          local_fail_idx = idx;
-          local_fail_tol = tol_finite ? report.tolerance : 0.0;
-        }
+        local_fail_idx = std::min(local_fail_idx, idx);
       }
       agg.iterations += report.iterations;
-      if (res_finite) {
-        local_res = std::max(local_res, report.residual);
-      }
-      if (tol_finite) {
-        local_tol = std::max(local_tol, report.tolerance);
-      }
       if (!report.metrics.empty()) {
         agg.metrics.set(problem->name(), report.metrics);
       }
     }
+
+    active_problem = "StaggeredCoupling";
+    int field_fail_idx = n_problems;
+    // Declared writes must be finite on every rank before history promotion.
+    core::collectiveGuard(opaque_comm, active_problem.c_str(), [&] {
+      for (int idx = 0; idx < n_problems && field_fail_idx == n_problems;
+           ++idx) {
+        const auto* problem = problems_[static_cast<std::size_t>(idx)];
+        for (const auto& name : problem->writes()) {
+          if (!detail::FieldOps::finite(state.current(name))) {
+            local_conv = 0;
+            local_nonfinite = 1;
+            field_fail_idx = idx;
+            break;
+          }
+        }
+      }
+    });
+    local_fail_idx = std::min(local_fail_idx, field_fail_idx);
   } catch (const std::exception&) {
     agg.converged = false;
     agg.failing_problem = active_problem;
@@ -310,23 +326,37 @@ SolveReport StaggeredCoupling::execute(FieldState& state, double t, double dt) {
   int local_iters = agg.iterations;
   int global_iters = 0;
   MPI_Allreduce(&local_iters, &global_iters, 1, MPI_INT, MPI_MAX, comm);
-  double global_res = 0.0;
-  MPI_Allreduce(&local_res, &global_res, 1, MPI_DOUBLE, MPI_MAX, comm);
-  double global_tol = 0.0;
-  if (global_conv == 0 && global_fail_idx < n_problems) {
-    const double selected_tol =
-        (local_fail_idx == global_fail_idx) ? local_fail_tol : 0.0;
-    MPI_Allreduce(&selected_tol, &global_tol, 1, MPI_DOUBLE, MPI_MAX, comm);
-  } else {
-    MPI_Allreduce(&local_tol, &global_tol, 1, MPI_DOUBLE, MPI_MAX, comm);
+  std::vector<double> global_residuals(static_cast<std::size_t>(n_problems),
+                                       0.0);
+  std::vector<double> global_tolerances(static_cast<std::size_t>(n_problems),
+                                        0.0);
+  if (n_problems > 0) {
+    MPI_Allreduce(local_residuals.data(), global_residuals.data(), n_problems,
+                  MPI_DOUBLE, MPI_MAX, comm);
+    MPI_Allreduce(local_tolerances.data(), global_tolerances.data(), n_problems,
+                  MPI_DOUBLE, MPI_MAX, comm);
+  }
+
+  // Never pair a residual with a tolerance from a different subproblem.
+  int aggregate_idx = global_fail_idx;
+  if (aggregate_idx == n_problems && n_problems > 0) {
+    aggregate_idx = static_cast<int>(
+        std::max_element(global_residuals.begin(), global_residuals.end()) -
+        global_residuals.begin());
   }
 
   agg.converged = (global_conv != 0 && global_nonfinite == 0);
   agg.iterations = global_iters;
-  agg.residual = global_nonfinite != 0
-                     ? std::numeric_limits<double>::quiet_NaN()
-                     : global_res;
-  agg.tolerance = global_tol;
+  if (global_nonfinite != 0) {
+    agg.residual = std::numeric_limits<double>::quiet_NaN();
+  } else if (aggregate_idx < n_problems) {
+    agg.residual =
+        global_residuals[static_cast<std::size_t>(aggregate_idx)];
+  }
+  if (aggregate_idx < n_problems) {
+    agg.tolerance =
+        global_tolerances[static_cast<std::size_t>(aggregate_idx)];
+  }
   if (!agg.converged) {
     agg.failing_problem =
         (global_fail_idx < n_problems)
