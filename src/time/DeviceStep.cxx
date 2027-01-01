@@ -341,6 +341,153 @@ double gradientSumImpl(const Exec& exec, ConstComplexSpan<Exec> spectrum,
   return total;
 }
 
+struct TailReduceAcc {
+  double total_sq{0.0};
+  double ac_sq{0.0};
+  double tail_sq{0.0};
+  double cubic_tail_sq{0.0};
+  double nyquist_sq{0.0};
+  double max_tail_mag{0.0};
+  int invalid{0};
+
+  KOKKOS_INLINE_FUNCTION void operator+=(const TailReduceAcc& other) {
+    total_sq += other.total_sq;
+    ac_sq += other.ac_sq;
+    tail_sq += other.tail_sq;
+    cubic_tail_sq += other.cubic_tail_sq;
+    nyquist_sq += other.nyquist_sq;
+    if (other.max_tail_mag > max_tail_mag) max_tail_mag = other.max_tail_mag;
+    if (other.invalid > invalid) invalid = other.invalid;
+  }
+};
+
+template <class Exec>
+SpectralTailReduction spectralTailReduceImpl(
+    const Exec& exec, ConstComplexSpan<Exec> spectrum, std::size_t count,
+    std::size_t snx, std::size_t sny, int global_nx, int global_ny,
+    int global_nz, int ox, int oy, int oz, bool half) {
+  if (count == 0 || snx == 0 || sny == 0) return {};
+  TailReduceAcc acc{};
+  Kokkos::parallel_reduce(
+      "alouette_step_spectral_tail_reduce", RangePolicy<Exec>(exec, 0, count),
+      KOKKOS_LAMBDA(std::size_t idx, TailReduceAcc& sum) {
+        const auto v = spectrum.load(idx);
+        const double vr = v.real();
+        const double vi = v.imag();
+        if (!Kokkos::isfinite(vr) || !Kokkos::isfinite(vi)) {
+          sum.invalid = 1;
+          return;
+        }
+        const std::size_t i = idx % snx;
+        const std::size_t jk = idx / snx;
+        const std::size_t j = jk % sny;
+        const std::size_t k = jk / sny;
+        const int gi = ox + static_cast<int>(i);
+        const int gj = oy + static_cast<int>(j);
+        const int gk = oz + static_cast<int>(k);
+        const double w =
+            half && gi != 0 && !(global_nx % 2 == 0 && gi == global_nx / 2)
+                ? 2.0
+                : 1.0;
+        const double mag_sq = vr * vr + vi * vi;
+        const double e = w * mag_sq;
+        sum.total_sq += e;
+        if (!(gi == 0 && gj == 0 && gk == 0)) {
+          sum.ac_sq += e;
+        }
+        const bool in_tail = filteredMode(gi, global_nx) ||
+                             filteredMode(gj, global_ny) ||
+                             filteredMode(gk, global_nz);
+        if (in_tail) {
+          sum.tail_sq += e;
+          const double mag = Kokkos::sqrt(mag_sq);
+          if (mag > sum.max_tail_mag) sum.max_tail_mag = mag;
+        }
+        const bool in_cubic_tail = halfBandFilteredMode(gi, global_nx) ||
+                                   halfBandFilteredMode(gj, global_ny) ||
+                                   halfBandFilteredMode(gk, global_nz);
+        if (in_cubic_tail) {
+          sum.cubic_tail_sq += e;
+        }
+        const bool in_nyq = nyquistMode(gi, global_nx) ||
+                            nyquistMode(gj, global_ny) ||
+                            nyquistMode(gk, global_nz);
+        if (in_nyq) {
+          sum.nyquist_sq += e;
+        }
+      },
+      acc);
+  return {acc.total_sq, acc.ac_sq, acc.tail_sq, acc.cubic_tail_sq,
+          acc.nyquist_sq, acc.max_tail_mag, !(acc.invalid > 0)};
+}
+
+KOKKOS_INLINE_FUNCTION int mapBaseToPadIndex(int g, int base_n, int pad_n) noexcept {
+  if (base_n <= 1) return g == 0 ? 0 : -1;
+  const int kmax = (base_n - 1) / 2;
+  if (g >= 0 && g <= kmax) return g;
+  if (g >= base_n - kmax && g < base_n) return pad_n + (g - base_n);
+  return -1;
+}
+
+template <class Exec>
+void prolongSerialImpl(const Exec& exec, ConstComplexSpan<Exec> src,
+                       ComplexSpan<Exec> dst, std::size_t base_count,
+                       int base_snx, int base_sny, int pad_snx, int pad_sny,
+                       int base_nx, int base_ny, int base_nz, int pad_nx,
+                       int pad_ny, int pad_nz, double scale) {
+  if (base_count == 0 || base_snx == 0 || base_sny == 0) return;
+  Kokkos::parallel_for(
+      "alouette_step_prolong_serial", RangePolicy<Exec>(exec, 0, base_count),
+      KOKKOS_LAMBDA(std::size_t idx) {
+        const int i = static_cast<int>(idx % static_cast<std::size_t>(base_snx));
+        const std::size_t jk = idx / static_cast<std::size_t>(base_snx);
+        const int j = static_cast<int>(jk % static_cast<std::size_t>(base_sny));
+        const int k = static_cast<int>(jk / static_cast<std::size_t>(base_sny));
+        const int pi = mapBaseToPadIndex(i, base_nx, pad_nx);
+        const int pj = mapBaseToPadIndex(j, base_ny, pad_ny);
+        const int pk = mapBaseToPadIndex(k, base_nz, pad_nz);
+        if (pi < 0 || pj < 0 || pk < 0) return;
+        const std::size_t pidx =
+            (static_cast<std::size_t>(pk) * static_cast<std::size_t>(pad_sny) +
+             static_cast<std::size_t>(pj)) *
+                static_cast<std::size_t>(pad_snx) +
+            static_cast<std::size_t>(pi);
+        const auto v = src.load(idx);
+        dst.store(pidx, Kokkos::complex<double>(v.real() * scale, v.imag() * scale));
+      });
+}
+
+template <class Exec>
+void restrictSerialImpl(const Exec& exec, ConstComplexSpan<Exec> src,
+                        ComplexSpan<Exec> dst, std::size_t base_count,
+                        int base_snx, int base_sny, int pad_snx, int pad_sny,
+                        int base_nx, int base_ny, int base_nz, int pad_nx,
+                        int pad_ny, int pad_nz, double scale) {
+  if (base_count == 0 || base_snx == 0 || base_sny == 0) return;
+  Kokkos::parallel_for(
+      "alouette_step_restrict_serial", RangePolicy<Exec>(exec, 0, base_count),
+      KOKKOS_LAMBDA(std::size_t idx) {
+        const int i = static_cast<int>(idx % static_cast<std::size_t>(base_snx));
+        const std::size_t jk = idx / static_cast<std::size_t>(base_snx);
+        const int j = static_cast<int>(jk % static_cast<std::size_t>(base_sny));
+        const int k = static_cast<int>(jk / static_cast<std::size_t>(base_sny));
+        const int pi = mapBaseToPadIndex(i, base_nx, pad_nx);
+        const int pj = mapBaseToPadIndex(j, base_ny, pad_ny);
+        const int pk = mapBaseToPadIndex(k, base_nz, pad_nz);
+        if (pi < 0 || pj < 0 || pk < 0) {
+          dst.store(idx, Kokkos::complex<double>(0.0, 0.0));
+          return;
+        }
+        const std::size_t pidx =
+            (static_cast<std::size_t>(pk) * static_cast<std::size_t>(pad_sny) +
+             static_cast<std::size_t>(pj)) *
+                static_cast<std::size_t>(pad_snx) +
+            static_cast<std::size_t>(pi);
+        const auto v = src.load(pidx);
+        dst.store(idx, Kokkos::complex<double>(v.real() * scale, v.imag() * scale));
+      });
+}
+
 template <class Exec>
 std::unique_ptr<StepOpsBase> makeStepOpsImpl(
     const SpectralGrid& grid, std::optional<DeviceThermodynamics> hooks,
@@ -713,6 +860,86 @@ double StepOps<Exec>::gradientSum(const SpectralGrid& grid, const Spectrum& fiel
   return gradientSumImpl<Exec>(Exec{}, spectrum, squared, field.size(),
                                  static_cast<std::size_t>(field.extent(0)),
                                  grid.Nx, grid.ox0, hermitian, kappa);
+}
+
+template <class Exec>
+void StepOps<Exec>::setFilterMask(const SpectralGrid& grid,
+                                  SpectralFilter filter) {
+  const auto [nx, ny, nz] = fft.spectralShape();
+  auto mask = Kokkos::create_mirror_view(mask_);
+  for (int k = 0; k < nz; ++k) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        const auto flat = (static_cast<std::size_t>(k) * ny + j) * nx + i;
+        bool rejected = false;
+        if (filter == SpectralFilter::TwoThirds) {
+          rejected = filteredMode(grid.globalI(i), grid.Nx) ||
+                     filteredMode(grid.globalJ(j), grid.Ny) ||
+                     filteredMode(grid.globalK(k), grid.Nz);
+        } else if (filter == SpectralFilter::HalfBand) {
+          rejected = halfBandFilteredMode(grid.globalI(i), grid.Nx) ||
+                     halfBandFilteredMode(grid.globalJ(j), grid.Ny) ||
+                     halfBandFilteredMode(grid.globalK(k), grid.Nz);
+        } else if (filter != SpectralFilter::None) {
+          throw std::invalid_argument("StepOps::setFilterMask: unknown filter");
+        }
+        mask(flat) = rejected ? 0 : 1;
+      }
+    }
+  }
+  if constexpr (is_device_exec_v<Exec>) {
+    Kokkos::deep_copy(mask_, mask);
+  }
+}
+
+template <class Exec>
+SpectralTailReduction StepOps<Exec>::spectralTailReduce(
+    const SpectralGrid& grid, const Spectrum& field) const {
+  FieldAccess::check<Exec>(field);
+  if (field.shape3() != k2.shape3()) {
+    throw std::invalid_argument(
+        "StepOps::spectralTailReduce: unexpected spectrum shape");
+  }
+  if (field.size() == 0) return {};
+  const ConstComplexSpan<Exec> spectrum =
+      FieldAccess::constComplexSpan<Exec>(field, true);
+  return spectralTailReduceImpl<Exec>(
+      Exec{}, spectrum, field.size(), static_cast<std::size_t>(field.extent(0)),
+      static_cast<std::size_t>(field.extent(1)), grid.Nx, grid.Ny, grid.Nz,
+      grid.ox0, grid.oy0, grid.oz0, hermitian);
+}
+
+template <class Exec>
+void StepOps<Exec>::prolongSpectrumSerial(const SpectralGrid& base_grid,
+                                          const SpectralGrid& pad_grid,
+                                          const Spectrum& src, Spectrum& dst,
+                                          double scale) const {
+  FieldAccess::check<Exec>(src);
+  FieldAccess::check<Exec>(dst);
+  const ComplexSpan<Exec> out = FieldAccess::complexSpan<Exec>(dst, false);
+  zeroSpectrumImpl<Exec>(Exec{}, out, dst.size());
+  const ConstComplexSpan<Exec> in = FieldAccess::constComplexSpan<Exec>(src, true);
+  prolongSerialImpl<Exec>(
+      Exec{}, in, out, src.size(), src.extent(0), src.extent(1), dst.extent(0),
+      dst.extent(1), base_grid.Nx, base_grid.Ny, base_grid.Nz, pad_grid.Nx,
+      pad_grid.Ny, pad_grid.Nz, scale);
+  FieldAccess::markWritten<Exec>(dst);
+}
+
+template <class Exec>
+void StepOps<Exec>::restrictSpectrumSerial(const SpectralGrid& base_grid,
+                                           const SpectralGrid& pad_grid,
+                                           const Spectrum& src, Spectrum& dst,
+                                           double scale) const {
+  FieldAccess::check<Exec>(src);
+  FieldAccess::check<Exec>(dst);
+  const ConstComplexSpan<Exec> in = FieldAccess::constComplexSpan<Exec>(src, true);
+  const ComplexSpan<Exec> out = FieldAccess::complexSpan<Exec>(dst, false);
+  restrictSerialImpl<Exec>(
+      Exec{}, in, out, dst.size(), dst.extent(0), dst.extent(1), src.extent(0),
+      src.extent(1), base_grid.Nx, base_grid.Ny, base_grid.Nz, pad_grid.Nx,
+      pad_grid.Ny, pad_grid.Nz, scale);
+  FieldAccess::markWritten<Exec>(dst);
 }
 
 template <class Exec>

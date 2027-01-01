@@ -719,11 +719,12 @@ void registerPySolver(py::module_& m) {
   py::class_<PySolver>(
       m, "Solver",
       "A phase-field solver over a Grid, driven by a Model. One Python "
-      "class over the two C++ schemes: scheme='stabilized' (default) or "
-      "scheme='abm', over the two transform kinds fft='r2c' (default) "
-      "or fft='c2c', and over the execution device='host' (default) or "
-      "device='cuda'. Step / advance / lyapunov / saveCheckpoint are "
-      "COLLECTIVE: every rank must call them.\n\n"
+      "class over the three C++ schemes: scheme='stabilized' (default), "
+      "scheme='abm', or scheme='imex_bdf2', over the two transform kinds "
+      "fft='r2c' (default) or fft='c2c', and over the execution "
+      "device='host' (default) or device='cuda'. Step / advance / "
+      "lyapunov / saveCheckpoint are COLLECTIVE: every rank must call "
+      "them.\n\n"
       "Field access: on device='host', solver.field(a) returns a LIVE "
       "zero-copy numpy view of shape (Nz, Ny, Nx); writing through it "
       "changes the solver's state. On device='cuda' there is no live view: "
@@ -752,8 +753,9 @@ void registerPySolver(py::module_& m) {
            py::keep_alive<1, 3>(),
            py::keep_alive<1, 9>(),  // a subcommunicator must outlive the solver
            "Construct a solver. dt must be > 0. scheme is 'stabilized' "
-           "(default) or 'abm'; fft is 'r2c' (default, Hermitian half "
-           "spectrum along x) or 'c2c' (full complex spectrum); device is "
+           "(default), 'abm', or 'imex_bdf2'; fft is 'r2c' (default, "
+           "Hermitian half spectrum along x) or 'c2c' (full complex "
+           "spectrum); device is "
            "'host' (default) or opt-in 'cuda'; transport is 'staged' "
            "(default) or 'aware' and only meaningful with device='cuda'. "
            "comm is None (MPI_COMM_WORLD) or an mpi4py communicator such as a "
@@ -809,6 +811,43 @@ void bindSolver(py::module_& m) {
       .def("setDealiasing",
            [](PySolver& s, bool on) { s.solver().setDealiasing(on); },
            py::arg("on"))
+      .def("dealiasingPolicy",
+           [](const PySolver& s) -> std::string {
+             switch (s.solver().dealiasingPolicy()) {
+               case DealiasingPolicy::None: return "none";
+               case DealiasingPolicy::TwoThirds: return "two_thirds";
+               case DealiasingPolicy::HalfBand: return "half_band";
+               case DealiasingPolicy::Padded: return "padded";
+             }
+             return "two_thirds";
+           },
+           "Active dealiasing policy: 'none', 'two_thirds', 'half_band', or 'padded'.")
+      .def("setDealiasingPolicy",
+           [](PySolver& s, const std::string& policy) {
+             s.solver().setDealiasingPolicy(
+                 StabilizedSemiImplicit::parseDealiasingPolicy(policy));
+           },
+           py::arg("policy"),
+           "Set nonlinear dealiasing policy ('none', 'two_thirds', 'half_band', "
+           "or 'padded'). COLLECTIVE when distributed.")
+      .def("spectralDiagnostics",
+           [](const PySolver& s, int a) {
+             const SpectralTailDiagnostics d = s.solver().spectralDiagnostics(a);
+             py::dict out;
+             out["total_energy"] = d.total_energy;
+             out["ac_energy"] = d.ac_energy;
+             out["tail_energy"] = d.tail_energy;
+             out["cubic_tail_energy"] = d.cubic_tail_energy;
+             out["nyquist_energy"] = d.nyquist_energy;
+             out["tail_ratio"] = d.tail_ratio;
+             out["cubic_tail_ratio"] = d.cubic_tail_ratio;
+             out["nyquist_ratio"] = d.nyquist_ratio;
+             out["max_tail_amplitude"] = d.max_tail_amplitude;
+             out["finite"] = d.finite;
+             return out;
+           },
+           py::arg("a"),
+           "Collective spectral-energy and tail-resolution diagnostics for field `a`.")
       .def("localX0", [](const PySolver& s) { return s.solver().localX0(); })
       .def("localY0", [](const PySolver& s) { return s.solver().localY0(); })
       .def("localZ0", [](const PySolver& s) { return s.solver().localZ0(); })

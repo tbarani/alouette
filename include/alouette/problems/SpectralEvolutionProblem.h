@@ -71,7 +71,8 @@ class SpectralEvolutionProblem final : public Problem {
    * `"AdamsBashforthMoulton"`, and `"ImexBdf2"`. Supported parameter keys
    * include `"fft"` (`"r2c"` or `"c2c"`), `"order"`, `"predictor_order"`,
    * `"corrector_order"`, `"correctors"`, `"corrector_steps"`,
-   * `"maxStepRatio"`, `"substeps"`, `"dealiasing"`, `"transport"`
+   * `"maxStepRatio"`, `"substeps"`, `"dealiasing"`, `"dealiasingPolicy"`
+   * (`"none"`, `"two_thirds"`, `"half_band"`, or `"padded"`), `"transport"`
    * (`"staged"` or `"aware"`), and `"dt"`.
    *
    * \param scheme Scheme identifier string.

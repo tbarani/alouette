@@ -40,7 +40,15 @@ Models in the tree:
   interpolation, zero slope at the wells), `α(φ)` the arithmetic interpolation
   of the phase conductivities, transport in flux-divergence form
   `div(α(φ)∇T)` (discretely conservative). The order parameter relaxes at fixed
-  **temperature** (`df/dφ|_T`), not fixed enthalpy.
+  **temperature** (`df/dφ|_T`), not fixed enthalpy. An optional
+  `ThermalInterpolation::Quintic` polynomial
+  `h(φ) = φ³(10 - 15φ + 6φ²)` satisfies `h'(0) = h'(1) = h''(0) = h''(1) = 0`,
+  eliminating the spinodal shift of undercooled pure phases so high
+  thin-interface mobilities remain stable. `thinInterfaceConstant(alpha_ratio, kind)`
+  and `thinInterfaceMobility(params)` compute the matched-asymptotic constant
+  `|C_TI|` (`19/60` cubic and `209/840` quintic at matched diffusivity) and the
+  calibrated mobility `L_phi* = (T_m alpha_beta) / (3 eps^2 S_L^2 |C_TI|)` that
+  cancels first-order kinetic undercooling (`effectiveKineticCoeff() == 0`).
 - **Fission gas** (Aagesen et al. 2019 / Kim et al. 2022, stages 1-5): five fields (bubble + two grain order
   parameters, gas and vacancy inventories), a hand-written model (a new KIND of
   PDE is a class behind `Model`, not a JSON), its own codegen path for the
@@ -87,7 +95,7 @@ schedule. The default legacy two-thirds filter is not exact cubic
 dealiasing; see [FFT filter details](THEORY_FFT.md#5-dealiasing).
 
 Variable coefficients (see `THEORY_FFT.md` §2) use the reference split; the
-flux hook (`Model::has_flux`/`fluxDensity`) carries the conservative transport.
+flux hook (`Model::hasFlux`/`fluxDensity`) carries the conservative transport.
 
 ## 3. Time stepping is a choice, not physics
 

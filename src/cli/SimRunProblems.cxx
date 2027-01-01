@@ -236,7 +236,8 @@ void buildSpectralEvolutionProblem(const nlohmann::json& pj,
     const auto& options = pj.at(key);
     if (parsed_model.assembled_equation_system) {
       requireKnownKeys(options,
-                       {"fft", "transport", "substeps", "dealiasing", "order",
+                       {"fft", "transport", "substeps", "dealiasing",
+                        "dealiasingPolicy", "maxStepRatio", "order",
                         "predictorOrder", "correctorOrder", "correctors",
                         "correctorSteps"},
                        pwhere + "." + key);

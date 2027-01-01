@@ -3045,6 +3045,40 @@ if(ALOUETTE_HAS_PYTHON)
   endif()
 endif()
 
+# --- P2 nonlinear spectral accuracy & thin-interface convergence ---
+alouetteAddPfTarget(test_p2_verification)
+target_link_libraries(test_p2_verification PRIVATE HDF5::HDF5)
+add_test(NAME p2.nonlinear_spectral_accuracy
+  COMMAND test_p2_verification --spectral)
+set_tests_properties(p2.nonlinear_spectral_accuracy PROPERTIES
+  TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p2.nonlinear_spectral_accuracy_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p2_verification> --spectral)
+  set_tests_properties(p2.nonlinear_spectral_accuracy_mpi PROPERTIES
+    TIMEOUT 300 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME gpu.p2_nonlinear_spectral_accuracy
+    COMMAND test_p2_verification --spectral --device)
+  set_tests_properties(gpu.p2_nonlinear_spectral_accuracy PROPERTIES
+    TIMEOUT 300 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+add_test(NAME p2.thin_interface_convergence
+  COMMAND test_p2_verification --thin-interface)
+set_tests_properties(p2.thin_interface_convergence PROPERTIES
+  TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+if(ALOUETTE_HAS_PYTHON)
+  add_test(NAME p2.python_spectral
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_python_p2_spectral.py)
+  set_tests_properties(p2.python_spectral PROPERTIES
+    TIMEOUT 120 ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 # --- P4 reproducible recording, comparison, and gate runner tests ---
 if(ALOUETTE_CODEGEN_PYTHON)
   add_test(NAME p4.record_qualification

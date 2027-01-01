@@ -109,9 +109,10 @@ overhead, I/O staging, and model-owned storage; host-only, not an
 allocation-free dry run).
 
 Integer and floating CLI flags (`--steps`, `--snapshot-every`,
-`--checkpoint-every`, `--seed`, `--dt`, `--format`) use strict whole-token
-locale-independent parsing and exit `2` before creating output directories or
-manifests; `--help` and `--version` exit `0` before MPI/Kokkos initialization.
+`--checkpoint-every`, `--seed`, `--dt`) use strict, locale-independent
+whole-token parsing. Invalid numbers or an unknown `--format` token cause
+exit `2` before output directories or manifests are created. `--help` and
+`--version` exit `0` before MPI/Kokkos initialization.
 `runManifest.json` (schema `alouette-run-manifest` v1) is written collectively
 with `driver.status="configured"` and updated atomically to `"completed"` on
 finish; it records resolved configuration and build provenance, not a
@@ -189,8 +190,8 @@ alouette.finalize()
 | Periodic `setField(a, array)` | Same global `(Nz, Ny, Nx)` array on every rank; `Nz=1` in 2D |
 | Periodic `setFieldLocal(a, array)` | Local `(lnz, lny, lnx)` only; calculate coordinates using `localX0()`, `localY0()`, `localZ0()` |
 | Periodic `field(a)` / `snapshot(a)` | `field` is a live local **Host** view and refuses CUDA; `snapshot` is an owned local copy |
-| Mixed-boundary `set_initial_state_local(phi,T,psi)` | Local `(1, local_ny, nx)` arrays, evaluated at cell centres with `grid.local_y0` |
-| Mixed-boundary `field(name)` / `snapshot_local()` | Owned copies on both backends. The latter includes histories and time. Restore reconstructs concentration. |
+| Mixed-boundary `FieldState.setFieldLocal(name, values)` | Register the field with `addField(name)` first. Use `(1, grid.localNy(), grid.localNx())` arrays and `grid.localX0()`, `grid.localY0()` for cell-centre coordinates. |
+| Mixed-boundary `FieldState.fieldSnapshot(name)` | Owned local NumPy copy on either backend. Pass `previous=True` to read the previous values of a field with history. |
 | `gather(...)` | Explicit global array on rank zero, `None` elsewhere; collective and requires global memory on root |
 
 Python `OutputSeries` has the exact signature
@@ -246,6 +247,34 @@ exposes `hasErrorEstimate()`, `normalizedError(rtol, atol)`,
 `maxRejections`, `maxSteps`, `usePi`); `runManifest.json` records the adaptive
 step summary under `coupling.adaptive`.
 
+**Dealiasing policies and spectral-tail diagnostics.** Periodic solvers default
+to `two_thirds` (`legacy_two_thirds_v1`) and also support `none`, `half_band`
+(`half_band_v1`, exact for cubic terms via `4|m| < N`), and `padded`
+(`padded_2x_v1`, 2× zero-padded pseudospectral evaluation). Configure them via
+`setDealiasingPolicy(...)` / `dealiasingPolicy()` (C++ and Python),
+`"dealiasingPolicy"` in `SpectralEvolutionProblem` / `alouette run`
+`integratorParams`, or `SpectralFilter::HalfBand` on `SpectralOperators`.
+For example, set `"integratorParams": {"dealiasingPolicy": "padded"}` on
+the spectral problem, or call `solver.setDealiasingPolicy("padded")` in
+Python. In C++ pass `DealiasingPolicy::Padded`. Make the same choice on
+every rank. Padding doubles each nontrivial axis and drops even-grid Nyquist
+planes for nonlinear evaluation. The solver retains its padded buffers for
+reuse even after switching away.
+
+Changing the policy clears ABM and IMEX-BDF2 history; selecting the current
+policy again preserves it. The legacy `setDealiasing(true)` selects
+`two_thirds`, not the previous policy. Checkpoints record the active policy
+and refuse filter mismatches on restart.
+Use `spectralDiagnostics(field_index)` (C++ and Python) to inspect collective
+Parseval energy, top-1/3 and half-band tail ratios, Nyquist energy, and
+finiteness.
+
+**Thermal thin-interface controls.** `ThermalPhaseField` accepts
+`interpolation="cubic"` (default) or `interpolation="quintic"` (C++
+`ThermalInterpolation::Quintic`), and exposes `interfaceWidth()`,
+`effectiveKineticCoeff()`, `thinInterfaceConstant(alpha_ratio, interpolation)`,
+and `thinInterfaceMobility(...)` for sharp-interface Stefan calibration.
+
 The six ABM controls are
 `setPredictorOrder(order)` / `predictorOrder()`,
 `setCorrectorOrder(order)` / `correctorOrder()`, and
@@ -257,13 +286,20 @@ containing `scheme="abm"`. Validation, history, and checkpoint policy remain
 in C++. A checkpoint records scheme and filter. Python
 `loadCheckpoint` returns stored integration settings and flags for any
 permitted change. `allow_timestep_change`, `allow_history_reset`, and
-`allow_unverified_integration` are separate permissions; none bypasses
-physics, scheme, or filter verification. For ABM, leave `allow_history_reset`
+`allow_unverified_integration` are separate permissions. The last accepts
+legacy files **missing** integration metadata only after you independently
+verify the settings; it cannot override a recorded mismatch.
+For ABM, leave `allow_history_reset`
 false to restore compatible saved history. Setting it true starts from AB1
 even when history is available. Missing history or a change in timestep or
 substeps requires this reset; a timestep or substep change also requires
-`allow_timestep_change`. Checkpoints verify compiled physics, scheme,
-filter, and grid before mutating state.
+`allow_timestep_change`.
+
+For IMEX-BDF2, `allow_timestep_change=True` retains the caller's `dt` and
+substeps while restoring both saved history slots. The next update uses
+ARS(2,2,2) startup if the new inner step exceeds `maxStepRatio()` times
+the previous one. Set `allow_history_reset=True` to discard history and
+restart with ARS(2,2,2); this is required if history was not saved.
 
 The output-resume arguments and ABM controls above are the Track C C1 slice.
 C1 changes neither the GIL policy (the GIL remains held through `step()`,
@@ -279,7 +315,7 @@ C1 changes neither the GIL policy (the GIL remains held through `step()`,
 
 1. For [thermal homogenization](../examples/12_thermal_cell/README.md), supply
    a periodic voxel cell or use the built-in fixture. Mérope VTK legacy and
-   grayscale PNG inputs carry **phase IDs**, not conductivities. Map each ID
+   grayscale or indexed PNG inputs carry **phase IDs**, not conductivities. Map each ID
    with `PhaseMap` to its conductivity; check dimensions, spacing and phase
    fractions before solving. The Python thermal binding exposes
    `readStructure`, `readPngGray`, and `ThermalCell`; the cell accepts
@@ -287,17 +323,21 @@ C1 changes neither the GIL policy (the GIL remains held through `step()`,
 2. Sweep unit loads and record one effective-tensor **column per load**. Report
    the residual and iteration count for each column. Compare an aligned
    laminate to arithmetic (parallel) and harmonic (normal) limits.
-3. Use the [C++ mechanics example](../examples/13_mechanics_cell/README.md)
-   for elastic response. Optional MFront/MGIS laws require the MGIS Host tree;
-   the elastic cell does not have a matching Python binding.
+3. For elastic response, follow the [mechanics example](../examples/13_mechanics_cell/README.md)
+   or its [Python driver](../examples/13_mechanics_cell/mechanics_cell.py).
+   The driver constructs an `IsotropicLaw` and calls
+   `MechanicsCell.effectiveStiffness()`. Optional MFront/MGIS laws require
+   the MGIS Host tree.
 4. Use [Example 14](../examples/14_effective_properties/README.md) to map phase
    snapshots to properties either in-process or from checkpoints. Give the
    map the actual coexistence values of your model. A phase field ranging
    between `−1` and `+1` is not a `[0,1]` fraction.
 
 Mérope VTK legacy files use node-count `DIMENSIONS = voxels + 1`, `CELL_DATA`
-counts, big-endian binary or ASCII payloads, and x-fastest order; 8/16-bit
-grayscale PNG files use `gray = phase id`, and unmapped IDs throw. See
+counts, big-endian binary or ASCII payloads, and x-fastest order.
+`readPngGray` accepts grayscale (1/2/4/8/16-bit) and indexed (1/2/4/8-bit)
+PNGs. The raw sample or palette index is the phase ID, without rescaling
+or color lookup. Unmapped IDs throw. See
 [homogenization theory](THEORY_HOMOGENIZATION.md) for formats, load
 conventions, and limitations of the cell solvers.
 
@@ -427,13 +467,14 @@ name distinct entries in the outer `fields` object. Positional lists are
 not accepted for runtime equations. `outputs.vti.initial: true` adds a
 snapshot at the starting time without consuming a periodic output slot.
 
-Equation checkpoints require one spectral problem using
-`StabilizedSemiImplicit` (`equationProblemVersion: 1`) or
-`AdamsBashforthMoulton` (`equationProblemVersion: 2`, persisting
-`abm_history` under `alouette_field_state` format v2) and no other field
-writer. They store the evolved fields, history and problem identity. On
-restart, **input fields come from the new configuration**, not the checkpoint,
-and on ABM restart the inner timestep `dt` must match the checkpointed history.
+Equation checkpoints require exactly one assembled spectral problem and no
+other field writer. `StabilizedSemiImplicit` uses `equationProblemVersion: 1`;
+`AdamsBashforthMoulton` and `ImexBdf2` use version 2. Both multistep schemes
+store history in the `abm_history` group of `alouette_field_state` v2.
+ABM continuation requires matching inner step spacing (`dt/substeps`).
+IMEX-BDF2 saves the previous step size with the previous state and explicit
+term; `maxStepRatio` is part of the problem identity.
+On restart, **input fields come from the new configuration**, not the checkpoint.
 A changed equation or mapping is rejected before replacing the evolved state.
 Dry-run validates the checkpoint configuration but does not open a restart file.
 
@@ -638,9 +679,9 @@ current test suite (CPU-only: `eq.host_{2d,3d}_qualification`; GPU builds:
 
 | Feature | Supported combinations / behavior | Refusals & limits |
 |---|---|---|
-| FFT kind × integrator | `R2C` (default) and `C2C` × `StabilizedSemiImplicit` (SSI) and `AdamsBashforthMoulton` (ABM), including repeated correctors and ABM prescribed-source caching | — |
-| Direct solver HDF5 checkpoints (`saveCheckpoint` / `loadCheckpoint`) | Host↔Host, Device↔Device, and Host↔Device for SSI and ABM (history preserved) | Incompatible model/options are refused transactionally |
-| Problem `FieldState` checkpoints (`SpectralEvolutionProblem::saveStateCheckpoint` / `loadStateCheckpoint`) | Assembled SSI (`equationProblemVersion: 1`) and exact assembled ABM (`equationProblemVersion: 2`, `alouette_field_state` format v2 with `abm_history`) across Host↔Host, Device↔Device, and Host↔Device | Legacy (non-assembled) models remain refused on `FieldState` checkpoints and must use direct `Solver::saveCheckpoint` / `loadCheckpoint`; active trials, stripped history, mismatched orders/dt/substeps, and non-finite payloads are refused before mutation |
+| FFT kind × integrator | `R2C` (default) or `C2C` with `StabilizedSemiImplicit` (SSI), `AdamsBashforthMoulton` (ABM), or `ImexBdf2` | ABM supports repeated correctors and caches prescribed sources. Adaptive error estimates require IMEX-BDF2. |
+| Direct solver HDF5 checkpoints (`saveCheckpoint` / `loadCheckpoint`) | SSI, ABM and IMEX-BDF2; Host↔Host, Device↔Device and Host↔Device | Incompatible model/options are refused transactionally. Changing step size requires permission; ABM also requires a history reset. |
+| Problem `FieldState` checkpoints (`SpectralEvolutionProblem::saveStateCheckpoint` / `loadStateCheckpoint`) | Assembled SSI (problem version 1), ABM and IMEX-BDF2 (problem version 2). SSI and ABM support Host↔Host, Device↔Device and Host↔Device continuation. | Non-assembled models must use direct solver checkpoints. Active trials, stripped history, incompatible problem identity and non-finite payloads are refused before mutation. |
 | `FieldState` HDF5 (`saveFieldStateH5` / `loadFieldStateH5`) | Writes `alouette_field_state` v2 (`cell_centered`, global origins, optional `abm_history`); reads v1 and v2 transactionally | Validates geometry, centering, origins, schema version (`1` or `2`), dataset shapes, and finiteness of all staged buffers before commit |
 | `HomogenizationProblem` cadence restart | `stepCount()` / `setStepCount()` let callers persist and restore the accepted cadence counter via checkpoint `metrics` | Negative values or calls during an active trial are refused |
 | Energy policy (`lyapunov()`) | Supported when an energy law is attached (`Dissipation` or `Diagnostic`) | Refused when `EnergyPolicy::None` (e.g., heat or reaction–diffusion) |
@@ -680,7 +721,7 @@ current test suite (CPU-only: `eq.host_{2d,3d}_qualification`; GPU builds:
   `StaggeredCoupling` and `PicardCoupling` expose `lastReport()` (updated on
   both accepted and rejected/thrown attempts), guard against non-finite
   residuals/norms, execute problems transactionally with collective failure
-  rollback (restoring accepted fields, solver/ABM history, tensor state, and
+  rollback (restoring accepted fields, multistep history, tensor state, and
   `Problem::lastReport()`), and refuse non-convergence inside `alouette run`
   (recording `coupling.lastReport` in `runManifest.json` on completed runs).
 - **Post-processing & persistence:** `VtiPostProcessing`,

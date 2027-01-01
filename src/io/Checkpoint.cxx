@@ -139,7 +139,10 @@ void validateIntegration(const CheckpointIntegration& data) {
   if (!(data.dt > 0.0) || !std::isfinite(data.dt) || data.substeps < 1) {
     throw std::runtime_error("checkpoint: invalid integration dt/substeps");
   }
-  if (data.filter != "legacy_two_thirds_v1" && data.filter != "none") {
+  if (data.filter != "legacy_two_thirds_v1" &&
+      data.filter != "half_band_v1" &&
+      data.filter != "padded_2x_v1" &&
+      data.filter != "none") {
     throw std::runtime_error("checkpoint: unsupported integration filter policy");
   }
   if (data.scheme == "stabilized_semi_implicit") {

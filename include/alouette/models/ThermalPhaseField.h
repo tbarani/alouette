@@ -12,6 +12,12 @@
 
 namespace alouette {
 
+/// Phase interpolation polynomial used in `ThermalPhaseField`.
+enum class ThermalInterpolation {
+  Cubic,   ///< `h(phi) = phi^2 (3 - 2 phi)` (default; backwards-compatible).
+  Quintic  ///< `h(phi) = phi^3 (10 - 15 phi + 6 phi^2)` (zero well curvature).
+};
+
 /**
  * \brief Parameters of the coupled thermal / phase-field model.
  *
@@ -43,6 +49,8 @@ struct ThermalPhaseFieldParams {
   /// Stabilization S for the order parameter's nonlinear term. The enthalpy
   /// needs none: its linear part is already implicit.
   double stabilization{0.0};
+  /// Interpolation polynomial `h(phi)` used for latent heat and conductivity.
+  ThermalInterpolation interpolation{ThermalInterpolation::Cubic};
 };
 
 /**
@@ -152,11 +160,86 @@ class ThermalPhaseField : public Model {
    */
   static double interpolation(double phi);
   /**
+   * \brief Evaluate the requested interpolation polynomial `h(phi)`.
+   * \param phi The order parameter.
+   * \param kind Interpolation polynomial (`Cubic` or `Quintic`).
+   * \return Interpolated phase fraction.
+   */
+  static double interpolation(double phi, ThermalInterpolation kind);
+  /**
    * \brief h'(phi) = 6 phi (1 - phi). Zero at both equilibria.
    * \param phi The order parameter.
    * \return The derivative.
    */
   static double interpolationPrime(double phi);
+  /**
+   * \brief Evaluate the first derivative `h'(phi)` for `kind`.
+   * \param phi The order parameter.
+   * \param kind Interpolation polynomial (`Cubic` or `Quintic`).
+   * \return First derivative of the interpolation polynomial.
+   */
+  static double interpolationPrime(double phi, ThermalInterpolation kind);
+  /**
+   * \brief Evaluate this model's configured interpolation polynomial `h(phi)`.
+   * \param phi The order parameter.
+   * \return Interpolated phase fraction.
+   */
+  double evalInterpolation(double phi) const;
+  /**
+   * \brief Evaluate this model's configured interpolation derivative `h'(phi)`.
+   * \param phi The order parameter.
+   * \return First derivative `h'(phi)`.
+   */
+  double evalInterpolationPrime(double phi) const;
+  /**
+   * \brief Evaluate this model's configured interpolation second derivative `h''(phi)`.
+   * \param phi The order parameter.
+   * \return Second derivative `h''(phi)`.
+   */
+  double evalInterpolationDoublePrime(double phi) const;
+  /**
+   * \brief Diffuse-interface width `eps = sqrt(2 * kappa / W)`.
+   * \return Positive interface width parameter.
+   * \throws std::invalid_argument If `W <= 0` or `kappa <= 0`.
+   */
+  double interfaceWidth() const;
+  /**
+   * \brief Positive dimensionless thin-interface asymptotic correction constant `|C_TI|`.
+   *
+   * Defines the effective kinetic coefficient of the one-dimensional steady
+   * planar interface:
+   * \verbatim
+   * beta_eff = T_m / (3 * eps * L_phi * S_L) - (eps * S_L / alpha_beta) * |C_TI|
+   * \endverbatim
+   * Exact closed forms hold at `alpha_ratio == 1`: `19/60` (`Cubic`) and
+   * `209/840` (`Quintic`). General positive ratios use composite quadrature.
+   *
+   * \param alpha_ratio Diffusivity ratio `alpha_alpha / alpha_beta` (strictly positive).
+   * \param kind Interpolation polynomial (`Cubic` or `Quintic`).
+   * \return Positive dimensionless constant `|C_TI|`.
+   * \throws std::invalid_argument If `alpha_ratio` is non-finite or non-positive.
+   */
+  static double thinInterfaceConstant(
+      double alpha_ratio,
+      ThermalInterpolation kind = ThermalInterpolation::Cubic);
+  /**
+   * \brief Thin-interface mobility `L_phi*` that cancels first-order kinetic undercooling.
+   * \verbatim
+   * L_phi* = (T_m * alpha_beta) / (3 * eps^2 * S_L^2 * |C_TI|)
+   * \endverbatim
+   * \param params Model parameters (positive `W`, `kappa`, `alpha_alpha`,
+   *               `alpha_beta`, `melting`, and nonzero `latent`).
+   * \return Calibrated mobility `L_phi*`.
+   * \throws std::invalid_argument If any required parameter is invalid.
+   */
+  static double thinInterfaceMobility(const ThermalPhaseFieldParams& params);
+  /**
+   * \brief Effective sharp-interface kinetic coefficient `beta_eff` for this model.
+   * \return `beta_eff` (zero when `L_phi == thinInterfaceMobility(params())`).
+   * \throws std::invalid_argument If `L_phi <= 0`, `eps <= 0`, `latent == 0`,
+   *         or either diffusivity is non-positive.
+   */
+  double effectiveKineticCoeff() const;
   /**
    * \brief alpha(phi), the conductivity in force.
    * \param phi The order parameter.
@@ -215,6 +298,13 @@ class ThermalPhaseField : public Model {
    * \return The second derivative.
    */
   static double interpolationDoublePrime(double phi);
+  /**
+   * \brief Evaluate the second derivative `h''(phi)` for `kind`.
+   * \param phi The order parameter.
+   * \param kind Interpolation polynomial (`Cubic` or `Quintic`).
+   * \return Second derivative of the interpolation polynomial.
+   */
+  static double interpolationDoublePrime(double phi, ThermalInterpolation kind);
 
   /**
    * \brief The Helmholtz free energy density f(phi, T).

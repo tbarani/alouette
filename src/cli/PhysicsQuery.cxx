@@ -212,13 +212,14 @@ int describePhysicsMain(int argc, char** argv) {
             "(use an explicit model-name -> config-field-name object)",
             "model.equationSystem in steady_conduction or homogenization "
             "problems (boundary_evolution supports only the 2D "
-            "mixed-boundary FV subset; periodic-on-FV, 3D-on-FV, and "
-            "device-on-FV remain refused)",
-            "outputs.checkpoint or --restart with more than one "
-            "spectral_evolution problem, with any additional field "
-            "writer, or with scheme AdamsBashforthMoulton (P5 state "
-            "checkpoints cover exactly one assembled "
-            "StabilizedSemiImplicit problem)",
+            "mixed-boundary FV subset; periodic-on-FV and 3D-on-FV remain "
+            "refused; device-on-FV is refused except for constant-diffusivity "
+            "lowering with ALOUETTE_WITH_GPU=ON)",
+            "outputs.checkpoint or --restart with an assembled "
+            "equation-system model when the spectral_evolution problem "
+            "count is not exactly one, another problem writes to the "
+            "shared FieldState, or the scheme is not "
+            "StabilizedSemiImplicit, AdamsBashforthMoulton, or ImexBdf2",
             "device execution when the resolved system's execution "
             "capabilities refuse it"}},
           {"boundaryFv",

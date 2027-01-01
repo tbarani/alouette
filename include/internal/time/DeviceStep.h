@@ -8,6 +8,7 @@
 #pragma once
 
 #include "alouette/fft/FieldFft.h"
+#include "alouette/fft/SpectralOperators.h"
 #include "core/ExecSpace.h"
 #include "equations/KernelDescriptors.h"
 #include "models/DeviceThermodynamics.h"
@@ -25,6 +26,17 @@ struct ImexErrorReduction {
   double new_sq{0.0};  ///< Hermitian-weighted sum of |u_high|^2.
   double old_sq{0.0};  ///< Hermitian-weighted sum of |u_old|^2.
   bool finite{true};   ///< True if every updated spectral entry on this rank is finite.
+};
+
+/// Rank-local Hermitian-weighted spectral energy and tail diagnostics.
+struct SpectralTailReduction {
+  double total_sq{0.0};       ///< Hermitian-weighted sum of |uhat|^2.
+  double ac_sq{0.0};          ///< Hermitian-weighted sum of |uhat|^2 for k != 0.
+  double tail_sq{0.0};        ///< Hermitian-weighted sum of |uhat|^2 outside 2/3 band.
+  double cubic_tail_sq{0.0};  ///< Hermitian-weighted sum of |uhat|^2 outside half-band.
+  double nyquist_sq{0.0};     ///< Hermitian-weighted sum of |uhat|^2 on even-grid Nyquist planes.
+  double max_tail_mag{0.0};   ///< Max |uhat| in the top-third tail band.
+  bool finite{true};          ///< True if all local spectral entries are finite.
 };
 
 /// Abstract execution-space spectral operations and cached metadata for the stabilized step.
@@ -278,6 +290,48 @@ class StepOpsBase {
   virtual double gradientSum(const SpectralGrid& grid, const Spectrum& field,
                               double kappa) const = 0;
 
+  /**
+   * \brief Rebuild the cached spectral filter mask for the selected filter policy.
+   * \param grid   Resolved grid with this rank's global origins.
+   * \param filter Filter policy (`None`, `TwoThirds`, or `HalfBand`).
+   */
+  virtual void setFilterMask(const SpectralGrid& grid, SpectralFilter filter) = 0;
+
+  /**
+   * \brief Reduce Hermitian-weighted spectral energy and tail bands on one spectrum.
+   * \param grid  Resolved grid with this rank's global origins.
+   * \param field Resident spectral field matching `k2.shape3()`.
+   * \return Rank-local spectral tail reduction sums and finiteness flag.
+   */
+  virtual SpectralTailReduction spectralTailReduce(
+      const SpectralGrid& grid, const Spectrum& field) const = 0;
+
+  /**
+   * \brief Zero-pad a serial base spectrum into a 2x-padded spectrum in-place on Exec.
+   * \param base_grid Base grid extents.
+   * \param pad_grid  Padded grid extents.
+   * \param src       Base spectral field (rank-1 full box).
+   * \param dst       Padded spectral field (rank-1 full box); overwritten.
+   * \param scale     Normalization factor `N_pad / N_base`.
+   */
+  virtual void prolongSpectrumSerial(const SpectralGrid& base_grid,
+                                     const SpectralGrid& pad_grid,
+                                     const Spectrum& src, Spectrum& dst,
+                                     double scale) const = 0;
+
+  /**
+   * \brief Restrict a 2x-padded serial spectrum back to base modes on Exec.
+   * \param base_grid Base grid extents.
+   * \param pad_grid  Padded grid extents.
+   * \param src       Padded spectral field (rank-1 full box).
+   * \param dst       Base spectral field (rank-1 full box); overwritten.
+   * \param scale     Normalization factor `N_base / N_pad`.
+   */
+  virtual void restrictSpectrumSerial(const SpectralGrid& base_grid,
+                                      const SpectralGrid& pad_grid,
+                                      const Spectrum& src, Spectrum& dst,
+                                      double scale) const = 0;
+
   /// \brief Fence the execution space so asynchronous kernels have completed.
   virtual void fence() const = 0;
 
@@ -355,6 +409,17 @@ class StepOps : public StepOpsBase {
   std::pair<double, bool> sumFinite(const Real& field) const override;
   double gradientSum(const SpectralGrid& grid, const Spectrum& field,
                       double kappa) const override;
+  void setFilterMask(const SpectralGrid& grid, SpectralFilter filter) override;
+  SpectralTailReduction spectralTailReduce(
+      const SpectralGrid& grid, const Spectrum& field) const override;
+  void prolongSpectrumSerial(const SpectralGrid& base_grid,
+                             const SpectralGrid& pad_grid,
+                             const Spectrum& src, Spectrum& dst,
+                             double scale) const override;
+  void restrictSpectrumSerial(const SpectralGrid& base_grid,
+                              const SpectralGrid& pad_grid,
+                              const Spectrum& src, Spectrum& dst,
+                              double scale) const override;
   void fence() const override;
 
  private:

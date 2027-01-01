@@ -56,9 +56,13 @@ finite-volume halos. See [Fourier theory](THEORY_FFT.md) and
 Products formed on the collocation grid create modes above its resolution.
 Those modes can fold back into the retained band. The legacy two-thirds
 truncation/filtering limits this effect; it is **not an alias-free evaluation
-of cubic products**. Use the reported filter policy when comparing runs and
-repeat a sensitive result at finer resolution. A smooth picture is not an
-aliasing check.
+of cubic products**. For cubic products of band-limited inputs, `half_band`
+avoids aliases in the retained band by requiring `4|m| < N` on each axis.
+`padded` instead evaluates products on a doubled grid, retaining more base
+modes at higher memory cost. Neither guarantees exact evaluation of arbitrary
+non-polynomial laws. Compare [filter policies](THEORY_FFT.md#5-dealiasing)
+and repeat sensitive results at finer resolution; a small spectral tail
+cannot rule out aliases already folded into low modes.
 
 For constant mobility, applying `−|k|²` to the transform of `M μ` implements
 `∇·(M∇μ)`. For spatially variable mobility,
@@ -99,8 +103,15 @@ contributions that share the exact same spectral multiplier are grouped before
 transforming:
 
 ```text
-N̂_a(k) = Σ_g M_{a,g}(k) · Filter_{2/3}( FT[ n_{a,g}(u_{bl}) ] ) .
+N̂_a(k) = Σ_g M_{a,g}(k) · R( FT_eval[ n_{a,g}(u_eval) ] )(k) .
 ```
+
+For the default two-thirds rule and the strict half-band rule, `u_eval`
+is the filtered state on the base grid and `R` applies the same mask to
+the product. With `none`, neither step filters. With `padded`, `u_eval`
+is interpolated onto the doubled grid without even-grid Nyquist planes;
+`R` restricts the result to the corresponding base modes and rescales
+the transform for the change in grid size.
 
 - **Closed Allen–Cahn recipe:** `L_φ κ Δφ − L_φ ∂f/∂φ` lowers to diagonal
   implicit `−(L_φ κ / C)|k|²` plus one identity group (`M = 1`).
@@ -109,7 +120,7 @@ N̂_a(k) = Σ_g M_{a,g}(k) · Filter_{2/3}( FT[ n_{a,g}(u_{bl}) ] ) .
   (`M = −(M_mob / C)|k|²`).
 - **Driven Cahn–Hilliard:** appending a local reaction/production term
   `+r(c, T)` adds a separate identity group (`M = 1`) rather than placing `r`
-  inside the `−M |k|²` multiplier. Thus `r` shifts the mean composition
+  inside the `−M |k|²` multiplier. In one SSI update, `r` shifts the mean composition
   according to `Δ⟨c⟩ = h ⟨r_filtered⟩ / (1 + h S)` instead of being annulled at
   `k = 0`. Compatible reactions sharing the same multiplier share a single
   forward FFT.
@@ -177,8 +188,10 @@ scheme uses multistep explicit-source history but backward Euler for the
 linear part; the checked scheme is first order. A change to the effective
 inner timestep resets that history; direct solver checkpoints and assembled
 `FieldState` v2 checkpoints (`alouette_field_state` `format_version = 2`)
-persist and restore exact ABM history for matching inner timesteps (mismatched
-`dt` or legacy non-assembled `FieldState` ABM checkpoints are refused).
+persist and restore exact ABM history for matching inner timesteps. A direct
+restart with changed `dt` or substeps requires explicit permission both to
+change the timestep and to reset history. Non-assembled models use direct
+checkpoints, not `FieldState`.
 
 The optional **variable-step stabilized IMEX-BDF2** scheme (`ImexBdf2`)
 achieves global second-order accuracy for both constant and variable timesteps
@@ -188,9 +201,12 @@ stabilization difference. Each update evaluates a zero-extra-FFT embedded
 first-order SSI error estimate via spectral Parseval sums to drive the
 collective PI controller (`AdaptiveTimeController` and `AdaptiveCoupling`).
 Direct checkpoints (`Checkpoint` v5) and assembled `FieldState` v2 checkpoints
-save the two real-space history slots (`u_prev`, `N_prev`) and preserve
-multistep history across variable-`dt` restarts (`allow_timestep_change=true`,
-without resetting history).
+save the two real-space history slots (`u_prev`, `N_prev`) and previous
+inner step size. For direct restarts, `allow_timestep_change=true` permits
+changing `dt` without discarding IMEX-BDF2 history. If the next step ratio
+exceeds `maxStepRatio`, the solver uses ARS(2,2,2) again. Changing the
+dealiasing policy during a run discards history for both multistep schemes:
+the stored explicit terms were evaluated with the old policy.
 
 An outer step of size `dt` with `n` substeps uses an inner step `dt/n`.
 Compare discretizations at the **same physical final time**, not the same
@@ -261,7 +277,7 @@ instances over a shared `FieldState` and record a `SolveReport` containing
 attempts). Reductions guard against `NaN`/`Inf` residuals and field norms, and
 rank-local exceptions propagate collectively before rollback. Each coupled step
 is transactional via `beginTrial()`, `update()`, and `revert()`: on failure or
-non-convergence, accepted fields, solver/ABM history, homogenization tensor
+non-convergence, accepted fields, multistep history, homogenization tensor
 state, and `Problem::lastReport()` are restored before returning control.
 
 ## 7. Periodic homogenization and property mapping

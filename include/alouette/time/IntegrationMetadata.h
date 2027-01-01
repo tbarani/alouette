@@ -16,7 +16,7 @@ struct IntegrationMetadata {
   static constexpr int kCurrentVersion = 1;  ///< Implemented integration schema.
   int version{0};  ///< Schema version; this build supports zero or one.
   std::string scheme;  ///< stabilized_semi_implicit, adams_bashforth_moulton, or imex_bdf2.
-  std::string filter;  ///< legacy_two_thirds_v1 or none.
+  std::string filter;  ///< legacy_two_thirds_v1, half_band_v1, padded_2x_v1, or none.
   double dt{0.0};  ///< Configured outer step; not a record of past advance() calls.
   int substeps{0};  ///< Configured inner updates per outer step.
   int predictor_order{0};  ///< AB order, or zero for the single-step scheme.

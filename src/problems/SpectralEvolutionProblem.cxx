@@ -310,7 +310,21 @@ void SpectralEvolutionProblem::ensureSolver(double initial_dt) {
   if (params.contains("substeps")) {
     next->setSubsteps(params.get<int>("substeps"));
   }
-  if (params.contains("dealiasing")) {
+  const bool has_bool_dealias = params.contains("dealiasing");
+  const bool has_policy_dealias = params.contains("dealiasingPolicy");
+  if (has_bool_dealias && has_policy_dealias) {
+    const bool flag = params.get<bool>("dealiasing");
+    const auto policy = StabilizedSemiImplicit::parseDealiasingPolicy(
+        params.get<std::string>("dealiasingPolicy"));
+    if (flag != (policy != DealiasingPolicy::None)) {
+      throw std::invalid_argument(
+          "SpectralEvolutionProblem: conflicting 'dealiasing' and 'dealiasingPolicy'");
+    }
+    next->setDealiasingPolicy(policy);
+  } else if (has_policy_dealias) {
+    next->setDealiasingPolicy(StabilizedSemiImplicit::parseDealiasingPolicy(
+        params.get<std::string>("dealiasingPolicy")));
+  } else if (has_bool_dealias) {
     next->setDealiasing(params.get<bool>("dealiasing"));
   }
   solver_ = std::move(next);
@@ -660,6 +674,11 @@ std::string SpectralEvolutionProblem::checkpointIdentity() const {
   result["fft"] = solver_->fftKind() == FftKind::R2C ? "r2c" : "c2c";
   result["substeps"] = solver_->substeps();
   result["dealiasing"] = solver_->dealiasing();
+  if (solver_->dealiasingPolicy() == DealiasingPolicy::HalfBand ||
+      solver_->dealiasingPolicy() == DealiasingPolicy::Padded) {
+    result["dealiasingPolicy"] =
+        StabilizedSemiImplicit::dealiasingPolicyName(solver_->dealiasingPolicy());
+  }
   if (const auto* abm =
           dynamic_cast<const AdamsBashforthMoulton*>(solver_.get())) {
     result["equationProblemVersion"] = 2;
