@@ -1499,9 +1499,6 @@ void runHostDeviceSubtest(const fs::path& dir, const std::string& json_path,
     }
   }
 
-  // FieldState SSI H<->D and FieldState ABM explicit refusal on Device.
-  checkFieldStateAbmRefusal(grid, kDt, alouette::ExecutionKind::Device,
-                            (dir / "fs_abm_dev.h5").string(), comm);
   auto [ref_p, ref_s] = makeFieldStateProblem(
       grid, kDt, alouette::ExecutionKind::Host, false, comm);
   double t_ref = 0.0;
@@ -1541,6 +1538,11 @@ void runHostDeviceSubtest(const fs::path& dir, const std::string& json_path,
                "fieldstate_ssi " + dir_label + " diverged", comm);
     rows.push_back({"fieldstate_ssi", dir_label, linf, linf, true});
   }
+
+  // FieldState ABM identity-mismatch refusal, legacy refusal, and Device round-trip.
+  checkFieldStateAbmRefusal(grid, kDt, alouette::ExecutionKind::Device,
+                            (dir / "fieldstate_ssi_device_to_host.h5").string(),
+                            comm);
 
   if (!json_path.empty()) {
     std::ofstream out(json_path);
