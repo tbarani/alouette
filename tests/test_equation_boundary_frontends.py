@@ -425,7 +425,7 @@ def check_python():
     plan_doc = json.loads(p_sys.planJson())
     assert plan_doc["formulation"] == "boundary_fv_plan_v1"
     assert p_sys.execution.host_supported is True
-    gpu_compiled = bool(al.buildInfo().get("deviceCompiled", False))
+    gpu_compiled = bool(al.deviceCapabilities().get("compiled", False))
     assert p_sys.execution.device_supported is gpu_compiled
     assert math.isclose(p_sys.mass_scale, 2.5, abs_tol=1e-15)
     assert math.isclose(p_sys.constant_diffusivity, 0.4, abs_tol=1e-15)
@@ -476,6 +476,7 @@ def check_python():
         if gpu_compiled:
             dev_prob = al.assembleBoundaryFv(sys_b, bgrid, bcs, execution="device")
             assert dev_prob.execution() == "device"
+            del dev_prob
         else:
             _expect_raises(
                 ValueError,
