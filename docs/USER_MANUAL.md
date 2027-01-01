@@ -411,11 +411,14 @@ not accepted for runtime equations. `outputs.vti.initial: true` adds a
 snapshot at the starting time without consuming a periodic output slot.
 
 Equation checkpoints require one spectral problem using
-`StabilizedSemiImplicit` and no other field writer. They store the evolved
-fields, history and problem identity. On restart, **input fields come from
-the new configuration**, not the checkpoint. A changed equation or mapping
-is rejected before replacing the evolved state. Dry-run validates the
-checkpoint configuration but does not open a restart file.
+`StabilizedSemiImplicit` (`equationProblemVersion: 1`) or
+`AdamsBashforthMoulton` (`equationProblemVersion: 2`, persisting
+`abm_history` under `alouette_field_state` format v2) and no other field
+writer. They store the evolved fields, history and problem identity. On
+restart, **input fields come from the new configuration**, not the checkpoint,
+and on ABM restart the inner timestep `dt` must match the checkpointed history.
+A changed equation or mapping is rejected before replacing the evolved state.
+Dry-run validates the checkpoint configuration but does not open a restart file.
 
 `cahn_hilliard` expands into RHS contributions, **not** an additional time
 derivative. The symmetric double well is `scale × (c²−1)²/4`. A separate
@@ -518,7 +521,7 @@ The published capability table (source of truth:
 | Constant reaction/source `+Q` | supported | Constant expressions (and constant derived values) mapped un-normalized to `setReaction(ConstantCoefficient(Q))` |
 | Prescribed source `Coefficient` | supported | Opt-in C++ assembly option added to any constant reaction |
 | Explicit boundary conditions | supported | Declare each face exactly once, with matching kinds per axis: `Insulated` or constant `Dirichlet`. `SteadyConductionProblem` stays distinct |
-| Execution & residency | host-only | `FVOperator2D`/PCG run on Host slabs; Device execution and Device-resident `FieldState` are refused without silent staging |
+| Execution & residency | host-only | Host-only C++ diffusivity callbacks (`setDiffusivityFn`) and lowered lagged target-state expressions run on Host slabs; constant-diffusivity FV evolution supports resident Device execution when built with `ALOUETTE_WITH_GPU=ON` |
 | State-dependent reaction `r(u)` | refused | Not representable by `BoundaryEvolutionProblem::setReaction(Coefficient)` |
 | Frozen inputs / multi-field coupling | refused | `setDiffusivityFn` takes only the scalar target value; extra read names do not supply a general coupled evaluator |
 | Biharmonic / Cahn-Hilliard / Allen-Cahn / GP | refused | Fourth-order, scaled-Laplacian, bulk-derivative, and grand-potential operators are outside the 2D FV subset |
@@ -526,15 +529,17 @@ The published capability table (source of truth:
 | 3D / periodic domain | refused | `BoundaryGrid` is strictly 2D non-periodic Cartesian |
 | Finite-element / SLOTH FE routing | out-of-scope | Alouette is not an FE solver; SLOTH must not route FE problems through this 2D FV backend |
 
-**Transfer boundary and scope.** For `boundary_evolution` with
-`model.equationSystem`, `FVOperator2D` and PCG operate on Host slabs.
-This route rejects `device` execution and Device-resident fields. Direct
-`boundary_evolution` also rejects Device execution (`device` or `cuda`).
-Copying fields through Host buffers does not constitute a Device solve.
-`steady_conduction` (`SteadyConductionProblem`) has a separate Device solver
-in GPU builds, with Host staging for inputs and results. Alouette is
-**not** a finite-element solver, and SLOTH must **not** route finite-element
-problems through this 2D FV backend.
+**Transfer boundary and scope.** `boundary_evolution` supports resident Host
+and Device execution (`ALOUETTE_WITH_GPU=ON`, requiring Device-resident
+`FieldState` with zero silent Host staging) for constant diffusivity (both
+direct and `model.equationSystem` lowering) and direct portable 1-var
+`setDiffusivityExpr(ScalarExpr)` `D(u^n)`. Host-only `setDiffusivityFn`
+callbacks and lowered lagged target-state `D(u^n)` remain Host-only and refuse
+Device execution (`device` or `cuda`). Copying fields through Host buffers does
+not constitute a Device solve. `steady_conduction` (`SteadyConductionProblem`)
+has a separate Device solver in GPU builds, with Host staging for inputs and
+results. Alouette is **not** a finite-element solver, and SLOTH must **not**
+route finite-element problems through this 2D FV backend.
 
 In `alouette run`, pair `domain.kind: "boundary_2d"` with a
 `boundary_evolution` problem supplying `model.equationSystem` (instead of
@@ -606,8 +611,9 @@ current test suite (CPU-only: `eq.host_{2d,3d}_qualification`; GPU builds:
 |---|---|---|
 | Spectral runtime operators (`self_diffusion`, `biharmonic`, `reaction`, `scaled_laplacian`, `bulk_derivative`, `scaled_laplacian_bulk_derivative`, `transport`, `derived` expressions & laws, `allen_cahn`, `cahn_hilliard`, `double_well_zero_one`, `symmetric_double_well`, `multi_phase_barrier`) | Host + Device (portable Kokkos) | Resident warmed steps |
 | Spectral C++/Python recipes (`thermalPhaseField`, constant/variable/multi-OP `grandPotential`) | Host + Device (portable Kokkos) | Warmed steps are resident. Assembled C++ models can evaluate `derivedField` on Device. Python stages the input fields on Host and returns an owned NumPy array. |
-| 2D mixed-boundary FV lowering (`lowerBoundaryFv` / `assembleBoundaryFv`, `boundary_evolution`) | Host-only | Device execution and Device-resident `FieldState` are refused without silent staging |
-| Direct `boundary_evolution` without equation lowering | Host computation | Can stage fields through Host buffers |
+| 2D mixed-boundary FV lowering (`lowerBoundaryFv` / `assembleBoundaryFv`, `boundary_evolution`) | Host + resident Device for constant diffusivity (`ALOUETTE_WITH_GPU=ON`); Host-only for lowered lagged target-state `D(u^n)` | Device execution requires Device-resident `FieldState` (zero silent Host staging). Host-only `std::function` callbacks are refused on Device. |
+| Direct `boundary_evolution` without equation lowering | Host + resident Device (`ALOUETTE_WITH_GPU=ON`) | Supports constant, `Coefficient`, and portable 1-var `setDiffusivityExpr(ScalarExpr)` on Device with zero bulk H2D/D2H transfers on warmed steps; `setDiffusivityFn` and Host `FieldState` are refused on Device. |
+| 3D Cartesian FV prototype (`BoundaryGrid3D`, `FVOperator3D`) | Host-only constant-coefficient prototype (P5.4) | Six faces, non-wrapping z-slab MPI (`size <= nz`, `local_nz == 1` supported), steady all-Insulated null-space refusal. Transforms, variable coefficients, CLI/Python frontends, and Device support are deferred pending design review ([THEORY_ALOUETTE.md](THEORY_ALOUETTE.md#5-mixed-boundary-heat-conduction)). |
 | `steady_conduction` (`SteadyConductionProblem`) | Host or Device | Device solve uses Host staging; not an end-to-end Device-resident path |
 | Legacy arbitrary Host callbacks and MFront/MGIS (`materials/`) | Host-only | Explicit exemption; MGIS requires `ALOUETTE_WITH_MGIS=ON` |
 
@@ -617,7 +623,9 @@ current test suite (CPU-only: `eq.host_{2d,3d}_qualification`; GPU builds:
 |---|---|---|
 | FFT kind × integrator | `R2C` (default) and `C2C` × `StabilizedSemiImplicit` (SSI) and `AdamsBashforthMoulton` (ABM), including repeated correctors and ABM prescribed-source caching | — |
 | Direct solver HDF5 checkpoints (`saveCheckpoint` / `loadCheckpoint`) | Host↔Host, Device↔Device, and Host↔Device for SSI and ABM (history preserved) | Incompatible model/options are refused transactionally |
-| Problem `FieldState` checkpoints (`SpectralEvolutionProblem::saveStateCheckpoint` / `loadStateCheckpoint`) | Assembled SSI across Host↔Host, Device↔Device, and Host↔Device | Exact ABM `FieldState` continuation is explicitly refused |
+| Problem `FieldState` checkpoints (`SpectralEvolutionProblem::saveStateCheckpoint` / `loadStateCheckpoint`) | Assembled SSI (`equationProblemVersion: 1`) and exact assembled ABM (`equationProblemVersion: 2`, `alouette_field_state` format v2 with `abm_history`) across Host↔Host, Device↔Device, and Host↔Device | Legacy (non-assembled) models remain refused on `FieldState` checkpoints and must use direct `Solver::saveCheckpoint` / `loadCheckpoint`; active trials, stripped history, mismatched orders/dt/substeps, and non-finite payloads are refused before mutation |
+| `FieldState` HDF5 (`saveFieldStateH5` / `loadFieldStateH5`) | Writes `alouette_field_state` v2 (`cell_centered`, global origins, optional `abm_history`); reads v1 and v2 transactionally | Validates geometry, centering, origins, schema version (`1` or `2`), dataset shapes, and finiteness of all staged buffers before commit |
+| `HomogenizationProblem` cadence restart | `stepCount()` / `setStepCount()` let callers persist and restore the accepted cadence counter via checkpoint `metrics` | Negative values or calls during an active trial are refused |
 | Energy policy (`lyapunov()`) | Supported when an energy law is attached (`Dissipation` or `Diagnostic`) | Refused when `EnergyPolicy::None` (e.g., heat or reaction–diffusion) |
 
 **Build, execution, transport & transfer boundaries**
@@ -646,11 +654,18 @@ current test suite (CPU-only: `eq.host_{2d,3d}_qualification`; GPU builds:
   and `FieldState` (named two-state `current`/`previous` storage with
   `update()`, `revert()`, and collective `checkFinite()`).
 - **Problems & coupling (`include/alouette/problems/`):** `Problem` defines
-  `reads()`, `writes()`, `initialize()`, `solve()`, `update()`, and `revert()`.
-  Concrete problems are `SpectralEvolutionProblem`, `BoundaryEvolutionProblem`,
+  `reads()`, `writes()`, `initialize()`, `beginTrial()`, `solve()`, `update()`,
+  and `revert()` (with default `last_report_` snapshot/restore on rollback).
+  `SolveReport` records `converged`, `iterations`, `residual`, `tolerance`,
+  `failing_problem`, and `metrics`. Concrete problems are
+  `SpectralEvolutionProblem`, `BoundaryEvolutionProblem`,
   `SteadyConductionProblem`, and `HomogenizationProblem`.
-  `StaggeredCoupling` and `PicardCoupling` execute problems transactionally
-  with collective failure rollback.
+  `StaggeredCoupling` and `PicardCoupling` expose `lastReport()` (updated on
+  both accepted and rejected/thrown attempts), guard against non-finite
+  residuals/norms, execute problems transactionally with collective failure
+  rollback (restoring accepted fields, solver/ABM history, tensor state, and
+  `Problem::lastReport()`), and refuse non-convergence inside `alouette run`
+  (recording `coupling.lastReport` in `runManifest.json` on completed runs).
 - **Post-processing & persistence:** `VtiPostProcessing`,
   `CheckpointPostProcessing` (backed by `saveFieldStateH5` /
   `loadFieldStateH5`), `CsvDiagnosticsPostProcessing`, and
@@ -683,6 +698,9 @@ alouetteCodegenPhysics(custom_ch_plugin physics/custom_ch.json PLUGIN)
 
 The composable Python workflow uses `with alouette.session():` to manage
 runtime lifetime cleanly alongside `Grid`, `FieldState`,
-`SpectralEvolutionProblem`, `HomogenizationProblem`, `StaggeredCoupling`, and
-the `mechanics` bindings (see
-`examples/16_composable_multiphysics/composable_multiphysics.py`).
+`SpectralEvolutionProblem`, `HomogenizationProblem`, `StaggeredCoupling`,
+`PicardCoupling` (including `SolveReport.tolerance`,
+`SolveReport.failing_problem`, and `lastReport()`), and the
+`mechanics` bindings (see
+`examples/16_composable_multiphysics/composable_multiphysics.py` and
+`examples/18_coupling_diagnostics_rollback/coupling_diagnostics_rollback.py`).

@@ -22,7 +22,9 @@ core
   slab indexing, `host(i,j)` throws on 3D), `SpectralGrid` (extents, signed
   wave-number tables, offsets), `Anderson` (AA(5), global reductions),
   `Collective.h` (`collectiveFailure`: rank-local refusals are coordinated
-  before the next collective, never thrown locally; a local throw deadlocks).
+  before the next collective, never thrown locally; a local throw deadlocks),
+  and the Host constant-coefficient 3D Cartesian FV prototype
+  (`BoundaryGrid3D`, `FVOperator3D`).
 - `fft/`: `FftBackend` (backend-free interface: inbox/outbox boxes, real-in
   `forward`, `inverse` with the global 1/N, `halfAxis()`), `HeffteBackendC2C`
   and `HeffteBackendR2C` (default; see `THEORY_FFT.md`). The plan object must be
@@ -38,10 +40,13 @@ core
   `MaterialLaw`, and `ComposedModel`.
 - `equations/` and `assembly/`: declarative runtime `EquationSystem`,
   multi-group lowering, backend assembly over spectral evolution, and
-  `BoundaryFvLowering` for the Host-only 2D mixed-boundary FV scalar subset.
+  `BoundaryFvLowering` for the 2D mixed-boundary FV scalar subset (Host +
+  resident Device under `ALOUETTE_WITH_GPU=ON` for constant diffusivity;
+  Host-only for lowered lagged target-state `D(u^n)`).
 - `thermal/`: separate 2D Cartesian mixed-boundary finite-volume conduction
-  (`BoundaryGrid`, `BoundaryConduction`); does not use periodic Fourier
-  differentiation.
+  (`BoundaryGrid`, `BoundaryConduction`) and portable Host/Device 2D transient
+  FV evolution (`DeviceFVEvolution2D`, `FVEvolution2D<Exec>`); does not use
+  periodic Fourier differentiation.
 - `homogenization/`: `thermal/` (M4), `mechanics/` (M5), `composite/` (M6,
   depends on core+fft only). `materials/` (MGIS adapter) compiles only under
   `ALOUETTE_WITH_MGIS=ON` (OFF means nothing; recorded so nobody flips it).
@@ -53,8 +58,11 @@ core
 - `problems/`: composable `Problem` interface (`SpectralEvolutionProblem`,
   `BoundaryEvolutionProblem`, `SteadyConductionProblem`,
   `HomogenizationProblem`), `BoundaryAssembly` (`assembleBoundaryFv`),
-  transactional `StaggeredCoupling`/`PicardCoupling`, and `PostProcessing`
-  adapters.
+  transactional `StaggeredCoupling`/`PicardCoupling` (`SolveReport` with
+  `tolerance` and `failing_problem`, `CouplingBase::lastReport()`,
+  `beginTrial()`/`update()`/`revert()` rollback), `PostProcessing` adapters
+  (`alouette_field_state` format v2 with exact assembled ABM history and v1
+  read compatibility), and `HomogenizationProblem::stepCount()`/`setStepCount()`.
 - CUDA paths are opt-in and use typed device storage, device kernels and FFT
   plans. Periodic and mixed-boundary paths have separate operator assembly
   and qualification records. See [GPU support and evidence](README.md#current-scope-and-evidence).
@@ -70,7 +78,10 @@ core
   SLOTH couples directly in-process (it links `alouette::core`); the former
   `coupling/` C ABI v2 and the `offline/` batch program are retired.
 
-For the periodic solver, 2D uses `Nz = 1`. The mixed-boundary grid is 2D only.
+For the periodic solver, 2D uses `Nz = 1`. The full mixed-boundary solver is
+2D (`BoundaryGrid`), alongside the Host constant-coefficient 3D FV prototype
+(`BoundaryGrid3D`, `FVOperator3D`) whose transforms, variable coefficients,
+frontends, and Device path are deferred.
 
 ## 2. File and license conventions (enforced before any commit)
 
