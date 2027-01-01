@@ -7,10 +7,10 @@
  * \author Tommaso Barani
  */
 
-#include "Arguments.h"
-#include "CliCommon.h"
-#include "PeriodicRunner.h"
-#include "../core/MpiComm.h"
+#include "cli/Arguments.h"
+#include "cli/CliCommon.h"
+#include "cli/PeriodicRunner.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

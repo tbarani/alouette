@@ -11,7 +11,7 @@
 #include "alouette/core/Collective.h"
 #include "alouette/core/FVOperator2D.h"
 #ifdef ALOUETTE_HAVE_GPU
-#include "../thermal/DeviceFVEvolution2D.h"
+#include "thermal/DeviceFVEvolution2D.h"
 #endif
 
 #include <cmath>

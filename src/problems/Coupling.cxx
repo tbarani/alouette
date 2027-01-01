@@ -7,9 +7,9 @@
  */
 #include "alouette/problems/Coupling.h"
 
-#include "../core/FieldOps.h"
-#include "../core/MpiComm.h"
-#include "StateFieldPreflight.h"
+#include "core/FieldOps.h"
+#include "core/MpiComm.h"
+#include "problems/StateFieldPreflight.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Field.h"
 #include "alouette/problems/BoundaryEvolutionProblem.h"

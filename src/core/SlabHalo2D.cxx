@@ -7,7 +7,7 @@
  */
 #include "alouette/core/SlabHalo2D.h"
 
-#include "MpiComm.h"
+#include "core/MpiComm.h"
 
 #include <algorithm>
 #include <limits>

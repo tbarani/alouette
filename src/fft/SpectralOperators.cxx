@@ -7,7 +7,7 @@
  */
 #include "alouette/fft/SpectralOperators.h"
 
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 
 #include <mpi.h>

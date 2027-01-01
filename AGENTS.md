@@ -41,9 +41,11 @@ core
  └── (above) ── time <-> io ── problems ── cli ── python
 ```
 
-- **Layout:** Public headers in `include/alouette/...` (`.h`, `.tpp`), sources
-  in `src/...` (`.cxx`). Zero `.cpp`/`.hpp` files (`git ls-files '*.cpp' '*.hpp'`
-  must stay empty).
+- **Layout:** Public headers in `include/alouette/...` (`.h`, `.tpp`),
+  internal/private headers in `include/internal/...` (`.h`, `.tpp`), sources in
+  `src/...` (`.cxx`). **Never put `.h` or `.tpp` files in `src/`**
+  (`git ls-files 'src/*.h' 'src/**/*.h' 'src/**/*.tpp'` and
+  `git ls-files '*.cpp' '*.hpp'` must stay empty).
 - **Leaves & vendor isolation:** No `pybind11.h` outside `src/python/`;
   `python/` never includes `HeffteBackend.h`. Vendor GPU APIs (CUDA/HIP/SYCL,
   cuFFT/rocFFT/oneMKL) stay `PRIVATE` inside `src/core/DeviceRuntime.cxx`,

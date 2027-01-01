@@ -7,7 +7,7 @@
  */
 #include "alouette/core/BoundaryGrid3D.h"
 
-#include "MpiComm.h"
+#include "core/MpiComm.h"
 #include "alouette/core/BoundaryGrid.h"
 
 #include <mpi.h>

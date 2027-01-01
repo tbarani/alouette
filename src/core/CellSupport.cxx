@@ -7,7 +7,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/CellSupport.h"
-#include "MpiComm.h"
+#include "core/MpiComm.h"
 
 #include <mpi.h>
 

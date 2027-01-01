@@ -5,8 +5,8 @@
  * \brief Shared subcommand lookup, help detection, and rank-0 error reporting.
  * \author Tommaso Barani
  */
-#include "CliCommon.h"
-#include "../core/MpiComm.h"
+#include "cli/CliCommon.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Runtime.h"
 
 #include <mpi.h>

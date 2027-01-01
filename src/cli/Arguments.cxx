@@ -5,7 +5,7 @@
  * \brief Strict range-checked CLI values with named-option errors.
  * \author Tommaso Barani
  */
-#include "Arguments.h"
+#include "cli/Arguments.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 

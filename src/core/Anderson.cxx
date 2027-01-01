@@ -7,10 +7,10 @@
  */
 #include "alouette/core/Anderson.h"
 #include "alouette/core/Collective.h"
-#include "ExecSpace.h"
-#include "FieldAccess.h"
-#include "FieldOps.h"
-#include "MpiComm.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/FieldOps.h"
+#include "core/MpiComm.h"
 
 #include <mpi.h>
 

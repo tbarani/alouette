@@ -7,7 +7,7 @@
  */
 #pragma once
 
-#include "../core/ExecSpace.h"
+#include "core/ExecSpace.h"
 
 #include <memory>
 

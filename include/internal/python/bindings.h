@@ -8,7 +8,7 @@
 #pragma once
 
 #include "alouette/core/Runtime.h"
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/models/Model.h"
 #include "alouette/time/StabilizedSemiImplicit.h"

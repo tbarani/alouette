@@ -5,12 +5,12 @@
  * \brief Portable Kokkos PCG with volume-weighted true-residual acceptance.
  * \author Tommaso Barani
  */
-#include "DeviceBoundaryConduction.h"
+#include "thermal/DeviceBoundaryConduction.h"
 #include "alouette/core/Collective.h"
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
-#include "../core/FieldOps.h"
-#include "../core/MpiComm.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/FieldOps.h"
+#include "core/MpiComm.h"
 
 #include <algorithm>
 #include <array>

@@ -12,7 +12,7 @@
 #include "alouette/io/png.h"
 #include "alouette/io/voxel.h"
 
-#include "bindings.h"
+#include "python/bindings.h"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>

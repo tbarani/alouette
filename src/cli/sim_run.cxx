@@ -6,13 +6,13 @@
  * \author Tommaso Barani
  */
 
-#include "sim_run.h"
+#include "cli/sim_run.h"
 
-#include "../core/MpiComm.h"
-#include "CliCommon.h"
-#include "PeriodicRunner.h"
-#include "SimRunConfig.h"
-#include "SimRunProblems.h"
+#include "core/MpiComm.h"
+#include "cli/CliCommon.h"
+#include "cli/PeriodicRunner.h"
+#include "cli/SimRunConfig.h"
+#include "cli/SimRunProblems.h"
 #include "alouette/core/BuildInfo.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Execution.h"

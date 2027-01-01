@@ -7,7 +7,7 @@
  */
 #include "alouette/problems/HomogenizationProblem.h"
 
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/homogenization/composite/LaminateLaw.h"

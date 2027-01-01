@@ -7,8 +7,8 @@
  */
 #include "alouette/io/xdmf.h"
 
-#include "../core/Hdf5Support.h"
-#include "../core/MpiComm.h"
+#include "core/Hdf5Support.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 #include "alouette/io/Output.h"
 

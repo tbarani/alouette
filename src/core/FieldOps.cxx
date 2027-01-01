@@ -5,8 +5,8 @@
  * \brief Portable Kokkos field kernels across Host and Device execution spaces.
  * \author Tommaso Barani
  */
-#include "FieldOps.h"
-#include "FieldAccess.h"
+#include "core/FieldOps.h"
+#include "core/FieldAccess.h"
 
 #include <stdexcept>
 

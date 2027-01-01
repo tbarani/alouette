@@ -5,11 +5,11 @@
  * \brief Portable Kokkos resident 2D mixed-boundary FV evolution implementation.
  * \author Tommaso Barani
  */
-#include "DeviceFVEvolution2D.h"
+#include "thermal/DeviceFVEvolution2D.h"
 
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
-#include "../core/MpiComm.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 
 #include <mpi.h>

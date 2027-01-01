@@ -44,7 +44,7 @@ add_dependencies(alouette_2a alouette_core)
 # scripts/bench_host_fft_backend.sh, which runs it from two build trees and
 # collates the medians. Needs the private src/ headers.
 add_executable(bench_host_fft bench_host_fft.cxx)
-target_include_directories(bench_host_fft PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_include_directories(bench_host_fft PRIVATE ${PROJECT_SOURCE_DIR}/include/internal)
 target_link_libraries(bench_host_fft PRIVATE alouette_core)
 add_dependencies(bench_host_fft alouette_core)
 

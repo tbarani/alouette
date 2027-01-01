@@ -6,15 +6,15 @@
  * \author Tommaso Barani
  */
 
-#include "Arguments.h"
-#include "CliCommon.h"
-#include "PeriodicRunner.h"
-#include "sim_run.h"
+#include "cli/Arguments.h"
+#include "cli/CliCommon.h"
+#include "cli/PeriodicRunner.h"
+#include "cli/sim_run.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/BuildInfo.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/Output.h"
 #include "alouette/io/vti.h"

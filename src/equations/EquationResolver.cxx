@@ -8,9 +8,9 @@
 
 #include "alouette/equations/EquationSystem.h"
 
-#include "../core/ScalarExprIdentifiers.h"
-#include "EquationNaming.h"
-#include "KernelDescriptors.h"
+#include "core/ScalarExprIdentifiers.h"
+#include "equations/EquationNaming.h"
+#include "equations/KernelDescriptors.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/models/PhysicsIdentity.h"
 

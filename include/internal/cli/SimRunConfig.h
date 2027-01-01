@@ -7,7 +7,7 @@
  */
 #pragma once
 
-#include "Arguments.h"
+#include "cli/Arguments.h"
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Coefficient.h"
 #include "alouette/core/Execution.h"

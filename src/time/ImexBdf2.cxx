@@ -7,8 +7,8 @@
  */
 #include "alouette/time/ImexBdf2.h"
 
-#include "DeviceStep.h"
-#include "../core/MpiComm.h"
+#include "time/DeviceStep.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 
 #include <mpi.h>

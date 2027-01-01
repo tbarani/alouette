@@ -7,8 +7,8 @@
  */
 #include "alouette/time/AdaptiveTimeController.h"
 
-#include "../core/FieldOps.h"
-#include "../core/MpiComm.h"
+#include "core/FieldOps.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 #include "alouette/time/ImexBdf2.h"
 

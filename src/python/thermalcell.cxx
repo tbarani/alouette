@@ -14,8 +14,8 @@
 #include "alouette/homogenization/thermal/GreenOperator.h"
 #include "alouette/homogenization/thermal/ThermalCell.h"
 
-#include "bindings.h"
-#include "../core/MpiComm.h"
+#include "python/bindings.h"
+#include "core/MpiComm.h"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>

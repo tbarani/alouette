@@ -7,9 +7,9 @@
  */
 #pragma once
 
-#include "DeviceThermodynamics.h"
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
+#include "models/DeviceThermodynamics.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
 #include "alouette/core/SpectralGrid.h"
 
 #include <stdexcept>

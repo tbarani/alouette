@@ -5,10 +5,10 @@
  * \brief Shared periodic CLI implementation for FFT selection, JSON reading, and stepping.
  * \author Tommaso Barani
  */
-#include "PeriodicRunner.h"
-#include "Arguments.h"
-#include "../core/MpiComm.h"
-#include "../core/StrictJson.h"
+#include "cli/PeriodicRunner.h"
+#include "cli/Arguments.h"
+#include "core/MpiComm.h"
+#include "core/StrictJson.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 

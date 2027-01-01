@@ -7,9 +7,9 @@
  */
 #include "alouette/physics/ComposedModel.h"
 
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
-#include "../core/ScalarExprIdentifiers.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/ScalarExprIdentifiers.h"
 #include "alouette/core/ScalarExpr.h"
 #include "alouette/models/PhysicsIdentity.h"
 

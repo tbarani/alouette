@@ -7,7 +7,7 @@
  */
 #pragma once
 
-#include "../core/FieldAccess.h"
+#include "core/FieldAccess.h"
 
 namespace alouette::detail {
 

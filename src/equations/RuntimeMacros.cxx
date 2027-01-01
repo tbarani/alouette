@@ -6,9 +6,9 @@
  * \author Tommaso Barani
  */
 
-#include "RuntimeMacros.h"
+#include "equations/RuntimeMacros.h"
 
-#include "../core/ScalarExprIdentifiers.h"
+#include "core/ScalarExprIdentifiers.h"
 #include "alouette/equations/EquationSystem.h"
 #include "alouette/equations/Runtime.h"
 

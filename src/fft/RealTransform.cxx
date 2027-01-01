@@ -19,10 +19,10 @@
 #include <string>
 
 #if defined(ALOUETTE_HOST_FFT_FFTW)
-#include "FftwLock.h"
+#include "fft/FftwLock.h"
 #include <fftw3.h>
 #elif defined(ALOUETTE_HOST_FFT_POCKETFFT)
-#include "third_party/pocketfft/pocketfft_hdronly.h"
+#include "fft/third_party/pocketfft/pocketfft_hdronly.h"
 #else
 #error "RealTransform.cxx: define ALOUETTE_HOST_FFT_FFTW or ALOUETTE_HOST_FFT_POCKETFFT (CMake sets one from ALOUETTE_HOST_FFT_BACKEND)"
 #endif

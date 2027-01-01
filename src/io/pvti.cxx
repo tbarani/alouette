@@ -9,7 +9,7 @@
 #include "alouette/io/pvti.h"
 
 #include "alouette/core/Collective.h"
-#include "../core/MpiComm.h"
+#include "core/MpiComm.h"
 #include "alouette/io/vti.h"
 
 #include <mpi.h>

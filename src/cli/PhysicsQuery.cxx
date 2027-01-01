@@ -6,9 +6,9 @@
  * \author Tommaso Barani
  */
 
-#include "sim_run.h"
+#include "cli/sim_run.h"
 
-#include "CliCommon.h"
+#include "cli/CliCommon.h"
 #include "alouette/assembly/BoundaryFvLowering.h"
 #include "alouette/models/FissionGas.h"
 #include "alouette/models/Model.h"

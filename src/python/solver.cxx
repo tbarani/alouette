@@ -15,8 +15,8 @@
 #include "alouette/time/AdaptiveTimeController.h"
 #include "alouette/time/ImexBdf2.h"
 
-#include "bindings.h"
-#include "../core/MpiComm.h"
+#include "python/bindings.h"
+#include "core/MpiComm.h"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>

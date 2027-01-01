@@ -7,7 +7,7 @@
  */
 #include "alouette/core/FVOperator3D.h"
 
-#include "MpiComm.h"
+#include "core/MpiComm.h"
 
 #include <mpi.h>
 

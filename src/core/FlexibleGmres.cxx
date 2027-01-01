@@ -7,7 +7,7 @@
  */
 #include "alouette/core/FlexibleGmres.h"
 #include "alouette/core/Collective.h"
-#include "MpiComm.h"
+#include "core/MpiComm.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>

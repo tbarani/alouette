@@ -5,12 +5,12 @@
  * \brief Portable Kokkos Host/Device spectral operations and local scalar reductions.
  * \author Tommaso Barani
  */
-#include "DeviceStep.h"
+#include "time/DeviceStep.h"
 
-#include "StabilizedMath.h"
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
-#include "../core/FieldOps.h"
+#include "time/StabilizedMath.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/FieldOps.h"
 #include "alouette/core/SpectralGrid.h"
 
 #include <algorithm>

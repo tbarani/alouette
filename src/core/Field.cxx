@@ -7,8 +7,8 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/Field.h"
-#include "FieldAccess.h"
-#include "FieldOps.h"
+#include "core/FieldAccess.h"
+#include "core/FieldOps.h"
 
 #include <Kokkos_Core.hpp>
 

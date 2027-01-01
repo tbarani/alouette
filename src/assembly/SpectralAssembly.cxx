@@ -9,10 +9,10 @@
 
 #include "alouette/assembly/SpectralAssembly.h"
 
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
-#include "../equations/KernelDescriptors.h"
-#include "SpectralDeviceHooks.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "equations/KernelDescriptors.h"
+#include "assembly/SpectralDeviceHooks.h"
 #include "alouette/equations/Recipes.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"

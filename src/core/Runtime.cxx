@@ -8,8 +8,8 @@
  */
 #include "alouette/core/Runtime.h"
 #include "alouette/core/Collective.h"
-#include "DeviceRuntime.h"
-#include "MpiComm.h"
+#include "core/DeviceRuntime.h"
+#include "core/MpiComm.h"
 
 #include <mpi.h>
 

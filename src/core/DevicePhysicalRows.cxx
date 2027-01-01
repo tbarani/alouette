@@ -5,8 +5,8 @@
  * \brief Packed physical row exchange across Host and Device execution spaces.
  * \author Tommaso Barani
  */
-#include "DevicePhysicalRows.h"
-#include "MpiComm.h"
+#include "core/DevicePhysicalRows.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 
 #include <limits>

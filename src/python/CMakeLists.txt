@@ -44,6 +44,10 @@ target_link_libraries(alouette_py
     alouette_core
 )
 
+target_include_directories(alouette_py PRIVATE
+  "${PROJECT_SOURCE_DIR}/include/internal"
+)
+
 set_target_properties(alouette_py PROPERTIES
   OUTPUT_NAME _alouette
   LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/python/alouette"

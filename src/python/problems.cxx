@@ -29,7 +29,7 @@
 #include "alouette/problems/SpectralEvolutionProblem.h"
 #include "alouette/problems/SteadyConductionProblem.h"
 
-#include "bindings.h"
+#include "python/bindings.h"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>

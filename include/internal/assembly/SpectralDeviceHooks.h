@@ -7,8 +7,8 @@
  */
 #pragma once
 
-#include "../equations/KernelDescriptors.h"
-#include "../models/DeviceThermodynamics.h"
+#include "equations/KernelDescriptors.h"
+#include "models/DeviceThermodynamics.h"
 
 #include <optional>
 

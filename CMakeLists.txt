@@ -210,7 +210,7 @@ find_package(PNG REQUIRED)
 # exchanges the result with MPI transposes, so no fftw_mpi plan is created and
 # libfftw3_threads is not used either (FFTW runs one thread per rank, Kokkos
 # included). The POCKETFFT backend needs no discovery at all: the header is
-# vendored under src/fft/third_party/pocketfft/ and compiled privately.
+# vendored under include/internal/fft/third_party/pocketfft/ and compiled privately.
 # Local CMake modules (FindFFTW3.cmake here, AlouetteCodegen.cmake below).
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 if(ALOUETTE_WITH_FFTW)

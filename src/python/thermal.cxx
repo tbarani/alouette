@@ -8,7 +8,7 @@
  */
 #include "alouette/models/ThermalPhaseField.h"
 
-#include "bindings.h"
+#include "python/bindings.h"
 
 #include <pybind11/pybind11.h>
 

@@ -7,10 +7,10 @@
  * \author Tommaso Barani
  */
 #include "alouette/models/FissionGas.h"
-#include "DeviceThermodynamics.h"
-#include "ModelKernelUtils.h"
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
+#include "models/DeviceThermodynamics.h"
+#include "models/ModelKernelUtils.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
 #include "alouette/models/PhysicsIdentity.h"
 
 #include <nlohmann/json.hpp>

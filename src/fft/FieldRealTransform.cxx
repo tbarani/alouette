@@ -5,11 +5,11 @@
  * \brief Single-source Kokkos 2D distributed DCT-II/DST-II transforms with Staged/Aware MPI.
  * \author Tommaso Barani
  */
-#include "FieldRealTransform.h"
-#include "BatchedR2C.h"
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
-#include "../core/MpiComm.h"
+#include "fft/FieldRealTransform.h"
+#include "fft/BatchedR2C.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "core/MpiComm.h"
 #include "alouette/core/Collective.h"
 
 #include <mpi.h>

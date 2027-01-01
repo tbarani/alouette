@@ -7,7 +7,7 @@
  */
 #pragma once
 
-#include "SimRunConfig.h"
+#include "cli/SimRunConfig.h"
 #include "alouette/equations/EquationSystem.h"
 #include "alouette/problems/Problem.h"
 #include "alouette/problems/SpectralEvolutionProblem.h"

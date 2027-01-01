@@ -6,10 +6,10 @@
  * \author Tommaso Barani
  */
 
-#include "SimRunConfig.h"
+#include "cli/SimRunConfig.h"
 
-#include "../fft/PencilBoxes.h"
-#include "PeriodicRunner.h"
+#include "fft/PencilBoxes.h"
+#include "cli/PeriodicRunner.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/ScalarExpr.h"
 

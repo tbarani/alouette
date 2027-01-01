@@ -7,8 +7,8 @@
  * \author Tommaso Barani
  */
 #include "alouette/homogenization/mechanics/IsotropicLaw.h"
-#include "../../core/ExecSpace.h"
-#include "../../core/FieldAccess.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
 
 #include <cmath>
 #include <cstddef>

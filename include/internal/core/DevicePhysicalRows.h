@@ -9,7 +9,7 @@
 
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Execution.h"
-#include "ExecSpace.h"
+#include "core/ExecSpace.h"
 
 #include <cstddef>
 #include <initializer_list>

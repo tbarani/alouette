@@ -6,9 +6,9 @@
  * \author Tommaso Barani
  */
 
-#include "SimRunProblems.h"
+#include "cli/SimRunProblems.h"
 
-#include "PeriodicRunner.h"
+#include "cli/PeriodicRunner.h"
 #include "alouette/assembly/BoundaryFvLowering.h"
 #include "alouette/assembly/SpectralAssembly.h"
 #include "alouette/core/Collective.h"

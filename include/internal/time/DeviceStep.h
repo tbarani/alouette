@@ -8,9 +8,9 @@
 #pragma once
 
 #include "alouette/fft/FieldFft.h"
-#include "../core/ExecSpace.h"
-#include "../equations/KernelDescriptors.h"
-#include "../models/DeviceThermodynamics.h"
+#include "core/ExecSpace.h"
+#include "equations/KernelDescriptors.h"
+#include "models/DeviceThermodynamics.h"
 
 #include <cstddef>
 #include <memory>

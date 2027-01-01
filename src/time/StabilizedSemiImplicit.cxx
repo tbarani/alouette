@@ -7,15 +7,15 @@
  * \author Tommaso Barani
  */
 #include "alouette/time/StabilizedSemiImplicit.h"
-#include "DeviceStep.h"
-#include "StabilizedMath.h"
+#include "time/DeviceStep.h"
+#include "time/StabilizedMath.h"
 
 #include "alouette/assembly/SpectralAssembly.h"
-#include "../assembly/SpectralDeviceHooks.h"
+#include "assembly/SpectralDeviceHooks.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/Collective.h"
-#include "../core/FieldAccess.h"
-#include "../core/MpiComm.h"
+#include "core/FieldAccess.h"
+#include "core/MpiComm.h"
 #include "alouette/io/Checkpoint.h"
 #include "alouette/io/RunManifest.h"
 #include "alouette/models/PhysicsIdentity.h"

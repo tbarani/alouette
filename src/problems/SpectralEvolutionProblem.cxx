@@ -7,10 +7,10 @@
  */
 #include "alouette/problems/SpectralEvolutionProblem.h"
 
-#include "../core/FieldOps.h"
-#include "../core/MpiComm.h"
-#include "FieldStateH5Internal.h"
-#include "StateFieldPreflight.h"
+#include "core/FieldOps.h"
+#include "core/MpiComm.h"
+#include "problems/FieldStateH5Internal.h"
+#include "problems/StateFieldPreflight.h"
 #include "alouette/assembly/SpectralAssembly.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"

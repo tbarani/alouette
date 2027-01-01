@@ -7,10 +7,10 @@
  */
 #pragma once
 
-#include "DeviceBoundaryConduction.h"
-#include "../core/DevicePhysicalRows.h"
-#include "../core/ExecSpace.h"
-#include "../core/FieldOps.h"
+#include "thermal/DeviceBoundaryConduction.h"
+#include "core/DevicePhysicalRows.h"
+#include "core/ExecSpace.h"
+#include "core/FieldOps.h"
 #include "alouette/core/BoundaryFaces.h"
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/ScalarExpr.h"

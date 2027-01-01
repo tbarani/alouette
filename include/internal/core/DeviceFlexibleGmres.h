@@ -7,7 +7,7 @@
  */
 #pragma once
 
-#include "ExecSpace.h"
+#include "core/ExecSpace.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/FlexibleGmres.h"
 

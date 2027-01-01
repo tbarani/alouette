@@ -8,8 +8,8 @@
 #pragma once
 
 #include "alouette/models/Model.h"
-#include "../core/ExecSpace.h"
-#include "../core/FieldAccess.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
 
 #include <Kokkos_Core.hpp>
 

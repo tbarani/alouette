@@ -6,7 +6,7 @@
  * \author Tommaso Barani
  */
 
-#include "../src/thermal/DeviceFVEvolution2D.h"
+#include "thermal/DeviceFVEvolution2D.h"
 #include "alouette/assembly/BoundaryFvLowering.h"
 #include "alouette/core/BoundaryFaces.h"
 #include "alouette/core/BoundaryGrid.h"

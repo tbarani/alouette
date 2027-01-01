@@ -361,8 +361,8 @@ ALLOWED=(
   src/fft/FieldFft.cxx
   src/core/BuildInfo.cxx
   include/alouette/fft/HeffteBackend.h
-  src/fft/third_party/pocketfft/README.md
-  src/fft/third_party/pocketfft/pocketfft_hdronly.h
+  include/internal/fft/third_party/pocketfft/README.md
+  include/internal/fft/third_party/pocketfft/pocketfft_hdronly.h
 )
 AUDIT_PATTERN='fftw_|FFTW3|heffte::backend::fftw'
 

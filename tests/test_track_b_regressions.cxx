@@ -18,14 +18,14 @@
 #include "alouette/time/AdamsBashforthMoulton.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 #include "free_energy_registry.h"
-#include "../src/fft/FieldRealTransform.h"
+#include "fft/FieldRealTransform.h"
 
 #ifdef ALOUETTE_HAVE_GPU
-#include "../src/core/DevicePhysicalRows.h"
-#include "../src/core/ExecSpace.h"
-#include "../src/core/FieldAccess.h"
-#include "../src/models/DeviceThermodynamics.h"
-#include "../src/time/DeviceStep.h"
+#include "core/DevicePhysicalRows.h"
+#include "core/ExecSpace.h"
+#include "core/FieldAccess.h"
+#include "models/DeviceThermodynamics.h"
+#include "time/DeviceStep.h"
 #include <Kokkos_Core.hpp>
 #endif
 

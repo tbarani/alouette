@@ -5,7 +5,7 @@
  * \brief Construct the unified FieldFft for periodic homogenization.
  * \author Tommaso Barani
  */
-#include "CellFft.h"
+#include "homogenization/CellFft.h"
 
 namespace alouette::detail {
 

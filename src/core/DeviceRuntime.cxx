@@ -5,7 +5,7 @@
  * \brief Backend-isolated GPU device runtime queries.
  * \author Tommaso Barani
  */
-#include "DeviceRuntime.h"
+#include "core/DeviceRuntime.h"
 
 #include <algorithm>
 #include <stdexcept>

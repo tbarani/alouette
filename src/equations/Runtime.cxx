@@ -9,9 +9,9 @@
 
 #include "alouette/equations/Runtime.h"
 
-#include "../core/ScalarExprIdentifiers.h"
-#include "EquationNaming.h"
-#include "RuntimeMacros.h"
+#include "core/ScalarExprIdentifiers.h"
+#include "equations/EquationNaming.h"
+#include "equations/RuntimeMacros.h"
 #include "alouette/equations/Recipes.h"
 #include "core/StrictJson.h"
 

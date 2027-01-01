@@ -51,7 +51,8 @@ set(ALOUETTE_TEST_REGISTRY_CXX "${ALOUETTE_TEST_REGISTRY_DIR}/test_free_energy_r
 set(test_registry_outputs "${ALOUETTE_TEST_REGISTRY_H}" "${ALOUETTE_TEST_REGISTRY_CXX}")
 if(ALOUETTE_HAVE_GPU)
   target_include_directories(alouette_test_free_energies PRIVATE
-    "${PROJECT_SOURCE_DIR}/src/models")
+    "${PROJECT_SOURCE_DIR}/include/internal"
+    "${PROJECT_SOURCE_DIR}/include/internal/models")
 endif()
 add_custom_command(
   OUTPUT ${test_registry_outputs}
@@ -88,7 +89,7 @@ if(ALOUETTE_WITH_GPU)
     LABELS gpu)
 endif()
 add_executable(test_gpu_field_storage test_gpu_field_storage.cxx)
-target_include_directories(test_gpu_field_storage PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_include_directories(test_gpu_field_storage PRIVATE ${PROJECT_SOURCE_DIR}/include/internal)
 target_link_libraries(test_gpu_field_storage PRIVATE alouette_core)
 add_test(NAME field.residency COMMAND test_gpu_field_storage)
 set_tests_properties(field.residency PROPERTIES
@@ -186,7 +187,8 @@ if(ALOUETTE_WITH_GPU)
   add_executable(test_cuda_thermodynamics test_cuda_thermodynamics.cxx)
   target_link_libraries(test_cuda_thermodynamics PRIVATE alouette_test_free_energies alouette_core)
   target_include_directories(test_cuda_thermodynamics PRIVATE
-    "${PROJECT_SOURCE_DIR}/src/models" "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    "${PROJECT_SOURCE_DIR}/include/internal"
+    "${PROJECT_SOURCE_DIR}/include/internal/models" "${CMAKE_CURRENT_BINARY_DIR}/generated")
   alouetteCodegenFreeEnergy(test_cuda_thermodynamics reference/m7_unequal.json)
   foreach(dim 2 3)
     add_test(NAME gpu.thermodynamics_${dim}d COMMAND test_cuda_thermodynamics ${dim})
@@ -196,6 +198,7 @@ if(ALOUETTE_WITH_GPU)
   endforeach()
   set_tests_properties(gpu.thermodynamics_3d PROPERTIES DEPENDS gpu.thermodynamics_2d)
   add_executable(test_cuda_step test_cuda_step.cxx)
+  target_include_directories(test_cuda_step PRIVATE "${PROJECT_SOURCE_DIR}/include/internal")
   target_link_libraries(test_cuda_step PRIVATE alouette_test_free_energies alouette_core)
   foreach(dim 2 3)
     add_test(NAME gpu.step_assembly_${dim}d COMMAND test_cuda_step ${dim})
@@ -248,6 +251,7 @@ if(ALOUETTE_WITH_GPU)
   # G8: the hand-written fission-gas model through the same staged frame,
   # derived-array and checkpoint paths, serial 2D/3D, both FFT kinds.
   add_executable(test_cuda_fission_io test_cuda_fission_io.cxx)
+  target_include_directories(test_cuda_fission_io PRIVATE "${PROJECT_SOURCE_DIR}/include/internal")
   target_link_libraries(test_cuda_fission_io PRIVATE alouette_core)
   foreach(dim 2 3)
     add_test(NAME gpu.fission_io_${dim}d COMMAND ${ALOUETTE_CODEGEN_PYTHON}
@@ -299,14 +303,14 @@ set_tests_properties(fft.roundtrip PROPERTIES TIMEOUT 60)
 # the same binary gates both backends. Needs the private src/ headers
 # (fft/BatchedR2C.h, fft/FieldRealTransform.h).
 add_executable(test_host_fft_backend test_host_fft_backend.cxx)
-target_include_directories(test_host_fft_backend PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_include_directories(test_host_fft_backend PRIVATE ${PROJECT_SOURCE_DIR}/include/internal)
 target_link_libraries(test_host_fft_backend PRIVATE alouette_core)
 add_test(NAME fft.host_backend COMMAND test_host_fft_backend)
 set_tests_properties(fft.host_backend PROPERTIES
   TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 
 add_executable(test_cli_arguments test_cli_arguments.cxx ../src/cli/Arguments.cxx)
-target_include_directories(test_cli_arguments PRIVATE ${PROJECT_SOURCE_DIR}/src/cli)
+target_include_directories(test_cli_arguments PRIVATE ${PROJECT_SOURCE_DIR}/include/internal)
 target_link_libraries(test_cli_arguments PRIVATE alouette_core)
 add_test(NAME cli.arguments COMMAND test_cli_arguments)
 set_tests_properties(cli.arguments PROPERTIES TIMEOUT 30)
@@ -514,6 +518,7 @@ if(MPIEXEC_EXECUTABLE)
       TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
       ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     add_executable(test_cuda_distributed test_cuda_distributed.cxx)
+    target_include_directories(test_cuda_distributed PRIVATE "${PROJECT_SOURCE_DIR}/include/internal")
     target_link_libraries(test_cuda_distributed PRIVATE alouette_core)
     foreach(mode 2d 3d_z 3d_2axis failures split)
       foreach(nranks 2 4)
@@ -2359,6 +2364,7 @@ set_tests_properties(bc.conduction_operator PROPERTIES TIMEOUT 600)
 
 if(ALOUETTE_WITH_GPU)
   add_executable(test_cuda_boundary_stencil test_cuda_boundary_stencil.cxx)
+  target_include_directories(test_cuda_boundary_stencil PRIVATE "${PROJECT_SOURCE_DIR}/include/internal")
   target_link_libraries(test_cuda_boundary_stencil PRIVATE alouette_core)
   add_test(NAME gpu.bc_stencil_1 COMMAND test_cuda_boundary_stencil)
   add_test(NAME gpu.bc_real_transform_1 COMMAND test_cuda_boundary_stencil transform)
@@ -2493,6 +2499,7 @@ if(ALOUETTE_MPIRUN)
 endif()
 
 add_executable(test_track_a_regressions test_track_a_regressions.cxx)
+target_include_directories(test_track_a_regressions PRIVATE "${PROJECT_SOURCE_DIR}/include/internal")
 target_link_libraries(test_track_a_regressions PRIVATE alouette_core HDF5::HDF5)
 add_test(NAME track_a.serial COMMAND test_track_a_regressions serial)
 set_tests_properties(track_a.serial PROPERTIES
@@ -2519,6 +2526,7 @@ if(ALOUETTE_HAVE_GPU)
 endif()
 
 add_executable(test_track_b_regressions test_track_b_regressions.cxx)
+target_include_directories(test_track_b_regressions PRIVATE "${PROJECT_SOURCE_DIR}/include/internal")
 target_link_libraries(test_track_b_regressions PRIVATE alouette_core)
 add_test(NAME track_b.serial COMMAND test_track_b_regressions serial)
 set_tests_properties(track_b.serial PROPERTIES
@@ -2576,7 +2584,7 @@ foreach(_smoke_test IN ITEMS
 endforeach()
 
 add_executable(test_wave0_foundation test_wave0_foundation.cxx)
-target_include_directories(test_wave0_foundation PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_include_directories(test_wave0_foundation PRIVATE ${PROJECT_SOURCE_DIR}/include/internal)
 target_link_libraries(test_wave0_foundation PRIVATE alouette_core)
 add_test(NAME wave0.foundation COMMAND test_wave0_foundation)
 set_tests_properties(wave0.foundation PROPERTIES
@@ -2592,7 +2600,7 @@ endif()
 # Wave 1: Schema v2 unified codegen & PhysicsPlugin/JIT tests.
 include(AlouetteCodegen)
 add_executable(test_codegen_physics_v2 test_codegen_physics_v2.cxx)
-target_include_directories(test_codegen_physics_v2 PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_include_directories(test_codegen_physics_v2 PRIVATE ${PROJECT_SOURCE_DIR}/include/internal)
 target_link_libraries(test_codegen_physics_v2 PRIVATE alouette_core)
 alouetteCodegenPhysics(test_codegen_physics_v2 "${PROJECT_SOURCE_DIR}/physics/thermal_phase_field.json")
 alouetteCodegenPhysics(test_codegen_physics_v2 "${PROJECT_SOURCE_DIR}/physics/fission_gas.json")
@@ -2668,7 +2676,7 @@ set_tests_properties(eq.runtime eq.cli PROPERTIES TIMEOUT 120
 add_executable(test_equation_resolution test_equation_resolution.cxx)
 target_link_libraries(test_equation_resolution PRIVATE alouette_core MPI::MPI_CXX)
 target_include_directories(test_equation_resolution PRIVATE
-  "${PROJECT_SOURCE_DIR}/src")
+  "${PROJECT_SOURCE_DIR}/include/internal")
 add_test(NAME eq.resolve COMMAND test_equation_resolution)
 set_tests_properties(eq.resolve PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
@@ -2701,7 +2709,7 @@ endif()
 add_executable(test_equation_groups test_equation_groups.cxx)
 target_link_libraries(test_equation_groups PRIVATE alouette_core MPI::MPI_CXX)
 target_include_directories(test_equation_groups PRIVATE
-  "${PROJECT_SOURCE_DIR}/src")
+  "${PROJECT_SOURCE_DIR}/include/internal")
 add_test(NAME eq.group_modes COMMAND test_equation_groups)
 set_tests_properties(eq.group_modes PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
@@ -2716,7 +2724,7 @@ endif()
 add_executable(test_equation_stage_history test_equation_stage_history.cxx)
 target_link_libraries(test_equation_stage_history PRIVATE alouette_core)
 target_include_directories(test_equation_stage_history PRIVATE
-  "${PROJECT_SOURCE_DIR}/src")
+  "${PROJECT_SOURCE_DIR}/include/internal")
 add_test(NAME eq.stage_history COMMAND test_equation_stage_history)
 set_tests_properties(eq.stage_history PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
@@ -2756,7 +2764,7 @@ if(ALOUETTE_WITH_GPU)
     set_tests_properties(eq.device_mpi_3d_matrix PROPERTIES DEPENDS eq.device_mpi_2d_matrix)
   endif()
   add_executable(test_equation_device_symbols test_equation_device_symbols.cxx)
-  target_include_directories(test_equation_device_symbols PRIVATE "${PROJECT_SOURCE_DIR}/src")
+  target_include_directories(test_equation_device_symbols PRIVATE "${PROJECT_SOURCE_DIR}/include/internal")
   target_link_libraries(test_equation_device_symbols PRIVATE alouette_core)
   add_test(NAME eq.device_symbols COMMAND test_equation_device_symbols)
   set_tests_properties(eq.device_symbols PROPERTIES
@@ -2786,7 +2794,7 @@ endif()
 add_executable(test_equation_phase_field test_equation_phase_field.cxx)
 target_link_libraries(test_equation_phase_field PRIVATE alouette_test_free_energies alouette_core MPI::MPI_CXX)
 target_include_directories(test_equation_phase_field PRIVATE
-  "${PROJECT_SOURCE_DIR}/src")
+  "${PROJECT_SOURCE_DIR}/include/internal")
 add_test(NAME eq.ch_production COMMAND test_equation_phase_field)
 set_tests_properties(eq.ch_production PROPERTIES
   TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
@@ -2800,6 +2808,7 @@ endif()
 
 # P4: Paired Host-only P11 benchmark (only the accounting self-check is in CTest).
 add_executable(bench_p4_phase_field bench_p4_phase_field.cxx)
+target_include_directories(bench_p4_phase_field PRIVATE "${PROJECT_SOURCE_DIR}/include/internal")
 target_link_libraries(bench_p4_phase_field PRIVATE alouette_test_free_energies alouette_core)
 add_test(NAME eq.memory_metrics COMMAND bench_p4_phase_field --self-check-memory)
 set_tests_properties(eq.memory_metrics PROPERTIES
@@ -2841,7 +2850,7 @@ endforeach()
 add_executable(test_equation_device_qualification
   test_equation_device_qualification.cxx)
 target_include_directories(test_equation_device_qualification PRIVATE
-  "${PROJECT_SOURCE_DIR}/src")
+  "${PROJECT_SOURCE_DIR}/include/internal")
 target_link_libraries(test_equation_device_qualification PRIVATE
   alouette_test_free_energies alouette_core MPI::MPI_CXX)
 if(NOT ALOUETTE_WITH_GPU)
@@ -3082,6 +3091,7 @@ endif()
 
 # --- P5.3 portable / resident Device 2D FV evolution ---
 add_executable(test_p5_device_fv2d test_p5_device_fv2d.cxx)
+target_include_directories(test_p5_device_fv2d PRIVATE "${PROJECT_SOURCE_DIR}/include/internal")
 target_link_libraries(test_p5_device_fv2d PRIVATE alouette_core)
 add_test(NAME p5.fv2d_portable COMMAND test_p5_device_fv2d)
 set_tests_properties(p5.fv2d_portable PROPERTIES
