@@ -56,11 +56,19 @@ static int run() {
   alouette::ConstFields u{std::cref(phi)};
   alouette::Fields Nv{std::ref(N)};
   model.explicitRhs(u, Nv);
+  // The concrete class must also expose Model's derivative-aware fallback.
+  alouette::Field<double> forwarded("forwarded", Nx, Ny);
+  alouette::Fields forwarded_outputs{std::ref(forwarded)};
+  model.explicitRhs(u, alouette::FieldDerivatives{}, forwarded_outputs);
 
   double max_err = 0.0;
   for (int j = 0; j < Ny; ++j) {
     for (int i = 0; i < Nx; ++i) {
       const double p = phi.host(i, j);
+      if (forwarded.host(i, j) != N.host(i, j)) {
+        std::fprintf(stderr, "FAIL: explicitRhs overloads disagree\n");
+        return 1;
+      }
       const double expected = p * p * p - p;
       max_err = std::max(max_err, std::abs(N.host(i, j) - expected));
     }

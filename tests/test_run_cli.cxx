@@ -257,6 +257,14 @@ void testSpinodalChAndRestart(const std::string& exe, const fs::path& tmp) {
           "spinodal manifest status != completed");
   require(manifest1.at("coupling").at("completed_steps").get<long>() == 4,
           "spinodal --set coupling.steps=4 did not apply");
+  require(manifest1.at("coupling").contains("lastReport"),
+          "spinodal manifest missing coupling.lastReport");
+  const auto& last_rep = manifest1.at("coupling").at("lastReport");
+  require(last_rep.at("converged").get<bool>() == true &&
+              last_rep.at("failingProblem").get<std::string>().empty() &&
+              last_rep.contains("iterations") &&
+              last_rep.contains("residual") && last_rep.contains("tolerance"),
+          "spinodal manifest coupling.lastReport schema invalid");
   require(fs::exists(csv), "spinodal diagnostics.csv missing");
   require(countLines(csv) == 5,
           "spinodal diagnostics.csv expected header + 4 rows");
@@ -364,10 +372,42 @@ void testBoundaryStaggered(const std::string& exe, const fs::path& tmp) {
   const auto manifest = readJson(out_dir / "runManifest.json");
   require(manifest.at("status").get<std::string>() == "completed",
           "boundary manifest status != completed");
+  require(manifest.at("execution").get<std::string>() == "host",
+          "boundary manifest execution != host");
   require(manifest.at("problems").size() == 2,
           "boundary manifest expected 2 problems");
   require(manifest.at("final_metrics").contains("heat"),
           "boundary manifest missing steady_conduction metrics");
+
+  for (const char* alias : {"device", "cuda"}) {
+    const fs::path refused_out =
+        tmp / (std::string("boundary_") + alias + "_refused_out");
+    const auto refused =
+        runCli(exe, {"run", cfg.string(), "--out", refused_out.string(),
+                     "--execution", alias, "--dry-run"});
+    const std::string refusal_text =
+        refused.stdout_text + refused.stderr_text;
+#ifdef ALOUETTE_HAVE_GPU
+    require(refused.exit_code == 0,
+            "direct boundary_evolution --execution " + std::string(alias) +
+                " dry-run failed on GPU build: " + refusal_text);
+#else
+    require(refused.exit_code == 2,
+            "direct boundary_evolution --execution " + std::string(alias) +
+                " expected exit 2, got " +
+                std::to_string(refused.exit_code) + ": " + refusal_text);
+    const bool device_unavailable =
+        refusal_text.find("requires ALOUETTE_WITH_GPU=ON") !=
+        std::string::npos;
+    require(device_unavailable ||
+                refusal_text.find("Host-only") != std::string::npos,
+            "direct boundary_evolution --execution " + std::string(alias) +
+                " lacked Host-only refusal: " + refusal_text);
+#endif
+    require(!fs::exists(refused_out),
+            "direct boundary_evolution --execution " + std::string(alias) +
+                " created output directory");
+  }
 }
 
 void testSpectralPlusHomogenization(const std::string& exe,
@@ -539,6 +579,55 @@ void testErrorRefusals(const std::string& exe, const fs::path& tmp) {
   require(no_jit_res.exit_code == 2,
           "jit_spec without --jit expected exit 2, got " +
               std::to_string(no_jit_res.exit_code));
+
+  // 4. Staggered homogenization non-convergence -> non-zero exit, diagnostic
+  //    message, and no completed runManifest.json.
+  const fs::path nc_cfg = tmp / "nonconv_hom.json";
+  const fs::path nc_out = tmp / "nonconv_hom_out";
+  const nlohmann::json nc_spec = {
+      {"name", "nonconv_hom"},
+      {"domain",
+       {{"kind", "periodic"},
+        {"nx", 16},
+        {"ny", 16},
+        {"nz", 1},
+        {"lx", 16.0},
+        {"ly", 16.0}}},
+      {"fields",
+       {{"u0",
+         {{"initialCondition",
+           {{"kind", "tanh_circle"},
+            {"center", {8.0, 8.0}},
+            {"radius", 4.0},
+            {"width", 1.2},
+            {"inside", 0.9},
+            {"outside", -0.9}}}}}}},
+      {"problems",
+       {{{"kind", "homogenization"},
+         {"name", "thermal_nc"},
+         {"homogenizationKind", "thermal"},
+         {"phaseField", "u0"},
+         {"phi0", -1.0},
+         {"phi1", 1.0},
+         {"scalarMap",
+          {{"kind", "h_interpolation"}, {"prop0", 1.0}, {"prop1", 5.0}}},
+         {"cadence", 1},
+         {"solver_params", {{"max_iter", 1}, {"eta_tol", 1e-15}}}}}},
+      {"coupling", {{"scheme", "staggered"}, {"dt", 1e-3}, {"steps", 1}}},
+      {"outputs", {{"dir", nc_out.string()}}}};
+  writeText(nc_cfg, nc_spec.dump(2));
+
+  const auto nc_res = runCli(exe, {"run", nc_cfg.string()});
+  require(nc_res.exit_code != 0,
+          "non-converging staggered homogenization must exit non-zero");
+  const std::string nc_err = nc_res.stdout_text + nc_res.stderr_text;
+  require(nc_err.find("iterations=") != std::string::npos &&
+              nc_err.find("residual=") != std::string::npos &&
+              nc_err.find("tolerance=") != std::string::npos &&
+              nc_err.find("failing_problem=thermal_nc") != std::string::npos,
+          "non-converging CLI diagnostic missing required fields: " + nc_err);
+  require(!fs::exists(nc_out / "runManifest.json"),
+          "non-converging CLI run must not write a completed runManifest.json");
 }
 
 }  // namespace

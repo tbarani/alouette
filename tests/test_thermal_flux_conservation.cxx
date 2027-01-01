@@ -244,6 +244,8 @@ int checkTrue(const char* name, bool ok) {
  */
 class FluxStubBase : public alouette::Model {
  public:
+  using alouette::Model::explicitRhs;
+
   int nNonconserved() const override { return 0; }
   int nConserved() const override { return 1; }
   void linearSymbol(int, const alouette::SpectralGrid2D& grid,

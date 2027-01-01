@@ -310,6 +310,9 @@ class Field {
   };
 
   /// Exclusive transactional host edit. Destruction without commit discards it.
+  /// The edit follows its allocation through moves. Replacing the last handle
+  /// does not redirect a pending commit to the replacement. Commit first if
+  /// the result must remain accessible through that handle.
   class HostEdit {
    public:
     ~HostEdit();

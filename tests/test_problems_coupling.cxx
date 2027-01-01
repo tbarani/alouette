@@ -776,6 +776,63 @@ void testPostProcessingAndCheckpoint(int rank, int size, MPI_Comm comm,
   MPI_Allreduce(&rejected, &all_rejected, 1, MPI_INT, MPI_MIN, comm);
   require(all_rejected == 1, "empty checkpoint path must fail on every rank");
 
+  // Keep the element count unchanged so even an unchecked writer cannot
+  // overread. Only rank zero has the wrong shape.
+  const auto check_shape = [&](alouette::Field<double>& slot, const std::string& label) {
+    const auto shape = slot.shape3();
+    alouette::Field<double> replacement("reshaped", 1, shape[0] * shape[1]);
+    if (rank == 0) std::swap(slot, replacement);
+    const auto invalid_path = out_dir + "/invalid_shape.h5";
+    rejected = 0;
+    try {
+      alouette::saveFieldStateH5(invalid_path, restored, kTime, kDt, metrics,
+                                 opaque_comm);
+    } catch (const std::runtime_error& error) {
+      rejected = std::string(error.what()).find("shape mismatch " + label) !=
+                 std::string::npos;
+    }
+    if (rank == 0) std::swap(slot, replacement);
+    MPI_Allreduce(&rejected, &all_rejected, 1, MPI_INT, MPI_MIN, comm);
+    require(all_rejected == 1, "reshaped field must fail on every rank");
+    require(!std::filesystem::exists(invalid_path) &&
+                !std::filesystem::exists(invalid_path + ".tmp"),
+            "shape refusal must precede checkpoint creation");
+  };
+  check_shape(restored.previous("c"), "previous/c");
+  check_shape(restored.current("phi"), "current/phi");
+
+  if (size > 1) {
+    const auto disputed = out_dir + "/disputed.h5";
+    const auto require_mismatch = [&](const auto& operation) {
+      int refused = 0;
+      try {
+        operation();
+      } catch (const std::invalid_argument& error) {
+        refused = std::string(error.what()).find("mismatch with rank 0") !=
+                  std::string::npos;
+      }
+      MPI_Allreduce(&refused, &all_rejected, 1, MPI_INT, MPI_MIN, comm);
+      require(all_rejected == 1, "checkpoint disagreement must fail on all ranks");
+    };
+    require_mismatch([&] {
+      alouette::saveFieldStateH5(disputed, state, rank == 0 ? kTime : kTime + kDt,
+                                 kDt, metrics, opaque_comm);
+    });
+    auto inconsistent = makeLocalState(grid, opaque_comm);
+    inconsistent.addField("phi", rank == 0);
+    require_mismatch([&] {
+      alouette::saveFieldStateH5(disputed, inconsistent, kTime, kDt, metrics,
+                                 opaque_comm);
+    });
+    require(!std::filesystem::exists(disputed) &&
+                !std::filesystem::exists(disputed + ".tmp"),
+            "metadata refusal must precede checkpoint creation");
+    require_mismatch([&] {
+      (void)alouette::loadFieldStateH5(rank == 0 ? ckpt_path : disputed, restored,
+                                       opaque_comm);
+    });
+  }
+
   // The last history target is read-only on one rank. No earlier field may
   // change, even on ranks where every destination is writable.
   auto& last = restored.previous("c");
@@ -826,6 +883,27 @@ void testPostProcessingAndCheckpoint(int rank, int size, MPI_Comm comm,
   std::fill_n(scratch.data(), scratch.size(), -17.0);
   device.current("phi").copyFrom(scratch);
   device.previous("c").copyFrom(scratch);
+  {
+    // Only rank zero leases a checkpoint source. Peers must stop before
+    // collective dataset creation, and the original file must remain usable.
+    const auto attempt_save = [&] {
+      try {
+        alouette::saveFieldStateH5(ckpt_path, device, kTime, kDt, metrics,
+                                   opaque_comm);
+      } catch (const std::runtime_error& error) {
+        return std::string(error.what()).find("lease") != std::string::npos;
+      }
+      return false;
+    };
+    if (rank == 0) {
+      const auto lease = device.previous("c").readHost();
+      rejected = attempt_save();
+    } else {
+      rejected = attempt_save();
+    }
+    MPI_Allreduce(&rejected, &all_rejected, 1, MPI_INT, MPI_MIN, comm);
+    require(all_rejected == 1, "leased checkpoint source must fail on every rank");
+  }
   {
     const auto lease = device.previous("c").readHost();
     rejected = 0;

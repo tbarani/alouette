@@ -8,6 +8,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
+#include "alouette/io/Checkpoint.h"
 #include "alouette/models/Model.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
@@ -731,13 +732,8 @@ int workerMalformed(const std::string& mode, const std::string& path) {
   return rc_all;
 }
 
-// Scenario: ABM restart fidelity. The extrapolation history is deliberately NOT
-// part of the checkpoint (see AdamsBashforthMoulton::loadCheckpoint -- Nhat =
-// P_a*FFT(n_a) with P_a = -M k^2 is not invertible, so it cannot be recovered
-// from a stored state). A restarted order>1 ABM run therefore re-initialises the
-// multistep scheme and is close to, but NOT bit-identical to, the uninterrupted
-// run. This mode MEASURES the deviation and records it, so the limitation has a
-// number attached instead of a hand-wave.
+// Measure an explicit AB1 restart despite available multistep history.
+// test_phase3_abm_checkpoint covers strict continuation with saved history.
 int workerAbm(const std::string& path) {
   constexpr int kOrder = 2;
   auto run = [&](bool split) {
@@ -764,7 +760,10 @@ int workerAbm(const std::string& path) {
     auto s = make();
     alouette::CheckpointRestartOptions options;
     options.allow_history_reset = true;
-    s->loadCheckpoint(path, options);
+    const auto info = s->loadCheckpoint(path, options);
+    if (info.abm_hist_len <= 0 || !info.history_reset) {
+      throw std::runtime_error("expected explicit reset of saved ABM history");
+    }
     for (int n = 0; n < kSteps - kHalf; ++n) s->step();
     return measure(*s);
   };
@@ -772,11 +771,481 @@ int workerAbm(const std::string& path) {
   const Sig b = run(true);
   const double diff = sigDiff(a, b);
   if (rank0() == 0) {
-    std::printf("  abm order=%d: uninterrupted l2=%.17g restart l2=%.17g "
+    std::printf("  abm order=%d explicit history reset: "
+                "uninterrupted l2=%.17g restart l2=%.17g "
                 "deviation=%.3e\n", kOrder, a.l2, b.l2, diff);
     gold::record("checkpoint.abm_restart_deviation", diff);
   }
   return 0;
+}
+
+// ---- direct-API regressions: writable preflight and rank agreement ---------
+//
+// These workers exercise writeCheckpoint / readCheckpoint DIRECTLY (not the
+// solver wrappers) on a small grid, so every refusal is cheap and bounded.
+
+constexpr int kDirectNx = 16;
+constexpr int kDirectNy = 12;
+
+// Deterministic, decomposition-independent fill for a standalone field: the
+// value depends only on global indices, like initIc.
+void fillDirect(alouette::Field<double>& f, double base, int x0, int y0) {
+  for (int k = 0; k < f.extent(2); ++k) {
+    for (int j = 0; j < f.extent(1); ++j) {
+      for (int i = 0; i < f.extent(0); ++i) {
+        f.host(i, j, k) = base + noiseAt(x0 + i, y0 + j) + 0.01 * k;
+      }
+    }
+  }
+}
+
+// Byte-exact comparison of two local slabs.
+bool slabEqual(const alouette::Field<double>& a,
+               const alouette::Field<double>& b) {
+  return a.size() == b.size() &&
+         std::memcmp(a.hostData(), b.hostData(),
+                     a.size() * sizeof(double)) == 0;
+}
+
+// Shared setup for the direct-API workers. The solver exists only to obtain
+// the sanctioned decomposition (outputGrid(solver.grid()) and the local slab
+// shape); every checkpoint call in these workers is a direct API call.
+struct DirectFixture {
+  alouette::generated::FreeEnergy_double_well_ch model;
+  alouette::SpectralGrid2D grid{kDirectNx, kDirectNy, 8.0, 6.0};
+  alouette::StabilizedSemiImplicit solver{grid, model, 0.01};
+  alouette::OutputGrid out{alouette::outputGrid(solver.grid())};
+  int lnx{solver.field(0).extent(0)};
+  int lny{solver.field(0).extent(1)};
+  int lnz{solver.field(0).extent(2)};
+  std::size_t cells{static_cast<std::size_t>(lnx) *
+                    static_cast<std::size_t>(lny) *
+                    static_cast<std::size_t>(lnz)};
+};
+
+// Scenario (direct API): a read-only destination must be refused in the
+// preflight, before any dataset is read or copied, leaving EVERY destination
+// byte-identical -- on the refusing rank and on its peers. At np=1 the second
+// destination is read-only on the only rank (serial case); at np=2 only the
+// last rank binds it read-only (rank-local case) and the refusal must still
+// be uniform and transactional on both ranks.
+int workerDirect(const std::string& path) {
+  int rank = 0;
+  int size = 1;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
+  DirectFixture fx;
+  void* const comm = alouette::Runtime::mpiComm();
+  const std::string model_name = "direct_checkpoint_probe";
+  const double write_time = 1.5;
+
+  alouette::Field<double> src0("src0", fx.lnx, fx.lny, fx.lnz);
+  alouette::Field<double> src1("src1", fx.lnx, fx.lny, fx.lnz);
+  fillDirect(src0, 0.25, fx.out.local_x0, fx.out.local_y0);
+  fillDirect(src1, -0.5, fx.out.local_x0, fx.out.local_y0);
+  const std::vector<alouette::NamedField> sources{{"u0", &src0}, {"u1", &src1}};
+  alouette::writeCheckpoint(path, fx.out, sources, write_time, model_name,
+                            comm);
+  int rc = checkAtomicArtifacts(path, "direct write");
+
+  // Destinations: the first is always a writable owning field; the second is
+  // a borrowed buffer bound READ-ONLY on the last rank only.
+  alouette::Field<double> dst0("dst0", fx.lnx, fx.lny, fx.lnz);
+  fillDirect(dst0, 9.0, fx.out.local_x0, fx.out.local_y0);
+  std::vector<double> second(fx.cells, 7.0);
+  const alouette::FieldAccessMode access =
+      (rank == size - 1) ? alouette::FieldAccessMode::ReadOnly
+                         : alouette::FieldAccessMode::ReadWrite;
+  const alouette::FieldBinding binding = alouette::FieldBinding::contiguous(
+      "dst1", second.data(), {fx.lnx, fx.lny, fx.lnz},
+      {fx.out.local_x0, fx.out.local_y0, fx.out.local_z0}, access);
+  alouette::Field<double> dst1 = alouette::Field<double>::borrow(binding);
+  const std::vector<double> dst0_before(dst0.hostData(),
+                                        dst0.hostData() + fx.cells);
+  const std::vector<double> second_before = second;
+
+  bool refused = false;
+  std::string message;
+  try {
+    const std::vector<alouette::Field<double>*> destinations{&dst0, &dst1};
+    alouette::readCheckpoint(path, fx.out, destinations, model_name, comm);
+  } catch (const std::exception& error) {
+    refused = true;
+    message = error.what();
+  }
+  const bool preserved =
+      std::memcmp(dst0.hostData(), dst0_before.data(),
+                  fx.cells * sizeof(double)) == 0 &&
+      second == second_before;
+  const int local_ok =
+      (refused && preserved && message.find("writable") != std::string::npos)
+          ? 1
+          : 0;
+  int all_ok = 0;
+  MPI_Allreduce(&local_ok, &all_ok, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+  if (rank == 0) {
+    std::printf("  direct read-only destination (np=%d): refused=%s "
+                "preserved=%s\n              message: %s\n",
+                size, refused ? "yes" : "NO", preserved ? "yes" : "NO",
+                message.c_str());
+    if (!all_ok) {
+      std::fprintf(stderr,
+                   "FAIL: the read-only destination was not refused "
+                   "transactionally on every rank\n");
+    }
+  }
+  if (!all_ok) {
+    rc |= 1;
+  }
+
+  // Elastic retry: the same communicator must still serve an agreed direct
+  // round-trip after the coordinated refusal.
+  alouette::Field<double> back0("back0", fx.lnx, fx.lny, fx.lnz);
+  alouette::Field<double> back1("back1", fx.lnx, fx.lny, fx.lnz);
+  bool roundtrip_ok = false;
+  std::string roundtrip_error;
+  try {
+    const std::vector<alouette::Field<double>*> back{&back0, &back1};
+    const alouette::CheckpointInfo info =
+        alouette::readCheckpoint(path, fx.out, back, model_name, comm);
+    roundtrip_ok = slabEqual(back0, src0) && slabEqual(back1, src1) &&
+                   info.n_fields == 2 && info.time == write_time &&
+                   info.model == model_name &&
+                   info.field_names == std::vector<std::string>{"u0", "u1"};
+  } catch (const std::exception& error) {
+    roundtrip_error = error.what();
+  }
+  const int rt_local = roundtrip_ok ? 1 : 0;
+  int rt_all = 0;
+  MPI_Allreduce(&rt_local, &rt_all, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+  if (rank == 0) {
+    std::printf("  direct agreed re-read after refusal: %s\n",
+                rt_all ? "ok" : "FAILED");
+    if (!rt_all) {
+      std::fprintf(stderr,
+                   "FAIL: agreed direct re-read after the refusal: %s\n",
+                   roundtrip_error.c_str());
+    }
+  }
+  if (!rt_all) {
+    rc |= 1;
+  }
+  return rc;
+}
+
+// Scenario (direct API, np=2): ranks that disagree on shared checkpoint
+// metadata -- path, field names or count, time, model, physics identity,
+// integration configuration or restart policy -- must be refused uniformly
+// BEFORE any collective HDF5 call: no file is created, no fixture is
+// clobbered, every destination stays byte-identical, and the communicator
+// remains usable for an agreed retry. Several cases are strict regressions:
+// pre-fix both ranks would ACCEPT (silently diverging), so the refusal itself
+// is the assertion.
+int workerDiverge(const std::string& path) {
+  int rank = 0;
+  int size = 1;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
+  if (size != 2) {
+    std::fprintf(stderr, "diverge worker requires exactly 2 ranks (got %d)\n",
+                 size);
+    return 1;
+  }
+  DirectFixture fx;
+  void* const comm = alouette::Runtime::mpiComm();
+  const std::string model_name = "direct_checkpoint_probe";
+  const std::string path_b = path + ".b";
+  const std::string path_c = path + ".c";
+
+  alouette::Field<double> src0("src0", fx.lnx, fx.lny, fx.lnz);
+  alouette::Field<double> src1("src1", fx.lnx, fx.lny, fx.lnz);
+  const std::vector<alouette::NamedField> two_fields{{"u0", &src0},
+                                                     {"u1", &src1}};
+
+  // Valid version-1 integration metadata, used for fixture C and the read
+  // policy cases below.
+  alouette::CheckpointIntegration v1;
+  v1.version = 1;
+  v1.scheme = "stabilized_semi_implicit";
+  v1.filter = "none";
+  v1.dt = 0.01;
+  v1.substeps = 1;
+  v1.history = "not_required";
+
+  // Three valid fixtures with different content; every divergent case below
+  // targets fresh paths or reads, so these must survive untouched.
+  fillDirect(src0, 0.25, fx.out.local_x0, fx.out.local_y0);
+  fillDirect(src1, -0.5, fx.out.local_x0, fx.out.local_y0);
+  alouette::writeCheckpoint(path, fx.out, two_fields, 1.5, model_name, comm);
+  fillDirect(src0, 0.75, fx.out.local_x0, fx.out.local_y0);
+  fillDirect(src1, 0.5, fx.out.local_x0, fx.out.local_y0);
+  alouette::writeCheckpoint(path_b, fx.out, two_fields, 2.5, model_name, comm);
+  alouette::writeCheckpoint(path_c, fx.out, two_fields, 3.5, model_name, comm,
+                            std::string(), v1);
+
+  int rc = 0;
+  // Run an action that must be refused on EVERY rank; the Allreduce both
+  // verifies uniformity and proves the communicator survived the refusal.
+  auto expectRefusal = [&](const char* label, auto&& action) {
+    bool refused = false;
+    std::string message;
+    try {
+      action();
+    } catch (const std::exception& error) {
+      refused = true;
+      message = error.what();
+    }
+    const int local = refused ? 1 : 0;
+    int all = 0;
+    MPI_Allreduce(&local, &all, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+    if (rank == 0) {
+      std::printf("  diverge %-24s refused_on_all_ranks=%s\n", label,
+                  all ? "yes" : "NO");
+      if (!all) {
+        std::fprintf(stderr, "FAIL: %s: not refused on every rank (%s)\n",
+                     label, message.c_str());
+      }
+    }
+    return all ? 0 : 1;
+  };
+  // True when neither p nor p + ".tmp" exists (checked on rank 0, shared).
+  auto noFile = [&](const std::string& p) {
+    int exists = 0;
+    if (rank == 0) {
+      exists = (std::filesystem::exists(p) ||
+                std::filesystem::exists(p + ".tmp"))
+                   ? 1
+                   : 0;
+    }
+    MPI_Bcast(&exists, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    return exists == 0;
+  };
+  auto expectNoFile = [&](const std::string& p, const char* label) {
+    if (noFile(p)) {
+      return 0;
+    }
+    if (rank == 0) {
+      std::fprintf(stderr, "FAIL: %s left a file behind at %s\n", label,
+                   p.c_str());
+    }
+    return 1;
+  };
+
+  // ---- write side: divergent shared metadata -----------------------------
+  {
+    const std::string target = (rank == 0) ? path + ".w1a" : path + ".w1b";
+    rc |= expectRefusal("write path", [&] {
+      alouette::writeCheckpoint(target, fx.out, two_fields, 4.0, model_name,
+                                comm);
+    });
+    rc |= expectNoFile(path + ".w1a", "write path");
+    rc |= expectNoFile(path + ".w1b", "write path");
+  }
+  {
+    const std::string target = path + ".w2";
+    rc |= expectRefusal("write field names", [&] {
+      if (rank == 1) {
+        const std::vector<alouette::NamedField> renamed{{"u0", &src0},
+                                                        {"v1", &src1}};
+        alouette::writeCheckpoint(target, fx.out, renamed, 4.0, model_name,
+                                  comm);
+      } else {
+        alouette::writeCheckpoint(target, fx.out, two_fields, 4.0, model_name,
+                                  comm);
+      }
+    });
+    rc |= expectNoFile(target, "write field names");
+  }
+  {
+    const std::string target = path + ".w3";
+    rc |= expectRefusal("write field count", [&] {
+      if (rank == 1) {
+        const std::vector<alouette::NamedField> single{{"u0", &src0}};
+        alouette::writeCheckpoint(target, fx.out, single, 4.0, model_name,
+                                  comm);
+      } else {
+        alouette::writeCheckpoint(target, fx.out, two_fields, 4.0, model_name,
+                                  comm);
+      }
+    });
+    rc |= expectNoFile(target, "write field count");
+  }
+  {
+    const std::string target = path + ".w4";
+    rc |= expectRefusal("write time", [&] {
+      alouette::writeCheckpoint(target, fx.out, two_fields,
+                                rank == 1 ? 5.0 : 4.0, model_name, comm);
+    });
+    rc |= expectNoFile(target, "write time");
+  }
+  {
+    const std::string target = path + ".w5";
+    rc |= expectRefusal("write model", [&] {
+      alouette::writeCheckpoint(target, fx.out, two_fields, 4.0,
+                                rank == 1 ? std::string("other_model")
+                                          : model_name,
+                                comm);
+    });
+    rc |= expectNoFile(target, "write model");
+  }
+  {
+    const std::string target = path + ".w6";
+    rc |= expectRefusal("write physics", [&] {
+      alouette::writeCheckpoint(target, fx.out, two_fields, 4.0, model_name,
+                                comm,
+                                rank == 1 ? std::string("{\"probe\":1}")
+                                          : std::string());
+    });
+    rc |= expectNoFile(target, "write physics");
+  }
+  {
+    const std::string target = path + ".w7";
+    rc |= expectRefusal("write integration", [&] {
+      if (rank == 1) {
+        alouette::writeCheckpoint(target, fx.out, two_fields, 4.0, model_name,
+                                  comm, std::string(), v1);
+      } else {
+        alouette::writeCheckpoint(target, fx.out, two_fields, 4.0, model_name,
+                                  comm);
+      }
+    });
+    rc |= expectNoFile(target, "write integration");
+  }
+
+  // ---- read side: divergent shared metadata and policy --------------------
+  alouette::Field<double> dst0("dst0", fx.lnx, fx.lny, fx.lnz);
+  alouette::Field<double> dst1("dst1", fx.lnx, fx.lny, fx.lnz);
+  std::vector<double> dst0_before;
+  std::vector<double> dst1_before;
+  auto snapDest = [&] {
+    fillDirect(dst0, 9.0, fx.out.local_x0, fx.out.local_y0);
+    fillDirect(dst1, 8.0, fx.out.local_x0, fx.out.local_y0);
+    dst0_before.assign(dst0.hostData(), dst0.hostData() + fx.cells);
+    dst1_before.assign(dst1.hostData(), dst1.hostData() + fx.cells);
+  };
+  auto destPreserved = [&] {
+    return std::memcmp(dst0.hostData(), dst0_before.data(),
+                       fx.cells * sizeof(double)) == 0 &&
+           std::memcmp(dst1.hostData(), dst1_before.data(),
+                       fx.cells * sizeof(double)) == 0;
+  };
+  auto expectPreserved = [&](const char* label) {
+    const int local = destPreserved() ? 1 : 0;
+    int all = 0;
+    MPI_Allreduce(&local, &all, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+    if (!all && rank == 0) {
+      std::fprintf(stderr, "FAIL: %s mutated a destination\n", label);
+    }
+    return all ? 0 : 1;
+  };
+
+  // R1: divergent source path -- BOTH files exist and are valid, so without
+  // the agreement check each rank would silently read a different file.
+  snapDest();
+  rc |= expectRefusal("read path", [&] {
+    const std::string source = (rank == 0) ? path : path_b;
+    const std::vector<alouette::Field<double>*> destinations{&dst0, &dst1};
+    alouette::readCheckpoint(source, fx.out, destinations, model_name, comm);
+  });
+  rc |= expectPreserved("read path refusal");
+
+  // R2: divergent expected model name.
+  snapDest();
+  rc |= expectRefusal("read model", [&] {
+    const std::vector<alouette::Field<double>*> destinations{&dst0, &dst1};
+    alouette::readCheckpoint(path, fx.out, destinations,
+                             rank == 1 ? std::string("other_model")
+                                       : model_name,
+                             comm);
+  });
+  rc |= expectPreserved("read model refusal");
+
+  // R3: divergent destination count.
+  snapDest();
+  rc |= expectRefusal("read field count", [&] {
+    if (rank == 1) {
+      const std::vector<alouette::Field<double>*> single{&dst0};
+      alouette::readCheckpoint(path, fx.out, single, model_name, comm);
+    } else {
+      const std::vector<alouette::Field<double>*> destinations{&dst0, &dst1};
+      alouette::readCheckpoint(path, fx.out, destinations, model_name, comm);
+    }
+  });
+  rc |= expectPreserved("read field count refusal");
+
+  // R4: divergent restart policy. Both values are valid and pre-fix both
+  // ranks would ACCEPT this single-step fixture (the option is irrelevant to
+  // it), so only the upfront agreement refuses.
+  snapDest();
+  rc |= expectRefusal("read policy", [&] {
+    alouette::CheckpointRestartOptions policy;
+    policy.allow_history_reset = (rank == 1);
+    const std::vector<alouette::Field<double>*> destinations{&dst0, &dst1};
+    alouette::readCheckpoint(path_c, fx.out, destinations, model_name, comm,
+                             std::string(), v1, policy);
+  });
+  rc |= expectPreserved("read policy refusal");
+
+  // R5: divergent but valid expected integration -- rank 1's dt differs and
+  // is explicitly allowed, so pre-fix both ranks accept with different
+  // timestep_changed flags; the agreement must refuse uniformly instead.
+  snapDest();
+  rc |= expectRefusal("read integration", [&] {
+    alouette::CheckpointIntegration expected = v1;
+    alouette::CheckpointRestartOptions policy;
+    if (rank == 1) {
+      expected.dt = 0.02;
+      policy.allow_timestep_change = true;
+    }
+    const std::vector<alouette::Field<double>*> destinations{&dst0, &dst1};
+    alouette::readCheckpoint(path_c, fx.out, destinations, model_name, comm,
+                             std::string(), expected, policy);
+  });
+  rc |= expectPreserved("read integration refusal");
+
+  // Elastic retry: after every coordinated refusal the communicator must
+  // still serve an agreed write + read, and the fixtures must be intact.
+  {
+    const std::string retry = path + ".retry";
+    fillDirect(src0, 0.1, fx.out.local_x0, fx.out.local_y0);
+    fillDirect(src1, 0.2, fx.out.local_x0, fx.out.local_y0);
+    bool ok = false;
+    std::string error;
+    try {
+      alouette::writeCheckpoint(retry, fx.out, two_fields, 7.0, model_name,
+                                comm);
+      alouette::Field<double> back0("back0", fx.lnx, fx.lny, fx.lnz);
+      alouette::Field<double> back1("back1", fx.lnx, fx.lny, fx.lnz);
+      const std::vector<alouette::Field<double>*> back{&back0, &back1};
+      const alouette::CheckpointInfo written =
+          alouette::readCheckpoint(retry, fx.out, back, model_name, comm);
+      const bool retry_bytes = slabEqual(back0, src0) &&
+                               slabEqual(back1, src1) && written.time == 7.0;
+      const alouette::CheckpointInfo fixture_a =
+          alouette::readCheckpoint(path, fx.out, back, model_name, comm);
+      const alouette::CheckpointInfo fixture_b =
+          alouette::readCheckpoint(path_b, fx.out, back, model_name, comm);
+      ok = retry_bytes && fixture_a.time == 1.5 && fixture_b.time == 2.5;
+    } catch (const std::exception& e) {
+      error = e.what();
+    }
+    const int local = ok ? 1 : 0;
+    int all = 0;
+    MPI_Allreduce(&local, &all, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+    if (rank == 0) {
+      std::printf("  diverge agreed retry after refusals: %s\n",
+                  all ? "ok" : "FAILED");
+      if (!all) {
+        std::fprintf(stderr,
+                     "FAIL: agreed retry after divergent refusals: %s\n",
+                     error.c_str());
+      }
+    }
+    if (!all) {
+      rc |= 1;
+    }
+  }
+  return rc;
 }
 
 }  // namespace
@@ -811,6 +1280,10 @@ int main(int argc, char** argv) {
       rc = workerMalformed(mode, path);
     } else if (mode == "abm") {
       rc = workerAbm(path);
+    } else if (mode == "direct") {
+      rc = workerDirect(path);
+    } else if (mode == "diverge") {
+      rc = workerDiverge(path);
     } else {
       std::fprintf(stderr, "unknown worker mode %s\n", mode.c_str());
     }
@@ -826,11 +1299,16 @@ int main(int argc, char** argv) {
   const std::string ckpt_overwrite = "ckpt_overwrite.h5";
 
   auto run = [&](int np, const std::string& mode, const std::string& path,
-                 bool oversubscribe) {
-    std::string cmd = "OMP_NUM_THREADS=1 OMP_PROC_BIND=false mpirun -np " +
-                      std::to_string(np) +
-                      (oversubscribe ? " --oversubscribe" : "") + " " + self +
-                      " worker " + mode + " " + path + " 2>&1";
+                 bool oversubscribe, int timeout_seconds = 0) {
+    std::string cmd = "OMP_NUM_THREADS=1 OMP_PROC_BIND=false ";
+    if (timeout_seconds > 0) {
+      // Bound a pre-fix hang (divergent collective HDF5 open) to a failure
+      // instead of stalling the suite.
+      cmd += "timeout " + std::to_string(timeout_seconds) + " ";
+    }
+    cmd += "mpirun -np " + std::to_string(np) +
+           (oversubscribe ? " --oversubscribe" : "") + " " + self +
+           " worker " + mode + " " + path + " 2>&1";
     std::printf("[np=%d] %s %s\n", np, mode.c_str(), path.c_str());
     const int status = std::system(cmd.c_str());
     // std::system returns a wait status; anything non-zero is a failure.
@@ -859,15 +1337,22 @@ int main(int argc, char** argv) {
   ok &= run(1, "badattr_lx_inf", "ckpt_bad_lx.h5", false);
   ok &= run(1, "badattr_time_nan", "ckpt_bad_time.h5", false);
   ok &= run(1, "badmissing", "ckpt_bad_missing.h5", false);
-  // ABM restart fidelity: a measurement, not a check (the deviation is expected
-  // to be non-zero because the multistep history is not checkpointed).
+  // Verify the explicit reset policy; the resulting deviation is diagnostic.
   ok &= run(1, "abm", "ckpt_abm.h5", false);
+  // Direct-API regressions: a read-only destination is refused transactionally
+  // (serial at np=1, rank-local at np=2), and ranks that diverge on shared
+  // checkpoint metadata or restart policy are refused uniformly before any
+  // collective HDF5 call. The timeout bounds a pre-fix hang to a failure.
+  ok &= run(1, "direct", "ckpt_direct_np1.h5", false);
+  ok &= run(2, "direct", "ckpt_direct_np2.h5", false, 120);
+  ok &= run(2, "diverge", "ckpt_diverge.h5", false, 120);
 
   if (ok) {
     std::printf("PASS: checkpoint/restart (byte-exact at np=1 and np=4, "
                 "portable across rank counts, atomic writes with no .tmp "
                 "left behind, mismatched grids refused, malformed files "
-                "refused transactionally)\n");
+                "refused transactionally, direct-API writable preflight and "
+                "rank-agreement refusals uniform)\n");
   } else {
     std::fprintf(stderr, "FAIL: checkpoint/restart\n");
   }

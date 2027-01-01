@@ -48,13 +48,13 @@
 
 namespace {
 
+#ifdef ALOUETTE_HAVE_GPU
 void require(bool ok, const std::string& msg) {
   if (!ok) {
     throw std::runtime_error("test_track_b_regressions: " + msg);
   }
 }
 
-#ifdef ALOUETTE_HAVE_GPU
 void requireMpi(bool ok, const std::string& msg, MPI_Comm comm) {
   int local = ok ? 0 : 1;
   int failed = 0;

@@ -2642,6 +2642,20 @@ set_tests_properties(eq.legacy_characterization PROPERTIES
 add_executable(bench_p0_baseline bench_p0_baseline.cxx)
 target_link_libraries(bench_p0_baseline PRIVATE alouette_core)
 
+# P2: Host phase-breakdown, FFT-vs-physics, memory, and HDF5 I/O probe (not in ctest).
+alouetteAddPfTarget(bench_p2_host_profile)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ALOUETTE_WITH_GPU AND NOT BUILD_SHARED_LIBS)
+  # Instrument only this executable, never the solver or installed libraries.
+  target_link_libraries(bench_p2_host_profile PRIVATE HDF5::HDF5)
+  target_compile_definitions(bench_p2_host_profile PRIVATE ALOUETTE_PROFILE_HDF5)
+  target_link_options(bench_p2_host_profile PRIVATE
+    LINKER:--wrap=H5Fopen LINKER:--wrap=H5Fclose
+    LINKER:--wrap=H5Dwrite LINKER:--wrap=H5Dread)
+endif()
+
+# P3: single-GPU parity, transfer accounting, capacity, and lifecycle probe (not in ctest).
+alouetteAddPfTarget(bench_p3_gpu_audit)
+
 # P1: Pure equation descriptors, resolver, canonical identity, and POD packs.
 add_executable(test_equation_runtime test_equation_runtime.cxx)
 target_link_libraries(test_equation_runtime PRIVATE alouette_core MPI::MPI_CXX)
@@ -2936,6 +2950,124 @@ target_compile_definitions(test_run_cli PRIVATE
 add_test(NAME wave4.run_cli COMMAND test_run_cli)
 set_tests_properties(wave4.run_cli PROPERTIES
   TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+# --- P1 numerical verification protocol (docs/SINGLE_NODE_QUALIFICATION_PLAN.md) ---
+alouetteAddPfTarget(test_p1_accuracy_protocol)
+add_test(NAME p1.accuracy_protocol COMMAND test_p1_accuracy_protocol)
+set_tests_properties(p1.accuracy_protocol PROPERTIES
+  TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p1.accuracy_protocol_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p1_accuracy_protocol>)
+  set_tests_properties(p1.accuracy_protocol_mpi PROPERTIES
+    TIMEOUT 300 LABELS mpi ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+alouetteAddPfTarget(test_p1_restart_protocol)
+target_link_libraries(test_p1_restart_protocol PRIVATE HDF5::HDF5)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p1.restart_protocol
+    COMMAND $<TARGET_FILE:test_p1_restart_protocol>
+            --launcher ${MPIEXEC_EXECUTABLE})
+  set_tests_properties(p1.restart_protocol PROPERTIES
+    TIMEOUT 300 LABELS mpi RUN_SERIAL TRUE
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME gpu.p1_restart_host_device
+    COMMAND $<TARGET_FILE:test_p1_restart_protocol>
+            worker host_device ${CMAKE_CURRENT_BINARY_DIR}/p1_hd_scratch)
+  set_tests_properties(gpu.p1_restart_host_device PROPERTIES
+    TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+# --- P4 reproducible recording, comparison, and gate runner tests ---
+if(ALOUETTE_CODEGEN_PYTHON)
+  add_test(NAME p4.record_qualification
+    COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_record_qualification.py)
+  add_test(NAME p4.compare_qualification
+    COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_compare_qualification.py)
+  add_test(NAME p4.run_gates
+    COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_run_gates.py)
+  set_tests_properties(
+    p4.record_qualification p4.compare_qualification p4.run_gates PROPERTIES
+    TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+# --- P5.1 coupling diagnostics, refusal controls, rollback, and restart ---
+add_executable(test_p5_coupling_diagnostics test_p5_coupling_diagnostics.cxx)
+target_link_libraries(test_p5_coupling_diagnostics PRIVATE alouette_core)
+add_test(NAME p5.coupling_diagnostics COMMAND test_p5_coupling_diagnostics)
+set_tests_properties(p5.coupling_diagnostics PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p5.coupling_diagnostics_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p5_coupling_diagnostics>)
+  set_tests_properties(p5.coupling_diagnostics_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+# --- P5.2 restart completeness and exact assembled ABM FieldState restart ---
+add_executable(test_p5_restart_completeness test_p5_restart_completeness.cxx)
+target_link_libraries(test_p5_restart_completeness PRIVATE alouette_core HDF5::HDF5)
+add_test(NAME p5.restart_completeness COMMAND test_p5_restart_completeness)
+set_tests_properties(p5.restart_completeness PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p5.restart_completeness_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p5_restart_completeness>)
+  set_tests_properties(p5.restart_completeness_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+# --- P5.3 portable / resident Device 2D FV evolution ---
+add_executable(test_p5_device_fv2d test_p5_device_fv2d.cxx)
+target_link_libraries(test_p5_device_fv2d PRIVATE alouette_core)
+add_test(NAME p5.fv2d_portable COMMAND test_p5_device_fv2d)
+set_tests_properties(p5.fv2d_portable PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p5.fv2d_portable_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p5_device_fv2d>)
+  set_tests_properties(p5.fv2d_portable_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME gpu.p5_device_fv2d COMMAND test_p5_device_fv2d --device)
+  set_tests_properties(gpu.p5_device_fv2d PROPERTIES
+    TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME gpu.p5_device_fv2d_mpi
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p5_device_fv2d> --device)
+    set_tests_properties(gpu.p5_device_fv2d_mpi PROPERTIES
+      TIMEOUT 120 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
+endif()
+
+# --- P5.4 3D Cartesian FV Host constant-coefficient prototype ---
+add_executable(test_p5_fv3d_prototype test_p5_fv3d_prototype.cxx)
+target_link_libraries(test_p5_fv3d_prototype PRIVATE alouette_core)
+add_test(NAME p5.fv3d_prototype COMMAND test_p5_fv3d_prototype)
+set_tests_properties(p5.fv3d_prototype PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p5.fv3d_prototype_mpi2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p5_fv3d_prototype>)
+  add_test(NAME p5.fv3d_prototype_mpi4
+    COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_p5_fv3d_prototype>)
+  set_tests_properties(p5.fv3d_prototype_mpi2 p5.fv3d_prototype_mpi4 PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
 
 # Note: benchmark.1a_run and benchmark.2a_run receive LABELS nightly in
 # benchmarks/CMakeLists.txt (processed after tests/).

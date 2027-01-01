@@ -64,6 +64,8 @@ struct RegularSolutionParams {
  */
 class RegularSolutionCH final : public alouette::Model {
  public:
+  using alouette::Model::explicitRhs;
+
   /**
    * \brief Construct the model.
    * \param params Model parameters.

@@ -6,6 +6,9 @@ The [examples](../examples/README.md) contain runnable inputs. The
 [implementation guide](IMPLEMENTATION.md) and [contributor notes](../AGENTS.md)
 cover extending and testing the code.
 
+See the [single-node engineering and qualification plan](SINGLE_NODE_QUALIFICATION_PLAN.md)
+for proposed work, acceptance criteria and deferred hardware targets.
+
 ## Current scope and evidence
 
 | Area | Current scope | Evidence and remaining limits |
@@ -13,7 +16,7 @@ cover extending and testing the code.
 | Periodic phase field | Host; specific model families and integrators also qualified on CUDA | [Theory manual](THEORY_ALOUETTE.md), [phase-field theory](THEORY_PHASE_FIELD.md); fresh qualification evidence comes from the current test suite |
 | Periodic homogenization and property mapping | Host default; opt-in GPU (`device`/`cuda`) for C++ thermal and built-in elastic fixed points, Python `ThermalCell`, and property mapping | [Homogenization theory](THEORY_HOMOGENIZATION.md), [user manual](USER_MANUAL.md); MGIS and Newton remain Host-only |
 | Composable multiphysics & runtime equations | `alouette run <config.json>`, `Problem`/`Coupling`, `EquationSystem`, Schema v2 plugins and opt-in JIT cache | [User manual](USER_MANUAL.md#9-composable-multiphysics-unified-cli-and-plugins), [capability matrix](USER_MANUAL.md#execution-transport-and-hardware-capability-matrix), [implementation guide](IMPLEMENTATION.md); HIP/SYCL hardware, multi-GPU/inter-node scaling, ≥1024-rank scaling, MGIS on GPU, and SLOTH GPU coupling remain unqualified |
-| Mixed-boundary heat conduction | Host-only 2D Cartesian finite-volume path (`BoundaryGrid`, `BoundaryConduction`, `BoundaryEvolutionProblem`, `SteadyConductionProblem`) with P9 `EquationSystem` lowering (`lowerBoundaryFv`, `assembleBoundaryFv`) exposed via C++, CLI (`boundary_2d` / `boundary_evolution`), and Python with explicit BCs | Covered by unit tests (`test_boundary_conduction`, `bc.*`) and P9 lowering; Device execution and Device-resident `FieldState` are refused without staging. No FE solver, SLOTH-FE routing, AMR, arbitrary boundaries, or physical validation implied |
+| Mixed-boundary heat conduction | 2D Cartesian finite volumes via C++, CLI (`boundary_2d`) and Python, plus a Host constant-coefficient 3D FV prototype (`BoundaryGrid3D`, `FVOperator3D`). `steady_conduction` has Host and Host-staged Device solves. `boundary_evolution` supports Host and resident Device (`ALOUETTE_WITH_GPU=ON`) for constant `D`, direct portable `ScalarExpr`, and constant-diffusivity `EquationSystem` lowering. | Host-only `std::function` callbacks and lowered lagged `D(u^n)` remain Host-only and refuse Device execution; 3D transforms, variable coefficients, frontends, and Device support are deferred. No FE, SLOTH-FE routing, AMR, arbitrary boundaries or physical validation implied |
 | Python and output | Host and qualified GPU solver surfaces; owned copies on device; VTK (ASCII/binary) and parallel HDF5 + XDMF | [User manual](USER_MANUAL.md#4-python-shapes-ownership-and-stepping); supported two-axis `.pvti` has a real-reader check |
 | Scale and coupling | MPI decomposition, shared-device CUDA correctness, and direct in-process SLOTH coupling (`-DSLOTH_USE_ALOUETTE=ON -DAlouette_DIR=<install>/lib/cmake/Alouette` linking `alouette::core` over `MPI_COMM_WORLD`; the former frozen C ABI v2 is retired) | [Rank bounds](HEFFTE_LIMITATION.md), [implementation guide](IMPLEMENTATION.md). HIP/SYCL hardware qualification, separate-device/inter-node GPU scaling, and ≥1024-rank weak scaling are unqualified. |
 

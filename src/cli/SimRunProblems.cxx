@@ -459,17 +459,17 @@ void buildBoundaryEvolutionEquationProblem(const nlohmann::json& pj,
 
   rejectParameterCollisions(cfg.run_params, resolved, pwhere);
   const auto& exec_opts = opts.exec_opts;
-  if (exec_opts.execution != alouette::ExecutionKind::Host) {
+  if (!plan.execution.canRunOn(exec_opts.execution)) {
     throw std::invalid_argument(
         pwhere + ": requested execution 'device' is refused for "
                  "model.equationSystem on boundary_evolution: " +
         plan.execution.refusalReason(exec_opts.execution));
   }
   if (exec_opts.cuda_transport_set &&
-      exec_opts.cuda_transport == alouette::DeviceTransport::Aware) {
+      exec_opts.cuda_transport == alouette::DeviceTransport::Aware &&
+      exec_opts.execution != alouette::ExecutionKind::Device) {
     throw std::invalid_argument(
-        pwhere + ": transport 'aware' is refused for 2D mixed-boundary FV "
-                 "(boundary_evolution with model.equationSystem is Host-only)");
+        pwhere + ": transport 'aware' requires device execution");
   }
   if (!pj.contains("bcs")) {
     throw std::invalid_argument(
@@ -536,12 +536,15 @@ void buildBoundaryEvolutionEquationProblem(const nlohmann::json& pj,
                            {"field", bound_field},
                            {"role", "evolved"},
                            {"layout", layout_name}});
+  const char* execution_name =
+      exec_opts.execution == alouette::ExecutionKind::Device ? "device"
+                                                             : "host";
   nlohmann::json problem_entry = {
       {"name", pname},
       {"kind", "boundary_evolution"},
       {"model", model_summary},
       {"field", bound_field},
-      {"execution", "host"},
+      {"execution", execution_name},
       {"transferBoundary", plan.execution.transfer_boundary},
       {"physicsDefinition",
        nlohmann::json::parse(resolved.physicsDefinition())},
@@ -891,13 +894,13 @@ alouette::SpectralEvolutionProblem* validateEquationCheckpointCompatibility(
             " spectral problems share this FieldState");
       }
       const auto& spectral = built.spectral_problems.front();
-      if (spectral.second != "StabilizedSemiImplicit") {
+      if (spectral.second != "StabilizedSemiImplicit" &&
+          spectral.second != "AdamsBashforthMoulton") {
         throw std::invalid_argument(
             "checkpoint/--restart with an assembled equation-system "
-            "model requires scheme StabilizedSemiImplicit; scheme '" +
-            spectral.second +
-            "' has no supported state continuation (P5 refuses ABM "
-            "state restart)");
+            "model requires scheme StabilizedSemiImplicit or "
+            "AdamsBashforthMoulton; scheme '" +
+            spectral.second + "' has no supported state continuation");
       }
       for (const auto& prob : built.owned_problems) {
         if (prob.get() != spectral.first && !prob->writes().empty()) {

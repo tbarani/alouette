@@ -10,6 +10,7 @@
 #include "../core/Hdf5Support.h"
 #include "../core/MpiComm.h"
 #include "../core/FieldOps.h"
+#include "FieldStateH5Internal.h"
 #include "alouette/core/Collective.h"
 
 #include <hdf5.h>
@@ -33,7 +34,9 @@ namespace alouette {
 namespace {
 
 constexpr const char* kStateFormatTag = "alouette_field_state";
-constexpr int kStateFormatVersion = 1;
+constexpr int kMinStateFormatVersion = 1;
+constexpr int kStateFormatVersion = 2;
+constexpr int kMaxAbmHistLen = 4;
 constexpr std::size_t kMaxStateFields = 1024;
 constexpr double kLengthRelTol = 1e-12;
 constexpr int kCsvPrecision = 17;
@@ -183,7 +186,8 @@ void writeH5FieldDataset(hid_t group, const std::string& dset_name,
   std::unique_ptr<Field<double>> staged;
   const double* data_ptr = nullptr;
   const double dummy = 0.0;
-  if (!empty) {
+  core::collectiveGuard(opaque_comm, "field_state_h5 staging", [&] {
+    if (empty) return;
     if (field.residency() == FieldResidency::Host) {
       data_ptr = field.data();
     } else {
@@ -193,7 +197,7 @@ void writeH5FieldDataset(hid_t group, const std::string& dset_name,
       staged->copyFrom(field);
       data_ptr = staged->data();
     }
-  }
+  });
 
   H5Id dset(H5Dcreate2(group, dset_name.c_str(), H5T_NATIVE_DOUBLE, fspace,
                        H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
@@ -271,25 +275,32 @@ void readH5FieldDataset(hid_t group, const std::string& dset_name,
 
 }  // namespace
 
-void saveFieldStateH5(const std::string& path, const FieldState& state,
-                         double t, double dt, const Parameters& metrics,
-                         void* mpi_comm) {
+void detail::saveFieldStateH5WithHistory(
+    const std::string& path, const FieldState& state, double t, double dt,
+    const Parameters& metrics, const CheckpointHistoryPayload* abm_history,
+    int abm_hist_fields, void* mpi_comm) {
   MPI_Comm comm = asComm(mpi_comm);
   void* opaque_comm = core::fromMpiComm(comm);
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
 
   const CoefficientGrid& g = state.geometry();
-  const auto names = state.fieldNames();
+  const int comm_size = commSize(comm);
+  const bool has_abm = (abm_history != nullptr && abm_history->hist_len > 0);
+  const int hist_len = has_abm ? abm_history->hist_len : 0;
+  const double last_h = has_abm ? abm_history->last_h : -1.0;
+  const int hist_fields = has_abm ? abm_hist_fields : 0;
+  std::vector<std::string> names;
   std::vector<std::string> history_names;
-  for (const auto& name : names) {
-    if (state.hasHistory(name)) {
-      history_names.push_back(name);
-    }
-  }
-
+  Parameters metadata;
   std::string metrics_json;
+  std::string names_json;
+  std::string history_json;
   core::collectiveGuard(opaque_comm, "saveFieldStateH5", [&] {
+    names = state.fieldNames();
+    for (const auto& name : names) {
+      if (state.hasHistory(name)) history_names.push_back(name);
+    }
     if (path.empty()) {
       throw std::invalid_argument("path must not be empty");
     }
@@ -306,12 +317,73 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
         g.oy0 + g.local_ny > g.ny || g.oz0 + g.local_nz > g.nz) {
       throw std::invalid_argument("local slab does not fit global grid");
     }
+    // The HDF5 memory dataspace follows the grid, not a replacement Field's
+    // allocation. Reject reshaped or moved-out slots before opening the file.
+    for (const auto& name : names) {
+      if (state.current(name).shape3() != state.localShape()) {
+        throw std::invalid_argument("checkpoint source shape mismatch current/" + name);
+      }
+    }
+    for (const auto& name : history_names) {
+      if (state.previous(name).shape3() != state.localShape()) {
+        throw std::invalid_argument("checkpoint source shape mismatch previous/" + name);
+      }
+    }
+    if (has_abm) {
+      if (hist_len < 1 || hist_len > kMaxAbmHistLen) {
+        throw std::invalid_argument("invalid abm_hist_len in checkpoint source");
+      }
+      if (hist_fields <= 0) {
+        throw std::invalid_argument("invalid abm_hist_fields in checkpoint source");
+      }
+      if (!std::isfinite(last_h) || !(last_h > 0.0)) {
+        throw std::invalid_argument("abm_last_h must be positive and finite");
+      }
+      const std::size_t want_slots = static_cast<std::size_t>(hist_len) *
+                                     static_cast<std::size_t>(hist_fields);
+      if (abm_history->real_slots.size() != want_slots) {
+        throw std::invalid_argument("abm history slot count mismatch");
+      }
+      for (const auto& slot : abm_history->real_slots) {
+        if (slot.residency() != FieldResidency::Host) {
+          throw std::invalid_argument("abm history slot must be Host-resident");
+        }
+        if (slot.shape3() != state.localShape()) {
+          throw std::invalid_argument("abm history slot shape mismatch");
+        }
+        if (!std::all_of(slot.data(), slot.data() + slot.size(),
+                         [](double x) { return std::isfinite(x); })) {
+          throw std::runtime_error("non-finite abm history slot in checkpoint source");
+        }
+      }
+    }
     metrics_json = metrics.toJsonString();
+    names_json = nlohmann::json(names).dump();
+    history_json = nlohmann::json(history_names).dump();
+    // The path, attributes and dataset sequence are shared by all ranks.
+    // Only the slab offsets, local extents and field values may differ.
+    if (comm_size > 1) {
+      metadata.set("path", path);
+      metadata.set("fields", names_json);
+      metadata.set("history", history_json);
+      metadata.set("metrics", metrics_json);
+      metadata.set("nx", g.nx);
+      metadata.set("ny", g.ny);
+      metadata.set("nz", g.nz);
+      metadata.set("lengths", std::vector<double>{g.lx, g.ly, g.lz});
+      metadata.set("cell_centered", g.cell_centered ? 1 : 0);
+      metadata.set("origins", std::vector<double>{g.x_origin, g.y_origin, g.z_origin});
+      metadata.set("abm_hist_len", hist_len);
+      metadata.set("abm_last_h", last_h);
+      metadata.set("abm_hist_fields", hist_fields);
+      metadata.set("time", t);
+      metadata.set("dt", dt);
+    }
   });
+  if (comm_size > 1) metadata.verifyRankAgreement(opaque_comm);
 
   ensureParentDir(path, comm, rank);
 
-  const int comm_size = commSize(comm);
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only
   // after every rank has passed the checks above. For a single rank we
   // bypass MPI-IO and use the native POSIX file driver.
@@ -338,13 +410,18 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
     writeDoubleAttr(file.get(), "lx", g.lx);
     writeDoubleAttr(file.get(), "ly", g.ly);
     writeDoubleAttr(file.get(), "lz", g.lz);
+    writeIntAttr(file.get(), "cell_centered", g.cell_centered ? 1 : 0);
+    writeDoubleAttr(file.get(), "x_origin", g.x_origin);
+    writeDoubleAttr(file.get(), "y_origin", g.y_origin);
+    writeDoubleAttr(file.get(), "z_origin", g.z_origin);
+    writeIntAttr(file.get(), "abm_hist_len", hist_len);
+    writeDoubleAttr(file.get(), "abm_last_h", last_h);
+    writeIntAttr(file.get(), "abm_hist_fields", hist_fields);
     writeDoubleAttr(file.get(), "time", t);
     writeDoubleAttr(file.get(), "dt", dt);
     writeStringAttr(file.get(), "metrics_json", metrics_json);
-    writeStringAttr(file.get(), "field_names_json",
-                      nlohmann::json(names).dump());
-    writeStringAttr(file.get(), "history_fields_json",
-                      nlohmann::json(history_names).dump());
+    writeStringAttr(file.get(), "field_names_json", names_json);
+    writeStringAttr(file.get(), "history_fields_json", history_json);
   });
 
   const hsize_t dims[3] = {static_cast<hsize_t>(g.nz),
@@ -355,6 +432,7 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
   H5Id dxpl;
   H5Id current_group;
   H5Id previous_group;
+  H5Id abm_group;
   core::collectiveGuard(opaque_comm, "saveFieldStateH5", [&] {
     fspace = H5Id(h5Require(H5Screate_simple(3, dims, nullptr),
                              "create file dataspace"),
@@ -373,6 +451,13 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
                                                 H5P_DEFAULT),
                                      "create previous group"),
                           H5Gclose);
+    if (has_abm) {
+      abm_group = H5Id(h5Require(H5Gcreate2(file.get(), "abm_history",
+                                            H5P_DEFAULT, H5P_DEFAULT,
+                                            H5P_DEFAULT),
+                                 "create abm_history group"),
+                       H5Gclose);
+    }
   });
 
   const bool empty = (g.local_nx <= 0 || g.local_ny <= 0 || g.local_nz <= 0);
@@ -386,8 +471,25 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
                            fspace.get(), mspace.get(), dxpl.get(), empty,
                            opaque_comm);
   }
+  if (has_abm) {
+    for (int s = 0; s < hist_len; ++s) {
+      for (int a = 0; a < hist_fields; ++a) {
+        const std::string dset_name =
+            "s" + std::to_string(s) + "_f" + std::to_string(a);
+        const Field<double>& slot =
+            abm_history->real_slots[static_cast<std::size_t>(s) *
+                                        static_cast<std::size_t>(hist_fields) +
+                                    static_cast<std::size_t>(a)];
+        writeH5FieldDataset(abm_group.get(), dset_name, slot, fspace.get(),
+                            mspace.get(), dxpl.get(), empty, opaque_comm);
+      }
+    }
+  }
 
   core::collectiveGuard(opaque_comm, "saveFieldStateH5", [&] {
+    if (has_abm) {
+      abm_group.close(kH5Prefix, "close abm_history group");
+    }
     previous_group.close(kH5Prefix, "close previous group");
     current_group.close(kH5Prefix, "close current group");
     dxpl.close(kH5Prefix, "close transfer list");
@@ -401,9 +503,16 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
                                      path, "saveFieldStateH5");
 }
 
-FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
-                                             FieldState& state,
-                                             void* mpi_comm) {
+void saveFieldStateH5(const std::string& path, const FieldState& state,
+                      double t, double dt, const Parameters& metrics,
+                      void* mpi_comm) {
+  detail::saveFieldStateH5WithHistory(path, state, t, dt, metrics, nullptr, 0,
+                                      mpi_comm);
+}
+
+FieldStateCheckpointInfo detail::loadFieldStateH5WithHistory(
+    const std::string& path, FieldState& state,
+    CheckpointHistoryPayload* abm_history_out, void* mpi_comm) {
   MPI_Comm comm = asComm(mpi_comm);
   void* opaque_comm = core::fromMpiComm(comm);
 
@@ -416,6 +525,12 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
   }
 
   const int comm_size = commSize(comm);
+  if (comm_size > 1) {
+    Parameters source;
+    core::collectiveGuard(opaque_comm, "loadFieldStateH5",
+                          [&] { source.set("path", path); });
+    source.verifyRankAgreement(opaque_comm);
+  }
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so every rank must
   // reach this call. For a single rank we bypass MPI-IO and use the native
   // POSIX file driver.
@@ -435,8 +550,10 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
   FieldStateCheckpointInfo info;
   H5Id current_group;
   H5Id previous_group;
+  H5Id abm_group;
   H5Id mspace;
   H5Id dxpl;
+  bool read_abm = false;
 
   core::collectiveGuard(opaque_comm, "loadFieldStateH5", [&] {
     const std::string format = readStringAttr(file.get(), "format");
@@ -444,10 +561,11 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
       throw std::runtime_error("unexpected checkpoint format '" + format + "'");
     }
     const int version = readIntAttr(file.get(), "format_version");
-    if (version != kStateFormatVersion) {
+    if (version < kMinStateFormatVersion || version > kStateFormatVersion) {
       throw std::runtime_error("unsupported checkpoint format version " +
                                std::to_string(version));
     }
+    info.format_version = version;
     info.nx = readIntAttr(file.get(), "nx");
     info.ny = readIntAttr(file.get(), "ny");
     info.nz = readIntAttr(file.get(), "nz");
@@ -460,6 +578,49 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
     checkClose("lx", info.lx, g.lx);
     checkClose("ly", info.ly, g.ly);
     checkClose("lz", info.lz, g.lz);
+    if (version == 1) {
+      info.cell_centered = g.cell_centered;
+      info.x_origin = g.x_origin;
+      info.y_origin = g.y_origin;
+      info.z_origin = g.z_origin;
+      info.abm_hist_len = 0;
+      info.abm_last_h = -1.0;
+      info.abm_hist_fields = 0;
+    } else {
+      const int cc = readIntAttr(file.get(), "cell_centered");
+      if (cc != 0 && cc != 1) {
+        throw std::runtime_error("invalid cell_centered attribute in checkpoint");
+      }
+      info.cell_centered = (cc != 0);
+      if (info.cell_centered != g.cell_centered) {
+        throw std::runtime_error("grid centering (cell_centered) mismatch");
+      }
+      info.x_origin = readDoubleAttr(file.get(), "x_origin");
+      info.y_origin = readDoubleAttr(file.get(), "y_origin");
+      info.z_origin = readDoubleAttr(file.get(), "z_origin");
+      checkClose("x_origin", info.x_origin, g.x_origin);
+      checkClose("y_origin", info.y_origin, g.y_origin);
+      checkClose("z_origin", info.z_origin, g.z_origin);
+      info.abm_hist_len = readIntAttr(file.get(), "abm_hist_len");
+      info.abm_last_h = readDoubleAttr(file.get(), "abm_last_h");
+      info.abm_hist_fields = readIntAttr(file.get(), "abm_hist_fields");
+      if (info.abm_hist_len < 0 || info.abm_hist_len > kMaxAbmHistLen) {
+        throw std::runtime_error("invalid abm_hist_len in checkpoint");
+      }
+      if (info.abm_hist_len == 0) {
+        if (info.abm_hist_fields != 0) {
+          throw std::runtime_error(
+              "non-zero abm_hist_fields with zero abm_hist_len in checkpoint");
+        }
+      } else {
+        if (info.abm_hist_fields <= 0) {
+          throw std::runtime_error("invalid abm_hist_fields in checkpoint");
+        }
+        if (!std::isfinite(info.abm_last_h) || !(info.abm_last_h > 0.0)) {
+          throw std::runtime_error("invalid abm_last_h in checkpoint");
+        }
+      }
+    }
     info.time = readDoubleAttr(file.get(), "time");
     info.dt = readDoubleAttr(file.get(), "dt");
     if (!std::isfinite(info.time) || !std::isfinite(info.dt)) {
@@ -497,6 +658,14 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
     if (previous_group.get() < 0) {
       throw std::runtime_error("missing 'previous' group");
     }
+    read_abm = (abm_history_out != nullptr && info.abm_hist_len > 0);
+    if (read_abm) {
+      abm_group =
+          H5Id(H5Gopen2(file.get(), "abm_history", H5P_DEFAULT), H5Gclose);
+      if (abm_group.get() < 0) {
+        throw std::runtime_error("missing 'abm_history' group");
+      }
+    }
     mspace = slabMemorySpace(g.local_nx, g.local_ny, g.local_nz);
     dxpl = makeDataTransferPlist(comm_size, kH5Prefix, "create transfer list",
                                  "enable collective transfer");
@@ -513,6 +682,7 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
     Field<double> buffer;
   };
   std::vector<staged_field> staged;
+  std::vector<Field<double>> staged_abm;
   core::collectiveGuard(opaque_comm, "loadFieldStateH5", [&] {
     staged.reserve(info.field_names.size() + info.history_fields.size());
     const auto stage = [&](hid_t group, const std::string& name,
@@ -539,13 +709,65 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
     for (const auto& name : info.history_fields) {
       stage(previous_group.get(), name, "previous/", state.previous(name));
     }
+    if (read_abm) {
+      const std::size_t n_slots = static_cast<std::size_t>(info.abm_hist_len) *
+                                  static_cast<std::size_t>(info.abm_hist_fields);
+      staged_abm.reserve(n_slots);
+      for (int s = 0; s < info.abm_hist_len; ++s) {
+        for (int a = 0; a < info.abm_hist_fields; ++a) {
+          staged_abm.emplace_back(
+              "abm_hist_s" + std::to_string(s) + "_f" + std::to_string(a),
+              g.local_nx, g.local_ny, g.local_nz, FieldResidency::Host);
+        }
+      }
+    }
   });
   for (auto& field : staged) {
     readH5FieldDataset(field.group, field.name, field.label, g, mspace.get(),
                        dxpl.get(), empty, field.buffer, opaque_comm);
   }
+  if (read_abm) {
+    for (int s = 0; s < info.abm_hist_len; ++s) {
+      for (int a = 0; a < info.abm_hist_fields; ++a) {
+        const std::string dset_name =
+            "s" + std::to_string(s) + "_f" + std::to_string(a);
+        const std::size_t idx = static_cast<std::size_t>(s) *
+                                    static_cast<std::size_t>(info.abm_hist_fields) +
+                                static_cast<std::size_t>(a);
+        readH5FieldDataset(abm_group.get(), dset_name,
+                           "abm_history/" + dset_name, g, mspace.get(),
+                           dxpl.get(), empty, staged_abm[idx], opaque_comm);
+      }
+    }
+  }
+
+  core::collectiveGuard(opaque_comm, "loadFieldStateH5 finiteness", [&] {
+    for (const auto& field : staged) {
+      if (!std::all_of(field.buffer.data(),
+                       field.buffer.data() + field.buffer.size(),
+                       [](double x) { return std::isfinite(x); })) {
+        throw std::runtime_error("non-finite checkpoint field " + field.label);
+      }
+    }
+    for (std::size_t idx = 0; idx < staged_abm.size(); ++idx) {
+      const auto& slot = staged_abm[idx];
+      if (!std::all_of(slot.data(), slot.data() + slot.size(),
+                       [](double x) { return std::isfinite(x); })) {
+        const std::size_t s =
+            idx / static_cast<std::size_t>(info.abm_hist_fields);
+        const std::size_t a =
+            idx % static_cast<std::size_t>(info.abm_hist_fields);
+        throw std::runtime_error(
+            "non-finite checkpoint abm_history dataset abm_hist_s" +
+            std::to_string(s) + "_f" + std::to_string(a));
+      }
+    }
+  });
 
   core::collectiveGuard(opaque_comm, "loadFieldStateH5", [&] {
+    if (read_abm) {
+      abm_group.close(kH5Prefix, "close abm_history group");
+    }
     previous_group.close(kH5Prefix, "close previous group");
     current_group.close(kH5Prefix, "close current group");
     dxpl.close(kH5Prefix, "close transfer list");
@@ -554,12 +776,23 @@ FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
     fapl.close(kH5Prefix, "close file access list");
   });
 
-  // All ranks have validated the destinations, read the datasets and closed HDF5.
+  // All ranks have validated the destinations, read the datasets, checked
+  // finiteness, and closed HDF5. Commit atomically.
   for (auto& field : staged) {
     field.target.copyFrom(field.buffer);
   }
+  if (abm_history_out != nullptr) {
+    abm_history_out->hist_len = info.abm_hist_len;
+    abm_history_out->last_h = info.abm_last_h;
+    abm_history_out->real_slots = std::move(staged_abm);
+  }
 
   return info;
+}
+
+FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
+                                          FieldState& state, void* mpi_comm) {
+  return detail::loadFieldStateH5WithHistory(path, state, nullptr, mpi_comm);
 }
 
 VtiPostProcessing::VtiPostProcessing(std::string out_dir, std::string label,

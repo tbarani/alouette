@@ -367,7 +367,8 @@ class StabilizedSemiImplicit {
    *
    * Calls advance() `substeps()` times with h = dt()/`substeps()` and then
    * advances the clock by dt(). The model's manufactured source (if any) is
-   * added at time `time()`.
+   * added at time `time()`. Like advance(), this collectively validates
+   * the local fields before the first transform on distributed grids.
    */
   void step();
 
@@ -387,10 +388,11 @@ class StabilizedSemiImplicit {
    *          This is the stage START; the stage END is t + h, and t is handed
    *          on to applyUpdate for schemes that need the endpoint (the ABM
    *          corrector does; see AdamsBashforthMoulton). Must be finite.
-   * \throws std::invalid_argument If `h` is not positive and finite, or `t`
-   *         is not finite. Both are validated before anything is transformed,
-   *         so a refused call leaves the state and the clock untouched (A06
-   *         of the 2026-11-09 audit).
+   * \throws std::invalid_argument On one rank, for invalid `h` or `t`, a
+   *         local shape mismatch, or a read-only evolving field.
+   * \throws std::runtime_error On distributed grids if any rank fails
+   *         preflight. Preflight refusals precede all transforms and leave
+   *         the state and clock untouched.
    */
   void advance(double h, double t);
 

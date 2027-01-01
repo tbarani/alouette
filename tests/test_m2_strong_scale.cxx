@@ -15,6 +15,7 @@
 #include "free_energy_double_well_ch.h"
 #include "free_energy_grain_growth.h"
 
+#include <Kokkos_Core.hpp>
 #include <mpi.h>
 
 #include <algorithm>
@@ -138,8 +139,13 @@ static int worker(int edge, bool volume, bool ac, bool device) {
   std::array<double, kSamples> samples{};
   for (double& sample : samples) {
     MPI_Barrier(MPI_COMM_WORLD);
+    // Device steps enqueue asynchronous kernels: fence before the clock starts
+    // (draining the IC upload) and after the step loop, so each sample measures
+    // full device completion rather than kernel-launch time only.
+    if (device) Kokkos::fence();
     const double start = MPI_Wtime();
     for (int n = 0; n < steps; ++n) s.step();
+    if (device) Kokkos::fence();
     const double elapsed = MPI_Wtime() - start;
     MPI_Reduce(&elapsed, &sample, 1, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
   }

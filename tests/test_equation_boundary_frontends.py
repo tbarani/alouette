@@ -227,7 +227,9 @@ def check_cli(cli, work):
     assert math.isclose(plan["constantDiffusivity"], 0.4, abs_tol=1e-15)
     assert math.isclose(plan["constantReaction"], 3.0, abs_tol=1e-15)
     assert plan["execution"]["hostSupported"] is True
-    assert plan["execution"]["deviceSupported"] is False
+    gpu_compiled = plan["execution"]["deviceSupported"] is True
+    if not gpu_compiled:
+        assert "ALOUETTE_WITH_GPU=ON" in plan["execution"]["deviceRefusalReason"]
 
     frames = _vti_frames(out)
     assert len(frames) == 5
@@ -291,10 +293,18 @@ def check_cli(cli, work):
     bad_cfg.write_text(json.dumps(s))
     _run(cli, "run", str(bad_cfg), "--out", str(bad_out), "--dry-run", fail=True)
 
-    # (d) --execution device on boundary_evolution with model.equationSystem
+    # (d) --execution device/cuda on boundary_evolution with model.equationSystem
     bad_cfg.write_text(json.dumps(_constant_spec()))
-    _run(cli, "run", str(bad_cfg), "--out", str(bad_out),
-         "--execution", "device", "--dry-run", fail=True)
+    for alias in ("device", "cuda"):
+        if gpu_compiled:
+            dry_dev = _run(cli, "run", str(bad_cfg), "--out", str(bad_out),
+                           "--execution", alias, "--dry-run")
+            assert "execution = device" in dry_dev.lower() or "device" in dry_dev.lower()
+        else:
+            out = _run(cli, "run", str(bad_cfg), "--out", str(bad_out),
+                       "--execution", alias, "--dry-run", fail=True)
+            if "requires ALOUETTE_WITH_GPU=ON" not in out:
+                assert "host-only" in out.lower(), (alias, out)
 
     # (e) --execution host --device-transport aware
     _run(cli, "run", str(bad_cfg), "--out", str(bad_out),
@@ -415,7 +425,8 @@ def check_python():
     plan_doc = json.loads(p_sys.planJson())
     assert plan_doc["formulation"] == "boundary_fv_plan_v1"
     assert p_sys.execution.host_supported is True
-    assert p_sys.execution.device_supported is False
+    gpu_compiled = bool(al.buildInfo().get("deviceCompiled", False))
+    assert p_sys.execution.device_supported is gpu_compiled
     assert math.isclose(p_sys.mass_scale, 2.5, abs_tol=1e-15)
     assert math.isclose(p_sys.constant_diffusivity, 0.4, abs_tol=1e-15)
     assert math.isclose(p_sys.constant_reaction, 3.0, abs_tol=1e-15)
@@ -461,12 +472,16 @@ def check_python():
         ).reshape((1, ny, nx))
         np.testing.assert_allclose(state.fieldSnapshot("u"), expected, atol=1e-9, rtol=0.0)
 
-        # Python refusal controls.
-        _expect_raises(
-            ValueError,
-            lambda: al.assembleBoundaryFv(sys_b, bgrid, bcs, execution="device"),
-            "assembleBoundaryFv execution='device'",
-        )
+        # Python refusal/device control.
+        if gpu_compiled:
+            dev_prob = al.assembleBoundaryFv(sys_b, bgrid, bcs, execution="device")
+            assert dev_prob.execution() == "device"
+        else:
+            _expect_raises(
+                ValueError,
+                lambda: al.assembleBoundaryFv(sys_b, bgrid, bcs, execution="device"),
+                "assembleBoundaryFv execution='device'",
+            )
         _expect_raises(
             ValueError,
             lambda: al.assembleBoundaryFv(_make_ch_system(al), bgrid, bcs),

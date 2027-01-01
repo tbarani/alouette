@@ -2284,6 +2284,8 @@ def emitFiles(ir, out_dir, plugin=False, header_only=False):
             "                    const alouette::FieldDerivatives& d,",
             "                    const alouette::Fields& N) const override;",
         ])
+    else:
+        h_lines.append("  using alouette::Model::explicitRhs;")
     if ir["flux_exprs"]:
         h_lines.extend([
             "  /** \\brief Evaluate pointwise flux densities J_{a,c}. \\param u Input fields. \\param d Field derivatives. \\param J Output flux fields. */",

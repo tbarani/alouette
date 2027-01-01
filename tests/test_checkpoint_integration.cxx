@@ -17,10 +17,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -51,6 +53,32 @@ void mutate(const std::string& path, const std::function<void(hid_t)>& edit) {
     edit(file.get());
   }
   MPI_Barrier(MPI_COMM_WORLD);
+}
+
+void createTemporaryObstruction(const std::string& temporary, int rank) {
+  MPI_Barrier(MPI_COMM_WORLD);
+  int created = 0;
+  if (rank == 0) {
+    std::error_code error;
+    created = std::filesystem::create_directory(temporary, error) && !error;
+  }
+  MPI_Bcast(&created, 1, MPI_INT, 0, MPI_COMM_WORLD);
+  MPI_Barrier(MPI_COMM_WORLD);
+  require(created, "cannot create checkpoint temporary obstruction");
+}
+
+void removeTemporaryObstruction(const std::string& temporary, int rank) {
+  MPI_Barrier(MPI_COMM_WORLD);
+  int removed = 0;
+  if (rank == 0) {
+    std::error_code error;
+    const bool is_directory = std::filesystem::is_directory(temporary, error);
+    removed = is_directory && !error &&
+              std::filesystem::remove(temporary, error) && !error;
+  }
+  MPI_Bcast(&removed, 1, MPI_INT, 0, MPI_COMM_WORLD);
+  MPI_Barrier(MPI_COMM_WORLD);
+  require(removed, "cannot remove checkpoint temporary obstruction");
 }
 
 void integerAttr(hid_t file, const char* name, int value) {
@@ -175,7 +203,8 @@ void run(int nz) {
   target.setDealiasing(true);
   target.setSubsteps(1);
   target.setDt(rank == size - 1 ? 0.02 : 0.01);
-  refuses(target, path, "dt/substeps mismatch");  // last rank only
+  refuses(target, path, size > 1 ? "ranks disagree on shared restart metadata"
+                                : "dt/substeps mismatch");
   target.setDt(0.01);
 
   AdamsBashforthMoulton abm(grid, *model, 0.01);
@@ -257,7 +286,8 @@ void run(int nz) {
   equal(loaded, bytes(twin), twin.time());  // refusal did not reset live history
   CheckpointRestartOptions reset;
   reset.allow_history_reset = rank != size - 1;
-  refuses(loaded, path, "allow_history_reset", reset);  // one rank refuses
+  refuses(loaded, path, size > 1 ? "ranks disagree on shared restart metadata"
+                                : "allow_history_reset", reset);
   reset.allow_history_reset = true;
   mutate(path, [](hid_t file) {
     require(H5Ldelete(file, "u0", H5P_DEFAULT) >= 0, "delete dataset fixture");
@@ -346,6 +376,34 @@ void run(int nz) {
     require(H5Adelete(file, "physicsDefinition") >= 0, "delete physics fixture");
   });
   refuses(target, path, "physicsDefinition", all);
+
+  // A failed replacement must leave the previous recovery point untouched.
+  source.saveCheckpoint(path);
+  const auto previous_bytes = bytes(source);
+  const double previous_time = source.time();
+  source.step();
+  require(source.time() != previous_time, "replacement fixture did not advance");
+
+  const std::string temporary = path + ".tmp";
+  createTemporaryObstruction(temporary, rank);
+  bool save_refused = false;
+  try {
+    source.saveCheckpoint(path);
+  } catch (const std::exception& error) {
+    save_refused = std::string(error.what()).find("HDF5 failed to create " + temporary) !=
+                   std::string::npos;
+  }
+  removeTemporaryObstruction(temporary, rank);
+
+  const int local_refused = save_refused ? 1 : 0;
+  int all_refused = 0;
+  MPI_Allreduce(&local_refused, &all_refused, 1, MPI_INT, MPI_LAND,
+                MPI_COMM_WORLD);
+  require(all_refused, "checkpoint replacement was not refused on every rank");
+
+  StabilizedSemiImplicit recovered(grid, *model, 0.01);
+  recovered.loadCheckpoint(path);
+  equal(recovered, previous_bytes, previous_time);
 }
 }  // namespace
 

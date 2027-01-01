@@ -9,7 +9,9 @@
  *        and its per-rank derived-refresh Booleans). A03 (the 2026-11-09
  *        audit) adds the constitutive and provider paths: a NaN strain or a
  *        non-physical Lamé voxel on one rank, and a derived provider that
- *        THROWS instead of returning false.
+ *        THROWS instead of returning false. P0.2 adds the iterate preflight:
+ *        a wrong-shaped component swapped through the mutable `strain(int)` /
+ *        `gradient(int)` accessors on rank 0 (Case 11).
  * \author Tommaso Barani
  */
 #include "alouette/core/Field.h"
@@ -19,6 +21,7 @@
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
 #include "alouette/homogenization/mechanics/IsotropicLaw.h"
 #include "alouette/homogenization/mechanics/MechanicsCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 #include "alouette/io/Output.h"
 
 #include <mpi.h>
@@ -736,6 +739,89 @@ int caseMechanicsProperty(int rank, int np) {
 }
 
 /**
+ * \brief Case 11 (P0.2): a wrong-shaped iterate component swapped through the
+ *        mutable accessors on rank 0 only, then solve() -- `strain(int)` on
+ *        a MechanicsCell (a), `gradient(int)` on a ThermalCell (b).
+ *
+ * Pre-fix solve() consumed the mismatched extents: the culprit rank's kernels
+ * misindexed (or threw inside the forward FFT) while its peers entered the
+ * collective transforms -- a hang at np > 1. Post-fix both cells preflight
+ * every component through `CellFft::checkIterate` inside their existing
+ * collective guards, so every rank throws the SAME message naming rank 0
+ * BEFORE the first FFT.
+ *
+ * \param rank This rank.
+ * \return The number of failed checks on this rank.
+ */
+int caseIterateShape(int rank) {
+  int failures = 0;
+  const SpectralGrid grid(kN, kN, kL, kL);
+  void* const comm = alouette::Runtime::mpiComm();
+  const Slab slab = localSlab(grid, comm);
+
+  Field<double> lambda("lambda", slab.nx, slab.ny, slab.nz);
+  Field<double> mu("mu", slab.nx, slab.ny, slab.nz);
+  for (int k = 0; k < slab.nz; ++k) {
+    for (int j = 0; j < slab.ny; ++j) {
+      for (int i = 0; i < slab.nx; ++i) {
+        lambda.host(i, j, k) = 2.0;
+        mu.host(i, j, k) = 1.0;
+      }
+    }
+  }
+  // One extra x plane: on the culprit rank this is NOT the cell's real slab.
+  const Field<double> wrong("wrong_shape", slab.nx + 1, slab.ny, slab.nz);
+
+  {
+    alouette::homogenization::mechanics::MechanicsCell cell(
+        grid, comm, lambda, mu,
+        alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1,
+        1.5, 0.5, false);
+    cell.setAppliedStrain({1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+    if (rank == 0) {
+      cell.strain(0) = wrong;
+    }
+    const Refusal outcome = capture([&] { cell.solve(10, 1e-12); });
+    failures += check(outcome.threw && !outcome.invalid,
+                      "CASE 11a: a rank-0 wrong-shaped strain did not refuse "
+                      "on every rank",
+                      rank);
+    failures += check(
+        contains(outcome.message,
+                 "rank 0: MechanicsCell::solve: strain component 0 has local "
+                 "shape"),
+        "CASE 11a: the message does not name rank 0's shape refusal", rank);
+    failures += ranksDisagree(outcome.message);
+    say(rank, "CASE 11a rank-0 wrong-shaped strain: " +
+                  std::string(outcome.threw ? "caught: " : "DID NOT THROW: ") +
+                  outcome.message);
+  }
+
+  {
+    alouette::homogenization::thermal::ThermalCell cell(grid, comm, lambda);
+    cell.setAppliedGradient({1.0, 0.0, 0.0});
+    if (rank == 0) {
+      cell.gradient(0) = wrong;
+    }
+    const Refusal outcome = capture([&] { cell.solve(10, 1e-12); });
+    failures += check(outcome.threw && !outcome.invalid,
+                      "CASE 11b: a rank-0 wrong-shaped gradient did not refuse "
+                      "on every rank",
+                      rank);
+    failures += check(
+        contains(outcome.message,
+                 "rank 0: ThermalCell::solve: gradient component 0 has local "
+                 "shape"),
+        "CASE 11b: the message does not name rank 0's shape refusal", rank);
+    failures += ranksDisagree(outcome.message);
+    say(rank, "CASE 11b rank-0 wrong-shaped gradient: " +
+                  std::string(outcome.threw ? "caught: " : "DID NOT THROW: ") +
+                  outcome.message);
+  }
+  return failures;
+}
+
+/**
  * \brief Case 10 (A03): a C++ derived provider that THROWS on rank 1 only.
  *
  * `OutputSeries::write` used to coordinate only a provider's `false` return;
@@ -897,6 +983,7 @@ int main(int argc, char** argv) {
     failures += caseDerived(rank, grid, comm, slab);
     failures += caseMechanicsNan(rank, np);
     failures += caseMechanicsProperty(rank, np);
+    failures += caseIterateShape(rank);
     failures += caseProviderThrow(rank, np, grid, comm, slab);
   }
 

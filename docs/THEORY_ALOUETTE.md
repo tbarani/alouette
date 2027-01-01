@@ -175,7 +175,10 @@ though it restrains nonlinear increments. This is not a proof of
 unconditional nonlinear stability. The optional Adams–Bashforth–Moulton
 scheme uses multistep explicit-source history but backward Euler for the
 linear part; the checked scheme is first order. A change to the effective
-inner timestep resets that history; an ABM checkpoint does not save it.
+inner timestep resets that history; direct solver checkpoints and assembled
+`FieldState` v2 checkpoints (`alouette_field_state` `format_version = 2`)
+persist and restore exact ABM history for matching inner timesteps (mismatched
+`dt` or legacy non-assembled `FieldState` ABM checkpoints are refused).
 
 An outer step of size `dt` with `n` substeps uses an inner step `dt/n`.
 Compare discretizations at the **same physical final time**, not the same
@@ -213,9 +216,41 @@ sine (Dirichlet), with eigenvalues
 `4 sin²(π m/(2N))/h²` for `m=0,…,N−1` and `m=1,…,N`, respectively.
 The inverse divides by `k_ref` times the sum of the two axis eigenvalues.
 These are finite-volume eigenvalues, not squared continuum Fourier
-wavenumbers. Host uses FFTW; CUDA uses cuFFT even/odd extensions. MPI
+wavenumbers. Host uses vendored PocketFFT by default (FFTW only under
+`ALOUETTE_ALLOW_FFTW=ON`); CUDA uses cuFFT even/odd extensions. MPI
 transposes physical row slabs to coefficient column slabs and back;
 finite-volume face exchanges do **not** wrap at the physical ends.
+
+For transient 2D evolution (`BoundaryEvolutionProblem` /
+`FVEvolution2D<Exec>`), backward Euler solves
+`(c/dt) u^{n+1} - ∇·(D ∇u^{n+1}) = (c/dt) u^n + R` across all four
+matching-axis face combinations (`Insulated` or `Dirichlet` per axis,
+`D ≥ 0`) on Host and resident Device (zero bulk H2D/D2H transfers on warmed
+steps) using Jacobi-preconditioned PCG. Outward fluxes satisfy the discrete
+conservation law
+`(c/dt) ∫(u^{n+1} − u^n) dA + ∑_{f=0}^{3} Q_out(f) − ∫R dA = 0`.
+
+A Host constant-coefficient 3D Cartesian FV prototype (`BoundaryGrid3D` /
+`FVOperator3D`) extends the face convention to six faces (`zmin`/`zmax`,
+`ymin`/`ymax`, `xmin`/`xmax`, eight axis-kind combinations) over non-wrapping
+z-slab MPI partitions (`size ≤ nz`, supporting `local_nz == 1`). It satisfies
+the 3D discrete conservation law
+`mass ∫u dV + ∑_{f=0}^{5} Q_out(f) − ∫rhs dV = 0` and explicitly refuses
+singular steady solves (`mass == 0` when `D == 0` or all three axes are
+`Insulated`). 3D transforms, variable coefficients, CLI/Python frontends, and
+Device execution are deferred.
+
+## 6. Composable coupling and transactional rollback
+
+`StaggeredCoupling` and `PicardCoupling` coordinate multiple `Problem`
+instances over a shared `FieldState` and record a `SolveReport` containing
+`converged`, `iterations`, `residual`, `tolerance`, and `failing_problem`
+(exposed via `CouplingBase::lastReport()` on both accepted and rejected
+attempts). Reductions guard against `NaN`/`Inf` residuals and field norms, and
+rank-local exceptions propagate collectively before rollback. Each coupled step
+is transactional via `beginTrial()`, `update()`, and `revert()`: on failure or
+non-convergence, accepted fields, solver/ABM history, homogenization tensor
+state, and `Problem::lastReport()` are restored before returning control.
 
 ## 7. Periodic homogenization and property mapping
 

@@ -818,6 +818,9 @@ void bindProblems(py::module_& m) {
       .def_readonly("converged", &alouette::SolveReport::converged)
       .def_readonly("iterations", &alouette::SolveReport::iterations)
       .def_readonly("residual", &alouette::SolveReport::residual)
+      .def_readonly("tolerance", &alouette::SolveReport::tolerance)
+      .def_readonly("failing_problem",
+                    &alouette::SolveReport::failing_problem)
       .def_readonly("metrics", &alouette::SolveReport::metrics);
 
   // ---- FieldState HDF5 I/O ------------------------------------------------
@@ -836,7 +839,20 @@ void bindProblems(py::module_& m) {
                     &alouette::FieldStateCheckpointInfo::field_names)
       .def_readonly("history_fields",
                     &alouette::FieldStateCheckpointInfo::history_fields)
-      .def_readonly("metrics", &alouette::FieldStateCheckpointInfo::metrics);
+      .def_readonly("metrics", &alouette::FieldStateCheckpointInfo::metrics)
+      .def_readonly("format_version",
+                    &alouette::FieldStateCheckpointInfo::format_version)
+      .def_readonly("cell_centered",
+                    &alouette::FieldStateCheckpointInfo::cell_centered)
+      .def_readonly("x_origin", &alouette::FieldStateCheckpointInfo::x_origin)
+      .def_readonly("y_origin", &alouette::FieldStateCheckpointInfo::y_origin)
+      .def_readonly("z_origin", &alouette::FieldStateCheckpointInfo::z_origin)
+      .def_readonly("abm_hist_len",
+                    &alouette::FieldStateCheckpointInfo::abm_hist_len)
+      .def_readonly("abm_last_h",
+                    &alouette::FieldStateCheckpointInfo::abm_last_h)
+      .def_readonly("abm_hist_fields",
+                    &alouette::FieldStateCheckpointInfo::abm_hist_fields);
 
   m.def("saveFieldStateH5",
         [](const std::string& path, const PyFieldState& state, double t,
@@ -1074,9 +1090,10 @@ void bindProblems(py::module_& m) {
              prob.saveStateCheckpoint(path, state.state());
            },
            py::arg("path"), py::arg("state"),
-           "COLLECTIVE. Save the accepted assembled SSI problem and its evolved "
-           "fields to an HDF5 state checkpoint. Requires an initialized problem "
-           "whose model is assembled (SpectralModel); refuses otherwise.")
+           "COLLECTIVE. Save the accepted assembled SSI or ABM problem and its "
+           "evolved fields to an HDF5 v2 state checkpoint (including exact ABM "
+           "multistep history). Requires an initialized assembled problem; "
+           "legacy models must use Solver.saveCheckpoint.")
       .def("loadStateCheckpoint",
            [](alouette::SpectralEvolutionProblem& prob, const std::string& path,
               PyFieldState& state) {
@@ -1084,9 +1101,11 @@ void bindProblems(py::module_& m) {
              prob.loadStateCheckpoint(path, state.state());
            },
            py::arg("path"), py::arg("state"),
-           "COLLECTIVE. Restore an assembled SSI problem from a state checkpoint "
-           "after validating identity (name, slots, physics, scheme, integrator, "
-           "fft). Refuses with RuntimeError on mismatch before mutating state.");
+           "COLLECTIVE. Restore an assembled SSI or ABM problem from an HDF5 "
+           "state checkpoint after validating identity (name, slots, physics, "
+           "scheme, integrator, fft) and finiteness. Restores exact ABM "
+           "multistep history transactionally; refuses on mismatch before "
+           "mutating state.");
 
   py::class_<alouette::BoundaryEvolutionProblem, alouette::Problem,
              std::shared_ptr<alouette::BoundaryEvolutionProblem>>(
@@ -1112,6 +1131,9 @@ void bindProblems(py::module_& m) {
                std::shared_ptr<const alouette::Coefficient>)>(
                &alouette::BoundaryEvolutionProblem::setDiffusivity),
            py::arg("coeff"))
+      .def("setDiffusivityExpr",
+           &alouette::BoundaryEvolutionProblem::setDiffusivityExpr,
+           py::arg("expr"))
       .def("setReaction", &alouette::BoundaryEvolutionProblem::setReaction,
            py::arg("coeff"))
       .def("setMassScale", &alouette::BoundaryEvolutionProblem::setMassScale,
@@ -1120,7 +1142,20 @@ void bindProblems(py::module_& m) {
            &alouette::BoundaryEvolutionProblem::addBoundaryCondition,
            py::arg("bc"))
       .def("requiresHostResidency",
-           &alouette::BoundaryEvolutionProblem::requiresHostResidency);
+           &alouette::BoundaryEvolutionProblem::requiresHostResidency)
+      .def("execution",
+           [](const alouette::BoundaryEvolutionProblem& prob) {
+             return prob.execution() == alouette::ExecutionKind::Device
+                        ? "device"
+                        : "host";
+           })
+      .def("boundaryFluxOut",
+           [](const alouette::BoundaryEvolutionProblem& prob, int face,
+              const PyFieldState& state) {
+             py::gil_scoped_release release;
+             return prob.boundaryFluxOut(face, state.state());
+           },
+           py::arg("face"), py::arg("state"));
 
   m.def("assembleBoundaryFv",
         [](const alouette::ResolvedSystem& resolved,
@@ -1258,6 +1293,9 @@ void bindProblems(py::module_& m) {
            py::arg("E0"), py::arg("nu0"), py::arg("E1"), py::arg("nu1"))
       .def("setCadence", &alouette::HomogenizationProblem::setCadence,
            py::arg("every_steps"))
+      .def("stepCount", &alouette::HomogenizationProblem::stepCount)
+      .def("setStepCount", &alouette::HomogenizationProblem::setStepCount,
+           py::arg("step_count"))
       .def("setMgisHostOnlyGuard",
            &alouette::HomogenizationProblem::setMgisHostOnlyGuard,
            py::arg("active"))
@@ -1299,7 +1337,12 @@ void bindProblems(py::module_& m) {
              py::gil_scoped_release release;
              c.executePostProcessings(state.state(), t, dt);
            },
-           py::arg("state"), py::arg("t"), py::arg("dt"));
+           py::arg("state"), py::arg("t"), py::arg("dt"))
+      .def("lastReport",
+           [](const alouette::StaggeredCoupling& c) {
+             return c.lastReport();
+           },
+           py::return_value_policy::copy);
 
   py::class_<alouette::PicardCoupling>(
       m, "PicardCoupling",
@@ -1338,7 +1381,12 @@ void bindProblems(py::module_& m) {
              py::gil_scoped_release release;
              c.executePostProcessings(state.state(), t, dt);
            },
-           py::arg("state"), py::arg("t"), py::arg("dt"));
+           py::arg("state"), py::arg("t"), py::arg("dt"))
+      .def("lastReport",
+           [](const alouette::PicardCoupling& c) {
+             return c.lastReport();
+           },
+           py::return_value_policy::copy);
 
   // ---- Opt-in physics plugin registry / JIT -------------------------------
   m.def("registeredPhysicsNames", &alouette::registeredPhysicsNames,

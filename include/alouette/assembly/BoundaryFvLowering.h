@@ -44,10 +44,13 @@ struct BoundaryFvExecutionCapabilities {
   /**
    * \brief Query whether this FV lowering can execute on `exec`.
    * \param exec Requested execution target.
-   * \return True only for `ExecutionKind::Host` when `host_supported` is true.
+   * \return True when `exec` is supported by this lowered plan.
    */
   bool canRunOn(ExecutionKind exec) const noexcept {
-    return exec == ExecutionKind::Host && host_supported;
+    if (exec == ExecutionKind::Host) {
+      return host_supported;
+    }
+    return device_supported;
   }
 
   /**

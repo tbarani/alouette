@@ -547,6 +547,8 @@ SolveReport SteadyConductionProblem::solve(FieldState& state, double t,
     report.converged = true;
     report.iterations = dev_report.iterations;
     report.residual = dev_report.residual;
+    report.tolerance = rtol;
+    report.failing_problem.clear();
     report.metrics.set("iterations", dev_report.iterations);
     report.metrics.set("residual", dev_report.residual);
     report.metrics.set("rhsNorm", dev_report.rhs_norm);
@@ -620,6 +622,8 @@ SolveReport SteadyConductionProblem::solve(FieldState& state, double t,
   report.converged = true;
   report.iterations = iters;
   report.residual = solver_->residual();
+  report.tolerance = rtol;
+  report.failing_problem.clear();
   report.metrics.set("iterations", iters);
   report.metrics.set("residual", solver_->residual());
   report.metrics.set("rhsNorm", solver_->rhsNorm());

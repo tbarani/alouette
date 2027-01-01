@@ -8,6 +8,7 @@
 #include "alouette/assembly/SpectralAssembly.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/equations/Recipes.h"
+#include "alouette/physics/PhysicsPlugin.h"
 #include "alouette/problems/Coupling.h"
 #include "alouette/problems/PostProcessing.h"
 #include "alouette/problems/SpectralEvolutionProblem.h"
@@ -345,8 +346,39 @@ void problemRestart(ExecutionKind exec, const std::string& path, int rank) {
   refuse([&] { wrong.problem.loadStateCheckpoint(path, *wrong.state); }, "identity mismatch");
   refuse([&] { wrong_physics.problem.loadStateCheckpoint(path, *wrong_physics.state); },
          "identity mismatch");
-  refuse([&] { abm.problem.loadStateCheckpoint(path, *abm.state); }, "exact ABM");
-  refuse([&] { abm.problem.saveStateCheckpoint(path, *abm.state); }, "exact ABM");
+  refuse([&] { abm.problem.loadStateCheckpoint(path, *abm.state); }, "identity mismatch");
+  {
+    SpectralEvolutionProblem legacy_abm("legacy_abm", grid, exec);
+    std::shared_ptr<alouette::Model> legacy_model(alouette::makePhysics("spinodal_ch"));
+    legacy_abm.setModel(legacy_model, {"result"});
+    alouette::Parameters lp;
+    lp.set("dt", h);
+    lp.set("order", 3);
+    legacy_abm.setTimeIntegrator("AdamsBashforthMoulton", lp);
+    auto legacy_state = std::make_unique<FieldState>(
+        grid, exec, abm.state->geometry().local_nx, abm.state->geometry().local_ny,
+        abm.state->geometry().local_nz, abm.state->geometry().ox0,
+        abm.state->geometry().oy0, abm.state->geometry().oz0);
+    legacy_state->addField("result");
+    fill(legacy_state->current("result"), 0.5);
+    legacy_state->update();
+    bool legacy_save_refused = false;
+    try {
+      legacy_abm.saveStateCheckpoint(path + ".legacy.h5", *legacy_state);
+    } catch (const std::exception& e) {
+      legacy_save_refused =
+          std::string(e.what()).find("legacy models") != std::string::npos;
+    }
+    bool legacy_load_refused = false;
+    try {
+      legacy_abm.loadStateCheckpoint(path + ".legacy.h5", *legacy_state);
+    } catch (const std::exception& e) {
+      legacy_load_refused =
+          std::string(e.what()).find("legacy models") != std::string::npos;
+    }
+    requireAll(legacy_save_refused && legacy_load_refused,
+               "legacy non-assembled ABM state checkpoint must refuse");
+  }
   requireAll(matches(wrong.state->current("result"), 0.5, 0.0) &&
                  matches(wrong_physics.state->current("result"), 0.5, 0.0) &&
                  matches(abm.state->current("result"), 0.5, 0.0) &&
@@ -354,6 +386,40 @@ void problemRestart(ExecutionKind exec, const std::string& path, int rank) {
                  wrong_physics.problem.solver().time() == 0.0 &&
                  abm.problem.solver().time() == 0.0,
              "checkpoint refusal before state or clock mutation");
+  // Exact assembled ABM state checkpoint round-trip and order mismatch refusal.
+  {
+    Fixture abm_cont(exec, true), abm_res(exec, true), abm_bad_order(exec, true);
+    alouette::Parameters bad_p;
+    bad_p.set("dt", h);
+    bad_p.set("order", 2);
+    bad_p.set("correctors", 1);
+    abm_bad_order.problem.setTimeIntegrator("AdamsBashforthMoulton", bad_p);
+    double ta = 0.0;
+    for (int k = 0; k < 3; ++k) {
+      abm_cont.problem.solve(*abm_cont.state, ta, h);
+      ta += h;
+      abm_cont.state->update();
+    }
+    const std::string abm_ckpt = path + ".abm.h5";
+    abm_cont.problem.saveStateCheckpoint(abm_ckpt, *abm_cont.state);
+    refuse([&] { abm_bad_order.problem.loadStateCheckpoint(abm_ckpt, *abm_bad_order.state); },
+           "identity mismatch");
+    abm_res.problem.loadStateCheckpoint(abm_ckpt, *abm_res.state);
+    for (int k = 0; k < 2; ++k) {
+      abm_cont.problem.solve(*abm_cont.state, ta, h);
+      abm_res.problem.solve(*abm_res.state, ta, h);
+      ta += h;
+      abm_cont.state->update();
+      abm_res.state->update();
+    }
+    requireAll(fieldError(abm_res.state->current("result"),
+                          abm_cont.state->current("result")) < tolerance &&
+                   abm_res.problem.solver().time() == ta,
+               "assembled ABM state checkpoint continuation matches clean run");
+    if (rank == 0) {
+      std::remove(abm_ckpt.c_str());
+    }
+  }
   fill(resumed.state->current("forcing"), 0.75);
   resumed.problem.loadStateCheckpoint(path, *resumed.state);
   const double previous_error = fieldError(resumed.state->previous("result"),

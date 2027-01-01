@@ -1547,6 +1547,9 @@ void MechanicsCell::setMacroLoad(const MacroLoad& load) {
   has_load_ = true;
 
   core::collectiveGuard(mpi_comm_, "MechanicsCell::setMacroLoad", [&] {
+    for (int a = 0; a < kSymComponents; ++a) {
+      fft_->checkIterate(eps_[static_cast<std::size_t>(a)], "strain", a);
+    }
     detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
       using Exec = typename decltype(tag)::type;
       for (int a = 0; a < kSymComponents; ++a) {
@@ -1590,6 +1593,9 @@ void MechanicsCell::setMacroStrain(
 
   if (reset_iterate) {
     core::collectiveGuard(mpi_comm_, "MechanicsCell::setMacroStrain", [&] {
+      for (int a = 0; a < kSymComponents; ++a) {
+        fft_->checkIterate(eps_[static_cast<std::size_t>(a)], "strain", a);
+      }
       detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
         using Exec = typename decltype(tag)::type;
         for (int a = 0; a < kSymComponents; ++a) {
@@ -1692,6 +1698,9 @@ bool MechanicsCell::solveNewton(int max_iter, double eta_tol,
       static_cast<std::size_t>(nz_);
 
   core::collectiveGuard(mpi_comm_, "MechanicsCell::solveNewton", [&] {
+    for (int a = 0; a < kSymComponents; ++a) {
+      fft_->checkIterate(eps_[static_cast<std::size_t>(a)], "strain", a);
+    }
     detail::dispatchExec(execOf(residency), [&](auto tag) {
       using Exec = typename decltype(tag)::type;
       for (int a = 0; a < kSymComponents; ++a) {
@@ -1882,6 +1891,9 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
   }
 
   core::collectiveGuard(mpi_comm_, "MechanicsCell::solve", [&] {
+    for (int a = 0; a < kSymComponents; ++a) {
+      fft_->checkIterate(eps_[static_cast<std::size_t>(a)], "strain", a);
+    }
     detail::dispatchExec(execOf(residency), [&](auto tag) {
       using Exec = typename decltype(tag)::type;
       for (int a = 0; a < kSymComponents; ++a) {

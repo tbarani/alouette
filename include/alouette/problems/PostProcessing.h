@@ -34,16 +34,27 @@ struct FieldStateCheckpointInfo {
   std::vector<std::string> field_names;  ///< Stored field names in insertion order.
   std::vector<std::string> history_fields;  ///< Names with saved `previous` datasets.
   Parameters metrics;  ///< Solver metrics saved alongside the state.
+  int format_version{0};  ///< Format version recovered from file (1 or 2).
+  bool cell_centered{false};  ///< True for cell-centered BoundaryGrid geometry.
+  double x_origin{0.0};  ///< Global origin along axis 0.
+  double y_origin{0.0};  ///< Global origin along axis 1.
+  double z_origin{0.0};  ///< Global origin along axis 2.
+  int abm_hist_len{0};  ///< Saved ABM history slot depth (0 when absent).
+  double abm_last_h{-1.0};  ///< Substep spacing shared by saved ABM slots (-1 when absent).
+  int abm_hist_fields{0};  ///< Number of solver fields in saved ABM history (0 when absent).
 };
 
 /**
  * \brief Write a full `FieldState` (`current` and `previous` buffers) to HDF5.
  *
- * Uses parallel HDF5 (`H5Pset_fapl_mpio`) with `(nz, ny, nx)` C-order datasets
- * under groups `current/<name>` and `previous/<name>`, written atomically via
+ * Uses parallel HDF5 (`H5Pset_fapl_mpio`) with `alouette_field_state` format
+ * version 2, storing `(nz, ny, nx)` C-order datasets under `current/<name>` and
+ * `previous/<name>` plus geometry metadata (`cell_centered`, origins) and
+ * optional ABM history attributes (`abm_hist_len = 0`), written atomically via
  * `path + ".tmp"`. Device-resident fields are staged to Host automatically.
  *
- * COLLECTIVE: every rank of `mpi_comm` must call this function.
+ * COLLECTIVE: ranks must agree on path, global geometry, ordered field and
+ * history names, time, step size and metrics. Local slabs may differ.
  *
  * \param path     Destination HDF5 file path.
  * \param state    Field state to persist.
@@ -51,9 +62,11 @@ struct FieldStateCheckpointInfo {
  * \param dt       Current time-step size (must be finite).
  * \param metrics  Optional metrics serialized into the `metrics_json` attribute.
  * \param mpi_comm Opaque MPI communicator (`void*`), or `nullptr` for `MPI_COMM_WORLD`.
- * \throws std::invalid_argument If `path` is empty, `state` has no fields,
- *         or `t`/`dt`/geometry are invalid.
- * \throws std::runtime_error Collectively on directory, HDF5, close, or rename failure.
+ * \throws std::invalid_argument If ranks disagree on shared metadata or path.
+ * \throws std::runtime_error On collective preflight failure (empty path or
+ *         state, invalid time, step size or geometry).
+ * \throws std::runtime_error Collectively on a field shape mismatch, staging,
+ *         directory, HDF5, close, or rename failure.
  */
 void saveFieldStateH5(const std::string& path, const FieldState& state,
                          double t, double dt, const Parameters& metrics = {},
@@ -62,20 +75,23 @@ void saveFieldStateH5(const std::string& path, const FieldState& state,
 /**
  * \brief Load a `FieldState` HDF5 checkpoint transactionally.
  *
- * Validates format metadata, global geometry, field names, history presence,
- * and every `(nz, ny, nx)` dataset shape before mutating `state`. Data are
+ * Accepts format versions 1 (legacy periodic/unversioned origin metadata) and
+ * 2 (validating `cell_centered` and global origins). Validates format metadata,
+ * global geometry, field names, history presence, every `(nz, ny, nx)` dataset
+ * shape, and finiteness of all staged buffers before mutating `state`. Data are
  * staged into temporary buffers and copied into `state` (supporting Host and
- * Device residency) only after every rank completes the read cleanly.
+ * Device residency) only after every rank completes validation and closes HDF5.
  *
- * COLLECTIVE: every rank of `mpi_comm` must call this function.
+ * COLLECTIVE: every rank of `mpi_comm` must supply the same path.
  *
  * \param path     Source HDF5 file path.
  * \param state    Target field state whose layout must match the file.
  * \param mpi_comm Opaque MPI communicator (`void*`), or `nullptr` for `MPI_COMM_WORLD`.
  * \return Recovered checkpoint metadata and saved metrics.
- * \throws std::invalid_argument If `path` is empty.
+ * \throws std::invalid_argument If `path` is empty or differs between ranks.
  * \throws std::runtime_error Collectively on missing/malformed file, schema or
- *         layout mismatch, or HDF5 read failure (leaving `state` unchanged).
+ *         layout mismatch, non-finite payload, or HDF5 read failure (leaving
+ *         `state` unchanged).
  */
 FieldStateCheckpointInfo loadFieldStateH5(const std::string& path,
                                              FieldState& state,

@@ -73,6 +73,8 @@ struct CheckpointInfo {
  * \param path     Destination file, replaced atomically on success.
  * \param grid     The decomposition to record; see the note above.
  * \param fields   This rank's Host local slabs: at least one, all one shape.
+ *                 All ranks must agree on field names and order, path, global
+ *                 geometry, time, model, physics and integration metadata.
  * \param time     Simulation time to store alongside the state.
  * \param model    Model name recorded in the header and checked on restart.
  * \param mpi_comm Opaque communicator, or nullptr for MPI_COMM_WORLD.
@@ -118,7 +120,10 @@ void writeCheckpoint(const std::string& path, const OutputGrid& grid,
  *
  * \param path           File to read.
  * \param grid           The solver's decomposition, from outputGrid(solver.grid()).
- * \param fields         This rank's local fields to fill, all one shape.
+ * \param fields         Writable Host destinations, all one local shape.
+ *                       Ranks must agree on count, path, global geometry,
+ *                       expected identities, integration and restart policy
+ *                       before file open. Refusal leaves all fields intact.
  * \param expected_model Model name this solver runs; a non-empty stored name
  *                       that differs is refused BEFORE any dataset is read.
  *                       An empty entry (either side) skips the check, so a

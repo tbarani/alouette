@@ -206,9 +206,12 @@ endif()
 # PDE service -- -div(k grad T) = S with boundary data -- and is NOT the M4
 # homogenization module: no unit loads, no effective properties, no
 # source-free cell problem. The CUDA companions are registered only below.
-target_sources(alouette_core PRIVATE thermal/BoundaryConduction.cxx
+target_sources(alouette_core PRIVATE core/BoundaryGrid3D.cxx
+                                       core/FVOperator3D.cxx
+                                       thermal/BoundaryConduction.cxx
                                        thermal/DeviceBoundaryStencil.cxx
-                                       thermal/DeviceBoundaryConduction.cxx)
+                                       thermal/DeviceBoundaryConduction.cxx
+                                       thermal/DeviceFVEvolution2D.cxx)
 
 # The MFront/MGIS constitutive interface (M5 D10): materials/ compiles into
 # alouette_core ONLY under ALOUETTE_WITH_MGIS=ON. The glob means the sources
