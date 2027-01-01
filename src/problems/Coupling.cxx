@@ -552,4 +552,200 @@ SolveReport PicardCoupling::execute(FieldState& state, double t, double dt) {
       ", failing_problem=" + agg.failing_problem + ")");
 }
 
+namespace {
+
+struct ErrorGatingGuard {
+  std::vector<SpectralEvolutionProblem*> armed;
+  ErrorGatingGuard(CouplingBase& coupling, double rtol, double atol) {
+    for (Problem* problem : coupling.problems()) {
+      auto* spectral = dynamic_cast<SpectralEvolutionProblem*>(problem);
+      if (spectral != nullptr &&
+          spectral->timeIntegratorScheme() == "ImexBdf2") {
+        spectral->setTrialErrorTolerance(rtol, atol);
+        armed.push_back(spectral);
+      }
+    }
+  }
+  ~ErrorGatingGuard() {
+    for (auto* spectral : armed) {
+      spectral->clearTrialErrorTolerance();
+    }
+  }
+  ErrorGatingGuard(const ErrorGatingGuard&) = delete;
+  ErrorGatingGuard& operator=(const ErrorGatingGuard&) = delete;
+};
+
+double extractTemporalError(const Parameters& metrics, bool& found) {
+  double max_err = 0.0;
+  for (const auto& [key, val] : metrics.entries()) {
+    if (key == "temporal_error_norm") {
+      double e = std::numeric_limits<double>::quiet_NaN();
+      if (val.is<double>()) {
+        e = val.getOrThrow<double>(key);
+      }
+      found = true;
+      if (!std::isfinite(e)) {
+        return std::numeric_limits<double>::quiet_NaN();
+      }
+      max_err = std::max(max_err, e);
+    } else if (const auto* nested = val.tryParameters()) {
+      bool sub_found = false;
+      const double sub_err = extractTemporalError(*nested, sub_found);
+      if (sub_found) {
+        found = true;
+        if (!std::isfinite(sub_err)) {
+          return std::numeric_limits<double>::quiet_NaN();
+        }
+        max_err = std::max(max_err, sub_err);
+      }
+    }
+  }
+  return max_err;
+}
+
+}  // namespace
+
+AdaptiveCoupling::AdaptiveCoupling(const AdaptiveTimeOptions& options)
+    : controller_(options) {}
+
+AdaptiveStepResult AdaptiveCoupling::stepAdaptive(CouplingBase& coupling,
+                                                  FieldState& state, double& t,
+                                                  double t_limit) {
+  auto* staggered = dynamic_cast<StaggeredCoupling*>(&coupling);
+  auto* picard = dynamic_cast<PicardCoupling*>(&coupling);
+  if (staggered == nullptr && picard == nullptr) {
+    throw std::invalid_argument(
+        "AdaptiveCoupling: expected StaggeredCoupling or PicardCoupling");
+  }
+  if (!std::isfinite(t)) {
+    throw std::invalid_argument("AdaptiveCoupling: time t must be finite");
+  }
+
+  const auto& opts = controller_.options();
+  ErrorGatingGuard guard(coupling, opts.rtol, opts.atol);
+
+  const double saved_current_dt = controller_.currentDt();
+  double dt_trial =
+      saved_current_dt > 0.0
+          ? std::clamp(saved_current_dt, opts.dt_min, opts.dt_max)
+          : opts.dt_min;
+  int rejections = 0;
+  bool hit_target = false;
+
+  while (true) {
+    if (std::isfinite(t_limit) && t + dt_trial >= t_limit) {
+      dt_trial = t_limit - t;
+      if (!(dt_trial > 0.0)) {
+        return AdaptiveStepResult{true, t, t, 0.0, saved_current_dt, 0.0,
+                                  rejections};
+      }
+      hit_target = true;
+    }
+
+    SolveReport report;
+    bool threw = false;
+    std::string failure_msg;
+    try {
+      report = staggered != nullptr ? staggered->execute(state, t, dt_trial)
+                                    : picard->execute(state, t, dt_trial);
+    } catch (const std::exception& e) {
+      threw = true;
+      failure_msg = e.what();
+      report = coupling.lastReport();
+    }
+    last_report_ = report;
+
+    bool found_err = false;
+    double err = extractTemporalError(report.metrics, found_err);
+    if (!found_err) {
+      err = (!threw && report.converged)
+                ? 0.5
+                : std::numeric_limits<double>::quiet_NaN();
+    }
+
+    if (!threw && report.converged && std::isfinite(err) && err <= 1.0) {
+      const double t_old = t;
+      const double t_new = hit_target ? t_limit : (t + dt_trial);
+      double dt_next = 0.0;
+      if (hit_target) {
+        const double suggested =
+            controller_.proposeAcceptedDt(dt_trial, err, rejections, 1);
+        dt_next = std::min(saved_current_dt > 0.0 ? saved_current_dt : dt_trial,
+                           suggested);
+        controller_.reset(dt_next);
+      } else {
+        dt_next = controller_.proposeAcceptedDt(dt_trial, err, rejections, 1);
+      }
+      t = t_new;
+      return AdaptiveStepResult{true, t_old, t_new, dt_trial, dt_next, err,
+                                rejections};
+    }
+
+    ++rejections;
+    const double next_trial = controller_.proposeRejectedDt(dt_trial, err, 1);
+    if (rejections > opts.max_rejections || next_trial < opts.dt_min ||
+        (dt_trial <= opts.dt_min && !hit_target)) {
+      throw std::runtime_error(
+          "AdaptiveCoupling: step rejected beyond limits (rejections=" +
+          std::to_string(rejections) + ", dt_tried=" + std::to_string(dt_trial) +
+          ", error_norm=" + std::to_string(err) +
+          ", dt_min=" + std::to_string(opts.dt_min) +
+          (failure_msg.empty() ? "" : ", last_error=" + failure_msg) + ")");
+    }
+    dt_trial = std::max(next_trial, opts.dt_min);
+    hit_target = false;
+  }
+}
+
+AdaptiveRunReport AdaptiveCoupling::advanceTo(
+    CouplingBase& coupling, FieldState& state, double& t, double t_end,
+    double dt_init,
+    const std::function<void(const AdaptiveStepResult&, const SolveReport&)>&
+        on_step) {
+  if (!std::isfinite(t) || !std::isfinite(t_end) || t_end < t) {
+    throw std::invalid_argument(
+        "AdaptiveCoupling::advanceTo: require finite t <= t_end");
+  }
+  if (!std::isfinite(dt_init) || !(dt_init > 0.0)) {
+    throw std::invalid_argument(
+        "AdaptiveCoupling::advanceTo: dt_init must be positive and finite");
+  }
+  controller_.reset(dt_init);
+  AdaptiveRunReport report;
+  report.t_start = t;
+  report.t_end = t;
+  report.dt_next = controller_.currentDt();
+  if (t_end == t) {
+    return report;
+  }
+
+  const auto& opts = controller_.options();
+  bool first = true;
+  while (t < t_end) {
+    if (report.accepted_steps >= opts.max_steps) {
+      throw std::runtime_error(
+          "AdaptiveCoupling::advanceTo: exceeded max_steps=" +
+          std::to_string(opts.max_steps));
+    }
+    const AdaptiveStepResult res = stepAdaptive(coupling, state, t, t_end);
+    ++report.accepted_steps;
+    report.rejected_steps += res.rejections;
+    report.t_end = res.t_new;
+    report.dt_next = res.dt_next;
+    report.max_error_norm = std::max(report.max_error_norm, res.error_norm);
+    if (first) {
+      report.dt_min_used = res.dt_used;
+      report.dt_max_used = res.dt_used;
+      first = false;
+    } else {
+      report.dt_min_used = std::min(report.dt_min_used, res.dt_used);
+      report.dt_max_used = std::max(report.dt_max_used, res.dt_used);
+    }
+    if (on_step) {
+      on_step(res, last_report_);
+    }
+  }
+  return report;
+}
+
 }  // namespace alouette

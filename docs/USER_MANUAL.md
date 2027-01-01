@@ -229,7 +229,24 @@ cannot be followed by another initialization in the same process. See
 [Example 11](../examples/11_python_bindings/README.md).
 
 The periodic `Solver` defaults to `scheme="stabilized"` and `device="host"`;
-`scheme="abm"` opts into ABM. The six ABM controls are
+`scheme="abm"` opts into ABM, and `scheme="imex_bdf2"` opts into the
+variable-step second-order stabilized IMEX-BDF2 scheme (ARS(2,2,2) startup +
+embedded zero-extra-FFT error estimate). On `scheme="imex_bdf2"`, `Solver`
+exposes `hasErrorEstimate()`, `normalizedError(rtol, atol)`,
+`lastFieldErrorRms()`, `lastFieldScaleRms()`, `lastUpdateFinite()`,
+`hasHistory()`, `previousDt()`, `maxStepRatio()`, and `setMaxStepRatio(ratio)`
+(calling IMEX-BDF2 controls on another scheme raises `RuntimeError` containing
+`scheme="imex_bdf2"`). For adaptive stepping, use `AdaptiveTimeOptions`,
+`AdaptiveTimeController` (`stepAdaptive`, `advanceTo`), and
+`AdaptiveCoupling` (`stepAdaptive`, `advanceTo` over `StaggeredCoupling` or
+`PicardCoupling`). In `alouette run`, set `"scheme": "ImexBdf2"` on a
+`spectral_evolution` problem and supply `"coupling.tEnd"` plus
+`"coupling.adaptive"` (with optional `rtol`, `atol`, `dtMin`, `dtMax`, `safety`,
+`minShrink`, `maxGrowth`, `rejectShrink`, `deadbandLow`, `deadbandHigh`,
+`maxRejections`, `maxSteps`, `usePi`); `runManifest.json` records the adaptive
+step summary under `coupling.adaptive`.
+
+The six ABM controls are
 `setPredictorOrder(order)` / `predictorOrder()`,
 `setCorrectorOrder(order)` / `correctorOrder()`, and
 `setCorrectorSteps(steps)` / `correctorSteps()`. Defaults are predictor

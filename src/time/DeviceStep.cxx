@@ -14,6 +14,7 @@
 #include "alouette/core/SpectralGrid.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <type_traits>
 
@@ -157,6 +158,148 @@ void updateImpl(const Exec& exec, ComplexSpan<Exec> u,
     u.store(i, Kokkos::complex<double>(formula.numerator(uv.real(), nv.real()) / den,
                                        formula.numerator(uv.imag(), nv.imag()) / den));
   });
+}
+
+template <class Exec>
+void imexArs222Stage1Impl(const Exec& exec, ComplexSpan<Exec> stage1,
+                          ConstComplexSpan<Exec> u0, ConstComplexSpan<Exec> n0,
+                          ConstComplexSpan<Exec> lin, double gh, double inv1,
+                          double s, std::size_t count) {
+  if (count == 0) return;
+  Kokkos::parallel_for(
+      "alouette_step_imex_ars222_stage1", RangePolicy<Exec>(exec, 0, count),
+      KOKKOS_LAMBDA(std::size_t i) {
+        const auto u0v = u0.load(i);
+        const auto n0v = n0.load(i);
+        const auto lv = lin.load(i);
+        const double den = 1.0 + gh * (s - lv.real());
+        stage1.store(
+            i, Kokkos::complex<double>((inv1 * u0v.real() + gh * n0v.real()) / den,
+                                       (inv1 * u0v.imag() + gh * n0v.imag()) / den));
+      });
+}
+
+struct ImexReduceAcc {
+  double err_sq{0.0};
+  double new_sq{0.0};
+  double old_sq{0.0};
+  int invalid{0};
+
+  KOKKOS_INLINE_FUNCTION void operator+=(const ImexReduceAcc& other) {
+    err_sq += other.err_sq;
+    new_sq += other.new_sq;
+    old_sq += other.old_sq;
+    if (other.invalid > invalid) invalid = other.invalid;
+  }
+};
+
+template <class Exec>
+ImexErrorReduction imexArs222Stage2Impl(
+    const Exec& exec, ComplexSpan<Exec> u1_io, ConstComplexSpan<Exec> u0,
+    ConstComplexSpan<Exec> n0, ConstComplexSpan<Exec> n1,
+    ConstComplexSpan<Exec> lin, double h, double s, double gh, double c_u0,
+    double c_n0, double c_n1, double one_m_g_h, double h_s, double ssi_inv1,
+    std::size_t count, std::size_t nx, int global_nx, int ox, bool half) {
+  if (count == 0 || nx == 0) return {};
+  ImexReduceAcc acc{};
+  Kokkos::parallel_reduce(
+      "alouette_step_imex_ars222_stage2", RangePolicy<Exec>(exec, 0, count),
+      KOKKOS_LAMBDA(std::size_t i, ImexReduceAcc& sum) {
+        const auto u0v = u0.load(i);
+        const auto u1v = u1_io.load(i);
+        const auto n0v = n0.load(i);
+        const auto n1v = n1.load(i);
+        const auto lv = lin.load(i);
+        const double l_re = lv.real();
+        const double den = 1.0 + gh * (s - l_re);
+        const double c_u1 = one_m_g_h * l_re + h_s;
+        const double unew_re =
+            (c_u0 * u0v.real() + c_u1 * u1v.real() + c_n0 * n0v.real() +
+             c_n1 * n1v.real()) /
+            den;
+        const double unew_im =
+            (c_u0 * u0v.imag() + c_u1 * u1v.imag() + c_n0 * n0v.imag() +
+             c_n1 * n1v.imag()) /
+            den;
+        u1_io.store(i, Kokkos::complex<double>(unew_re, unew_im));
+
+        const double den1 = 1.0 + h * (s - l_re);
+        const double ulow_re = (ssi_inv1 * u0v.real() + h * n0v.real()) / den1;
+        const double ulow_im = (ssi_inv1 * u0v.imag() + h * n0v.imag()) / den1;
+
+        if (!Kokkos::isfinite(unew_re) || !Kokkos::isfinite(unew_im) ||
+            !Kokkos::isfinite(ulow_re) || !Kokkos::isfinite(ulow_im)) {
+          sum.invalid = 1;
+          return;
+        }
+        const int gx = ox + static_cast<int>(i % nx);
+        const double w =
+            half && gx != 0 && !(global_nx % 2 == 0 && gx == global_nx / 2)
+                ? 2.0
+                : 1.0;
+        const double dr = unew_re - ulow_re;
+        const double di = unew_im - ulow_im;
+        sum.err_sq += w * (dr * dr + di * di);
+        sum.new_sq += w * (unew_re * unew_re + unew_im * unew_im);
+        sum.old_sq += w * (u0v.real() * u0v.real() + u0v.imag() * u0v.imag());
+      },
+      acc);
+  return {acc.err_sq, acc.new_sq, acc.old_sq, !(acc.invalid > 0)};
+}
+
+template <class Exec>
+ImexErrorReduction imexBdf2StepImpl(
+    const Exec& exec, ComplexSpan<Exec> u_io, ComplexSpan<Exec> u_prev_io,
+    ConstComplexSpan<Exec> n_now, ComplexSpan<Exec> n_prev_io,
+    ConstComplexSpan<Exec> lin, double h, double s, double alpha0, double c_u0,
+    double c_u1, double c_n0, double c_n1, double ssi_inv1, std::size_t count,
+    std::size_t nx, int global_nx, int ox, bool half) {
+  if (count == 0 || nx == 0) return {};
+  ImexReduceAcc acc{};
+  Kokkos::parallel_reduce(
+      "alouette_step_imex_bdf2", RangePolicy<Exec>(exec, 0, count),
+      KOKKOS_LAMBDA(std::size_t i, ImexReduceAcc& sum) {
+        const auto un = u_io.load(i);
+        const auto up = u_prev_io.load(i);
+        const auto nn = n_now.load(i);
+        const auto np = n_prev_io.load(i);
+        const auto lv = lin.load(i);
+        const double l_re = lv.real();
+        const double den = alpha0 + h * (s - l_re);
+        const double unew_re =
+            (c_u0 * un.real() + c_u1 * up.real() + c_n0 * nn.real() +
+             c_n1 * np.real()) /
+            den;
+        const double unew_im =
+            (c_u0 * un.imag() + c_u1 * up.imag() + c_n0 * nn.imag() +
+             c_n1 * np.imag()) /
+            den;
+        const double den1 = 1.0 + h * (s - l_re);
+        const double ulow_re = (ssi_inv1 * un.real() + h * nn.real()) / den1;
+        const double ulow_im = (ssi_inv1 * un.imag() + h * nn.imag()) / den1;
+
+        u_io.store(i, Kokkos::complex<double>(unew_re, unew_im));
+        u_prev_io.store(i, un);
+        n_prev_io.store(i, nn);
+
+        if (!Kokkos::isfinite(unew_re) || !Kokkos::isfinite(unew_im) ||
+            !Kokkos::isfinite(ulow_re) || !Kokkos::isfinite(ulow_im)) {
+          sum.invalid = 1;
+          return;
+        }
+        const int gx = ox + static_cast<int>(i % nx);
+        const double w =
+            half && gx != 0 && !(global_nx % 2 == 0 && gx == global_nx / 2)
+                ? 2.0
+                : 1.0;
+        const double dr = unew_re - ulow_re;
+        const double di = unew_im - ulow_im;
+        sum.err_sq += w * (dr * dr + di * di);
+        sum.new_sq += w * (unew_re * unew_re + unew_im * unew_im);
+        sum.old_sq += w * (un.real() * un.real() + un.imag() * un.imag());
+      },
+      acc);
+  return {acc.err_sq, acc.new_sq, acc.old_sq, !(acc.invalid > 0)};
 }
 
 template <class Exec>
@@ -454,6 +597,102 @@ void StepOps<Exec>::update(Spectrum& state, const Spectrum& density,
   const StabilizedMath formula{h, s, 1.0 + s * h};
   updateImpl<Exec>(Exec{}, u, n, l, formula, state.size());
   FieldAccess::markWritten<Exec>(state);
+}
+
+template <class Exec>
+void StepOps<Exec>::imexArs222Stage1(Spectrum& stage1, const Spectrum& u0,
+                                     const Spectrum& n0, const Spectrum& linear,
+                                     double h, double s) const {
+  FieldAccess::check<Exec>(stage1);
+  FieldAccess::check<Exec>(u0);
+  FieldAccess::check<Exec>(n0);
+  FieldAccess::check<Exec>(linear);
+  if (stage1.shape3() != u0.shape3() || stage1.shape3() != n0.shape3() ||
+      stage1.shape3() != linear.shape3()) {
+    throw std::invalid_argument("StepOps::imexArs222Stage1: shape mismatch");
+  }
+  const double gamma = 1.0 - 1.0 / std::sqrt(2.0);
+  const double gh = gamma * h;
+  const double inv1 = 1.0 + gh * s;
+  const ComplexSpan<Exec> out = FieldAccess::complexSpan<Exec>(stage1, false);
+  const ConstComplexSpan<Exec> u0s = FieldAccess::constComplexSpan<Exec>(u0, true);
+  const ConstComplexSpan<Exec> n0s = FieldAccess::constComplexSpan<Exec>(n0, true);
+  const ConstComplexSpan<Exec> ls = FieldAccess::constComplexSpan<Exec>(linear, true);
+  imexArs222Stage1Impl<Exec>(Exec{}, out, u0s, n0s, ls, gh, inv1, s, stage1.size());
+  FieldAccess::markWritten<Exec>(stage1);
+}
+
+template <class Exec>
+ImexErrorReduction StepOps<Exec>::imexArs222Stage2(
+    const SpectralGrid& grid, Spectrum& u1_io, const Spectrum& u0,
+    const Spectrum& n0, const Spectrum& n1, const Spectrum& linear,
+    double h, double s) const {
+  FieldAccess::check<Exec>(u1_io);
+  FieldAccess::check<Exec>(u0);
+  FieldAccess::check<Exec>(n0);
+  FieldAccess::check<Exec>(n1);
+  FieldAccess::check<Exec>(linear);
+  if (u1_io.shape3() != u0.shape3() || u1_io.shape3() != n0.shape3() ||
+      u1_io.shape3() != n1.shape3() || u1_io.shape3() != linear.shape3()) {
+    throw std::invalid_argument("StepOps::imexArs222Stage2: shape mismatch");
+  }
+  const double inv_sqrt2 = 1.0 / std::sqrt(2.0);
+  const double gamma = 1.0 - inv_sqrt2;
+  const double delta = -inv_sqrt2;
+  const double gh = gamma * h;
+  const double c_u0 = 1.0 + delta * h * s;
+  const double c_n0 = delta * h;
+  const double c_n1 = (1.0 - delta) * h;
+  const double one_m_g_h = (1.0 - gamma) * h;
+  const double h_s = h * s;
+  const double ssi_inv1 = 1.0 + h * s;
+  const ComplexSpan<Exec> u1s = FieldAccess::complexSpan<Exec>(u1_io, true);
+  const ConstComplexSpan<Exec> u0s = FieldAccess::constComplexSpan<Exec>(u0, true);
+  const ConstComplexSpan<Exec> n0s = FieldAccess::constComplexSpan<Exec>(n0, true);
+  const ConstComplexSpan<Exec> n1s = FieldAccess::constComplexSpan<Exec>(n1, true);
+  const ConstComplexSpan<Exec> ls = FieldAccess::constComplexSpan<Exec>(linear, true);
+  const ImexErrorReduction res = imexArs222Stage2Impl<Exec>(
+      Exec{}, u1s, u0s, n0s, n1s, ls, h, s, gh, c_u0, c_n0, c_n1, one_m_g_h,
+      h_s, ssi_inv1, u1_io.size(), static_cast<std::size_t>(u1_io.extent(0)),
+      grid.Nx, grid.ox0, hermitian);
+  FieldAccess::markWritten<Exec>(u1_io);
+  return res;
+}
+
+template <class Exec>
+ImexErrorReduction StepOps<Exec>::imexBdf2Step(
+    const SpectralGrid& grid, Spectrum& u_io, Spectrum& u_prev_io,
+    const Spectrum& n_now, Spectrum& n_prev_io, const Spectrum& linear,
+    double h, double omega, double s) const {
+  FieldAccess::check<Exec>(u_io);
+  FieldAccess::check<Exec>(u_prev_io);
+  FieldAccess::check<Exec>(n_now);
+  FieldAccess::check<Exec>(n_prev_io);
+  FieldAccess::check<Exec>(linear);
+  if (u_io.shape3() != u_prev_io.shape3() || u_io.shape3() != n_now.shape3() ||
+      u_io.shape3() != n_prev_io.shape3() || u_io.shape3() != linear.shape3()) {
+    throw std::invalid_argument("StepOps::imexBdf2Step: shape mismatch");
+  }
+  const double op1 = 1.0 + omega;
+  const double alpha0 = (1.0 + 2.0 * omega) / op1;
+  const double c_u0 = op1 * (1.0 + h * s);
+  const double c_u1 = -omega * (omega / op1 + h * s);
+  const double c_n0 = h * op1;
+  const double c_n1 = -h * omega;
+  const double ssi_inv1 = 1.0 + h * s;
+  const ComplexSpan<Exec> us = FieldAccess::complexSpan<Exec>(u_io, true);
+  const ComplexSpan<Exec> ups = FieldAccess::complexSpan<Exec>(u_prev_io, true);
+  const ConstComplexSpan<Exec> nns = FieldAccess::constComplexSpan<Exec>(n_now, true);
+  const ComplexSpan<Exec> nps = FieldAccess::complexSpan<Exec>(n_prev_io, true);
+  const ConstComplexSpan<Exec> ls = FieldAccess::constComplexSpan<Exec>(linear, true);
+  const ImexErrorReduction res = imexBdf2StepImpl<Exec>(
+      Exec{}, us, ups, nns, nps, ls, h, s, alpha0, c_u0, c_u1, c_n0, c_n1,
+      ssi_inv1, u_io.size(), static_cast<std::size_t>(u_io.extent(0)), grid.Nx,
+      grid.ox0, hermitian);
+  FieldAccess::markWritten<Exec>(u_io);
+  FieldAccess::markWritten<Exec>(u_prev_io);
+  FieldAccess::markWritten<Exec>(n_prev_io);
+  return res;
 }
 
 template <class Exec>

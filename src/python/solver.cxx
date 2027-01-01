@@ -12,6 +12,8 @@
 #include "alouette/models/Model.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
+#include "alouette/time/AdaptiveTimeController.h"
+#include "alouette/time/ImexBdf2.h"
 
 #include "bindings.h"
 #include "../core/MpiComm.h"
@@ -603,6 +605,45 @@ abmRef(const alouette::StabilizedSemiImplicit& solver) {
   return *abm;
 }
 
+alouette::ImexBdf2& imexRef(alouette::StabilizedSemiImplicit& solver) {
+  auto* imex = dynamic_cast<alouette::ImexBdf2*>(&solver);
+  if (imex == nullptr) {
+    throw std::runtime_error(
+        "Solver: IMEX-BDF2 controls require scheme=\"imex_bdf2\"");
+  }
+  return *imex;
+}
+
+const alouette::ImexBdf2&
+imexRef(const alouette::StabilizedSemiImplicit& solver) {
+  const auto* imex = dynamic_cast<const alouette::ImexBdf2*>(&solver);
+  if (imex == nullptr) {
+    throw std::runtime_error(
+        "Solver: IMEX-BDF2 controls require scheme=\"imex_bdf2\"");
+  }
+  return *imex;
+}
+
+class PyAdaptiveTimeController {
+ public:
+  explicit PyAdaptiveTimeController(const alouette::AdaptiveTimeOptions& opts)
+      : controller_(opts) {
+    requireInit("AdaptiveTimeController");
+    liveObjectInc();
+  }
+  ~PyAdaptiveTimeController() { liveObjectDec(); }
+  PyAdaptiveTimeController(const PyAdaptiveTimeController&) = delete;
+  PyAdaptiveTimeController& operator=(const PyAdaptiveTimeController&) = delete;
+
+  alouette::AdaptiveTimeController& controller() { return controller_; }
+  const alouette::AdaptiveTimeController& controller() const {
+    return controller_;
+  }
+
+ private:
+  alouette::AdaptiveTimeController controller_;
+};
+
 }  // namespace
 
 // Returns an owned numpy array copied from a local scratch Field. Raises
@@ -846,6 +887,55 @@ void bindSolver(py::module_& m) {
              return abmRef(s.solver()).correctorSteps();
            },
            "Number of ABM corrector iterations per substep.")
+      .def("hasErrorEstimate",
+           [](const PySolver& s) {
+             const auto* imex =
+                 dynamic_cast<const alouette::ImexBdf2*>(&s.solver());
+             return imex != nullptr && imex->hasErrorEstimate();
+           },
+           "True when an IMEX-BDF2 solver has produced an error estimate.")
+      .def("normalizedError",
+           [](const PySolver& s, double rtol, double atol) {
+             return imexRef(s.solver()).normalizedError(rtol, atol);
+           },
+           py::arg("rtol"), py::arg("atol"),
+           "Normalized mixed-tolerance temporal error for scheme='imex_bdf2'.")
+      .def("lastFieldErrorRms",
+           [](const PySolver& s) {
+             return imexRef(s.solver()).lastFieldErrorRms();
+           },
+           "Per-field global RMS embedded error for scheme='imex_bdf2'.")
+      .def("lastFieldScaleRms",
+           [](const PySolver& s) {
+             return imexRef(s.solver()).lastFieldScaleRms();
+           },
+           "Per-field global RMS reference scale for scheme='imex_bdf2'.")
+      .def("lastUpdateFinite",
+           [](const PySolver& s) {
+             return imexRef(s.solver()).lastUpdateFinite();
+           },
+           "True if the last IMEX-BDF2 update was finite on all ranks.")
+      .def("hasHistory",
+           [](const PySolver& s) {
+             return imexRef(s.solver()).hasHistory();
+           },
+           "True when IMEX-BDF2 multistep history is populated.")
+      .def("previousDt",
+           [](const PySolver& s) {
+             return imexRef(s.solver()).previousDt();
+           },
+           "Previous update step size for scheme='imex_bdf2'.")
+      .def("maxStepRatio",
+           [](const PySolver& s) {
+             return imexRef(s.solver()).maxStepRatio();
+           },
+           "Maximum growth ratio before ARS(2,2,2) restart for scheme='imex_bdf2'.")
+      .def("setMaxStepRatio",
+           [](PySolver& s, double ratio) {
+             imexRef(s.solver()).setMaxStepRatio(ratio);
+           },
+           py::arg("ratio"),
+           "Set maximum step growth ratio in (1.0, 2.414) for scheme='imex_bdf2'.")
       .def("lyapunov",
            [](PySolver& s) { return s.solver().lyapunov(); },
            "The declared Helmholtz free energy (or the model's chosen "
@@ -908,6 +998,82 @@ void bindSolver(py::module_& m) {
              return s.model();
            }, py::return_value_policy::reference,
            "The borrowed model (read-only).");
+
+  py::class_<alouette::AdaptiveTimeOptions>(m, "AdaptiveTimeOptions")
+      .def(py::init<>())
+      .def_readwrite("rtol", &alouette::AdaptiveTimeOptions::rtol)
+      .def_readwrite("atol", &alouette::AdaptiveTimeOptions::atol)
+      .def_readwrite("dt_min", &alouette::AdaptiveTimeOptions::dt_min)
+      .def_readwrite("dt_max", &alouette::AdaptiveTimeOptions::dt_max)
+      .def_readwrite("safety", &alouette::AdaptiveTimeOptions::safety)
+      .def_readwrite("min_shrink", &alouette::AdaptiveTimeOptions::min_shrink)
+      .def_readwrite("max_growth", &alouette::AdaptiveTimeOptions::max_growth)
+      .def_readwrite("reject_shrink", &alouette::AdaptiveTimeOptions::reject_shrink)
+      .def_readwrite("deadband_low", &alouette::AdaptiveTimeOptions::deadband_low)
+      .def_readwrite("deadband_high", &alouette::AdaptiveTimeOptions::deadband_high)
+      .def_readwrite("max_rejections", &alouette::AdaptiveTimeOptions::max_rejections)
+      .def_readwrite("max_steps", &alouette::AdaptiveTimeOptions::max_steps)
+      .def_readwrite("use_pi", &alouette::AdaptiveTimeOptions::use_pi)
+      .def("validate", &alouette::AdaptiveTimeOptions::validate);
+
+  py::class_<alouette::AdaptiveStepResult>(m, "AdaptiveStepResult")
+      .def_readonly("accepted", &alouette::AdaptiveStepResult::accepted)
+      .def_readonly("t_old", &alouette::AdaptiveStepResult::t_old)
+      .def_readonly("t_new", &alouette::AdaptiveStepResult::t_new)
+      .def_readonly("dt_used", &alouette::AdaptiveStepResult::dt_used)
+      .def_readonly("dt_next", &alouette::AdaptiveStepResult::dt_next)
+      .def_readonly("error_norm", &alouette::AdaptiveStepResult::error_norm)
+      .def_readonly("rejections", &alouette::AdaptiveStepResult::rejections);
+
+  py::class_<alouette::AdaptiveRunReport>(m, "AdaptiveRunReport")
+      .def_readonly("t_start", &alouette::AdaptiveRunReport::t_start)
+      .def_readonly("t_end", &alouette::AdaptiveRunReport::t_end)
+      .def_readonly("accepted_steps", &alouette::AdaptiveRunReport::accepted_steps)
+      .def_readonly("rejected_steps", &alouette::AdaptiveRunReport::rejected_steps)
+      .def_readonly("dt_min_used", &alouette::AdaptiveRunReport::dt_min_used)
+      .def_readonly("dt_max_used", &alouette::AdaptiveRunReport::dt_max_used)
+      .def_readonly("dt_next", &alouette::AdaptiveRunReport::dt_next)
+      .def_readonly("max_error_norm", &alouette::AdaptiveRunReport::max_error_norm);
+
+  py::class_<PyAdaptiveTimeController>(m, "AdaptiveTimeController")
+      .def(py::init<const alouette::AdaptiveTimeOptions&>(),
+           py::arg("options") = alouette::AdaptiveTimeOptions{})
+      .def("options",
+           [](const PyAdaptiveTimeController& c) {
+             return c.controller().options();
+           },
+           py::return_value_policy::copy)
+      .def("reset",
+           [](PyAdaptiveTimeController& c, double initial_dt) {
+             c.controller().reset(initial_dt);
+           },
+           py::arg("initial_dt") = -1.0)
+      .def("currentDt",
+           [](const PyAdaptiveTimeController& c) {
+             return c.controller().currentDt();
+           })
+      .def("stepAdaptive",
+           [](PyAdaptiveTimeController& c, PySolver& solver, double t_limit) {
+             py::gil_scoped_release release;
+             return c.controller().stepAdaptive(solver.solver(), t_limit);
+           },
+           py::arg("solver"),
+           py::arg("t_limit") = std::numeric_limits<double>::infinity())
+      .def("advanceTo",
+           [](PyAdaptiveTimeController& c, PySolver& solver, double t_end,
+              py::object callback) {
+             std::function<void(const alouette::AdaptiveStepResult&)> cb;
+             if (!callback.is_none()) {
+               cb = [callback](const alouette::AdaptiveStepResult& res) {
+                 py::gil_scoped_acquire acquire;
+                 callback(res);
+               };
+             }
+             py::gil_scoped_release release;
+             return c.controller().advanceTo(solver.solver(), t_end, cb);
+           },
+           py::arg("solver"), py::arg("t_end"),
+           py::arg("callback") = py::none());
 }
 
 }  // namespace python

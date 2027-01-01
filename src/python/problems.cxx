@@ -1388,6 +1388,57 @@ void bindProblems(py::module_& m) {
            },
            py::return_value_policy::copy);
 
+  const auto bind_adaptive_coupling = [&]<class CouplingT>(auto& cls) {
+    cls.def(
+           "stepAdaptive",
+           [](alouette::AdaptiveCoupling& ac, CouplingT& coupling,
+              PyFieldState& state, double t, double t_limit) {
+             py::gil_scoped_release release;
+             const auto res =
+                 ac.stepAdaptive(coupling, state.state(), t, t_limit);
+             return std::make_pair(res, t);
+           },
+           py::arg("coupling"), py::arg("state"), py::arg("t"),
+           py::arg("t_limit") = std::numeric_limits<double>::infinity())
+        .def(
+            "advanceTo",
+            [](alouette::AdaptiveCoupling& ac, CouplingT& coupling,
+               PyFieldState& state, double t_start, double t_end,
+               double dt_init, py::object callback) {
+              std::function<void(const alouette::AdaptiveStepResult&,
+                                 const alouette::SolveReport&)>
+                  cb;
+              if (!callback.is_none()) {
+                cb = [callback](const alouette::AdaptiveStepResult& res,
+                                const alouette::SolveReport& sr) {
+                  py::gil_scoped_acquire acquire;
+                  callback(res, sr);
+                };
+              }
+              double t = t_start;
+              py::gil_scoped_release release;
+              const auto rep = ac.advanceTo(coupling, state.state(), t, t_end,
+                                            dt_init, cb);
+              return std::make_pair(rep, t);
+            },
+            py::arg("coupling"), py::arg("state"), py::arg("t_start"),
+            py::arg("t_end"), py::arg("dt_init"),
+            py::arg("callback") = py::none());
+  };
+  auto adaptive_coupling_cls =
+      py::class_<alouette::AdaptiveCoupling>(m, "AdaptiveCoupling")
+          .def(py::init<const alouette::AdaptiveTimeOptions&>(),
+               py::arg("options") = alouette::AdaptiveTimeOptions{})
+          .def("lastReport",
+               [](const alouette::AdaptiveCoupling& c) {
+                 return c.lastReport();
+               },
+               py::return_value_policy::copy);
+  bind_adaptive_coupling.template operator()<alouette::StaggeredCoupling>(
+      adaptive_coupling_cls);
+  bind_adaptive_coupling.template operator()<alouette::PicardCoupling>(
+      adaptive_coupling_cls);
+
   // ---- Opt-in physics plugin registry / JIT -------------------------------
   m.def("registeredPhysicsNames", &alouette::registeredPhysicsNames,
         "Sorted list of registered and built-in physics model names.");

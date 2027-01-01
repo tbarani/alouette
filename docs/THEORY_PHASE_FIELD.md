@@ -61,7 +61,27 @@ must never be called "unconditionally stable". CH needs no S at all; AC needs
 S ≥ 0.10 empirically for monotone decay. `AdamsBashforthMoulton` (Marlin's
 scheme) is available but is first order regardless of `predictor_order` (the
 backward-Euler linear term caps it) and discards its history whenever `dt` or
-the substep count changes; keep the stabilized scheme as default.
+the substep count changes.
+
+**Variable-step stabilized IMEX-BDF2 (`ImexBdf2`)** provides second-order
+L-stable integration for stiff periodic phase-field problems. The first step
+(and any step with `h / h_prev > maxStepRatio()`) starts with ARS(2,2,2);
+subsequent steps apply:
+
+\verbatim
+(alpha0 + h*(S - L)) u^{n+1}
+  = (1 + omega)*(1 + h*S) u^n
+    - omega*(omega/(1 + omega) + h*S) u^{n-1}
+    + h*(1 + omega) N^n - h*omega N^{n-1}
+\endverbatim
+
+where `omega = h / h_prev` and `alpha0 = (1 + 2*omega)/(1 + omega)`. Because
+the stabilization term `S*(u^{n+1} - (1+omega)*u^n + omega*u^{n-1})` is
+second-order, global order 2 is preserved for any `S >= 0` and variable step
+sequences. Each update computes a zero-extra-FFT embedded first-order SSI
+difference in spectral space (with Parseval Hermitian weighting) to drive the
+collective PI controller `AdaptiveTimeController` and coupled driver
+`AdaptiveCoupling`.
 `setDt`/`setSubsteps` exist so benchmark runners can mirror another code's
 schedule. The default legacy two-thirds filter is not exact cubic
 dealiasing; see [FFT filter details](THEORY_FFT.md#5-dealiasing).

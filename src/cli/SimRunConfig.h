@@ -17,6 +17,7 @@
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
 #include "alouette/models/ThermalPhaseField.h"
 #include "alouette/problems/BoundaryCondition.h"
+#include "alouette/time/AdaptiveTimeController.h"
 
 #include <nlohmann/json.hpp>
 
@@ -66,8 +67,11 @@ struct SimRunConfig {
   std::optional<alouette::core::BoundaryGrid> boundary_grid;  ///< 2D FV grid when applicable.
   alouette::FftKind periodic_fft{alouette::FftKind::R2C};  ///< Periodic FFT representation.
   std::string coupling_scheme{"staggered"};  ///< Problem coupling scheme name.
-  double dt{0.0};                      ///< Outer time step size.
-  long steps{0};                       ///< Total number of outer steps.
+  double dt{0.0};                      ///< Outer time step size (or initial dt when adaptive).
+  long steps{0};                       ///< Total number of outer steps (fixed-step mode).
+  bool adaptive{false};                ///< True when `coupling.adaptive` is configured.
+  double t_end{0.0};                   ///< Target end time in adaptive mode.
+  alouette::AdaptiveTimeOptions adaptive_opts;  ///< Validated PI controller options.
   int picard_max_iters{10};            ///< Maximum Picard coupling iterations per step.
   double picard_rtol{1e-6};            ///< Relative Picard convergence tolerance.
   std::string out_dir{"out"};          ///< Output root directory.

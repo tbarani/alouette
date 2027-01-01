@@ -934,7 +934,8 @@ SimRunConfig parseSimRunConfig(nlohmann::json& spec,
                                       ? spec.at("coupling")
                                       : nlohmann::json::object();
       requireKnownKeys(coupling_json,
-                       {"scheme", "dt", "steps", "maxIters", "rtol"},
+                       {"scheme", "dt", "steps", "tEnd", "adaptive",
+                        "maxIters", "rtol"},
                        "coupling");
       if (coupling_json.contains("scheme")) {
         cfg.coupling_scheme =
@@ -955,14 +956,100 @@ SimRunConfig parseSimRunConfig(nlohmann::json& spec,
         throw std::invalid_argument(
             "coupling.dt is required (or pass --dt)");
       }
-      if (opts.cli_steps.has_value()) {
-        cfg.steps = *opts.cli_steps;
-      } else if (coupling_json.contains("steps")) {
-        cfg.steps = requireNonnegativeJsonLong(coupling_json.at("steps"),
-                                               "coupling.steps");
+      if (coupling_json.contains("adaptive")) {
+        const auto& adap = coupling_json.at("adaptive");
+        requireKnownKeys(
+            adap,
+            {"rtol", "atol", "dtMin", "dtMax", "safety", "minShrink",
+             "maxGrowth", "rejectShrink", "deadbandLow", "deadbandHigh",
+             "maxRejections", "maxSteps", "usePi"},
+            "coupling.adaptive");
+        cfg.adaptive = true;
+        if (adap.contains("rtol")) {
+          cfg.adaptive_opts.rtol = requirePositiveJsonNumber(
+              adap.at("rtol"), "coupling.adaptive.rtol");
+        }
+        if (adap.contains("atol")) {
+          cfg.adaptive_opts.atol = requirePositiveJsonNumber(
+              adap.at("atol"), "coupling.adaptive.atol");
+        }
+        if (adap.contains("dtMin")) {
+          cfg.adaptive_opts.dt_min = requirePositiveJsonNumber(
+              adap.at("dtMin"), "coupling.adaptive.dtMin");
+        }
+        if (adap.contains("dtMax")) {
+          cfg.adaptive_opts.dt_max = requirePositiveJsonNumber(
+              adap.at("dtMax"), "coupling.adaptive.dtMax");
+        }
+        if (adap.contains("safety")) {
+          cfg.adaptive_opts.safety = requirePositiveJsonNumber(
+              adap.at("safety"), "coupling.adaptive.safety");
+        }
+        if (adap.contains("minShrink")) {
+          cfg.adaptive_opts.min_shrink = requirePositiveJsonNumber(
+              adap.at("minShrink"), "coupling.adaptive.minShrink");
+        }
+        if (adap.contains("maxGrowth")) {
+          cfg.adaptive_opts.max_growth = requirePositiveJsonNumber(
+              adap.at("maxGrowth"), "coupling.adaptive.maxGrowth");
+        }
+        if (adap.contains("rejectShrink")) {
+          cfg.adaptive_opts.reject_shrink = requirePositiveJsonNumber(
+              adap.at("rejectShrink"), "coupling.adaptive.rejectShrink");
+        }
+        if (adap.contains("deadbandLow")) {
+          cfg.adaptive_opts.deadband_low = requirePositiveJsonNumber(
+              adap.at("deadbandLow"), "coupling.adaptive.deadbandLow");
+        }
+        if (adap.contains("deadbandHigh")) {
+          cfg.adaptive_opts.deadband_high = requirePositiveJsonNumber(
+              adap.at("deadbandHigh"), "coupling.adaptive.deadbandHigh");
+        }
+        if (adap.contains("maxRejections")) {
+          cfg.adaptive_opts.max_rejections = requirePositiveJsonInt(
+              adap.at("maxRejections"), "coupling.adaptive.maxRejections");
+        }
+        if (adap.contains("maxSteps")) {
+          cfg.adaptive_opts.max_steps = requirePositiveJsonInt(
+              adap.at("maxSteps"), "coupling.adaptive.maxSteps");
+        }
+        if (adap.contains("usePi")) {
+          if (!adap.at("usePi").is_boolean()) {
+            throw std::invalid_argument(
+                "coupling.adaptive.usePi: expected boolean");
+          }
+          cfg.adaptive_opts.use_pi = adap.at("usePi").get<bool>();
+        }
+        cfg.adaptive_opts.validate();
+        if (!coupling_json.contains("tEnd")) {
+          throw std::invalid_argument(
+              "coupling.tEnd is required when coupling.adaptive is set");
+        }
+        cfg.t_end = requirePositiveJsonNumber(coupling_json.at("tEnd"),
+                                              "coupling.tEnd");
+        if (opts.cli_steps.has_value()) {
+          cfg.steps = *opts.cli_steps;
+        } else if (coupling_json.contains("steps")) {
+          cfg.steps = requireNonnegativeJsonLong(coupling_json.at("steps"),
+                                                 "coupling.steps");
+        }
+        if (!adap.contains("maxSteps") && cfg.steps > 0) {
+          cfg.adaptive_opts.max_steps = static_cast<int>(cfg.steps);
+        }
       } else {
-        throw std::invalid_argument(
-            "coupling.steps is required (or pass --steps)");
+        if (coupling_json.contains("tEnd")) {
+          throw std::invalid_argument(
+              "coupling.tEnd requires coupling.adaptive");
+        }
+        if (opts.cli_steps.has_value()) {
+          cfg.steps = *opts.cli_steps;
+        } else if (coupling_json.contains("steps")) {
+          cfg.steps = requireNonnegativeJsonLong(coupling_json.at("steps"),
+                                                 "coupling.steps");
+        } else {
+          throw std::invalid_argument(
+              "coupling.steps is required (or pass --steps)");
+        }
       }
       if (coupling_json.contains("maxIters")) {
         cfg.picard_max_iters = requirePositiveJsonInt(

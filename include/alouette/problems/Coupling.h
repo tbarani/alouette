@@ -9,7 +9,10 @@
 
 #include "alouette/core/FieldState.h"
 #include "alouette/problems/Problem.h"
+#include "alouette/time/AdaptiveTimeController.h"
 
+#include <functional>
+#include <limits>
 #include <vector>
 
 namespace alouette {
@@ -158,6 +161,71 @@ class PicardCoupling final : public CouplingBase {
  private:
   int max_iters_{10};
   double rtol_{1e-6};
+};
+
+/**
+ * \brief Adaptive timestep driver wrapping `StaggeredCoupling` or `PicardCoupling`.
+ *
+ * Temporarily arms embedded temporal error gating on registered
+ * `SpectralEvolutionProblem` instances using `ImexBdf2`. On rejection or
+ * failure, the underlying transactional coupling driver has already rolled back
+ * all fields and solver history, and the controller shrinks `dt` and retries.
+ */
+class AdaptiveCoupling final {
+ public:
+  /**
+   * \brief Construct an adaptive coupling driver.
+   * \param options PI controller tolerances, bounds, and retry limits.
+   * \throws std::invalid_argument If `options` fails validation.
+   */
+  explicit AdaptiveCoupling(const AdaptiveTimeOptions& options = {});
+
+  /// \return Const reference to the underlying adaptive time controller.
+  const AdaptiveTimeController& controller() const noexcept { return controller_; }
+
+  /// \return Mutable reference to the underlying adaptive time controller.
+  AdaptiveTimeController& controller() noexcept { return controller_; }
+
+  /// \return Most recent accepted or rejected coupling `SolveReport`.
+  const SolveReport& lastReport() const noexcept { return last_report_; }
+
+  /**
+   * \brief Execute one error-controlled coupled step advancing `t`.
+   *
+   * COLLECTIVE: every rank must call this method.
+   *
+   * \param coupling `StaggeredCoupling` or `PicardCoupling` instance.
+   * \param state    Shared field state updated transactionally.
+   * \param t        Current simulation time; updated to `t_new` on acceptance.
+   * \param t_limit  Optional upper time limit (`+inf` for unconstrained).
+   * \return Accepted step summary.
+   */
+  AdaptiveStepResult stepAdaptive(
+      CouplingBase& coupling, FieldState& state, double& t,
+      double t_limit = std::numeric_limits<double>::infinity());
+
+  /**
+   * \brief Advance a coupled system adaptively from `t` to `t_end`.
+   *
+   * COLLECTIVE: every rank must call this method.
+   *
+   * \param coupling `StaggeredCoupling` or `PicardCoupling` instance.
+   * \param state    Shared field state updated transactionally.
+   * \param t        Current simulation time; updated to `t_end` on completion.
+   * \param t_end    Target final time (must be finite and `>= t`).
+   * \param dt_init  Initial positive finite trial timestep.
+   * \param on_step  Optional callback invoked after each accepted step.
+   * \return Interval summary statistics.
+   */
+  AdaptiveRunReport advanceTo(
+      CouplingBase& coupling, FieldState& state, double& t, double t_end,
+      double dt_init,
+      const std::function<void(const AdaptiveStepResult&, const SolveReport&)>&
+          on_step = {});
+
+ private:
+  AdaptiveTimeController controller_;
+  SolveReport last_report_;
 };
 
 }  // namespace alouette

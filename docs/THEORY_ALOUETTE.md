@@ -180,6 +180,18 @@ inner timestep resets that history; direct solver checkpoints and assembled
 persist and restore exact ABM history for matching inner timesteps (mismatched
 `dt` or legacy non-assembled `FieldState` ABM checkpoints are refused).
 
+The optional **variable-step stabilized IMEX-BDF2** scheme (`ImexBdf2`)
+achieves global second-order accuracy for both constant and variable timesteps
+and any stabilization `S >= 0`, starting with L-stable ARS(2,2,2) and
+continuing with single-stage variable-step BDF2 using a second-order
+stabilization difference. Each update evaluates a zero-extra-FFT embedded
+first-order SSI error estimate via spectral Parseval sums to drive the
+collective PI controller (`AdaptiveTimeController` and `AdaptiveCoupling`).
+Direct checkpoints (`Checkpoint` v5) and assembled `FieldState` v2 checkpoints
+save the two real-space history slots (`u_prev`, `N_prev`) and preserve
+multistep history across variable-`dt` restarts (`allow_timestep_change=true`,
+without resetting history).
+
 An outer step of size `dt` with `n` substeps uses an inner step `dt/n`.
 Compare discretizations at the **same physical final time**, not the same
 step count. First vary the time step at fixed geometry and mesh, then vary

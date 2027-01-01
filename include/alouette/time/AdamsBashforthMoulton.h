@@ -209,11 +209,11 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
   void discardStagedCheckpointHistory() noexcept override;
 
   /// Capture predictor history in native spectral layout and residency.
-  void captureTrialHistory();
+  void captureTrialHistory() override;
   /// Restore captured history without a transform or Host staging.
-  void restoreTrialHistory();
+  void restoreTrialHistory() override;
   /// Invalidate the accepted snapshot, retaining its buffers for reuse.
-  void discardTrialHistory() noexcept;
+  void discardTrialHistory() noexcept override;
 
  protected:
   /** \brief Drop history only after a successful explicitly permitted restart. */

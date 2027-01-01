@@ -298,7 +298,7 @@ void buildSpectralEvolutionProblem(const nlohmann::json& pj,
     }
     rejectParameterCollisions(cfg.run_params, assembled_model->resolvedSystem(),
                               pwhere);
-    if (scheme == "StabilizedSemiImplicit") {
+    if (scheme == "StabilizedSemiImplicit" || scheme == "ImexBdf2") {
       for (const char* key : {"integratorParams", "solver_params"}) {
         if (!pj.contains(key) || !pj.at(key).is_object()) {
           continue;
@@ -307,7 +307,7 @@ void buildSpectralEvolutionProblem(const nlohmann::json& pj,
                                     "correctors", "correctorSteps"}) {
           if (pj.at(key).contains(abm_key)) {
             throw std::invalid_argument(
-                pwhere + ": scheme StabilizedSemiImplicit does not support '" +
+                pwhere + ": scheme " + scheme + " does not support '" +
                 std::string(abm_key) + "' in " + std::string(key) +
                 " (AdamsBashforthMoulton setting)");
           }
@@ -895,11 +895,12 @@ alouette::SpectralEvolutionProblem* validateEquationCheckpointCompatibility(
       }
       const auto& spectral = built.spectral_problems.front();
       if (spectral.second != "StabilizedSemiImplicit" &&
-          spectral.second != "AdamsBashforthMoulton") {
+          spectral.second != "AdamsBashforthMoulton" &&
+          spectral.second != "ImexBdf2") {
         throw std::invalid_argument(
             "checkpoint/--restart with an assembled equation-system "
-            "model requires scheme StabilizedSemiImplicit or "
-            "AdamsBashforthMoulton; scheme '" +
+            "model requires scheme StabilizedSemiImplicit, "
+            "AdamsBashforthMoulton, or ImexBdf2; scheme '" +
             spectral.second + "' has no supported state continuation");
       }
       for (const auto& prob : built.owned_problems) {

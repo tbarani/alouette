@@ -47,6 +47,8 @@ add_library(alouette_core
   io/VoxelPhaseMap.cxx
   io/png.cxx
   time/AdamsBashforthMoulton.cxx
+  time/AdaptiveTimeController.cxx
+  time/ImexBdf2.cxx
   time/StabilizedSemiImplicit.cxx
   time/DeviceStep.cxx
   time/WorkloadReport.cxx

@@ -13,6 +13,7 @@
 #include "alouette/models/Model.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
+#include "alouette/time/ImexBdf2.h"
 #include "free_energy_registry.h"
 
 #include <pybind11/pybind11.h>
@@ -327,10 +328,13 @@ class PySolver {
     } else if (scheme == "abm") {
       solver_ = std::make_unique<alouette::AdamsBashforthMoulton>(
           grid_, model, dt, mpi_comm, kind, execution, cuda_transport);
+    } else if (scheme == "imex_bdf2") {
+      solver_ = std::make_unique<alouette::ImexBdf2>(
+          grid_, model, dt, mpi_comm, kind, execution, cuda_transport);
     } else {
       throw std::invalid_argument(
           "Solver: unknown scheme '" + scheme +
-          "' (expected 'stabilized' or 'abm')");
+          "' (expected 'stabilized', 'abm', or 'imex_bdf2')");
     }
     alouette::python::liveObjectInc();
   }

@@ -16,6 +16,7 @@
 #include "alouette/core/Runtime.h"
 #include "alouette/problems/PostProcessing.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
+#include "alouette/time/ImexBdf2.h"
 
 #include <nlohmann/json.hpp>
 
@@ -59,10 +60,11 @@ DeviceTransport parseTransport(const Parameters& params) {
 
 void validateSchemeName(const std::string& scheme) {
   if (scheme != "StabilizedSemiImplicit" &&
-      scheme != "AdamsBashforthMoulton") {
+      scheme != "AdamsBashforthMoulton" &&
+      scheme != "ImexBdf2") {
     throw std::invalid_argument(
         "SpectralEvolutionProblem: unknown time integrator scheme '" + scheme +
-        "' (expected 'StabilizedSemiImplicit' or 'AdamsBashforthMoulton')");
+        "' (expected 'StabilizedSemiImplicit', 'AdamsBashforthMoulton', or 'ImexBdf2')");
   }
 }
 
@@ -163,6 +165,23 @@ void SpectralEvolutionProblem::setTimeIntegrator(const std::string& scheme,
   solver_.reset();
 }
 
+void SpectralEvolutionProblem::setTrialErrorTolerance(double rtol,
+                                                      double atol) {
+  if (!std::isfinite(rtol) || !(rtol > 0.0) ||
+      !std::isfinite(atol) || !(atol > 0.0)) {
+    throw std::invalid_argument(
+        "SpectralEvolutionProblem::setTrialErrorTolerance: rtol and atol must "
+        "be positive and finite");
+  }
+  error_gating_ = true;
+  error_rtol_ = rtol;
+  error_atol_ = atol;
+}
+
+void SpectralEvolutionProblem::clearTrialErrorTolerance() noexcept {
+  error_gating_ = false;
+}
+
 void SpectralEvolutionProblem::setSolverParameters(const Parameters& params) {
   if (usesEquationSystem() && solver_) {
     throw std::logic_error("SpectralEvolutionProblem: configure solver options before initialization");
@@ -259,6 +278,13 @@ void SpectralEvolutionProblem::ensureSolver(double initial_dt) {
   if (scheme_ == "StabilizedSemiImplicit") {
     next = std::make_unique<StabilizedSemiImplicit>(
         grid_, *model_, initial_dt, comm, fft_kind, execution_, transport);
+  } else if (scheme_ == "ImexBdf2") {
+    auto imex = std::make_unique<ImexBdf2>(
+        grid_, *model_, initial_dt, comm, fft_kind, execution_, transport);
+    if (params.contains("maxStepRatio")) {
+      imex->setMaxStepRatio(params.get<double>("maxStepRatio"));
+    }
+    next = std::move(imex);
   } else {
     auto abm = std::make_unique<AdamsBashforthMoulton>(
         grid_, *model_, initial_dt, comm, fft_kind, execution_, transport);
@@ -330,7 +356,6 @@ void SpectralEvolutionProblem::beginTrial(const FieldState& state, double dt) {
   });
   core::collectiveGuard(comm, name_.c_str(), [&] { ensureSolver(dt); });
   std::unique_ptr<Trial> next;
-  auto* abm = dynamic_cast<AdamsBashforthMoulton*>(solver_.get());
   try {
     core::collectiveGuard(comm, name_.c_str(), [&] {
       validateStateFields(state);
@@ -351,14 +376,10 @@ void SpectralEvolutionProblem::beginTrial(const FieldState& state, double dt) {
           next->accepted_fields.back().copyFrom(accepted);
         }
       }
-      if (abm) {
-        abm->captureTrialHistory();
-      }
+      solver_->captureTrialHistory();
     });
   } catch (...) {
-    if (abm) {
-      abm->discardTrialHistory();
-    }
+    solver_->discardTrialHistory();
     throw;
   }
   trial_ = std::move(next);
@@ -368,9 +389,7 @@ void SpectralEvolutionProblem::restoreSolverTrial() {
   solver_->setDt(trial_->dt);
   solver_->setTime(trial_->time);
   solver_->setSubsteps(trial_->pending_substeps);
-  if (auto* abm = dynamic_cast<AdamsBashforthMoulton*>(solver_.get())) {
-    abm->restoreTrialHistory();
-  }
+  solver_->restoreTrialHistory();
 }
 
 void SpectralEvolutionProblem::setTrialSubsteps(int nsub) {
@@ -403,9 +422,7 @@ void SpectralEvolutionProblem::setTrialSubsteps(int nsub) {
 void SpectralEvolutionProblem::update(FieldState&) {
   if (trial_) {
     last_report_ = std::move(trial_->pending_report);
-    if (auto* abm = dynamic_cast<AdamsBashforthMoulton*>(solver_.get())) {
-      abm->discardTrialHistory();
-    }
+    solver_->discardTrialHistory();
     trial_.reset();
   }
 }
@@ -423,9 +440,7 @@ void SpectralEvolutionProblem::revert(FieldState& state) {
         state.current(field_names_[a]).copyFrom(trial_->accepted_fields[evolved++]);
       }
     }
-    if (auto* abm = dynamic_cast<AdamsBashforthMoulton*>(solver_.get())) {
-      abm->discardTrialHistory();
-    }
+    solver_->discardTrialHistory();
     trial_.reset();
   }
 }
@@ -512,8 +527,17 @@ SolveReport SpectralEvolutionProblem::solve(FieldState& state, double t,
       report.residual = 0.0;
       report.tolerance = 0.0;
       report.failing_problem.clear();
-      if (static_cast<const SpectralModel&>(*model_).hasEnergy()) {
+      const auto* imex = dynamic_cast<const ImexBdf2*>(solver_.get());
+      const bool finite_step = (imex == nullptr) || imex->lastUpdateFinite();
+      if (finite_step && static_cast<const SpectralModel&>(*model_).hasEnergy()) {
         report.metrics.set("lyapunov", solver_->lyapunov());
+      }
+      if (imex != nullptr && imex->hasErrorEstimate() && error_gating_) {
+        const double err = imex->normalizedError(error_rtol_, error_atol_);
+        report.metrics.set("temporal_error_norm", err);
+        report.residual = err;
+        report.tolerance = 1.0;
+        report.converged = finite_step && std::isfinite(err) && (err <= 1.0);
       }
       core::collectiveGuard(comm, name_.c_str(), [&] {
         report.metrics.set("time", solver_->time());
@@ -571,14 +595,24 @@ SolveReport SpectralEvolutionProblem::solve(FieldState& state, double t,
         .copyFrom(solver_->field(a));
   }
 
-  const double energy = solver_->lyapunov();
+  const auto* imex = dynamic_cast<const ImexBdf2*>(solver_.get());
+  const bool finite_step = (imex == nullptr) || imex->lastUpdateFinite();
   SolveReport report;
   report.converged = true;
   report.iterations = 1;
   report.residual = 0.0;
   report.tolerance = 0.0;
   report.failing_problem.clear();
-  report.metrics.set("lyapunov", energy);
+  if (finite_step) {
+    report.metrics.set("lyapunov", solver_->lyapunov());
+  }
+  if (imex != nullptr && imex->hasErrorEstimate() && error_gating_) {
+    const double err = imex->normalizedError(error_rtol_, error_atol_);
+    report.metrics.set("temporal_error_norm", err);
+    report.residual = err;
+    report.tolerance = 1.0;
+    report.converged = finite_step && std::isfinite(err) && (err <= 1.0);
+  }
   report.metrics.set("time", solver_->time());
   report.metrics.set("dt", dt);
   if (trial_) {
@@ -613,7 +647,8 @@ void SpectralEvolutionProblem::validateStateCheckpoint() const {
         "legacy models must use direct Solver::saveCheckpoint/loadCheckpoint");
   }
   if (scheme_ != "StabilizedSemiImplicit" &&
-      scheme_ != "AdamsBashforthMoulton") {
+      scheme_ != "AdamsBashforthMoulton" &&
+      scheme_ != "ImexBdf2") {
     throw std::logic_error(
         "SpectralEvolutionProblem: unsupported scheme '" + scheme_ +
         "' for state restart");
@@ -637,6 +672,10 @@ std::string SpectralEvolutionProblem::checkpointIdentity() const {
         result["integrator"].erase(alias);
       }
     }
+  } else if (const auto* imex =
+                 dynamic_cast<const ImexBdf2*>(solver_.get())) {
+    result["equationProblemVersion"] = 2;
+    result["maxStepRatio"] = imex->maxStepRatio();
   }
   return result.dump();
 }
@@ -646,7 +685,7 @@ void SpectralEvolutionProblem::saveStateCheckpoint(const std::string& path,
   auto* comm = problemCommunicator();
   std::unique_ptr<FieldState> staged;
   Parameters metadata;
-  bool is_abm = false;
+  bool is_multistep = false;
   core::collectiveGuard(comm, name_.c_str(), [&] {
     validateStateCheckpoint();
     if (!solver_) {
@@ -663,11 +702,13 @@ void SpectralEvolutionProblem::saveStateCheckpoint(const std::string& path,
         staged->previous(field).copyFrom(state.previous(field));
       }
     }
-    is_abm = (dynamic_cast<const AdamsBashforthMoulton*>(solver_.get()) != nullptr);
+    is_multistep =
+        (dynamic_cast<const AdamsBashforthMoulton*>(solver_.get()) != nullptr) ||
+        (dynamic_cast<const ImexBdf2*>(solver_.get()) != nullptr);
     metadata.set("equationProblemIdentity", checkpointIdentity());
   });
   const CheckpointHistoryPayload abm_history = solver_->stageCheckpointHistory();
-  if (is_abm) {
+  if (is_multistep) {
     metadata.set("abmHistLen", abm_history.hist_len);
   }
   detail::saveFieldStateH5WithHistory(
@@ -681,6 +722,8 @@ void SpectralEvolutionProblem::loadStateCheckpoint(const std::string& path, Fiel
   core::collectiveGuard(comm, name_.c_str(), [&] { validateStateCheckpoint(); });
   const bool had_solver = static_cast<bool>(solver_);
   const bool is_abm = (scheme_ == "AdamsBashforthMoulton");
+  const bool is_imex_bdf2 = (scheme_ == "ImexBdf2");
+  const bool is_multistep = is_abm || is_imex_bdf2;
   try {
     core::collectiveGuard(comm, name_.c_str(), [&] { ensureSolver(1.0); });
     std::unique_ptr<FieldState> staged;
@@ -703,7 +746,7 @@ void SpectralEvolutionProblem::loadStateCheckpoint(const std::string& path, Fiel
     });
     CheckpointHistoryPayload abm_history;
     const auto info = detail::loadFieldStateH5WithHistory(
-        path, *staged, is_abm ? &abm_history : nullptr, comm);
+        path, *staged, is_multistep ? &abm_history : nullptr, comm);
     SolveReport restored;
     core::collectiveGuard(comm, name_.c_str(), [&] {
       if (info.metrics.getOr<std::string>("equationProblemIdentity", "") != checkpointIdentity()) {
@@ -735,6 +778,26 @@ void SpectralEvolutionProblem::loadStateCheckpoint(const std::string& path, Fiel
                 "SpectralEvolutionProblem: ABM history substep spacing mismatch");
           }
         }
+      } else if (is_imex_bdf2) {
+        if (info.format_version < 2) {
+          throw std::invalid_argument(
+              "SpectralEvolutionProblem: exact IMEX-BDF2 state restart requires format version 2");
+        }
+        const int recorded_len = info.metrics.getOr<int>("abmHistLen", -1);
+        if (info.abm_hist_len != recorded_len) {
+          throw std::invalid_argument(
+              "SpectralEvolutionProblem: IMEX-BDF2 history metadata missing or stripped");
+        }
+        if (info.abm_hist_len > 0) {
+          if (info.abm_hist_len != 2 || info.abm_hist_fields != model_->nFields()) {
+            throw std::invalid_argument(
+                "SpectralEvolutionProblem: IMEX-BDF2 history metadata mismatch");
+          }
+          if (!std::isfinite(info.abm_last_h) || !(info.abm_last_h > 0.0)) {
+            throw std::invalid_argument(
+                "SpectralEvolutionProblem: IMEX-BDF2 history previous dt invalid");
+          }
+        }
       } else if (info.abm_hist_len != 0) {
         throw std::invalid_argument(
             "SpectralEvolutionProblem: unexpected ABM history in SSI checkpoint");
@@ -750,7 +813,7 @@ void SpectralEvolutionProblem::loadStateCheckpoint(const std::string& path, Fiel
         }
       }
     });
-    if (is_abm) {
+    if (is_multistep) {
       solver_->stageCheckpointHistoryRestore(abm_history);
     }
     for (const auto& field : fields) {
@@ -762,7 +825,7 @@ void SpectralEvolutionProblem::loadStateCheckpoint(const std::string& path, Fiel
     for (int a = 0; a < model_->nFields(); ++a) {
       solver_->field(a).copyFrom(state.current(field_names_[a]));
     }
-    if (is_abm) {
+    if (is_multistep) {
       solver_->commitStagedCheckpointHistory();
     }
     solver_->setDt(info.dt);

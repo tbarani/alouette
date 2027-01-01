@@ -558,6 +558,27 @@ class StabilizedSemiImplicit {
    */
   virtual void discardStagedCheckpointHistory() noexcept {}
 
+  /**
+   * \brief Capture multistep history in native spectral layout and residency for trial rollback.
+   *
+   * Default implementation is a no-op for single-step integrators.
+   */
+  virtual void captureTrialHistory() {}
+
+  /**
+   * \brief Restore captured trial history without a transform or Host staging.
+   *
+   * Default implementation is a no-op for single-step integrators.
+   */
+  virtual void restoreTrialHistory() {}
+
+  /**
+   * \brief Invalidate any captured trial snapshot, retaining buffers for reuse.
+   *
+   * Default implementation is a no-op for single-step integrators.
+   */
+  virtual void discardTrialHistory() noexcept {}
+
   /** \brief Collectively describe the current resolved solver configuration.
    * \param driver_json Caller-owned context as a JSON object, isolated from facts.
    * \return Version-one JSON with physics, grid, scheme/filter, FFT, per-rank

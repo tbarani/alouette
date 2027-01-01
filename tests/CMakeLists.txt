@@ -2982,6 +2982,60 @@ if(ALOUETTE_WITH_GPU)
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
+# --- P1 IMEX-BDF2 & adaptive timestep control ---
+alouetteAddPfTarget(test_imex_bdf2)
+target_link_libraries(test_imex_bdf2 PRIVATE HDF5::HDF5)
+add_test(NAME p1.imex_bdf2 COMMAND test_imex_bdf2)
+set_tests_properties(p1.imex_bdf2 PROPERTIES
+  TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p1.imex_bdf2_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_imex_bdf2>)
+  add_test(NAME p1.imex_bdf2_mpi4
+    COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_imex_bdf2>)
+  set_tests_properties(p1.imex_bdf2_mpi p1.imex_bdf2_mpi4 PROPERTIES
+    TIMEOUT 300 LABELS mpi ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME gpu.imex_bdf2 COMMAND test_imex_bdf2 --device)
+  set_tests_properties(gpu.imex_bdf2 PROPERTIES
+    TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+alouetteAddPfTarget(test_adaptive_time)
+add_test(NAME p1.adaptive_time
+  COMMAND test_adaptive_time --cli $<TARGET_FILE:alouette>)
+set_tests_properties(p1.adaptive_time PROPERTIES
+  TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p1.adaptive_time_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_adaptive_time>)
+  set_tests_properties(p1.adaptive_time_mpi PROPERTIES
+    TIMEOUT 300 LABELS mpi ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME gpu.adaptive_time COMMAND test_adaptive_time --device)
+  set_tests_properties(gpu.adaptive_time PROPERTIES
+    TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+if(ALOUETTE_HAS_PYTHON)
+  add_test(NAME p1.python_adaptive
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_python_p1_adaptive.py)
+  set_tests_properties(p1.python_adaptive PROPERTIES
+    TIMEOUT 120 ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME p1.python_adaptive_mpi
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/test_python_p1_adaptive.py)
+    set_tests_properties(p1.python_adaptive_mpi PROPERTIES
+      TIMEOUT 120 LABELS mpi
+      ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
+endif()
+
 # --- P4 reproducible recording, comparison, and gate runner tests ---
 if(ALOUETTE_CODEGEN_PYTHON)
   add_test(NAME p4.record_qualification

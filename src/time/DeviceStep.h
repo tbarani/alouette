@@ -19,6 +19,14 @@
 
 namespace alouette::detail {
 
+/// Rank-local spectral L2 error and norm sums produced by an IMEX-BDF2 stage.
+struct ImexErrorReduction {
+  double err_sq{0.0};  ///< Hermitian-weighted sum of |u_high - u_low|^2.
+  double new_sq{0.0};  ///< Hermitian-weighted sum of |u_high|^2.
+  double old_sq{0.0};  ///< Hermitian-weighted sum of |u_old|^2.
+  bool finite{true};   ///< True if every updated spectral entry on this rank is finite.
+};
+
 /// Abstract execution-space spectral operations and cached metadata for the stabilized step.
 class StepOpsBase {
  public:
@@ -202,6 +210,58 @@ class StepOpsBase {
                       double h, double s) const = 0;
 
   /**
+   * \brief First implicit-explicit stage of ARS(2,2,2) startup for IMEX-BDF2.
+   * \param stage1 Output spectrum receiving the intermediate stage `u^(1)`.
+   * \param u0     Start-of-step spectrum `u^n`.
+   * \param n0     Explicit nonlinear spectrum `N^n`.
+   * \param linear Linear operator symbol `Lhat`.
+   * \param h      Step size.
+   * \param s      Stabilization coefficient.
+   */
+  virtual void imexArs222Stage1(Spectrum& stage1, const Spectrum& u0,
+                                const Spectrum& n0, const Spectrum& linear,
+                                double h, double s) const = 0;
+
+  /**
+   * \brief Second stage of ARS(2,2,2) startup with embedded SSI error reduction.
+   * \param grid   Resolved grid for Hermitian weights.
+   * \param u1_io  On input `u^(1)`; overwritten with `u^{n+1}`.
+   * \param u0     Start-of-step spectrum `u^n`.
+   * \param n0     Explicit nonlinear spectrum `N^n`.
+   * \param n1     Explicit nonlinear spectrum `N^(1)`.
+   * \param linear Linear operator symbol `Lhat`.
+   * \param h      Step size.
+   * \param s      Stabilization coefficient.
+   * \return Rank-local spectral error, norm sums, and finiteness status.
+   */
+  virtual ImexErrorReduction imexArs222Stage2(
+      const SpectralGrid& grid, Spectrum& u1_io, const Spectrum& u0,
+      const Spectrum& n0, const Spectrum& n1, const Spectrum& linear,
+      double h, double s) const = 0;
+
+  /**
+   * \brief Variable-step stabilized IMEX-BDF2 update with embedded SSI error reduction.
+   *
+   * Advances `u_io` in place while shifting the previous state and explicit
+   * term (`u_prev_io <- u^n`, `n_prev_io <- N^n`) without extra spectral copies.
+   *
+   * \param grid      Resolved grid for Hermitian weights.
+   * \param u_io      On input `u^n`; overwritten with `u^{n+1}`.
+   * \param u_prev_io On input `u^{n-1}`; overwritten with `u^n`.
+   * \param n_now     Explicit nonlinear spectrum `N^n`.
+   * \param n_prev_io On input `N^{n-1}`; overwritten with `N^n`.
+   * \param linear    Linear operator symbol `Lhat`.
+   * \param h         Current step size.
+   * \param omega     Step-size ratio `h / h_prev`.
+   * \param s         Stabilization coefficient.
+   * \return Rank-local spectral error, norm sums, and finiteness status.
+   */
+  virtual ImexErrorReduction imexBdf2Step(
+      const SpectralGrid& grid, Spectrum& u_io, Spectrum& u_prev_io,
+      const Spectrum& n_now, Spectrum& n_prev_io, const Spectrum& linear,
+      double h, double omega, double s) const = 0;
+
+  /**
    * \brief Reduce finite values and check for nonfinite cells.
    * \param field Resident real field.
    * \return Finite partial sum and flag (true when all values are finite).
@@ -281,6 +341,17 @@ class StepOps : public StepOpsBase {
                    const double* weights, double h) const override;
   void update(Spectrum& state, const Spectrum& density, const Spectrum& linear,
               double h, double s) const override;
+  void imexArs222Stage1(Spectrum& stage1, const Spectrum& u0,
+                        const Spectrum& n0, const Spectrum& linear,
+                        double h, double s) const override;
+  ImexErrorReduction imexArs222Stage2(
+      const SpectralGrid& grid, Spectrum& u1_io, const Spectrum& u0,
+      const Spectrum& n0, const Spectrum& n1, const Spectrum& linear,
+      double h, double s) const override;
+  ImexErrorReduction imexBdf2Step(
+      const SpectralGrid& grid, Spectrum& u_io, Spectrum& u_prev_io,
+      const Spectrum& n_now, Spectrum& n_prev_io, const Spectrum& linear,
+      double h, double omega, double s) const override;
   std::pair<double, bool> sumFinite(const Real& field) const override;
   double gradientSum(const SpectralGrid& grid, const Spectrum& field,
                       double kappa) const override;
