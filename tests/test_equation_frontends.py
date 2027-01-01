@@ -77,7 +77,8 @@ def check_cli(cli, work, backend):
         lambda s: s["outputs"]["vti"].update(initial=1),
         lambda s: s["problems"][0].update(fields={"T": "c", "c": "c"}),
         lambda s: s["problems"][0].update(model_params={"rate": 1}),
-        lambda s: s["problems"][0].update(scheme="AdamsBashforthMoulton"),
+        lambda s: s["problems"][0].update(scheme="AdamsBashforthMoulton",
+                                          integratorParams={"order": 9}),
         lambda s: s["problems"][0].update(integratorParams={"substeps": 0}),
         lambda s: s["problems"][0].update(integratorParams={"fft": "c2c"},
                                           solver_params={"fft": "r2c"}),
@@ -119,6 +120,33 @@ def check_cli(cli, work, backend):
     for field in ("T", "c"):
         assert max(abs(x-y) for x, y in zip(resumed[-1][field], full[-1][field],
                                              strict=True)) < 2e-12
+
+    # Assembled ABM exact checkpoint continuation + dt/order mismatch refusals.
+    abm_spec = json.loads(json.dumps(original))
+    abm_spec["problems"][0]["scheme"] = "AdamsBashforthMoulton"
+    abm_spec["problems"][0]["integratorParams"] = {"order": 3, "correctors": 1}
+    abm_ckpt = work / "abm_state.h5"
+    abm_spec["outputs"]["checkpoint"] = {"path": str(abm_ckpt), "every": 1}
+    abm_cfg = work / "abm_run.json"
+    abm_cfg.write_text(json.dumps(abm_spec))
+    abm_cmd = (cli, "run", abm_cfg, "--execution", backend)
+    run(*abm_cmd, "--out", work / "abm_part1", "--steps", "3")
+    abm_restart = (cli, "run", abm_cfg, "--restart", abm_ckpt,
+                   "--execution", backend, "--steps", "2")
+    run(*abm_restart, "--out", work / "abm_bad_dt", "--dt", "0.02", fail=True)
+    abm_bad_ord = json.loads(json.dumps(abm_spec))
+    abm_bad_ord["problems"][0]["integratorParams"] = {"order": 2, "correctors": 1}
+    abm_bad_cfg = work / "abm_bad_ord.json"
+    abm_bad_cfg.write_text(json.dumps(abm_bad_ord))
+    run(cli, "run", abm_bad_cfg, "--restart", abm_ckpt, "--execution", backend,
+        "--steps", "2", "--out", work / "abm_bad_ord_out", fail=True)
+    run(*abm_restart, "--out", work / "abm_continued")
+    run(*abm_cmd, "--out", work / "abm_full", "--steps", "5")
+    abm_res, abm_full = frames(work / "abm_continued"), frames(work / "abm_full")
+    assert len(abm_res) == 3 and len(abm_full) == 6
+    for field in ("T", "c"):
+        assert max(abs(x - y) for x, y in zip(abm_res[-1][field], abm_full[-1][field],
+                                              strict=True)) < 2e-12
 
 
 def parity(cli, cpp, work, backend):

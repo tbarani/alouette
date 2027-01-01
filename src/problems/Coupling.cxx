@@ -7,11 +7,12 @@
  */
 #include "alouette/problems/Coupling.h"
 
-#include "../core/MpiComm.h"
 #include "../core/FieldOps.h"
+#include "../core/MpiComm.h"
 #include "StateFieldPreflight.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Field.h"
+#include "alouette/problems/BoundaryEvolutionProblem.h"
 #include "alouette/problems/HomogenizationProblem.h"
 #include "alouette/problems/SpectralEvolutionProblem.h"
 
@@ -19,6 +20,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -30,10 +33,21 @@ namespace {
 
 MPI_Comm asComm(void* comm) { return core::toMpiComm(comm); }
 
-void rollbackAll(FieldState& state, const std::vector<Problem*>& problems) {
-  state.revert();
-  for (auto* problem : problems) {
-    problem->revert(state);
+bool isBuiltInTransactional(const Problem* problem) {
+  return dynamic_cast<const SpectralEvolutionProblem*>(problem) != nullptr ||
+         dynamic_cast<const HomogenizationProblem*>(problem) != nullptr ||
+         dynamic_cast<const BoundaryEvolutionProblem*>(problem) != nullptr;
+}
+
+bool ownsFieldSnapshot(const Problem* problem) {
+  return dynamic_cast<const SpectralEvolutionProblem*>(problem) != nullptr ||
+         dynamic_cast<const BoundaryEvolutionProblem*>(problem) != nullptr;
+}
+
+void revertProblem(Problem* problem, FieldState& state) {
+  problem->revert(state);
+  if (!isBuiltInTransactional(problem)) {
+    problem->Problem::revert(state);
   }
 }
 
@@ -64,31 +78,34 @@ std::vector<std::string> collectWrittenFields(
   return unique_names;
 }
 
-void validateEquationCommunicators(const std::vector<Problem*>& problems, void* comm) {
+void validateEquationCommunicators(const std::vector<Problem*>& problems,
+                                   void* comm) {
   const bool has_assembled_spectral =
       std::any_of(problems.begin(), problems.end(), [](const auto* problem) {
-        const auto* spectral = dynamic_cast<const SpectralEvolutionProblem*>(problem);
+        const auto* spectral =
+            dynamic_cast<const SpectralEvolutionProblem*>(problem);
         return spectral && spectral->usesEquationSystem();
       });
-  const bool has_legacy_spectral =
+  const bool has_spectral =
       std::any_of(problems.begin(), problems.end(), [](const auto* problem) {
-        const auto* spectral = dynamic_cast<const SpectralEvolutionProblem*>(problem);
-        return spectral && !spectral->usesEquationSystem();
+        return dynamic_cast<const SpectralEvolutionProblem*>(problem) !=
+               nullptr;
       });
   const bool has_homogenization =
       std::any_of(problems.begin(), problems.end(), [](const auto* problem) {
         return dynamic_cast<const HomogenizationProblem*>(problem) != nullptr;
       });
-  if (!has_assembled_spectral &&
-      (!has_homogenization || has_legacy_spectral)) {
+  if (!has_spectral && !has_homogenization) {
     return;
   }
   core::collectiveGuard(comm, "Coupling", [&] {
     for (const auto* problem : problems) {
-      if (const auto* spectral = dynamic_cast<const SpectralEvolutionProblem*>(problem)) {
+      if (const auto* spectral =
+              dynamic_cast<const SpectralEvolutionProblem*>(problem)) {
         if (has_assembled_spectral && !spectral->usesEquationSystem()) {
           throw std::invalid_argument(
-              "Coupling: legacy spectral problem does not support assembled trial rollback");
+              "Coupling: legacy spectral problem does not support assembled "
+              "trial rollback");
         }
         spectral->validateCouplingCommunicator(comm);
       }
@@ -100,60 +117,50 @@ void validateEquationCommunicators(const std::vector<Problem*>& problems, void* 
   });
 }
 
-// Keep the legacy FieldState lifecycle unless an assembled problem participates.
-// In mixed runs the entry values of the declared writes are the accepted fields;
-// reverting every FieldState field would overwrite external read-only inputs.
-class EquationTrials {
+// Snapshot entry values for external problems' declared writes and arm every
+// problem's beginTrial() hook so rollback restores accepted fields, solver
+// history, and Problem::lastReport() without touching read-only inputs.
+class CouplingTrials {
  public:
-  explicit EquationTrials(const std::vector<Problem*>& problems) {
-    const bool has_legacy_spectral =
-        std::any_of(problems.begin(), problems.end(), [](const auto* problem) {
-          const auto* spectral =
-              dynamic_cast<const SpectralEvolutionProblem*>(problem);
-          return spectral && !spectral->usesEquationSystem();
-        });
-    const bool has_assembled_spectral =
-        std::any_of(problems.begin(), problems.end(), [](const auto* problem) {
-          const auto* spectral =
-              dynamic_cast<const SpectralEvolutionProblem*>(problem);
-          return spectral && spectral->usesEquationSystem();
-        });
-    for (auto* problem : problems) {
-      auto* spectral = dynamic_cast<SpectralEvolutionProblem*>(problem);
-      const bool homogenization_transaction =
-          dynamic_cast<HomogenizationProblem*>(problem) != nullptr &&
-          (!has_legacy_spectral || has_assembled_spectral);
-      if ((spectral && spectral->usesEquationSystem()) ||
-          homogenization_transaction) {
-        transactions_.push_back(problem);
-      }
-    }
-  }
+  explicit CouplingTrials(const std::vector<Problem*>& problems)
+      : has_assembled_spectral_(std::any_of(
+            problems.begin(), problems.end(),
+            [](const auto* problem) {
+              const auto* spectral =
+                  dynamic_cast<const SpectralEvolutionProblem*>(problem);
+              return spectral && spectral->usesEquationSystem();
+            })),
+        has_homogenization_(std::any_of(
+            problems.begin(), problems.end(), [](const auto* problem) {
+              return dynamic_cast<const HomogenizationProblem*>(problem) !=
+                     nullptr;
+            })) {}
 
   void begin(FieldState& state, const std::vector<Problem*>& problems,
              double dt, void* comm) {
-    if (transactions_.empty()) {
-      return;
-    }
     validateEquationCommunicators(problems, comm);
     core::collectiveGuard(comm, "Coupling", [&] {
       const auto [nx, ny, nz] = state.localShape();
-      // Commit promotes all FieldState history, not merely this problem's writes.
-      for (const auto& name : state.fieldNames()) {
-        if (state.hasHistory(name)) {
-          const auto& current = state.current(name);
-          const auto& previous = state.previous(name);
-          if (current.shape3() != state.localShape() || previous.shape3() != state.localShape()) {
-            throw std::invalid_argument("Coupling: invalid FieldState history layout");
+      if (has_assembled_spectral_ || has_homogenization_) {
+        // Commit promotes all FieldState history, not merely one problem's
+        // writes.
+        for (const auto& name : state.fieldNames()) {
+          if (state.hasHistory(name)) {
+            const auto& current = state.current(name);
+            const auto& previous = state.previous(name);
+            if (current.shape3() != state.localShape() ||
+                previous.shape3() != state.localShape()) {
+              throw std::invalid_argument(
+                  "Coupling: invalid FieldState history layout");
+            }
+            detail::preflightStateField(current, state.residency());
+            detail::preflightStateField(previous, state.residency());
           }
-          detail::preflightStateField(current, state.residency());
-          detail::preflightStateField(previous, state.residency());
         }
       }
       std::vector<Problem*> external;
       for (auto* problem : problems) {
-        const auto* spectral = dynamic_cast<const SpectralEvolutionProblem*>(problem);
-        if (!spectral || !spectral->usesEquationSystem()) {
+        if (!ownsFieldSnapshot(problem)) {
           external.push_back(problem);
         }
       }
@@ -168,26 +175,18 @@ class EquationTrials {
       names_.swap(names);
       values_.swap(values);
     });
-    for (auto* problem : transactions_) {
-      if (auto* spectral = dynamic_cast<SpectralEvolutionProblem*>(problem)) {
-        spectral->beginTrial(state, dt);
-      } else if (auto* homogenization =
-                     dynamic_cast<HomogenizationProblem*>(problem)) {
-        homogenization->beginTrial(state, dt);
-      }
+    for (auto* problem : problems) {
+      problem->beginTrial(state, dt);
       ++begun_;
     }
     armed_ = true;
   }
 
-  void rollback(FieldState& state, const std::vector<Problem*>& problems) const {
-    if (transactions_.empty()) {
-      rollbackAll(state, problems);
-      return;
-    }
+  void rollback(FieldState& state,
+                const std::vector<Problem*>& problems) const {
     if (!armed_) {
       for (std::size_t k = 0; k < begun_; ++k) {
-        transactions_[k]->revert(state);
+        revertProblem(problems[k], state);
       }
       return;
     }
@@ -195,12 +194,13 @@ class EquationTrials {
       state.current(names_[k]).copyFrom(values_[k]);
     }
     for (auto* problem : problems) {
-      problem->revert(state);
+      revertProblem(problem, state);
     }
   }
 
  private:
-  std::vector<Problem*> transactions_;
+  bool has_assembled_spectral_{false};
+  bool has_homogenization_{false};
   std::vector<std::string> names_;
   std::vector<Field<double>> values_;
   std::size_t begun_{0};
@@ -217,10 +217,15 @@ const std::vector<Problem*>& CouplingBase::problems() const noexcept {
   return problems_;
 }
 
+const SolveReport& CouplingBase::lastReport() const noexcept {
+  return last_report_;
+}
+
 void CouplingBase::initialize(FieldState& state) {
   // Validate relative communicator membership before entering any solver
   // constructor's collectives. FieldState itself has no communicator handle.
-  validateEquationCommunicators(problems_, core::fromMpiComm(asComm(mpi_comm_)));
+  validateEquationCommunicators(problems_,
+                                core::fromMpiComm(asComm(mpi_comm_)));
   for (auto* problem : problems_) {
     problem->initialize(state);
   }
@@ -239,43 +244,98 @@ SolveReport StaggeredCoupling::execute(FieldState& state, double t, double dt) {
   MPI_Comm comm = asComm(mpi_comm_);
   void* opaque_comm = core::fromMpiComm(comm);
 
+  const int n_problems = static_cast<int>(problems_.size());
   SolveReport agg;
   agg.converged = true;
   agg.iterations = 0;
   agg.residual = 0.0;
-  EquationTrials trials(problems_);
+  agg.tolerance = 0.0;
+  agg.failing_problem.clear();
+  CouplingTrials trials(problems_);
+
+  int local_conv = 1;
+  int local_nonfinite = 0;
+  int local_fail_idx = n_problems;
+  double local_res = 0.0;
+  double local_tol = 0.0;
+  double local_fail_tol = 0.0;
+  std::string active_problem = "StaggeredCoupling";
 
   try {
     trials.begin(state, problems_, dt, opaque_comm);
-    for (auto* problem : problems_) {
+    for (int idx = 0; idx < n_problems; ++idx) {
+      auto* problem = problems_[static_cast<std::size_t>(idx)];
+      active_problem = problem->name();
       SolveReport report;
-      core::collectiveGuard(opaque_comm, problem->name().c_str(),
-                             [&] { report = problem->solve(state, t, dt); });
-      agg.converged = agg.converged && report.converged;
+      core::collectiveGuard(opaque_comm, active_problem.c_str(),
+                            [&] { report = problem->solve(state, t, dt); });
+      const bool res_finite = std::isfinite(report.residual);
+      const bool tol_finite = std::isfinite(report.tolerance);
+      if (!res_finite) {
+        local_nonfinite = 1;
+      }
+      const bool ok = report.converged && res_finite;
+      if (!ok) {
+        local_conv = 0;
+        if (idx < local_fail_idx) {
+          local_fail_idx = idx;
+          local_fail_tol = tol_finite ? report.tolerance : 0.0;
+        }
+      }
       agg.iterations += report.iterations;
-      agg.residual = std::max(agg.residual, report.residual);
+      if (res_finite) {
+        local_res = std::max(local_res, report.residual);
+      }
+      if (tol_finite) {
+        local_tol = std::max(local_tol, report.tolerance);
+      }
       if (!report.metrics.empty()) {
         agg.metrics.set(problem->name(), report.metrics);
       }
     }
-  } catch (const std::runtime_error&) {
+  } catch (const std::exception&) {
+    agg.converged = false;
+    agg.failing_problem = active_problem;
+    last_report_ = agg;
     trials.rollback(state, problems_);
     throw;
   }
 
-  int local_conv = agg.converged ? 1 : 0;
   int global_conv = 0;
   MPI_Allreduce(&local_conv, &global_conv, 1, MPI_INT, MPI_LAND, comm);
+  int global_nonfinite = 0;
+  MPI_Allreduce(&local_nonfinite, &global_nonfinite, 1, MPI_INT, MPI_LOR, comm);
+  int global_fail_idx = n_problems;
+  MPI_Allreduce(&local_fail_idx, &global_fail_idx, 1, MPI_INT, MPI_MIN, comm);
   int local_iters = agg.iterations;
   int global_iters = 0;
   MPI_Allreduce(&local_iters, &global_iters, 1, MPI_INT, MPI_MAX, comm);
-  double local_res = agg.residual;
   double global_res = 0.0;
   MPI_Allreduce(&local_res, &global_res, 1, MPI_DOUBLE, MPI_MAX, comm);
+  double global_tol = 0.0;
+  if (global_conv == 0 && global_fail_idx < n_problems) {
+    const double selected_tol =
+        (local_fail_idx == global_fail_idx) ? local_fail_tol : 0.0;
+    MPI_Allreduce(&selected_tol, &global_tol, 1, MPI_DOUBLE, MPI_MAX, comm);
+  } else {
+    MPI_Allreduce(&local_tol, &global_tol, 1, MPI_DOUBLE, MPI_MAX, comm);
+  }
 
-  agg.converged = (global_conv != 0);
+  agg.converged = (global_conv != 0 && global_nonfinite == 0);
   agg.iterations = global_iters;
-  agg.residual = global_res;
+  agg.residual = global_nonfinite != 0
+                     ? std::numeric_limits<double>::quiet_NaN()
+                     : global_res;
+  agg.tolerance = global_tol;
+  if (!agg.converged) {
+    agg.failing_problem =
+        (global_fail_idx < n_problems)
+            ? problems_[static_cast<std::size_t>(global_fail_idx)]->name()
+            : std::string("StaggeredCoupling");
+  } else {
+    agg.failing_problem.clear();
+  }
+  last_report_ = agg;
 
   if (agg.converged) {
     commitAll(state, problems_);
@@ -301,11 +361,19 @@ SolveReport PicardCoupling::execute(FieldState& state, double t, double dt) {
   MPI_Comm comm = asComm(mpi_comm_);
   void* opaque_comm = core::fromMpiComm(comm);
 
+  const int n_problems = static_cast<int>(problems_.size());
   const std::vector<std::string> written = collectWrittenFields(problems_);
   const std::size_t nf = written.size();
   const auto [lnx, lny, lnz] = state.localShape();
   const FieldResidency residency = state.residency();
-  EquationTrials trials(problems_);
+  CouplingTrials trials(problems_);
+
+  SolveReport agg;
+  agg.converged = false;
+  agg.iterations = 0;
+  agg.residual = 0.0;
+  agg.tolerance = rtol_;
+  agg.failing_problem.clear();
 
   std::vector<std::unique_ptr<Field<double>>> prev_sweep;
   std::unique_ptr<Field<double>> diff_buf;
@@ -324,36 +392,52 @@ SolveReport PicardCoupling::execute(FieldState& state, double t, double dt) {
                                                    residency);
       }
     });
-  } catch (const std::runtime_error&) {
+  } catch (const std::exception&) {
+    agg.converged = false;
+    agg.iterations = 0;
+    agg.residual = 0.0;
+    agg.tolerance = rtol_;
+    agg.failing_problem = "PicardCoupling";
+    last_report_ = agg;
     trials.rollback(state, problems_);
     throw;
   }
 
-  SolveReport agg;
-  agg.converged = false;
-  agg.iterations = 0;
-  agg.residual = 0.0;
+  int current_iter = 0;
+  int last_fail_idx = n_problems;
+  std::string active_problem = "PicardCoupling";
 
   try {
     for (int iter = 0; iter < max_iters_; ++iter) {
-      bool sweep_conv = true;
+      current_iter = iter + 1;
+      int local_conv = 1;
+      int local_fail_idx = n_problems;
       Parameters sweep_metrics;
 
-      for (auto* problem : problems_) {
+      for (int idx = 0; idx < n_problems; ++idx) {
+        auto* problem = problems_[static_cast<std::size_t>(idx)];
+        active_problem = problem->name();
         SolveReport report;
-        core::collectiveGuard(opaque_comm, problem->name().c_str(),
-                               [&] { report = problem->solve(state, t, dt); });
-        sweep_conv = sweep_conv && report.converged;
+        core::collectiveGuard(opaque_comm, active_problem.c_str(),
+                              [&] { report = problem->solve(state, t, dt); });
+        const bool ok = report.converged && std::isfinite(report.residual);
+        if (!ok) {
+          local_conv = 0;
+          local_fail_idx = std::min(local_fail_idx, idx);
+        }
         if (!report.metrics.empty()) {
           sweep_metrics.set(problem->name(), report.metrics);
         }
       }
 
-      int local_conv = sweep_conv ? 1 : 0;
       int global_conv = 0;
       MPI_Allreduce(&local_conv, &global_conv, 1, MPI_INT, MPI_LAND, comm);
+      int global_fail_idx = n_problems;
+      MPI_Allreduce(&local_fail_idx, &global_fail_idx, 1, MPI_INT, MPI_MIN,
+                    comm);
 
       double max_rel = 0.0;
+      bool finite_rel = true;
       if (nf > 0) {
         std::vector<double> local_sq(2 * nf, 0.0);
         core::collectiveGuard(opaque_comm, "PicardCoupling", [&] {
@@ -371,40 +455,71 @@ SolveReport PicardCoupling::execute(FieldState& state, double t, double dt) {
                       static_cast<int>(2 * nf), MPI_DOUBLE, MPI_SUM, comm);
 
         for (std::size_t k = 0; k < nf; ++k) {
+          if (!std::isfinite(global_sq[2 * k]) ||
+              !std::isfinite(global_sq[2 * k + 1]) ||
+              global_sq[2 * k] < 0.0 || global_sq[2 * k + 1] < 0.0) {
+            finite_rel = false;
+            max_rel = std::numeric_limits<double>::quiet_NaN();
+            break;
+          }
           const double diff_norm = std::sqrt(global_sq[2 * k]);
           const double curr_norm = std::sqrt(global_sq[2 * k + 1]);
           const double rel =
               curr_norm > 0.0 ? diff_norm / curr_norm : diff_norm;
+          if (!std::isfinite(rel)) {
+            finite_rel = false;
+            max_rel = std::numeric_limits<double>::quiet_NaN();
+            break;
+          }
           max_rel = std::max(max_rel, rel);
         }
       }
 
       agg.iterations = iter + 1;
       agg.residual = max_rel;
+      agg.tolerance = rtol_;
       agg.metrics = std::move(sweep_metrics);
 
-      if (global_conv != 0 && max_rel < rtol_) {
+      if (global_conv != 0 && finite_rel && max_rel < rtol_) {
         agg.converged = true;
+        agg.failing_problem.clear();
         commitAll(state, problems_);
+        last_report_ = agg;
         return agg;
       }
 
+      last_fail_idx = global_fail_idx;
+      active_problem = "PicardCoupling";
       core::collectiveGuard(opaque_comm, "PicardCoupling", [&] {
         for (std::size_t k = 0; k < nf; ++k) {
           prev_sweep[k]->copyFrom(state.current(written[k]));
         }
       });
     }
-  } catch (const std::runtime_error&) {
+  } catch (const std::exception&) {
+    agg.converged = false;
+    agg.iterations = current_iter;
+    agg.tolerance = rtol_;
+    agg.failing_problem = active_problem;
+    last_report_ = agg;
     trials.rollback(state, problems_);
     throw;
   }
 
+  agg.converged = false;
+  agg.tolerance = rtol_;
+  agg.failing_problem =
+      (last_fail_idx < n_problems)
+          ? problems_[static_cast<std::size_t>(last_fail_idx)]->name()
+          : std::string("PicardCoupling");
+  last_report_ = agg;
   trials.rollback(state, problems_);
   throw std::runtime_error(
-      "PicardCoupling: failed to converge in " + std::to_string(max_iters_) +
+      "PicardCoupling: failed to converge in " +
+      std::to_string(agg.iterations) +
       " iterations (residual=" + std::to_string(agg.residual) +
-      ", rtol=" + std::to_string(rtol_) + ")");
+      ", tolerance=" + std::to_string(rtol_) +
+      ", failing_problem=" + agg.failing_problem + ")");
 }
 
 }  // namespace alouette

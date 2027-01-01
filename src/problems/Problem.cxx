@@ -27,9 +27,21 @@ void Problem::setSolverParameters(const Parameters& params) {
   solver_params_.merge(params);
 }
 
-void Problem::update(FieldState& /*state*/) {}
+void Problem::beginTrial(const FieldState& /*state*/, double /*dt*/) {
+  accepted_report_ = last_report_;
+  has_accepted_report_ = true;
+}
 
-void Problem::revert(FieldState& /*state*/) {}
+void Problem::update(FieldState& /*state*/) {
+  has_accepted_report_ = false;
+}
+
+void Problem::revert(FieldState& /*state*/) {
+  if (has_accepted_report_) {
+    last_report_ = accepted_report_;
+    has_accepted_report_ = false;
+  }
+}
 
 void Problem::addPostProcessing(std::unique_ptr<PostProcessing> pp) {
   if (!pp) {

@@ -160,7 +160,7 @@ class HomogenizationProblem final : public Problem {
    *        allowed for `HomogenizationKind::Thermal` (steady-state sweeps);
    *        `HomogenizationKind::Elastic` requires a positive step.
    */
-  void beginTrial(const FieldState& state, double dt);
+  void beginTrial(const FieldState& state, double dt) override;
 
   /**
    * \brief Override phase conductivities for the active trial.
@@ -214,6 +214,15 @@ class HomogenizationProblem final : public Problem {
   ExecutionKind execution() const noexcept;
   /// \return The configured homogenization kind.
   HomogenizationKind kind() const noexcept;
+  /// \return Accepted cadence step counter.
+  int stepCount() const noexcept;
+  /**
+   * \brief Restore the accepted cadence step counter (e.g., on restart).
+   * \param step_count Non-negative accepted step count.
+   * \throws std::invalid_argument If `step_count < 0`.
+   * \throws std::logic_error If a trial is currently active.
+   */
+  void setStepCount(int step_count);
   /// \return Cumulative persistent phase-map constructions.
   std::size_t phaseMapConstructionCount() const noexcept;
   /// \return Cumulative persistent thermal-cell constructions.

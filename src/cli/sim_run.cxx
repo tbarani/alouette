@@ -19,11 +19,14 @@
 #include "alouette/core/Runtime.h"
 #include "alouette/problems/Coupling.h"
 #include "alouette/problems/PostProcessing.h"
+#include "alouette/time/AdamsBashforthMoulton.h"
 
 #include <nlohmann/json.hpp>
 
 #include <mpi.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -290,7 +293,13 @@ nlohmann::json buildRunManifest(
         {"requested_steps", cfg.steps},
         {"completed_steps", completed_steps},
         {"maxIters", cfg.picard_max_iters},
-        {"rtol", cfg.picard_rtol}}},
+        {"rtol", cfg.picard_rtol},
+        {"lastReport",
+         {{"converged", last_report.converged},
+          {"iterations", last_report.iterations},
+          {"residual", last_report.residual},
+          {"tolerance", last_report.tolerance},
+          {"failingProblem", last_report.failing_problem}}}}},
       {"final_time", t},
       {"final_metrics",
        nlohmann::json::parse(last_report.metrics.toJsonString())},
@@ -420,9 +429,18 @@ int simRunMain(int argc, char** argv) {
             const alouette::Parameters& restored =
                 assembled_state_problem->lastReport().metrics;
             t = restored.getDoubleOr("time", 0.0);
+            const double restored_dt = restored.getDoubleOr("dt", cfg.dt);
+            if (dynamic_cast<const alouette::AdamsBashforthMoulton*>(
+                    &assembled_state_problem->solver()) != nullptr &&
+                std::abs(cfg.dt - restored_dt) >
+                    1e-12 * std::max(1.0, std::abs(restored_dt))) {
+              throw std::invalid_argument(
+                  "alouette run --restart: exact ABM state continuation "
+                  "requires coupling.dt to match checkpoint dt");
+            }
             restart_manifest = {{"path", *opts.cli_restart},
                                 {"time", t},
-                                {"dt", restored.getDoubleOr("dt", cfg.dt)},
+                                {"dt", restored_dt},
                                 {"mode", "equationProblemIdentity"},
                                 {"inputs",
                                  "config.fields (P5: external inputs are "
@@ -449,6 +467,19 @@ int simRunMain(int argc, char** argv) {
             last_report = staggered->execute(*state, t, cfg.dt);
           } else {
             last_report = picard->execute(*state, t, cfg.dt);
+          }
+          if (!last_report.converged) {
+            throw std::runtime_error(
+                "alouette run: " + cfg.coupling_scheme +
+                " coupling failed to converge at step " +
+                std::to_string(step) + " (iterations=" +
+                std::to_string(last_report.iterations) + ", residual=" +
+                std::to_string(last_report.residual) + ", tolerance=" +
+                std::to_string(last_report.tolerance) + ", failing_problem=" +
+                (last_report.failing_problem.empty()
+                     ? cfg.coupling_scheme
+                     : last_report.failing_problem) +
+                ")");
           }
           t += cfg.dt;
           ++completed_steps;

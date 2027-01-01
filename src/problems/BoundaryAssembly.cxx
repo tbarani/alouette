@@ -163,8 +163,8 @@ std::unique_ptr<BoundaryEvolutionProblem> assembleBoundaryFv(
   }
 
   auto prob = std::make_unique<BoundaryEvolutionProblem>(
-      problem_name, std::move(grid), target_field, ExecutionKind::Host);
-  prob->setRequireHostResidency(true);
+      problem_name, std::move(grid), target_field, options.execution);
+  prob->setRequireHostResidency(options.execution == ExecutionKind::Host);
   prob->setMassScale(plan.mass_scale);
 
   if (plan.diffusivity_kind == BoundaryFvDiffusivityKind::Constant) {

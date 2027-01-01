@@ -172,6 +172,18 @@ void testLoweringSnapshotAndMetadata() {
                                                       1.0, 0.0),
                kQ, 0.0, "elem reaction_coefficient eval");
   require(p_elem.execution.host_supported, "host_supported must be true");
+#ifdef ALOUETTE_HAVE_GPU
+  require(p_elem.execution.device_supported,
+          "device_supported must be true for constant diffusivity on GPU builds");
+  require(p_elem.execution.canRunOn(alouette::ExecutionKind::Host),
+          "canRunOn(Host) must be true");
+  require(p_elem.execution.canRunOn(alouette::ExecutionKind::Device),
+          "canRunOn(Device) must be true for constant diffusivity on GPU builds");
+  require(p_elem.execution.refusalReason(alouette::ExecutionKind::Host).empty(),
+          "Host refusal reason must be empty");
+  require(p_elem.execution.refusalReason(alouette::ExecutionKind::Device).empty(),
+          "Device refusal reason must be empty on GPU builds");
+#else
   require(!p_elem.execution.device_supported, "device_supported must be false");
   require(p_elem.execution.canRunOn(alouette::ExecutionKind::Host),
           "canRunOn(Host) must be true");
@@ -181,6 +193,7 @@ void testLoweringSnapshotAndMetadata() {
           "Host refusal reason must be empty");
   require(!p_elem.execution.refusalReason(alouette::ExecutionKind::Device).empty(),
           "Device refusal reason must be non-empty");
+#endif
 
   // 2. Recipe builder: heat(...) + reaction(...).
   alouette::EquationSystem recipe("recipe_heat_src");
@@ -255,8 +268,13 @@ void testLoweringSnapshotAndMetadata() {
               json_before.find("\"constantReaction\":3.0") !=
                   std::string::npos &&
               json_before.find("\"hostSupported\":true") != std::string::npos &&
+#ifdef ALOUETTE_HAVE_GPU
+              json_before.find("\"deviceSupported\":true") !=
+                  std::string::npos,
+#else
               json_before.find("\"deviceSupported\":false") !=
                   std::string::npos,
+#endif
           "planJson missing expected fields: " + json_before);
 
   const auto table = alouette::boundaryFvCapabilityTable();
@@ -1265,13 +1283,20 @@ void testNegativeControls(void* opaque_comm) {
       },
       "mismatched BC kinds on y axis");
 
-  // 10. ExecutionKind::Device refusal.
+  // 10. ExecutionKind::Device contract (refused on CPU-only builds, resident on GPU).
   {
     alouette::BoundaryFvAssemblyOptions opts;
     opts.execution = alouette::ExecutionKind::Device;
+#ifdef ALOUETTE_HAVE_GPU
+    auto dev_prob = alouette::assembleBoundaryFv(valid, grid, good_bcs, opts);
+    require(dev_prob->execution() == alouette::ExecutionKind::Device &&
+                !dev_prob->requiresHostResidency(),
+            "GPU assembleBoundaryFv(Device) must return Device problem");
+#else
     expectInvalidArg(
         [&] { (void)alouette::assembleBoundaryFv(valid, grid, good_bcs, opts); },
         "ExecutionKind::Device refusal");
+#endif
   }
 
   // 11. Device-resident FieldState refusal under strict Host residency.

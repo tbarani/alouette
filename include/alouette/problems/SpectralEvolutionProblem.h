@@ -132,7 +132,7 @@ class SpectralEvolutionProblem final : public Problem {
    * \param state Shared state before the first sweep.
    * \param dt Proposed timestep.
    */
-  void beginTrial(const FieldState& state, double dt);
+  void beginTrial(const FieldState& state, double dt) override;
 
   /**
    * \brief Set the substep count for the active trial without rebuilding plans.
@@ -148,16 +148,22 @@ class SpectralEvolutionProblem final : public Problem {
   std::string identity() const override;
 
   /**
-   * \brief Collectively save an accepted assembled SSI problem and evolved fields.
+   * \brief Collectively save an accepted assembled SSI or ABM problem and evolved fields.
    * Read-only inputs are externally owned and must be supplied by the caller
-   * when resuming. This does not read or write solver checkpoint files.
+   * when resuming. Assembled ABM checkpoints serialize exact multistep history
+   * under `alouette_field_state` format version 2. Legacy (non-assembled) models
+   * must use the direct `Solver::saveCheckpoint` / `loadCheckpoint` API.
    * \param path Destination HDF5 file.
    * \param state Accepted shared field state.
    */
   void saveStateCheckpoint(const std::string& path, const FieldState& state) const;
 
   /**
-   * \brief Collectively restore an assembled SSI problem after validating identity.
+   * \brief Collectively restore an assembled SSI or ABM problem after validating identity.
+   * Restores exact ABM multistep history transactionally when present in format
+   * version 2 checkpoints. Refuses mismatched identities, stripped history,
+   * non-finite payloads, active trials, and legacy (non-assembled) models
+   * before mutating state, solver fields, clock, or live ABM history.
    * \param path Source HDF5 file.
    * \param state Shared state to restore.
    */

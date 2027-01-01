@@ -54,9 +54,21 @@ class CouplingBase {
    */
   void executePostProcessings(const FieldState& state, double t, double dt);
 
+  /**
+   * \brief Retrieve the report produced by the most recent `execute()` call.
+   *
+   * Updated on both accepted steps and rejected/thrown attempts so callers can
+   * inspect `converged`, `iterations`, `residual`, `tolerance`, and
+   * `failing_problem` after rollback.
+   *
+   * \return Const reference to `last_report_`.
+   */
+  const SolveReport& lastReport() const noexcept;
+
  protected:
   std::vector<Problem*> problems_;  ///< Borrowed problems in execution order.
   void* mpi_comm_{nullptr};  ///< Opaque MPI communicator used by the driver.
+  SolveReport last_report_;  ///< Report from the most recent `execute()` attempt.
 };
 
 /**

@@ -995,27 +995,82 @@ makeFieldStateProblem(const alouette::SpectralGrid& grid, double dt,
 void checkFieldStateAbmRefusal(const alouette::SpectralGrid& grid, double dt,
                                alouette::ExecutionKind exec,
                                const std::string& path, MPI_Comm comm) {
+  int rank = 0;
+  MPI_Comm_rank(comm, &rank);
+  // 1. Loading an SSI checkpoint into assembled ABM must refuse with identity mismatch.
   auto [prob, state] = makeFieldStateProblem(grid, dt, exec, true, comm);
   const auto [nx, ny, nz] = state->localShape();
   alouette::Field<double> before("before", nx, ny, nz);
   before.copyFrom(state->current("phi"));
-  bool save_refused = false;
-  try {
-    prob->saveStateCheckpoint(path, *state);
-  } catch (const std::exception& e) {
-    save_refused = std::string(e.what()).find("exact ABM") != std::string::npos;
-  }
-  bool load_refused = false;
+  bool ssi_into_abm_refused = false;
   try {
     prob->loadStateCheckpoint(path, *state);
   } catch (const std::exception& e) {
-    load_refused = std::string(e.what()).find("exact ABM") != std::string::npos;
+    ssi_into_abm_refused =
+        std::string(e.what()).find("identity mismatch") != std::string::npos;
   }
-  requireAll(save_refused && load_refused,
-             "FieldState ABM save/load must explicitly refuse", comm);
+  requireAll(ssi_into_abm_refused,
+             "FieldState ABM load of SSI checkpoint must refuse", comm);
   requireAll(globalSingleFieldDiff(state->current("phi"), before, comm) == 0.0 &&
                  prob->solver().time() == 0.0,
-             "FieldState ABM refusal mutated state or clock", comm);
+             "FieldState ABM mismatch refusal mutated state or clock", comm);
+
+  // 2. Legacy (non-assembled) ABM must still refuse state checkpoint save/load.
+  {
+    auto model = alouette::generated::makeModel("spinodal_ch");
+    alouette::SpectralEvolutionProblem legacy_abm("legacy_abm", grid, exec,
+                                                  comm);
+    legacy_abm.setModel(std::shared_ptr<alouette::Model>(std::move(model)),
+                        {"phi"});
+    alouette::Parameters lp;
+    lp.set("dt", dt);
+    lp.set("order", 3);
+    legacy_abm.setTimeIntegrator("AdamsBashforthMoulton", lp);
+    bool save_refused = false;
+    try {
+      legacy_abm.saveStateCheckpoint(path + ".legacy_abm.h5", *state);
+    } catch (const std::exception& e) {
+      save_refused =
+          std::string(e.what()).find("legacy models") != std::string::npos;
+    }
+    bool load_refused = false;
+    try {
+      legacy_abm.loadStateCheckpoint(path + ".legacy_abm.h5", *state);
+    } catch (const std::exception& e) {
+      load_refused =
+          std::string(e.what()).find("legacy models") != std::string::npos;
+    }
+    requireAll(save_refused && load_refused,
+               "legacy non-assembled ABM state checkpoint must refuse", comm);
+  }
+
+  // 3. Assembled ABM save/load round-trip preserves exact continuation.
+  const std::string abm_path = path + ".abm_check.h5";
+  auto [ref_p, ref_s] = makeFieldStateProblem(grid, dt, exec, true, comm);
+  double t = 0.0;
+  for (int s = 0; s < 3; ++s) {
+    ref_p->solve(*ref_s, t, dt);
+    t += dt;
+    ref_s->update();
+  }
+  ref_p->saveStateCheckpoint(abm_path, *ref_s);
+  auto [res_p, res_s] = makeFieldStateProblem(grid, dt, exec, true, comm);
+  res_p->loadStateCheckpoint(abm_path, *res_s);
+  for (int s = 3; s < 5; ++s) {
+    ref_p->solve(*ref_s, t, dt);
+    res_p->solve(*res_s, t, dt);
+    t += dt;
+    ref_s->update();
+    res_s->update();
+  }
+  requireAll(globalSingleFieldDiff(res_s->current("phi"), ref_s->current("phi"),
+                                   comm) <= 1e-12 &&
+                 std::abs(res_p->solver().time() - t) <= 1e-15,
+             "assembled FieldState ABM round-trip diverged", comm);
+  MPI_Barrier(comm);
+  if (rank == 0) {
+    std::remove(abm_path.c_str());
+  }
 }
 
 /**

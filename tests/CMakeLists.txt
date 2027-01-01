@@ -2998,6 +2998,77 @@ if(ALOUETTE_CODEGEN_PYTHON)
     TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
+# --- P5.1 coupling diagnostics, refusal controls, rollback, and restart ---
+add_executable(test_p5_coupling_diagnostics test_p5_coupling_diagnostics.cxx)
+target_link_libraries(test_p5_coupling_diagnostics PRIVATE alouette_core)
+add_test(NAME p5.coupling_diagnostics COMMAND test_p5_coupling_diagnostics)
+set_tests_properties(p5.coupling_diagnostics PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p5.coupling_diagnostics_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p5_coupling_diagnostics>)
+  set_tests_properties(p5.coupling_diagnostics_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+# --- P5.2 restart completeness and exact assembled ABM FieldState restart ---
+add_executable(test_p5_restart_completeness test_p5_restart_completeness.cxx)
+target_link_libraries(test_p5_restart_completeness PRIVATE alouette_core HDF5::HDF5)
+add_test(NAME p5.restart_completeness COMMAND test_p5_restart_completeness)
+set_tests_properties(p5.restart_completeness PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p5.restart_completeness_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p5_restart_completeness>)
+  set_tests_properties(p5.restart_completeness_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+# --- P5.3 portable / resident Device 2D FV evolution ---
+add_executable(test_p5_device_fv2d test_p5_device_fv2d.cxx)
+target_link_libraries(test_p5_device_fv2d PRIVATE alouette_core)
+add_test(NAME p5.fv2d_portable COMMAND test_p5_device_fv2d)
+set_tests_properties(p5.fv2d_portable PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p5.fv2d_portable_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p5_device_fv2d>)
+  set_tests_properties(p5.fv2d_portable_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME gpu.p5_device_fv2d COMMAND test_p5_device_fv2d --device)
+  set_tests_properties(gpu.p5_device_fv2d PROPERTIES
+    TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME gpu.p5_device_fv2d_mpi
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p5_device_fv2d> --device)
+    set_tests_properties(gpu.p5_device_fv2d_mpi PROPERTIES
+      TIMEOUT 120 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
+endif()
+
+# --- P5.4 3D Cartesian FV Host constant-coefficient prototype ---
+add_executable(test_p5_fv3d_prototype test_p5_fv3d_prototype.cxx)
+target_link_libraries(test_p5_fv3d_prototype PRIVATE alouette_core)
+add_test(NAME p5.fv3d_prototype COMMAND test_p5_fv3d_prototype)
+set_tests_properties(p5.fv3d_prototype PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME p5.fv3d_prototype_mpi2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_p5_fv3d_prototype>)
+  add_test(NAME p5.fv3d_prototype_mpi4
+    COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_p5_fv3d_prototype>)
+  set_tests_properties(p5.fv3d_prototype_mpi2 p5.fv3d_prototype_mpi4 PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 # Note: benchmark.1a_run and benchmark.2a_run receive LABELS nightly in
 # benchmarks/CMakeLists.txt (processed after tests/).
 foreach(_nightly_test IN ITEMS

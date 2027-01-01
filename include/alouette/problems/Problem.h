@@ -62,6 +62,8 @@ struct SolveReport {
   bool converged{true};  ///< True if the solve converged within tolerances.
   int iterations{0};  ///< Number of nonlinear or coupling iterations performed.
   double residual{0.0};  ///< Final reported residual norm.
+  double tolerance{0.0};  ///< Convergence threshold associated with `residual`.
+  std::string failing_problem;  ///< Name of the failing problem (empty when converged).
   Parameters metrics;  ///< Problem- or coupling-specific diagnostic metrics.
 };
 
@@ -120,6 +122,17 @@ class Problem {
   virtual SolveReport solve(FieldState& state, double t, double dt) = 0;
 
   /**
+   * \brief Snapshot accepted state before entering a transactional trial step.
+   *
+   * Default implementation snapshots `last_report_` so `revert()` restores the
+   * last accepted report after a failed or non-converged coupling attempt.
+   *
+   * \param state Shared field state before the first sweep of the trial.
+   * \param dt    Proposed time-step size.
+   */
+  virtual void beginTrial(const FieldState& state, double dt);
+
+  /**
    * \brief Commit hook called after a successful `state.update()`.
    * \param state Shared field state after promotion.
    */
@@ -161,6 +174,8 @@ class Problem {
  protected:
   Parameters solver_params_;  ///< Merged solver parameter overrides.
   SolveReport last_report_;  ///< Most recent solve report.
+  SolveReport accepted_report_;  ///< Snapshot of `last_report_` captured at `beginTrial`.
+  bool has_accepted_report_{false};  ///< True while a default report trial is active.
   std::vector<std::unique_ptr<PostProcessing>> post_processings_;  ///< Attached observers.
 };
 

@@ -122,6 +122,22 @@ HomogenizationKind HomogenizationProblem::kind() const noexcept {
   return kind_;
 }
 
+int HomogenizationProblem::stepCount() const noexcept {
+  return step_count_;
+}
+
+void HomogenizationProblem::setStepCount(int step_count) {
+  if (step_count < 0) {
+    throw std::invalid_argument(
+        "HomogenizationProblem::setStepCount: step_count must be >= 0");
+  }
+  if (trial_) {
+    throw std::logic_error(
+        "HomogenizationProblem::setStepCount: cannot modify during an active trial");
+  }
+  step_count_ = step_count;
+}
+
 std::size_t HomogenizationProblem::phaseMapConstructionCount() const noexcept {
   return phase_map_construction_count_;
 }
@@ -393,7 +409,8 @@ void HomogenizationProblem::beginTrial(const FieldState& state, double dt) {
   });
   requireCadenceAgreement(comm, "HomogenizationProblem::beginTrial",
                           every_steps_, step_count_);
-  if (kind_ == HomogenizationKind::Thermal && !conductivity_from_caller_) {
+  if (kind_ == HomogenizationKind::Thermal && !conductivity_from_caller_ &&
+      !thermal_cell_) {
     refreshThermalCell(state, nullptr, nullptr);
   }
 
@@ -617,6 +634,8 @@ SolveReport HomogenizationProblem::solve(FieldState& state, double t,
     skipped.converged = true;
     skipped.iterations = 0;
     skipped.residual = 0.0;
+    skipped.tolerance = eta_tol;
+    skipped.failing_problem.clear();
     skipped.metrics.set("skipped", true);
     if (trial_) {
       // An intentional cadence skip keeps the accepted results visible and
@@ -656,6 +675,8 @@ SolveReport HomogenizationProblem::solve(FieldState& state, double t,
   report.converged = true;
   report.iterations = 0;
   report.residual = 0.0;
+  report.tolerance = eta_tol;
+  report.failing_problem.clear();
   report.metrics.set("skipped", false);
   report.metrics.set("bandVoxels", static_cast<int>(band_voxels));
   report.metrics.set("fallbackVoxels", static_cast<int>(fallback_voxels));
@@ -666,6 +687,8 @@ SolveReport HomogenizationProblem::solve(FieldState& state, double t,
     report.converged = result.converged;
     report.iterations = result.iterations;
     report.residual = result.residual;
+    report.tolerance = eta_tol;
+    report.failing_problem = report.converged ? std::string{} : name_;
     report.metrics.set("iterations", report.iterations);
     report.metrics.set("residual", report.residual);
 
@@ -725,6 +748,8 @@ SolveReport HomogenizationProblem::solve(FieldState& state, double t,
       }
     }
 
+    report.tolerance = eta_tol;
+    report.failing_problem = report.converged ? std::string{} : name_;
     report.metrics.set("C_eff_00", c_eff[0]);
     report.metrics.set("C_eff_11", c_eff[1 * kSymCount + 1]);
     report.metrics.set("C_eff_22", c_eff[2 * kSymCount + 2]);

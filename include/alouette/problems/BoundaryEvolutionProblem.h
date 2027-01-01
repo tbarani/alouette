@@ -14,6 +14,7 @@
 #include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/FieldState.h"
+#include "alouette/core/ScalarExpr.h"
 #include "alouette/problems/BoundaryCondition.h"
 #include "alouette/problems/Problem.h"
 
@@ -48,6 +49,8 @@ class BoundaryEvolutionProblem final : public Problem {
   BoundaryEvolutionProblem(std::string name, core::BoundaryGrid grid,
                            std::string target_field,
                            ExecutionKind execution = ExecutionKind::Host);
+  /// \brief Release host or device FV evolution workspace.
+  ~BoundaryEvolutionProblem() override;
 
   /**
    * \brief Set a constant scalar diffusivity `D >= 0`.
@@ -67,10 +70,21 @@ class BoundaryEvolutionProblem final : public Problem {
    * \brief Set state-dependent diffusivity `D(u)` evaluated pointwise on `u^n`.
    * \param fn          Non-empty callable mapping scalar `u` to diffusivity `D >= 0`.
    * \param extra_reads Optional additional field names declared in `reads()`.
-   * \throws std::invalid_argument If `fn` is empty or any extra field name is empty.
+   * \throws std::invalid_argument If `fn` is empty, any extra field name is empty,
+   *         or `execution() == ExecutionKind::Device`.
    */
   void setDiffusivityFn(std::function<double(double u)> fn,
                           std::vector<std::string> extra_reads = {});
+
+  /**
+   * \brief Set a portable 1-variable `ScalarExpr` diffusivity `D(u) >= 0`.
+   *
+   * Evaluates pointwise on both Host and Device without Host-Device staging.
+   *
+   * \param expr Compiled scalar expression with at most 1 input variable (`u`).
+   * \throws std::invalid_argument If `expr` accepts more than 1 variable.
+   */
+  void setDiffusivityExpr(const ScalarExpr& expr);
 
   /**
    * \brief Set an explicit volumetric reaction/source coefficient `R(x, t)`.
@@ -106,6 +120,17 @@ class BoundaryEvolutionProblem final : public Problem {
   /// \return True when non-Host `FieldState` slabs are refused without staging.
   bool requiresHostResidency() const noexcept;
 
+  /// \return Configured execution space (`Host` or `Device`).
+  ExecutionKind execution() const noexcept { return execution_; }
+
+  /**
+   * \brief Compute the integrated outward flux `-D grad(u) . n` over one face.
+   * \param face  Face index: `0` bottom, `1` top, `2` left, `3` right.
+   * \param state FieldState holding the target field slab.
+   * \return Globally reduced outward flux.
+   */
+  double boundaryFluxOut(int face, const FieldState& state) const;
+
   /// \copydoc Problem::name
   std::string name() const override;
 
@@ -122,6 +147,19 @@ class BoundaryEvolutionProblem final : public Problem {
    * \throws std::invalid_argument If any field shape disagrees with `grid_`.
    */
   void initialize(FieldState& state) override;
+
+  /**
+   * \brief Capture the accepted target field before a coupled trial.
+   * \param state Shared field state before the first sweep.
+   * \param dt    Proposed time-step size.
+   */
+  void beginTrial(const FieldState& state, double dt) override;
+
+  /// \copydoc Problem::update
+  void update(FieldState& state) override;
+
+  /// \copydoc Problem::revert
+  void revert(FieldState& state) override;
 
   /**
    * \brief Advance `target_field` across `[t, t + dt]` with Jacobi-preconditioned CG.
@@ -141,7 +179,7 @@ class BoundaryEvolutionProblem final : public Problem {
   SolveReport solve(FieldState& state, double t, double dt) override;
 
  private:
-  enum class DiffusivityMode { Constant, Coefficient, Function };
+  enum class DiffusivityMode { Constant, Coefficient, Function, Expr };
 
   core::BoundaryData buildBoundaryData(double t) const;
   void validateSlab(const Field<double>& field, const std::string& label) const;
@@ -156,12 +194,19 @@ class BoundaryEvolutionProblem final : public Problem {
   double diff_const_{1.0};
   std::shared_ptr<const Coefficient> diff_coeff_;
   std::function<double(double)> diff_fn_;
+  CompiledExpr diff_expr_{};
   std::vector<std::string> extra_reads_;
 
   std::shared_ptr<const Coefficient> reaction_coeff_;
   double mass_scale_{1.0};
   bool require_host_residency_{false};
   std::vector<BoundaryCondition> bcs_;
+
+  struct Trial {
+    Field<double> accepted_u;
+    SolveReport pending_report;
+    bool has_pending{false};
+  };
 
   core::PcgWorkspace pcg_ws_;
   Field<double> u_host_;
@@ -172,6 +217,11 @@ class BoundaryEvolutionProblem final : public Problem {
   Field<double> bc_rhs_host_;
   Field<double> diag_host_;
   Field<double> x_host_;
+  std::unique_ptr<Trial> trial_;
+  struct DeviceState;
+  std::unique_ptr<DeviceState> device_state_;
+  core::BoundaryData last_bdata_{};
+  bool has_last_bdata_{false};
 };
 
 }  // namespace alouette

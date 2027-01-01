@@ -9,6 +9,7 @@
 
 #include "../core/FieldOps.h"
 #include "../core/MpiComm.h"
+#include "FieldStateH5Internal.h"
 #include "StateFieldPreflight.h"
 #include "alouette/assembly/SpectralAssembly.h"
 #include "alouette/core/Collective.h"
@@ -320,10 +321,8 @@ void SpectralEvolutionProblem::validateStateFields(
 }
 
 void SpectralEvolutionProblem::beginTrial(const FieldState& state, double dt) {
-  if (!usesEquationSystem()) {
-    return;
-  }
   auto* comm = problemCommunicator();
+  const bool assembled = usesEquationSystem();
   core::collectiveGuard(comm, name_.c_str(), [&] {
     if (trial_ || !(dt > 0.0) || !std::isfinite(dt)) {
       throw std::invalid_argument("SpectralEvolutionProblem: active trial or invalid trial dt");
@@ -345,7 +344,8 @@ void SpectralEvolutionProblem::beginTrial(const FieldState& state, double dt) {
         const auto& field = solver_->field(a);
         next->solver_fields.emplace_back("accepted_solver", nx, ny, nz, field.residency());
         next->solver_fields.back().copyFrom(field);
-        if (!model_->fieldCapabilities(a).frozen) {
+        const bool is_evolved = !assembled || !model_->fieldCapabilities(a).frozen;
+        if (is_evolved) {
           const auto& accepted = state.current(field_names_[a]);
           next->accepted_fields.emplace_back("accepted_state", nx, ny, nz, accepted.residency());
           next->accepted_fields.back().copyFrom(accepted);
@@ -412,12 +412,14 @@ void SpectralEvolutionProblem::update(FieldState&) {
 
 void SpectralEvolutionProblem::revert(FieldState& state) {
   if (trial_) {
+    const bool assembled = usesEquationSystem();
     trial_->pending_substeps = trial_->substeps;
     restoreSolverTrial();
     std::size_t evolved = 0;
     for (int a = 0; a < model_->nFields(); ++a) {
       solver_->field(a).copyFrom(trial_->solver_fields[a]);
-      if (!model_->fieldCapabilities(a).frozen) {
+      const bool is_evolved = !assembled || !model_->fieldCapabilities(a).frozen;
+      if (is_evolved) {
         state.current(field_names_[a]).copyFrom(trial_->accepted_fields[evolved++]);
       }
     }
@@ -508,6 +510,8 @@ SolveReport SpectralEvolutionProblem::solve(FieldState& state, double t,
       report.converged = true;
       report.iterations = 1;
       report.residual = 0.0;
+      report.tolerance = 0.0;
+      report.failing_problem.clear();
       if (static_cast<const SpectralModel&>(*model_).hasEnergy()) {
         report.metrics.set("lyapunov", solver_->lyapunov());
       }
@@ -544,9 +548,16 @@ SolveReport SpectralEvolutionProblem::solve(FieldState& state, double t,
   validateStateFields(state);
 
   const int n_fields = static_cast<int>(field_names_.size());
-  for (int a = 0; a < n_fields; ++a) {
-    solver_->field(a).copyFrom(
-        state.current(field_names_[static_cast<std::size_t>(a)]));
+  if (trial_) {
+    restoreSolverTrial();
+    for (int a = 0; a < n_fields; ++a) {
+      solver_->field(a).copyFrom(trial_->accepted_fields[static_cast<std::size_t>(a)]);
+    }
+  } else {
+    for (int a = 0; a < n_fields; ++a) {
+      solver_->field(a).copyFrom(
+          state.current(field_names_[static_cast<std::size_t>(a)]));
+    }
   }
 
   solver_->setTime(t);
@@ -565,10 +576,16 @@ SolveReport SpectralEvolutionProblem::solve(FieldState& state, double t,
   report.converged = true;
   report.iterations = 1;
   report.residual = 0.0;
+  report.tolerance = 0.0;
+  report.failing_problem.clear();
   report.metrics.set("lyapunov", energy);
   report.metrics.set("time", solver_->time());
   report.metrics.set("dt", dt);
-  last_report_ = report;
+  if (trial_) {
+    trial_->pending_report = report;
+  } else {
+    last_report_ = report;
+  }
   return report;
 }
 
@@ -590,10 +607,16 @@ std::string SpectralEvolutionProblem::identity() const {
 }
 
 void SpectralEvolutionProblem::validateStateCheckpoint() const {
-  if (!usesEquationSystem() || scheme_ != "StabilizedSemiImplicit" || trial_) {
+  if (!usesEquationSystem() || trial_) {
     throw std::logic_error(
-        "SpectralEvolutionProblem: state restart requires an accepted assembled SSI problem; "
-        "exact ABM continuation is not supported");
+        "SpectralEvolutionProblem: state restart requires an accepted assembled problem; "
+        "legacy models must use direct Solver::saveCheckpoint/loadCheckpoint");
+  }
+  if (scheme_ != "StabilizedSemiImplicit" &&
+      scheme_ != "AdamsBashforthMoulton") {
+    throw std::logic_error(
+        "SpectralEvolutionProblem: unsupported scheme '" + scheme_ +
+        "' for state restart");
   }
 }
 
@@ -602,6 +625,19 @@ std::string SpectralEvolutionProblem::checkpointIdentity() const {
   result["fft"] = solver_->fftKind() == FftKind::R2C ? "r2c" : "c2c";
   result["substeps"] = solver_->substeps();
   result["dealiasing"] = solver_->dealiasing();
+  if (const auto* abm =
+          dynamic_cast<const AdamsBashforthMoulton*>(solver_.get())) {
+    result["equationProblemVersion"] = 2;
+    result["predictorOrder"] = abm->predictorOrder();
+    result["correctorOrder"] = abm->correctorOrder();
+    result["correctorSteps"] = abm->correctorSteps();
+    if (result.contains("integrator") && result["integrator"].is_object()) {
+      for (const char* alias : {"order", "predictorOrder", "correctorOrder",
+                                "correctors", "correctorSteps"}) {
+        result["integrator"].erase(alias);
+      }
+    }
+  }
   return result.dump();
 }
 
@@ -610,6 +646,7 @@ void SpectralEvolutionProblem::saveStateCheckpoint(const std::string& path,
   auto* comm = problemCommunicator();
   std::unique_ptr<FieldState> staged;
   Parameters metadata;
+  bool is_abm = false;
   core::collectiveGuard(comm, name_.c_str(), [&] {
     validateStateCheckpoint();
     if (!solver_) {
@@ -626,15 +663,24 @@ void SpectralEvolutionProblem::saveStateCheckpoint(const std::string& path,
         staged->previous(field).copyFrom(state.previous(field));
       }
     }
+    is_abm = (dynamic_cast<const AdamsBashforthMoulton*>(solver_.get()) != nullptr);
     metadata.set("equationProblemIdentity", checkpointIdentity());
   });
-  saveFieldStateH5(path, *staged, solver_->time(), solver_->dt(), metadata, comm);
+  const CheckpointHistoryPayload abm_history = solver_->stageCheckpointHistory();
+  if (is_abm) {
+    metadata.set("abmHistLen", abm_history.hist_len);
+  }
+  detail::saveFieldStateH5WithHistory(
+      path, *staged, solver_->time(), solver_->dt(), metadata,
+      abm_history.hist_len > 0 ? &abm_history : nullptr,
+      abm_history.hist_len > 0 ? model_->nFields() : 0, comm);
 }
 
 void SpectralEvolutionProblem::loadStateCheckpoint(const std::string& path, FieldState& state) {
   auto* comm = problemCommunicator();
   core::collectiveGuard(comm, name_.c_str(), [&] { validateStateCheckpoint(); });
   const bool had_solver = static_cast<bool>(solver_);
+  const bool is_abm = (scheme_ == "AdamsBashforthMoulton");
   try {
     core::collectiveGuard(comm, name_.c_str(), [&] { ensureSolver(1.0); });
     std::unique_ptr<FieldState> staged;
@@ -655,7 +701,9 @@ void SpectralEvolutionProblem::loadStateCheckpoint(const std::string& path, Fiel
         staged->addField(field, state.hasHistory(field));
       }
     });
-    const auto info = loadFieldStateH5(path, *staged, comm);
+    CheckpointHistoryPayload abm_history;
+    const auto info = detail::loadFieldStateH5WithHistory(
+        path, *staged, is_abm ? &abm_history : nullptr, comm);
     SolveReport restored;
     core::collectiveGuard(comm, name_.c_str(), [&] {
       if (info.metrics.getOr<std::string>("equationProblemIdentity", "") != checkpointIdentity()) {
@@ -663,6 +711,33 @@ void SpectralEvolutionProblem::loadStateCheckpoint(const std::string& path, Fiel
       }
       if (!std::isfinite(info.time) || !(info.dt > 0.0) || !std::isfinite(info.dt)) {
         throw std::invalid_argument("SpectralEvolutionProblem: invalid checkpoint clock");
+      }
+      if (is_abm) {
+        if (info.format_version < 2) {
+          throw std::invalid_argument(
+              "SpectralEvolutionProblem: exact ABM state restart requires format version 2");
+        }
+        const int recorded_len = info.metrics.getOr<int>("abmHistLen", -1);
+        if (info.abm_hist_len != recorded_len) {
+          throw std::invalid_argument(
+              "SpectralEvolutionProblem: ABM history metadata missing or stripped");
+        }
+        if (info.abm_hist_len > 0) {
+          if (info.abm_hist_fields != model_->nFields()) {
+            throw std::invalid_argument(
+                "SpectralEvolutionProblem: ABM history field count mismatch");
+          }
+          const double expected_h = info.dt / solver_->substeps();
+          if (!std::isfinite(info.abm_last_h) || !(info.abm_last_h > 0.0) ||
+              std::abs(info.abm_last_h - expected_h) >
+                  1e-12 * std::max(1.0, info.abm_last_h)) {
+            throw std::invalid_argument(
+                "SpectralEvolutionProblem: ABM history substep spacing mismatch");
+          }
+        }
+      } else if (info.abm_hist_len != 0) {
+        throw std::invalid_argument(
+            "SpectralEvolutionProblem: unexpected ABM history in SSI checkpoint");
       }
       restored.converged = true;
       restored.metrics.set("time", info.time);
@@ -675,6 +750,9 @@ void SpectralEvolutionProblem::loadStateCheckpoint(const std::string& path, Fiel
         }
       }
     });
+    if (is_abm) {
+      solver_->stageCheckpointHistoryRestore(abm_history);
+    }
     for (const auto& field : fields) {
       state.current(field).copyFrom(staged->current(field));
       if (state.hasHistory(field)) {
@@ -684,10 +762,16 @@ void SpectralEvolutionProblem::loadStateCheckpoint(const std::string& path, Fiel
     for (int a = 0; a < model_->nFields(); ++a) {
       solver_->field(a).copyFrom(state.current(field_names_[a]));
     }
+    if (is_abm) {
+      solver_->commitStagedCheckpointHistory();
+    }
     solver_->setDt(info.dt);
     solver_->setTime(info.time);
     last_report_ = std::move(restored);
   } catch (...) {
+    if (solver_) {
+      solver_->discardStagedCheckpointHistory();
+    }
     if (!had_solver) {
       solver_.reset();
     }

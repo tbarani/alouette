@@ -379,6 +379,187 @@ def _test_model_derived_field_on_field_state():
     )
 
 
+def _test_coupling_diagnostics_and_rollback():
+    grid = alouette.Grid(16, 16, 16.0, 16.0)
+    dt = 0.025
+    init = alouette.TanhCircleCoefficient(8.0, 8.0, 4.0, 1.2, 1.0, -1.0)
+
+    def _build_coupled():
+        state = alouette.FieldState(grid)
+        state.addField("phi", with_history=True)
+        state.initializeField("phi", init, 0.0)
+        ev = alouette.SpectralEvolutionProblem("ch", grid)
+        ev.setModel("spinodal_ch", ["phi"])
+        ev_p = alouette.Parameters()
+        ev_p.setStr("fft", "r2c")
+        ev_p.setInt("order", 3)
+        ev_p.setInt("correctors", 1)
+        ev.setTimeIntegrator("AdamsBashforthMoulton", ev_p)
+        hom = alouette.HomogenizationProblem(
+            "thermal_hom", grid, alouette.HomogenizationKind.Thermal
+        )
+        hom.setPhaseField("phi", -1.0, 1.0)
+        hom.setScalarMap(alouette.ScalarMap.HInterpolation, 1.0, 5.0)
+        hom.setCadence(2)
+        hp = alouette.Parameters()
+        hp.setInt("max_iter", 500)
+        hp.setDouble("eta_tol", 1e-10)
+        hom.setSolverParameters(hp)
+        coupling = alouette.StaggeredCoupling()
+        coupling.addProblem(ev)
+        coupling.addProblem(hom)
+        coupling.initialize(state)
+        return state, ev, hom, coupling
+
+    # Clean 4-step reference.
+    cs, ce, ch, cc = _build_coupled()
+    for step in range(4):
+        rep = cc.execute(cs, step * dt, dt)
+        assert rep.converged and rep.failing_problem == ""
+        assert cc.lastReport().converged and cc.lastReport().failing_problem == ""
+
+    # Faulted trajectory: accept 0..1, force failure on 2, verify rollback, retry 2..3.
+    rs, re, rh, rc = _build_coupled()
+    for step in range(2):
+        assert rc.execute(rs, step * dt, dt).converged
+    snap_curr = rs.fieldSnapshot("phi").copy()
+    snap_prev = rs.fieldSnapshot("phi", previous=True).copy()
+    snap_k = rh.lastEffectiveTensor().copy()
+
+    bad_hp = alouette.Parameters()
+    bad_hp.setInt("max_iter", 1)
+    bad_hp.setDouble("eta_tol", 1e-15)
+    rh.setSolverParameters(bad_hp)
+    fail_rep = rc.execute(rs, 2 * dt, dt)
+    assert not fail_rep.converged
+    assert fail_rep.failing_problem == "thermal_hom"
+    assert math.isclose(fail_rep.tolerance, 1e-15, rel_tol=0.0, abs_tol=1e-20)
+    assert fail_rep.residual > 1e-15 and fail_rep.iterations >= 1
+    assert not rc.lastReport().converged
+    assert rc.lastReport().failing_problem == "thermal_hom"
+    assert np.array_equal(rs.fieldSnapshot("phi"), snap_curr)
+    assert np.array_equal(rs.fieldSnapshot("phi", previous=True), snap_prev)
+    assert np.array_equal(rh.lastEffectiveTensor(), snap_k)
+
+    good_hp = alouette.Parameters()
+    good_hp.setInt("max_iter", 500)
+    good_hp.setDouble("eta_tol", 1e-10)
+    rh.setSolverParameters(good_hp)
+    for step in range(2, 4):
+        rep = rc.execute(rs, step * dt, dt)
+        assert rep.converged and rep.failing_problem == ""
+
+    assert np.array_equal(rs.fieldSnapshot("phi"), cs.fieldSnapshot("phi"))
+    assert np.array_equal(
+        rs.fieldSnapshot("phi", previous=True),
+        cs.fieldSnapshot("phi", previous=True),
+    )
+    assert np.allclose(rh.lastEffectiveTensor(), ch.lastEffectiveTensor(), rtol=0.0, atol=1e-14)
+    assert math.isclose(re.lyapunov(), ce.lyapunov(), rel_tol=0.0, abs_tol=1e-14)
+
+    # Forced PicardCoupling max_iters=1 refusal.
+    ps, pe, ph, _ = _build_coupled()
+    picard = alouette.PicardCoupling(max_iters=1, rtol=1e-12)
+    picard.addProblem(pe)
+    picard.addProblem(ph)
+    picard.initialize(ps)
+    _expect_raises(
+        RuntimeError,
+        lambda: picard.execute(ps, 0.0, dt),
+        "Picard max_iters=1 refusal",
+    )
+    last = picard.lastReport()
+    assert not last.converged
+    assert last.iterations == 1
+    assert math.isclose(last.tolerance, 1e-12, rel_tol=0.0, abs_tol=1e-20)
+    assert last.residual >= 1e-12
+    assert last.failing_problem == "PicardCoupling"
+
+
+def _test_restart_completeness():
+    tmpdir = tempfile.mkdtemp(prefix="alouette_py_p52_")
+    try:
+        grid = alouette.Grid(16, 16, 16.0, 16.0)
+        dt = 0.025
+        # 1. FieldState v2 metadata.
+        state = alouette.FieldState(grid)
+        state.addField("phi", with_history=True)
+        state.initializeField("phi", alouette.ConstantCoefficient(0.25), 0.0)
+        v2_path = os.path.join(tmpdir, "v2_state.h5")
+        alouette.saveFieldStateH5(v2_path, state, 0.5, dt)
+        state2 = alouette.FieldState(grid)
+        state2.addField("phi", with_history=True)
+        info = alouette.loadFieldStateH5(v2_path, state2)
+        assert info.format_version == 2
+        assert info.cell_centered is False
+        assert info.x_origin == 0.0 and info.y_origin == 0.0 and info.z_origin == 0.0
+        assert info.abm_hist_len == 0 and info.abm_hist_fields == 0
+
+        # 2. Assembled ABM saveStateCheckpoint / loadStateCheckpoint round-trip.
+        def _make_abm(order):
+            sys = alouette.EquationSystem("py_p52_abm")
+            sys.addField("u", alouette.FieldLayout.Conserved)
+            sys.addEquation(
+                alouette.Equation("u").add(alouette.selfDiffusion(0.4))
+            )
+            model = alouette.assembleSpectral(sys)
+            prob = alouette.SpectralEvolutionProblem("py_abm", grid)
+            prob.setModel(model, ["u"])
+            ip = alouette.Parameters()
+            ip.setStr("fft", "r2c")
+            ip.setInt("order", order)
+            ip.setInt("correctors", 1)
+            prob.setTimeIntegrator("AdamsBashforthMoulton", ip)
+            st = alouette.FieldState(grid)
+            st.addField("u", with_history=True)
+            st.initializeField(
+                "u",
+                alouette.SineCoefficient(0.3, 0.05, 2.0 * math.pi / 16.0, 2.0 * math.pi / 16.0),
+                0.0,
+            )
+            prob.initialize(st)
+            return prob, st
+
+        ref_p, ref_s = _make_abm(3)
+        t = 0.0
+        for _ in range(3):
+            ref_p.solve(ref_s, t, dt)
+            t += dt
+            ref_s.update()
+        abm_path = os.path.join(tmpdir, "abm_v2.h5")
+        ref_p.saveStateCheckpoint(abm_path, ref_s)
+
+        bad_p, bad_s = _make_abm(2)
+        _expect_raises(
+            Exception,
+            lambda: bad_p.loadStateCheckpoint(abm_path, bad_s),
+            "ABM order mismatch refusal",
+        )
+
+        res_p, res_s = _make_abm(3)
+        res_p.loadStateCheckpoint(abm_path, res_s)
+        for _ in range(2):
+            ref_p.solve(ref_s, t, dt)
+            res_p.solve(res_s, t, dt)
+            t += dt
+            ref_s.update()
+            res_s.update()
+        assert np.allclose(
+            res_s.fieldSnapshot("u"), ref_s.fieldSnapshot("u"), rtol=0.0, atol=1e-12
+        )
+
+        # 3. HomogenizationProblem stepCount / setStepCount.
+        hom = alouette.HomogenizationProblem(
+            "hom_sc", grid, alouette.HomogenizationKind.Thermal
+        )
+        assert hom.stepCount() == 0
+        hom.setStepCount(2)
+        assert hom.stepCount() == 2
+        _expect_raises(ValueError, lambda: hom.setStepCount(-1), "negative stepCount")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def main():
     with alouette.session():
         _test_parameters()
@@ -389,6 +570,8 @@ def main():
         _test_field_state_h5_round_trip()
         _test_compile_physics_jit_cache_hit()
         _test_model_derived_field_on_field_state()
+        _test_coupling_diagnostics_and_rollback()
+        _test_restart_completeness()
     print("test_problems_api: PASS")
 
 

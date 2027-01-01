@@ -9,6 +9,7 @@
 #include "alouette/assembly/BoundaryFvLowering.h"
 
 #include "../equations/KernelDescriptors.h"
+#include "alouette/core/BuildInfo.h"
 
 #include <nlohmann/json.hpp>
 
@@ -199,8 +200,10 @@ std::vector<BoundaryFvCapabilityEntry> boundaryFvCapabilityTable() {
        "Declare each face exactly once, with matching kinds per axis: "
        "Insulated or constant Dirichlet. SteadyConductionProblem stays distinct"},
       {"Execution & residency", "host-only",
-       "FVOperator2D/PCG run on Host slabs; Device execution and "
-       "Device-resident FieldState are refused without silent staging"},
+       "Host-only C++ diffusivity callbacks (setDiffusivityFn) and lowered "
+       "lagged target-state expressions run on Host slabs; constant-diffusivity "
+       "FV evolution supports resident Device execution when built with "
+       "ALOUETTE_WITH_GPU=ON"},
       {"State-dependent reaction r(u)", "refused",
        "Not representable by BoundaryEvolutionProblem::setReaction(Coefficient)"},
       {"Frozen inputs / multi-field coupling", "refused",
@@ -446,6 +449,14 @@ BoundaryFvPlan lowerBoundaryFv(const ResolvedSystem& resolved) {
 
   if (has_state_diff) {
     plan.diffusivity_kind = BoundaryFvDiffusivityKind::LaggedTargetState;
+    plan.execution.device_supported = false;
+    plan.execution.transfer_boundary =
+        "Host-only: lagged target-state diffusivity lowering runs on Host "
+        "slabs (use direct setDiffusivityExpr for resident Device evaluation)";
+    plan.execution.device_refusal_reason =
+        "2D mixed-boundary FV lagged target-state diffusivity lowering is "
+        "Host-only (use direct setDiffusivityExpr for resident Device "
+        "evaluation)";
     LaggedDiffusivityEval evaluator;
     evaluator.constant_addend = plan.constant_diffusivity;
     evaluator.init_derived = const_derived_vals;
@@ -460,6 +471,20 @@ BoundaryFvPlan lowerBoundaryFv(const ResolvedSystem& resolved) {
     plan.diffusivity_fn = std::move(evaluator);
   } else {
     plan.diffusivity_kind = BoundaryFvDiffusivityKind::Constant;
+    if (deviceExecutionCompiled()) {
+      plan.execution.device_supported = true;
+      plan.execution.transfer_boundary =
+          "Resident Host or Device 2D FV evolution (no silent cross-space "
+          "staging)";
+      plan.execution.device_refusal_reason.clear();
+    } else {
+      plan.execution.device_supported = false;
+      plan.execution.transfer_boundary =
+          "Host-only build (ALOUETTE_WITH_GPU=OFF): Device execution is "
+          "refused without silent staging";
+      plan.execution.device_refusal_reason =
+          "2D mixed-boundary FV Device execution requires ALOUETTE_WITH_GPU=ON";
+    }
   }
 
   if (has_reaction) {
